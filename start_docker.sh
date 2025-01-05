@@ -1,0 +1,1 @@
+docker run -v ./data:/root/.qsc -it qscnode:latest bash
