@@ -9,8 +9,8 @@ import os
 from grpc._cython.cygrpc import StatusCode
 
 from qsc.core.qrlnode import QRLNode
-from qsc.generated.qrlbase_pb2 import GetNodeInfoReq, GetNodeInfoResp
-from qsc.generated.qrlbase_pb2_grpc import BaseServicer
+from qsc.generated.qscbase_pb2 import GetNodeInfoReq, GetNodeInfoResp
+from qsc.generated.qscbase_pb2_grpc import BaseServicer
 
 
 class BaseService(BaseServicer):
