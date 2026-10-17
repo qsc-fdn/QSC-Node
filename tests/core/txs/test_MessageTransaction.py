@@ -1,7 +1,7 @@
 from unittest import TestCase
 
 import simplejson as json
-from mock import patch, Mock, PropertyMock
+from unittest.mock import patch, Mock, PropertyMock
 from pyqrllib.pyqrllib import bin2hstr
 
 from qsc.core import config

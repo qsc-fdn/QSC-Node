@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from mock import Mock
+from unittest.mock import Mock
 
 from qsc.core import config
 from qsc.core.Indexer import Indexer
@@ -10,7 +10,7 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.TokenTransaction import TokenTransaction
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, set_qrl_dir
 
 logger.initialize_default()
@@ -48,8 +48,8 @@ class TestTokenTransactionStateChanges(TestCase):
         Alice creates a token. Obviously, she gives herself some of this token.
         But she also gives Bob some tokens too.
         """
-        initial_balances = [qrl_pb2.AddressAmount(address=self.alice.address, amount=1000),
-                            qrl_pb2.AddressAmount(address=self.bob.address, amount=2000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
+                            qsc_pb2.AddressAmount(address=self.bob.address, amount=2000)]
         self.params["initial_balances"] = initial_balances
 
         tx = TokenTransaction.create(**self.params)
@@ -97,7 +97,7 @@ class TestTokenTransactionStateChanges(TestCase):
         """
         In this case, Alice didn't give herself any tokens. How generous! She gave them all to Bob.
         """
-        initial_balances = [qrl_pb2.AddressAmount(address=self.bob.address, amount=1000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.bob.address, amount=1000)]
         self.params["initial_balances"] = initial_balances
 
         tx = TokenTransaction.create(**self.params)
@@ -141,8 +141,8 @@ class TestTokenTransactionStateChanges(TestCase):
         Alice creates a token, gives herself and Bob some tokens.
         But she uses a XMSS slave to sign it.
         """
-        initial_balances = [qrl_pb2.AddressAmount(address=self.alice.address, amount=1000),
-                            qrl_pb2.AddressAmount(address=self.bob.address, amount=2000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
+                            qsc_pb2.AddressAmount(address=self.bob.address, amount=2000)]
         slave = get_slave_xmss()
         self.params["initial_balances"] = initial_balances
         self.params["xmss_pk"] = slave.pk
@@ -197,8 +197,8 @@ class TestTokenTransactionStateChanges(TestCase):
         Same setup as in test_apply_state_changes(). This time though, the changes have already been applied,
         and we would like to roll them back.
         """
-        initial_balances = [qrl_pb2.AddressAmount(address=self.alice.address, amount=1000),
-                            qrl_pb2.AddressAmount(address=self.bob.address, amount=2000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
+                            qsc_pb2.AddressAmount(address=self.bob.address, amount=2000)]
         self.params["initial_balances"] = initial_balances
 
         tx = TokenTransaction.create(**self.params)
@@ -250,7 +250,7 @@ class TestTokenTransactionStateChanges(TestCase):
         In this case, Alice didn't give herself any tokens. How generous! She gave them all to Bob.
         But we want to revert this.
         """
-        initial_balances = [qrl_pb2.AddressAmount(address=self.bob.address, amount=1000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.bob.address, amount=1000)]
         self.params["initial_balances"] = initial_balances
 
         tx = TokenTransaction.create(**self.params)
@@ -301,8 +301,8 @@ class TestTokenTransactionStateChanges(TestCase):
         But she uses a XMSS slave to sign it.
         Can we undo it?
         """
-        initial_balances = [qrl_pb2.AddressAmount(address=self.alice.address, amount=1000),
-                            qrl_pb2.AddressAmount(address=self.bob.address, amount=2000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
+                            qsc_pb2.AddressAmount(address=self.bob.address, amount=2000)]
         slave = get_slave_xmss()
         self.params["initial_balances"] = initial_balances
         self.params["xmss_pk"] = slave.pk
@@ -362,8 +362,8 @@ class TestTokenTransactionStateChanges(TestCase):
         self.assertFalse(state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(self.bob.address, 0))
 
     def test_validate_tx(self):
-        initial_balances = [qrl_pb2.AddressAmount(address=self.alice.address, amount=1000),
-                            qrl_pb2.AddressAmount(address=self.bob.address, amount=1000)]
+        initial_balances = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
+                            qsc_pb2.AddressAmount(address=self.bob.address, amount=1000)]
         slave = get_slave_xmss()
         self.params["initial_balances"] = initial_balances
         self.params["xmss_pk"] = slave.pk

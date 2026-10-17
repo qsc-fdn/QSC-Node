@@ -148,7 +148,7 @@ class WalletD:
 
     @staticmethod
     def address_to_qaddress(address: bytes):
-        return 'q' + bin2hstr(address)
+        return 'Q' + bin2hstr(address)
 
     @staticmethod
     def addresses_to_qaddress(addresses: list):
@@ -481,114 +481,6 @@ class WalletD:
                 return index, group_index, slave_index, slave_xmss
 
         return index, -1, -1, None
-
-    # def get_slave(self, master_qaddress):
-    #     index, item = self._wallet.get_address_item(master_qaddress)
-    #     if index is None:
-    #         raise Exception("Signer Address Not Found ", master_qaddress)
-    #
-    #     # Should we check available OTS for master
-    #     # Get slave list using address state
-    #     address_state = self.get_address_state(master_qaddress)
-    #
-    #     slave = item.slaves[-1][0]
-    #     if not address_state.validate_slave_with_access_type(str(bytes(hstr2bin(slave.pk))), [0]):
-    #         if len(item.slaves) == 1:
-    #             qaddress = item.qaddress
-    #             target_address_item = item
-    #             group_index = None
-    #         else:
-    #             qaddress = item.slaves[-2][-1].qaddress
-    #             target_address_item = item.slaves[-2][-1]
-    #             group_index = -2
-    #
-    #         address_state = self.get_address_state(qaddress)
-    #         ots_index = address_state.get_unused_ots_index()
-    #
-    #         if ots_index >= UNRESERVED_OTS_INDEX_START:
-    #             raise Exception('Fatal Error!!! No reserved OTS index found')
-    #
-    #         if self._passphrase:
-    #             target_address_item = self._wallet.decrypt_address_item(target_address_item, self._passphrase)
-    #
-    #         xmss = self._wallet.get_xmss_by_item(target_address_item, ots_index)
-    #
-    #         slaves_pk = [bytes(hstr2bin(slave_item.pk)) for slave_item in item.slaves[-1]]
-    #         tx = self.generate_slave_tx(xmss.pk,
-    #                                     slaves_pk,
-    #                                     self.qaddress_to_address(master_qaddress))
-    #
-    #         self.sign_and_push_transaction(tx,
-    #                                        xmss,
-    #                                        index,
-    #                                        enable_save=False)
-    #
-    #         if len(item.slaves) > 1:
-    #             if self.try_txn_with_last_slave(item, index, group_index, xmss):
-    #                 return index, len(item.slaves) - 2, len(item.slaves[group_index]) - 1, xmss
-    #
-    #     else:
-    #         if len(item.slaves) > 1:
-    #             group_index = len(item.slaves) - 2
-    #             xmss = self.try_txn_with_last_slave(item, index, group_index)
-    #             if xmss:
-    #                 return index, group_index, len(item.slaves[group_index]) - 1, xmss
-    #         group_index = len(item.slaves) - 1
-    #         last_slaves = item.slaves[-1]
-    #         for slave_index in range(len(last_slaves)):
-    #             slave = last_slaves[slave_index]
-    #
-    #             # Check if all ots index has been marked as used
-    #             if slave.index > 2 ** slave.height - 1:
-    #                 continue
-    #
-    #             # Ignore usage of last 5 ots indexes for the last slave in slave group
-    #             if slave_index + 1 == len(last_slaves) and slave.index >= 2 ** slave.height - 5:
-    #                 continue
-    #
-    #             if self._passphrase:
-    #                 slave = self._wallet.decrypt_address_item(slave, self._passphrase)
-    #
-    #             slave_address_state = self.get_address_state(slave.qaddress)
-    #
-    #             if slave_index + 1 == len(last_slaves) and slave.index > 2 ** slave.height - 100:
-    #
-    #                 ots_index = slave_address_state.get_unused_ots_index(0)
-    #                 if ots_index >= UNRESERVED_OTS_INDEX_START:
-    #                     raise Exception("Fatal Error, no unused reserved OTS index")
-    #
-    #                 curr_slave_xmss = self._wallet.get_xmss_by_item(slave, ots_index)
-    #
-    #                 slave_xmss_list = self._wallet.add_slave(index=index,
-    #                                                          height=slave.height,
-    #                                                          number_of_slaves=config.user.number_of_slaves,
-    #                                                          passphrase=self._passphrase,
-    #                                                          force=True)
-    #                 slave_pk_list = self.get_pk_list_from_xmss_list(slave_xmss_list)
-    #
-    #                 tx = self.generate_slave_tx(bytes(hstr2bin(slave.pk)),
-    #                                             slave_pk_list,
-    #                                             self.qaddress_to_address(item.qaddress))
-    #
-    #                 self.sign_and_push_transaction(tx,
-    #                                                curr_slave_xmss,
-    #                                                index,
-    #                                                enable_save=False)
-    #
-    #             ots_index = slave_address_state.get_unused_ots_index(slave.index)
-    #
-    #             if ots_index == None:  # noqa
-    #                 self._wallet.set_slave_ots_index(index,
-    #                                                  group_index,
-    #                                                  slave_index,
-    #                                                  2 ** slave.height)
-    #                 continue
-    #
-    #             slave_xmss = self._wallet.get_xmss_by_item(slave, ots_index)
-    #
-    #             return index, group_index, slave_index, slave_xmss
-    #
-    #     return index, -1, -1, None
 
     def get_slave_xmss(self, master_qaddress):
         index, group_index, slave_index, slave_xmss = self.get_slave(master_qaddress)

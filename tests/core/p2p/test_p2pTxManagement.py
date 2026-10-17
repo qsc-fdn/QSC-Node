@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from mock import Mock, patch
+from unittest.mock import Mock, patch
 
 from qsc.core import config
 from qsc.core.ESyncState import ESyncState
@@ -17,14 +17,14 @@ from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.p2p.p2pTxManagement import P2PTxManagement
 from qsc.core.txs.MessageTransaction import MessageTransaction
-from qsc.generated import qrl_pb2, qrllegacy_pb2
-from tests.misc.helper import get_some_address
+from qsc.generated import qsc_pb2, qsclegacy_pb2
+from tests.misc.helper import get_some_address, get_alice_xmss
 
 logger.initialize_default()
 
 
 def make_message(**kwargs):
-    return qrllegacy_pb2.LegacyMessage(**kwargs)
+    return qsclegacy_pb2.LegacyMessage(**kwargs)
 
 
 class TestP2PTxManagement(TestCase):
@@ -39,13 +39,13 @@ class TestP2PTxManagement(TestCase):
         self.tx_manager.new_channel(channel)
         channel.register.assert_called()
 
-        self.assertEquals(11, channel.register.call_count)
+        self.assertEqual(11, channel.register.call_count)
 
     def test_observable(self):
         channel = Observable(None)
         self.tx_manager = P2PTxManagement()
         self.tx_manager.new_channel(channel)
-        self.assertEquals(11, channel.observers_count)
+        self.assertEqual(11, channel.observers_count)
 
     def test_notification_no_observer(self):
         source = Mock()
@@ -56,7 +56,7 @@ class TestP2PTxManagement(TestCase):
 
         event = ObservableEvent("event_id")
 
-        with self.assertRaisesRegexp(RuntimeError, "Observer not registered for"):
+        with self.assertRaisesRegex(RuntimeError, "Observer not registered for"):
             channel.notify(event, force_delivery=True)
 
     def test_notification(self):
@@ -76,9 +76,9 @@ class TestP2PTxManagement(TestCase):
             amounts=[1],
             message_data=None,
             fee=10,
-            xmss_pk=bytes(67))
+            xmss_pk=get_alice_xmss().pk)
 
-        event = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.TX,
+        event = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.TX,
                                             txData=tx.pbdata)
 
         channel.notify(event, force_delivery=True)
@@ -102,9 +102,9 @@ class TestP2PTxManagement(TestCase):
             slave_pks=[],
             access_types=[],
             fee=1,
-            xmss_pk=bytes(67))
+            xmss_pk=get_alice_xmss().pk)
 
-        event = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.TX,
+        event = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.TX,
                                             txData=tx.pbdata)
 
         channel.notify(event, force_delivery=True)
@@ -132,8 +132,8 @@ class TestP2PTxManagementHandlers(TestCase):
         which peer has which blocks/transactions/whatever, but can request the full Message at their discretion.
         :return:
         """
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
 
         # No, we do not already have this particular TX.
         self.channel.factory.master_mr.contains.return_value = False
@@ -145,8 +145,8 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.request_full_message.assert_called_once_with(mrData)
 
     def test_handle_message_received_ignores_unknown_message_types(self):
-        mrData = qrllegacy_pb2.MRData(type=999)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=999)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
 
         P2PTxManagement.handle_message_received(self.channel, msg)
 
@@ -155,8 +155,8 @@ class TestP2PTxManagementHandlers(TestCase):
     def test_handle_message_received_transactions_ignored_while_unsynced(self):
         self.channel.factory.sync_state.state = ESyncState.syncing
 
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.TX)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.TX)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
 
         P2PTxManagement.handle_message_received(self.channel, msg)
 
@@ -170,8 +170,8 @@ class TestP2PTxManagementHandlers(TestCase):
 
         # First, test when the mempool is NOT full
         self.channel.factory._chain_manager.tx_pool.is_full_pending_transaction_pool.return_value = False
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.TX)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.TX)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
 
         P2PTxManagement.handle_message_received(self.channel, msg)
 
@@ -188,8 +188,8 @@ class TestP2PTxManagementHandlers(TestCase):
     def test_handle_message_received_ignores_messages_it_already_has(self):
         self.channel.factory.master_mr.contains.return_value = True
 
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
 
         P2PTxManagement.handle_message_received(self.channel, msg)
 
@@ -199,8 +199,8 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.master_mr.contains.return_value = False  # No, we don't have this message yet.
         self.channel.factory.master_mr.is_callLater_active.return_value = True  # Yes, we have requested it.
 
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
 
         P2PTxManagement.handle_message_received(self.channel, msg)
 
@@ -216,9 +216,9 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.master_mr.is_callLater_active.return_value = False  # No, we haven't requested this Message yet.
 
         # Ignore blocks that are config.dev_max_margin_block_number ahead.
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.BK,
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.BK,
                                       block_number=10 + config.dev.max_margin_block_number + 1)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
         P2PTxManagement.handle_message_received(self.channel, msg)
         self.channel.factory.request_full_message.assert_not_called()
 
@@ -245,8 +245,8 @@ class TestP2PTxManagementHandlers(TestCase):
         """
 
         # We do have the Message the peer requested.
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL)
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MR, mrData=mrData)
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
         P2PTxManagement.handle_full_message_request(self.channel, msg)
         self.channel.send.assert_called()
 
@@ -267,8 +267,8 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.master_mr.isRequested.return_value = True  # Yes, this is a Message which we have requested
         self.channel.factory.buffered_chain.tx_pool.pending_tx_pool_hash = []  # No, we haven't processed this TX before
 
-        mtData = qrl_pb2.Transaction()
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MT, mtData=mtData)
+        mtData = qsc_pb2.Transaction()
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MT, mtData=mtData)
 
         P2PTxManagement.handle_message_transaction(self.channel, msg)
 
@@ -291,8 +291,8 @@ class TestP2PTxManagementHandlers(TestCase):
         """
         m_Transaction.from_pbdata.side_effect = Exception
 
-        mtData = qrl_pb2.Transaction()
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.MT, mtData=mtData)
+        mtData = qsc_pb2.Transaction()
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MT, mtData=mtData)
 
         P2PTxManagement.handle_message_transaction(self.channel, msg)
 
@@ -313,52 +313,52 @@ class TestP2PTxManagementSimpleHandlers(TestCase):
         del self.channel
 
     def test_handle_token_transaction(self, m_Transaction, m_logger):
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.TK, tkData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.TK, tkData=qsc_pb2.Transaction())
         P2PTxManagement.handle_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_token_transaction_error_parsing_transaction(self, m_Transaction, m_logger):
         m_Transaction.from_pbdata.side_effect = Exception
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.TK, tkData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.TK, tkData=qsc_pb2.Transaction())
         P2PTxManagement.handle_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()
         self.channel.loseConnection.assert_called()
 
     def test_handle_transfer_token_transaction(self, m_Transaction, m_logger):
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.TT, ttData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.TT, ttData=qsc_pb2.Transaction())
         P2PTxManagement.handle_transfer_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_transfer_token_transaction_error_parsing_transaction(self, m_Transaction, m_logger):
         m_Transaction.from_pbdata.side_effect = Exception
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.TT, ttData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.TT, ttData=qsc_pb2.Transaction())
         P2PTxManagement.handle_transfer_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()
         self.channel.loseConnection.assert_called()
 
     def test_handle_lattice(self, m_Transaction, m_logger):
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.LT, ltData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.LT, ltData=qsc_pb2.Transaction())
         P2PTxManagement.handle_lattice(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_lattice_error_parsing_transaction(self, m_Transaction, m_logger):
         m_Transaction.from_pbdata.side_effect = Exception
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.LT, ltData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.LT, ltData=qsc_pb2.Transaction())
         P2PTxManagement.handle_lattice(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()
         self.channel.loseConnection.assert_called()
 
     def test_handle_slave(self, m_Transaction, m_logger):
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.SL, slData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.SL, slData=qsc_pb2.Transaction())
         P2PTxManagement.handle_slave(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_slave_error_parsing_transaction(self, m_Transaction, m_logger):
         m_Transaction.from_pbdata.side_effect = Exception
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.SL, slData=qrl_pb2.Transaction())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.SL, slData=qsc_pb2.Transaction())
         P2PTxManagement.handle_slave(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()

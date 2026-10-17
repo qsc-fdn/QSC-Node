@@ -4,12 +4,12 @@
 import os
 from unittest import TestCase
 
-from mock import patch
+from unittest.mock import patch
 
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.qrlnode import QRLNode
-from qsc.generated.qrlbase_pb2 import GetNodeInfoReq
+from qsc.generated.qscbase_pb2 import GetNodeInfoReq
 from qsc.services.BaseService import BaseService
 from tests.misc.helper import replacement_getTime
 
@@ -32,7 +32,7 @@ class TestBaseAPI(TestCase):
         proto_path = os.path.abspath(os.path.join(os.path.dirname(__file__),
                                                   os.path.pardir,
                                                   os.path.pardir,
-                                                  "src", "qrl", "protos", "qsc.proto"))
+                                                  "src", "qsc", "protos", "qsc.proto"))
 
         with open(proto_path, 'r') as content_file:
             proto_content = content_file.read()

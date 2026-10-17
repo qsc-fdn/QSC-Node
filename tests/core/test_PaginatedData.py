@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-from mock import patch, PropertyMock
+from unittest.mock import patch, PropertyMock
 from unittest import TestCase
 
 from qsc.core import config

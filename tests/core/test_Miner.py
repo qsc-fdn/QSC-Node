@@ -1,8 +1,9 @@
 from unittest import TestCase
 
-from mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch, MagicMock
 from pyqryptonight.pyqryptonight import StringToUInt256
 
+import unittest.mock as mock
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core import config
 from qsc.core.Indexer import Indexer
@@ -36,6 +37,10 @@ class TestMiner(TestCase):
         self.chain_manager = Mock(spec=ChainManager)
         self.chain_manager.get_block_size_limit.return_value = 500
         self.chain_manager.get_config_by_block_number.return_value = config.dev
+        self.chain_manager.get_block_by_number.return_value = Mock(autospec=Block,
+                                                                   block_number=0,
+                                                                   headerhash=bytes(32))
+
         self.parent_block = Block()
         self.parent_difficulty = StringToUInt256('0')  # tuple (0,0,0,0,0...) length 32
 
@@ -110,8 +115,8 @@ class TestMiner(TestCase):
         self.miner._current_target = \
             StringToUInt256('115792089237316195423570985008687907853269984665640564039457584007913129639807')
 
-        # start() is from Qryptominer, let's not actually mine in a test
-        with patch('qsc.core.miners.qryptonight7.CNv1Miner.CNv1Miner.start', spec=True) as m_start:
+        # start_mining() is from the miner, let's not actually mine in a test
+        with patch('qsc.core.miners.qrandomx.QRXMiner.QRandomXMiner.start_mining', spec=True) as m_start:
             self.miner.start_mining(self.parent_block, self.parent_difficulty, config.dev)
             m_start.assert_called_once()
 

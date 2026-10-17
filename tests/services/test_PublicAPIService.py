@@ -5,7 +5,7 @@ import heapq
 from unittest import TestCase
 
 from grpc import ServicerContext, StatusCode
-from mock import Mock, MagicMock, patch, PropertyMock
+from unittest.mock import Mock, MagicMock, patch, PropertyMock
 from pyqrllib.pyqrllib import str2bin, hstr2bin, bin2hstr
 
 from qsc.core import config
@@ -24,7 +24,7 @@ from qsc.core.node import SyncState, POW
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 from tests.blockchain.MockedBlockchain import MockedBlockchain
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, replacement_getTime, set_qrl_dir
@@ -51,10 +51,10 @@ class TestPublicAPI(TestCase):
         qrlnode._pow = p2p_factory.pow
 
         service = PublicAPIService(qrlnode)
-        node_state = service.GetNodeState(request=qrl_pb2.GetNodeStateReq, context=None)
+        node_state = service.GetNodeState(request=qsc_pb2.GetNodeStateReq, context=None)
 
         # self.assertEqual(__version__, node_state.info.version)  # FIXME
-        self.assertEqual(qrl_pb2.NodeInfo.UNSYNCED, node_state.info.state)
+        self.assertEqual(qsc_pb2.NodeInfo.UNSYNCED, node_state.info.state)
         self.assertEqual(23, node_state.info.num_connections)
         # self.assertEqual("testnet", node_state.info.network_id)  # FIXME
 
@@ -76,7 +76,7 @@ class TestPublicAPI(TestCase):
         qrlnode.peer_manager.known_peer_addresses = ['127.0.0.1', '192.168.1.1']
 
         service = PublicAPIService(qrlnode)
-        response = service.GetKnownPeers(request=qrl_pb2.GetKnownPeersReq, context=None)
+        response = service.GetKnownPeers(request=qsc_pb2.GetKnownPeersReq, context=None)
 
         self.assertEqual(2, len(response.known_peers))
         self.assertEqual('127.0.0.1', response.known_peers[0].ip)
@@ -104,23 +104,23 @@ class TestPublicAPI(TestCase):
         qrlnode._pow = p2p_factory.pow
 
         service = PublicAPIService(qrlnode)
-        request = qrl_pb2.GetStatsReq()
+        request = qsc_pb2.GetStatsReq()
         stats = service.GetStats(request=request, context=None)
 
         # self.assertEqual(__version__, stats.node_info.version)  # FIXME
 
-        self.assertEqual(qrl_pb2.NodeInfo.UNSYNCED, stats.node_info.state)
+        self.assertEqual(qsc_pb2.NodeInfo.UNSYNCED, stats.node_info.state)
         self.assertEqual(23, stats.node_info.num_connections)
         # self.assertEqual("testnet", stats.node_info.network_id)  # FIXME
 
         self.assertEqual(0, stats.epoch)
         self.assertEqual(0, stats.uptime_network)
 
-        self.assertEqual(65000000000000000, stats.block_last_reward)
+        self.assertEqual(60000000000000000, stats.block_last_reward)
         self.assertEqual(0, stats.block_time_mean)
         self.assertEqual(0, stats.block_time_sd)
 
-        self.assertEqual(105000000, stats.coins_total_supply)
+        self.assertEqual(100000000, stats.coins_total_supply)
         self.assertEqual(1000, stats.coins_emitted)
 
         self.assertEqual(0, len(stats.block_timeseries))
@@ -128,7 +128,7 @@ class TestPublicAPI(TestCase):
     def test_getStats_timeseries(self):
         with MockedBlockchain.create(10) as mock_blockchain:
             service = PublicAPIService(mock_blockchain.qrlnode)
-            request = qrl_pb2.GetStatsReq(include_timeseries=1)
+            request = qsc_pb2.GetStatsReq(include_timeseries=1)
             stats = service.GetStats(request=request, context=None)
 
             print(stats.block_timeseries)
@@ -163,13 +163,13 @@ class TestPublicAPI(TestCase):
             service = PublicAPIService(qrlnode)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetAddressStateReq()
+            request = qsc_pb2.GetAddressStateReq()
             service.GetAddressState(request=request, context=context)
             context.set_code.assert_called()
             context.set_details.assert_called()
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetAddressStateReq()
+            request = qsc_pb2.GetAddressStateReq()
             request.address = get_alice_xmss().address
             response = service.GetAddressState(request=request, context=context)
             context.set_code.assert_not_called()
@@ -201,7 +201,7 @@ class TestPublicAPI(TestCase):
 
             # First try an empty request
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetObjectReq()
+            request = qsc_pb2.GetObjectReq()
             response = service.GetObject(request=request, context=context)
             context.set_code.assert_not_called()
             context.set_details.assert_not_called()
@@ -209,7 +209,7 @@ class TestPublicAPI(TestCase):
 
             # Some odd address
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetObjectReq()
+            request = qsc_pb2.GetObjectReq()
             request.query = SOME_ODD_HASH
             response = service.GetObject(request=request, context=context)
             context.set_code.assert_not_called()
@@ -230,7 +230,7 @@ class TestPublicAPI(TestCase):
             AddressState.put_address_state(db_state, addr1_state, None)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetObjectReq()
+            request = qsc_pb2.GetObjectReq()
             request.query = bob_xmss.address
             response = service.GetObject(request=request, context=context)
             context.set_code.assert_not_called()
@@ -255,7 +255,7 @@ class TestPublicAPI(TestCase):
             chain_manager.tx_pool.transaction_pool = [(0, TransactionInfo(tx1, 0))]
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetObjectReq()
+            request = qsc_pb2.GetObjectReq()
             request.query = tx1.txhash
             response = service.GetObject(request=request, context=context)
             context.set_code.assert_not_called()
@@ -285,10 +285,10 @@ class TestPublicAPI(TestCase):
             Block.put_block(db_state, block, None)
             Block.put_block_number_mapping(db_state,
                                            block.block_number,
-                                           qrl_pb2.BlockNumberMapping(headerhash=block.headerhash),
+                                           qsc_pb2.BlockNumberMapping(headerhash=block.headerhash),
                                            None)
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetObjectReq()
+            request = qsc_pb2.GetObjectReq()
             request.query = bytes(str2bin('1'))
             response = service.GetObject(request=request, context=context)
             context.set_code.assert_not_called()
@@ -326,7 +326,7 @@ class TestPublicAPI(TestCase):
                                 None)
                 Block.put_block_number_mapping(db_state,
                                                block.block_number,
-                                               qrl_pb2.BlockNumberMapping(headerhash=block.headerhash),
+                                               qsc_pb2.BlockNumberMapping(headerhash=block.headerhash),
                                                None)
                 TransactionMetadata.update_tx_metadata(db_state, block, None)
             chain_manager._last_block = blocks[-1]
@@ -358,7 +358,7 @@ class TestPublicAPI(TestCase):
             service = PublicAPIService(qrlnode)
             context = Mock(spec=ServicerContext)
 
-            request = qrl_pb2.GetLatestDataReq(filter=qrl_pb2.GetLatestDataReq.ALL,
+            request = qsc_pb2.GetLatestDataReq(filter=qsc_pb2.GetLatestDataReq.ALL,
                                                offset=0,
                                                quantity=3)
 
@@ -407,7 +407,7 @@ class TestPublicAPI(TestCase):
         service = PublicAPIService(qrlnode)
         pk = hstr2bin('01060057ac9cb6085a8135631dcf018dff46d9c368a0b64d508f512e584199b6800'
                       'f8cfcb672b931398a023680fe0308ed4b6ec75877d684bc2ccf11703e8369f064e7')
-        request = qrl_pb2.GetAddressFromPKReq(pk=bytes(pk))
+        request = qsc_pb2.GetAddressFromPKReq(pk=bytes(pk))
         response = service.GetAddressFromPK(request=request, context=None)
         self.assertEqual('010600b56d161c7de8aa741962e3e49b973b7e53456fa47f2443d69f17c632f29c8b1aab7d2491',
                          bin2hstr(response.address))
@@ -427,7 +427,7 @@ class TestPublicAPI(TestCase):
         qrlnode._pow = p2p_factory.pow
 
         service = PublicAPIService(qrlnode)
-        request = qrl_pb2.TokenTxnReq()
+        request = qsc_pb2.TokenTxnReq()
         context = Mock(spec=ServicerContext)
         context.set_code = MagicMock()
 
@@ -486,7 +486,7 @@ class TestPublicAPI(TestCase):
             OptimizedAddressState.put_optimized_addresses_state(db_state, state_container.addresses_state)
 
             TransactionMetadata.update_tx_metadata(db_state, block, None)
-            request = qrl_pb2.GetMiniTransactionsByAddressReq(address=alice_xmss.address,
+            request = qsc_pb2.GetMiniTransactionsByAddressReq(address=alice_xmss.address,
                                                               item_per_page=10,
                                                               page_number=1)
             response = service.GetMiniTransactionsByAddress(request=request, context=context)
@@ -499,7 +499,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual(response.balance, 0)
 
             TransactionMetadata.update_tx_metadata(db_state, block, None)
-            request = qrl_pb2.GetMiniTransactionsByAddressReq(address=alice_xmss.address,
+            request = qsc_pb2.GetMiniTransactionsByAddressReq(address=alice_xmss.address,
                                                               item_per_page=8,
                                                               page_number=3)
             response = service.GetMiniTransactionsByAddress(request=request, context=context)
@@ -546,7 +546,7 @@ class TestPublicAPI(TestCase):
         chain_manager.tx_pool.transaction_pool = [(0, TransactionInfo(tx1, 0))]
 
         context = Mock(spec=ServicerContext)
-        request = qrl_pb2.GetTransactionReq()
+        request = qsc_pb2.GetTransactionReq()
         request.tx_hash = tx1.txhash
         response = service.GetTransaction(request=request, context=context)
         context.set_code.assert_not_called()
@@ -588,13 +588,13 @@ class TestPublicAPI(TestCase):
             service = PublicAPIService(qrlnode)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetAddressStateReq()
+            request = qsc_pb2.GetAddressStateReq()
             service.GetAddressState(request=request, context=context)
             context.set_code.assert_called()
             context.set_details.assert_called()
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetBalanceReq()
+            request = qsc_pb2.GetBalanceReq()
             request.address = get_alice_xmss().address
             response = service.GetBalance(request=request, context=context)
             context.set_code.assert_not_called()
@@ -650,13 +650,13 @@ class TestPublicAPI(TestCase):
             service = PublicAPIService(qrlnode)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetAddressStateReq()
+            request = qsc_pb2.GetAddressStateReq()
             service.GetAddressState(request=request, context=context)
             context.set_code.assert_called()
             context.set_details.assert_called()
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetTotalBalanceReq()
+            request = qsc_pb2.GetTotalBalanceReq()
             request.addresses.extend([xmss1.address, xmss2.address, xmss3.address])
             response = service.GetTotalBalance(request=request, context=context)
             context.set_code.assert_not_called()
@@ -690,7 +690,7 @@ class TestPublicAPI(TestCase):
             service = PublicAPIService(qrlnode)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetOTSReq(address=alice_xmss.address)
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
             response = service.GetOTS(request=request, context=context)
             context.set_code.assert_not_called()
 
@@ -733,7 +733,7 @@ class TestPublicAPI(TestCase):
 
             service = PublicAPIService(qrlnode)
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetHeightReq()
+            request = qsc_pb2.GetHeightReq()
             response = service.GetHeight(request=request, context=context)
             self.assertEqual(response.height, 100)
 
@@ -767,7 +767,7 @@ class TestPublicAPI(TestCase):
             db_state.get_block = MagicMock(return_value=b)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetBlockReq(header_hash=b.headerhash)
+            request = qsc_pb2.GetBlockReq(header_hash=b.headerhash)
             response = service.GetBlock(request=request, context=context)
             context.set_code.assert_not_called()
             self.assertEqual(1, response.block.header.block_number)
@@ -801,12 +801,12 @@ class TestPublicAPI(TestCase):
             Block.put_block(db_state, b, None)
             Block.put_block_number_mapping(db_state,
                                            b.block_number,
-                                           qrl_pb2.BlockNumberMapping(headerhash=b.headerhash),
+                                           qsc_pb2.BlockNumberMapping(headerhash=b.headerhash),
                                            None)
             db_state.get_block_by_number = MagicMock(return_value=b)
 
             context = Mock(spec=ServicerContext)
-            request = qrl_pb2.GetBlockByNumberReq(block_number=b.block_number)
+            request = qsc_pb2.GetBlockByNumberReq(block_number=b.block_number)
             response = service.GetBlockByNumber(request=request, context=context)
             context.set_code.assert_not_called()
             self.assertEqual(1, response.block.header.block_number)

@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
-from mock import MagicMock
+from unittest.mock import MagicMock
 
 from qsc.core.LastTransactions import LastTransactions
 from qsc.core.misc import logger, db

@@ -12,7 +12,7 @@ from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from tests.core.txs.testdata import test_json_MultiSigCreate
-from qsc.generated.qrl_pb2 import SlaveMetadata
+from qsc.generated.qsc_pb2 import SlaveMetadata
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir, set_hard_fork_block_number
 
 logger.initialize_default()

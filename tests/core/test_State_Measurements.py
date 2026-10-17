@@ -3,8 +3,9 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from mock import Mock, mock, patch
+from unittest.mock import Mock, patch
 
+import unittest.mock as mock
 from qsc.core import config
 from qsc.core.State import State
 from qsc.core.ChainManager import ChainManager

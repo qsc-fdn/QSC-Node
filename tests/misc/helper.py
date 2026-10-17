@@ -9,7 +9,7 @@ import time
 from copy import deepcopy
 
 import simplejson as json
-from mock import mock
+import unittest.mock as mock
 from pyqrllib.pyqrllib import XmssFast
 from pyqrllib.pyqrllib import bin2hstr, hstr2bin
 from pyqryptonight.pyqryptonight import StringToUInt256
@@ -24,7 +24,7 @@ from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.crypto.xmss import XMSS
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 
 
 def replacement_getTime():
@@ -70,7 +70,7 @@ def set_wallet_dir(wallet_name):
 @contextlib.contextmanager
 def set_qrl_dir(data_name):
     dst_dir = tempfile.mkdtemp()
-    prev_val = config.user.qrl_dir
+    prev_val = config.user.qsc_dir
     try:
         test_path = os.path.dirname(os.path.abspath(__file__))
         data_dir = os.path.join(test_path, "..", "data")
@@ -79,11 +79,11 @@ def set_qrl_dir(data_name):
         shutil.copytree(src_dir, dst_dir)
         shutil.copy(os.path.join(data_dir, 'core', 'genesis.yml'), dst_dir)
         shutil.copy(os.path.join(data_dir, 'core', 'config.yml'), dst_dir)
-        config.user.qrl_dir = dst_dir
+        config.user.qsc_dir = dst_dir
         yield dst_dir
     finally:
         shutil.rmtree(dst_dir)
-        config.user.qrl_dir = prev_val
+        config.user.qsc_dir = prev_val
 
 
 def get_genesis_with_only_coin_base_txn(coin_base_reward_addr, dev_config):
@@ -120,22 +120,22 @@ def mocked_genesis():
 def clean_genesis():
     data_name = "no_data"
     dst_dir = tempfile.mkdtemp()
-    prev_val = config.user.qrl_dir
+    prev_val = config.user.qsc_dir
     try:
         GenesisBlock.instance = None
         test_path = os.path.dirname(os.path.abspath(__file__))
         src_dir = os.path.join(test_path, "..", "data", data_name)
         shutil.rmtree(dst_dir)
         shutil.copytree(src_dir, dst_dir)
-        config.user.qrl_dir = dst_dir
+        config.user.qsc_dir = dst_dir
         _ = GenesisBlock()  # noqa
-        config.user.qrl_dir = prev_val
+        config.user.qsc_dir = prev_val
         config.user = config.UserConfig(True)
         yield
     finally:
         shutil.rmtree(dst_dir)
         GenesisBlock.instance = None
-        config.user.qrl_dir = prev_val
+        config.user.qsc_dir = prev_val
 
 
 def get_some_address(idx=0) -> bytes:
@@ -167,9 +167,9 @@ def get_random_xmss(xmss_height=6) -> XMSS:
 
 def get_token_transaction(xmss1, xmss2, amount1=400000000, amount2=200000000, fee=1) -> TokenTransaction:
     initial_balances = list()
-    initial_balances.append(qrl_pb2.AddressAmount(address=xmss1.address,
+    initial_balances.append(qsc_pb2.AddressAmount(address=xmss1.address,
                                                   amount=amount1))
-    initial_balances.append(qrl_pb2.AddressAmount(address=xmss2.address,
+    initial_balances.append(qsc_pb2.AddressAmount(address=xmss2.address,
                                                   amount=amount2))
 
     return TokenTransaction.create(symbol=b'QRL',
@@ -262,7 +262,7 @@ def gen_blocks(block_count, state, miner_address):
             BlockMetadata.put_block_metadata(state, block.headerhash, metadata, None)
 
             Block.put_block(state, block, None)
-            bm = qrl_pb2.BlockNumberMapping(headerhash=block.headerhash,
+            bm = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
                                             prev_headerhash=block.prev_headerhash)
 
             Block.put_block_number_mapping(state, block.block_number, bm, None)

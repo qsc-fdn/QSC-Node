@@ -1,6 +1,7 @@
 from unittest import TestCase
-from mock import Mock, patch, PropertyMock, mock
+from unittest.mock import Mock, patch, PropertyMock
 
+import unittest.mock as mock
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState
@@ -17,7 +18,7 @@ from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.core.p2p.p2pChainManager import P2PChainManager
 from qsc.core.node import POW
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from pyqrllib.pyqrllib import hstr2bin
 
 from tests.misc.MockHelper.mock_get_tx_metadata import GetTXMetadata
@@ -291,7 +292,7 @@ class TestQRLNode(TestCase):
         m_block = Mock(autospec=Block, name='mock Block')
         m_block_metadata = Mock(autospec=BlockMetadata, name='mock BlockMetadata', block_difficulty=0)
 
-        with mock._patch_object(ChainManager, 'last_block') as m_last_block:
+        with patch.object(ChainManager, 'last_block') as m_last_block:
             m_last_block.__get__ = Mock(return_value=m_block)
             m_get_block_metadata.return_value = m_block_metadata
 
@@ -309,7 +310,7 @@ class TestQRLNode(TestCase):
     def test_get_node_info(self):
         # I guess this test is useful for making sure every part of QRLNode is adequately mocked
         ans = self.qrlnode.get_node_info()
-        self.assertIsInstance(ans, qrl_pb2.NodeInfo)
+        self.assertIsInstance(ans, qsc_pb2.NodeInfo)
 
     @patch('qsc.core.LastTransactions.LastTransactions.get_last_txs')
     def test_get_latest_transactions(self, mock_get_last_txs):
@@ -529,7 +530,7 @@ class TestQRLNodeProperties(TestCase):
         mock_get_measurement.assert_called_once()
 
     def test_coin_supply(self):
-        with mock._patch_object(ChainManager, 'total_coin_supply') as m_total_coin_supply:
+        with patch.object(ChainManager, 'total_coin_supply') as m_total_coin_supply:
             m_total_coin_supply.__get__ = Mock(return_value=100)
             self.assertEqual(100, self.qrlnode.coin_supply)
             m_total_coin_supply.__get__.assert_called_once()

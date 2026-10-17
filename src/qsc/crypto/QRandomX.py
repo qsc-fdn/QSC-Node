@@ -18,4 +18,8 @@ class QRandomX(object, metaclass=Singleton):
 
     def hash(self, block_height, seed_height, seed_hash, blob):
         with self.lock:
-            return bytes(self._qrx.hash(block_height, seed_height, seed_hash, blob, 0))
+            if seed_hash is None:
+                seed_hash = bytes(32)
+            if seed_height is None:
+                seed_height = 0
+            return bytes(self._qrx.hash(block_height, seed_height, bytes(seed_hash), bytes(blob), 0))

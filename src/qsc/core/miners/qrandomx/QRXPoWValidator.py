@@ -20,4 +20,7 @@ class QRXPoWValidator(object, metaclass=Singleton):
     @functools.lru_cache(maxsize=5)
     def _verify_input_cached(self, block_number: int, seed_height: int,
                              seed_hash: bytes, mining_blob: bytes, target: bytes):
-        return self._powv.verifyInput(block_number, seed_height, seed_hash, mining_blob, target)
+        if seed_hash is None:
+            seed_hash = bytes(32)
+        return self._powv.verifyInput(block_number, seed_height, bytes(seed_hash),
+                                      bytes(mining_blob), bytes(target)[::-1])

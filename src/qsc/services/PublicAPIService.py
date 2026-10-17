@@ -575,7 +575,8 @@ class PublicAPIService(PublicAPIServicer):
 
         logger.debug("[PublicAPI] GetOTS")
         ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = self.qrlnode.get_ots(request.address, request.page_from, request.page_count, request.unused_ots_index_from) # not working?
-        next_unused_ots_index = next_unused_ots_index_s
+        if next_unused_ots_index is None:
+            next_unused_ots_index = next_unused_ots_index_s
         response = qsc_pb2.GetOTSResp(ots_bitfield_by_page=ots_bitfield_by_page, next_unused_ots_index=next_unused_ots_index, unused_ots_index_found=unused_ots_index_found)
         return response
 

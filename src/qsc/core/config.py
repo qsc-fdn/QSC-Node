@@ -43,7 +43,7 @@ class UserConfig(object):
         self.max_redundant_connections = 5  # Number of connections allowed from nodes having same IP
         self.enable_peer_discovery = True  # Allows to discover new peers from the connected peers
 
-        self.peer_list = ['10.6.64.193', '10.6.64.148'] #['101.78.229.4', '14.136.245.194'] # ???
+        self.peer_list = []
 
         self.p2p_local_port = 19001  # Locally binded port at which node will listen for connection, changed from 19000 
         self.p2p_public_port = 19001  # Public port forwarding connections to server, changed from 19000
@@ -172,6 +172,10 @@ class UserConfig(object):
         if UserConfig.__instance is None:
             return UserConfig()
         return UserConfig.__instance
+
+    @classmethod
+    def reset(cls):
+        cls.__instance = None
 
     def load_yaml(self, file_path):
         """
@@ -481,6 +485,10 @@ class DevConfig(object):
                                     current_block_number)
         return DevConfig.__instance
 
+    @classmethod
+    def reset(cls):
+        cls.__instance = None
+
     @staticmethod
     def get_state_key(headerhash: bytes):
         return b'dev_config_' + headerhash
@@ -567,7 +575,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "ijHyscz4ePJ/5C+y6E3l2xqA+Zg8DBeko96d58s5ud0=" #"O4dhrAycCtlvr9uNXNx1Revj/lkx8A8g6jWB1GsDMas=" # NOTE: needs change if genesis.yml changed!
+base64_string = "paGEl9jp4A8NQUr2B2feHOIBBaPWIjwClCpkM+qLWaM=" #"O4dhrAycCtlvr9uNXNx1Revj/lkx8A8g6jWB1GsDMas=" # NOTE: needs change if genesis.yml changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string

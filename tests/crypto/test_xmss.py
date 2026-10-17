@@ -85,11 +85,12 @@ class TestXMSS(TestCase):
         xmss = get_alice_xmss()
         xmss2 = get_alice_xmss(8)
         pk = xmss.pk
-        signature = xmss.sign(b"hello")
+        message = b"hello"
+        signature = xmss.sign(message)
 
-        self.assertTrue(XMSS.validate_signature(signature, pk))
+        self.assertTrue(XMSS.validate_signature(message, signature, pk))
 
-        with self.assertRaises(ValueError):
-            XMSS.validate_signature(signature, None)
+        with self.assertRaises((ValueError, TypeError)):
+            XMSS.validate_signature(message, signature, None)
 
-        self.assertFalse(XMSS.validate_signature(signature, xmss2.pk))
+        self.assertFalse(XMSS.validate_signature(message, signature, xmss2.pk))

@@ -16,11 +16,11 @@ if __name__ == "__main__":
             "relative_to": __file__,
             "root": ".",
             })
-    except:  # noqa
+    except Exception as e:  # noqa
         print(
-            "\n\nAn error occurred while building the project, "
+            "\n\nAn error occurred while building the project: %s\n"
             "please ensure you have the most updated version of setuptools, "
             "setuptools_scm and wheel with:\n"
-            "   pip install -U setuptools setuptools_scm wheel\n\n"
+            "   pip install -U setuptools setuptools_scm wheel\n\n" % e
         )
         raise

@@ -4,7 +4,7 @@
 from collections import namedtuple
 from unittest import TestCase
 
-from mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch, MagicMock
 from pyqrllib.pyqrllib import hstr2bin, bin2hstr
 
 from qsc.core.misc import logger
@@ -12,7 +12,7 @@ from qsc.core.p2p import p2pPeerManager
 from qsc.core.p2p.p2pfactory import P2PFactory, p2p_msg_priority
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.qrlnode import QRLNode
-from qsc.generated import qrllegacy_pb2
+from qsc.generated import qsclegacy_pb2
 from tests.misc.helper import replacement_getTime
 
 logger.initialize_default()
@@ -33,10 +33,10 @@ class TestP2PProtocol(TestCase):
 
         self.channel.factory = Mock(autospec=P2PFactory)
         self.channel.factory.p2p_msg_priority = p2p_msg_priority
-        self.channel.factory._qrl_node = Mock(autospec=QRLNode)
-        self.channel.factory._qrl_node.peer_manager = Mock(autospec=p2pPeerManager)
-        self.channel.factory._qrl_node.peer_manager.is_banned = MagicMock(return_value=False)
-        self.channel.factory._qrl_node.peer_manager.trusted_addresses = MagicMock(return_value=[])
+        self.channel.factory._qsc_node = Mock(autospec=QRLNode)
+        self.channel.factory._qsc_node.peer_manager = Mock(autospec=p2pPeerManager)
+        self.channel.factory._qsc_node.peer_manager.is_banned = MagicMock(return_value=False)
+        self.channel.factory._qsc_node.peer_manager.trusted_addresses = MagicMock(return_value=[])
 
         sample_peer_1 = Host('127.0.0.2', '9000')
         sample_host = Host('127.0.0.1', '9000')
@@ -171,7 +171,7 @@ class TestP2PProtocol(TestCase):
         logger.warning.assert_called_with("Problem parsing message. Banning+Dropping connection")
 
     def test_wrap_message_works(self):
-        veData = qrllegacy_pb2.VEData(version="version", genesis_prev_hash=b'genesis_hash')
-        msg = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.VE, veData=veData)
+        veData = qsclegacy_pb2.VEData(version="version", genesis_prev_hash=b'genesis_hash')
+        msg = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.VE, veData=veData)
         self.assertEqual('000000191a170a0776657273696f6e120c67656e657369735f68617368',
                          bin2hstr(P2PProtocol._wrap_message(msg)))

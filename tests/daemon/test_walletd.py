@@ -3,11 +3,11 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from mock import Mock
+from unittest.mock import Mock
 from pyqrllib.pyqrllib import bin2hstr, hstr2bin
 
 from qsc.daemon.walletd import WalletD
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from qsc.core.AddressState import AddressState
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.MessageTransaction import MessageTransaction
@@ -59,10 +59,10 @@ class TestWalletD(TestCase):
             walletd = WalletD()
 
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=10, unused_ots_index_found=True))
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=10, unused_ots_index_found=True))
 
             qaddress = walletd.add_new_address_with_slaves(height=10)
             walletd.encrypt_wallet(self.passphrase)
@@ -72,7 +72,7 @@ class TestWalletD(TestCase):
             self.assertEqual(10, ots_index)
 
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=10, unused_ots_index_found=False))
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=10, unused_ots_index_found=False))
 
             ots_index = walletd.get_unused_ots_index(walletd.qaddress_to_address(qaddress), 0)
             self.assertIsNone(ots_index)
@@ -82,10 +82,10 @@ class TestWalletD(TestCase):
             walletd = WalletD()
 
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
 
             qaddress = walletd.add_new_address_with_slaves(height=10)
             walletd.encrypt_wallet(self.passphrase)
@@ -100,7 +100,7 @@ class TestWalletD(TestCase):
             walletd.get_address_state = m.get
 
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=10)
             walletd.encrypt_wallet(self.passphrase)
@@ -208,7 +208,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             walletd.authenticate()
 
@@ -222,7 +222,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
             index, xmss = walletd._get_wallet_index_xmss(qaddress, 0)
@@ -233,25 +233,25 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
             self.assertEqual(len(walletd.list_address()), 1)
 
     def test_add_new_address2(self):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
 
             self.assertEqual(len(walletd.list_address()), 1)
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
 
             self.assertEqual(len(walletd.list_address()), 2)
 
@@ -285,10 +285,10 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
 
             self.assertEqual(len(walletd.list_address()), 1)
             list_address = walletd.list_address()
@@ -298,10 +298,10 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
 
             self.assertEqual(len(walletd.list_address()), 1)
 
@@ -314,10 +314,10 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
 
             self.assertEqual(len(walletd.list_address()), 1)
 
@@ -345,10 +345,10 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
-            self.assertEqual(qaddress[0], 'q')
+            self.assertEqual(qaddress[0], 'Q')
 
             seeds = walletd.get_recovery_seeds(qaddress)
             self.assertIsInstance(seeds, tuple)
@@ -377,7 +377,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             alice_xmss = get_alice_xmss()
             bob_xmss = get_bob_xmss()
@@ -390,7 +390,7 @@ class TestWalletD(TestCase):
             walletd.sign_and_push_transaction(tx, alice_xmss, 0, enable_save=False)
 
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.UNKNOWN))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.UNKNOWN))
 
             with self.assertRaises(Exception):
                 walletd.sign_and_push_transaction(tx, alice_xmss, 0, enable_save=False)
@@ -399,16 +399,16 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             alice_xmss = get_alice_xmss(4)
             bob_xmss = get_bob_xmss(4)
@@ -427,17 +427,17 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -467,12 +467,12 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             alice_xmss = get_alice_xmss(4)
             bob_xmss = get_bob_xmss(4)
@@ -492,7 +492,7 @@ class TestWalletD(TestCase):
             walletd = WalletD()
 
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -500,7 +500,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             alice_xmss = get_alice_xmss(4)
             bob_xmss = get_bob_xmss(4)
@@ -517,7 +517,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -525,7 +525,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -551,18 +551,18 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
 
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -588,14 +588,14 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
             tx = walletd.relay_message_txn(message='Hello QRL!',
@@ -609,7 +609,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -617,7 +617,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             tx = walletd.relay_message_txn_by_slave(message='Hello QRL!',
                                                     fee=100000000,
@@ -628,16 +628,16 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -661,7 +661,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -669,7 +669,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -689,16 +689,16 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             alice_xmss = get_alice_xmss(4)
             bob_xmss = get_bob_xmss(4)
@@ -721,14 +721,14 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             slaves = walletd.get_slave_list(qaddress)
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             alice_xmss = get_alice_xmss(4)
             bob_xmss = get_bob_xmss(4)
@@ -749,16 +749,16 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -797,7 +797,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -805,7 +805,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -840,17 +840,17 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -860,7 +860,7 @@ class TestWalletD(TestCase):
             qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
             amounts = [1000000000, 1000000000]
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             tx = walletd.relay_transfer_token_txn(qaddresses_to=qaddresses_to,
                                                   amounts=amounts,
                                                   token_txhash='',
@@ -888,18 +888,18 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
             walletd.add_new_address(height=8)
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -909,7 +909,7 @@ class TestWalletD(TestCase):
             qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
             amounts = [1000000000, 1000000000]
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             with self.assertRaises(Exception):
                 walletd.relay_transfer_token_txn(qaddresses_to=qaddresses_to,
                                                  amounts=amounts,
@@ -933,7 +933,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -941,7 +941,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -951,7 +951,7 @@ class TestWalletD(TestCase):
             qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
             amounts = [1000000000, 1000000000]
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             tx = walletd.relay_transfer_token_txn_by_slave(qaddresses_to=qaddresses_to,
                                                            amounts=amounts,
                                                            token_txhash='',
@@ -971,17 +971,17 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd._public_stub.IsSlave = Mock(
-                return_value=qrl_pb2.IsSlaveResp(result=True))
+                return_value=qsc_pb2.IsSlaveResp(result=True))
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(next_unused_ots_index=0,
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
             qaddress = walletd.add_new_address(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -1011,7 +1011,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address_with_slaves(height=8)
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
@@ -1019,7 +1019,7 @@ class TestWalletD(TestCase):
 
             addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
             walletd._public_stub.GetAddressState = Mock(
-                return_value=qrl_pb2.GetAddressStateResp(state=addr_state.pbdata))
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
 
             walletd.encrypt_wallet(self.passphrase)
             walletd.unlock_wallet(self.passphrase)
@@ -1045,7 +1045,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             with self.assertRaises(ValueError):
                 walletd.encrypt_wallet(passphrase=self.passphrase)
@@ -1060,7 +1060,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
             walletd.add_new_address()
             walletd.encrypt_wallet(passphrase=self.passphrase)
             walletd.lock_wallet()
@@ -1071,7 +1071,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             walletd.add_new_address()
             walletd.encrypt_wallet(passphrase=self.passphrase)
@@ -1088,7 +1088,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
-                return_value=qrl_pb2.PushTransactionResp(error_code=qrl_pb2.PushTransactionResp.SUBMITTED))
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             qaddress = walletd.add_new_address()
             walletd.encrypt_wallet(passphrase=self.passphrase)
@@ -1113,7 +1113,7 @@ class TestWalletD(TestCase):
             walletd = WalletD()
 
             walletd._public_stub.GetMiniTransactionsByAddress = Mock(
-                return_value=qrl_pb2.GetMiniTransactionsByAddressResp(mini_transactions=[],
+                return_value=qsc_pb2.GetMiniTransactionsByAddressResp(mini_transactions=[],
                                                                       balance=0))
             mini_transactions, balance = walletd.get_mini_transactions_by_address(
                 qaddress=get_alice_xmss(4).qaddress,
@@ -1126,7 +1126,7 @@ class TestWalletD(TestCase):
     def test_get_transaction(self):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
-            tx = qrl_pb2.Transaction()
+            tx = qsc_pb2.Transaction()
             tx.fee = 10
             tx.transaction_hash = b'1234'
             tx.message.message_hash = b'hello'
@@ -1135,7 +1135,7 @@ class TestWalletD(TestCase):
             tx.public_key = bytes(hstr2bin(pk))
             header_hash = 'ab'
             walletd._public_stub.GetTransaction = Mock(
-                return_value=qrl_pb2.GetTransactionResp(tx=tx,
+                return_value=qsc_pb2.GetTransactionResp(tx=tx,
                                                         confirmations=10,
                                                         block_number=5,
                                                         block_header_hash=bytes(hstr2bin(header_hash))))
@@ -1150,7 +1150,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.GetBalance = Mock(
-                return_value=qrl_pb2.GetBalanceResp(balance=1000))
+                return_value=qsc_pb2.GetBalanceResp(balance=1000))
 
             balance = walletd.get_balance(self.qaddress)
             self.assertEqual(balance, 1000)
@@ -1160,7 +1160,7 @@ class TestWalletD(TestCase):
             walletd = WalletD()
 
             walletd._public_stub.GetTotalBalance = Mock(
-                return_value=qrl_pb2.GetTotalBalanceResp(balance=6000))
+                return_value=qsc_pb2.GetTotalBalanceResp(balance=6000))
 
             balance = walletd.get_total_balance()
             self.assertEqual(balance, 6000)
@@ -1168,10 +1168,10 @@ class TestWalletD(TestCase):
     def test_get_ots(self):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
-            ots_bitfield_by_page = qrl_pb2.OTSBitfieldByPage(ots_bitfield=[b'\x00'] * 10,
+            ots_bitfield_by_page = qsc_pb2.OTSBitfieldByPage(ots_bitfield=[b'\x00'] * 10,
                                                              page_number=1)
             walletd._public_stub.GetOTS = Mock(
-                return_value=qrl_pb2.GetOTSResp(ots_bitfield_by_page=[ots_bitfield_by_page],
+                return_value=qsc_pb2.GetOTSResp(ots_bitfield_by_page=[ots_bitfield_by_page],
                                                 next_unused_ots_index=1,
                                                 unused_ots_index_found=True))
 
@@ -1184,7 +1184,7 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.GetHeight = Mock(
-                return_value=qrl_pb2.GetHeightResp(height=1001))
+                return_value=qsc_pb2.GetHeightResp(height=1001))
 
             height = walletd.get_height()
             self.assertEqual(height, 1001)
@@ -1193,12 +1193,12 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
 
-            block = qrl_pb2.Block()
+            block = qsc_pb2.Block()
             block.header.hash_header = b'001122'
             block.header.block_number = 1
 
             walletd._public_stub.GetBlock = Mock(
-                return_value=qrl_pb2.GetBlockResp(block=block))
+                return_value=qsc_pb2.GetBlockResp(block=block))
 
             b = walletd.get_block('001122')
             self.assertEqual(b.header.hash_header, bin2hstr(block.header.hash_header))
@@ -1208,12 +1208,12 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
 
-            block = qrl_pb2.Block()
+            block = qsc_pb2.Block()
             block.header.hash_header = b'001122'
             block.header.block_number = 1
 
             walletd._public_stub.GetBlockByNumber = Mock(
-                return_value=qrl_pb2.GetBlockResp(block=block))
+                return_value=qsc_pb2.GetBlockResp(block=block))
 
             b = walletd.get_block_by_number(1)
             self.assertEqual(b.header.hash_header, bin2hstr(block.header.hash_header))
@@ -1232,14 +1232,14 @@ class TestWalletD(TestCase):
                                            xmss_pk=alice.pk)
             tx.sign(alice)
 
-            block = qrl_pb2.Block()
+            block = qsc_pb2.Block()
             block.header.hash_header = b'001122'
             block.header.block_number = 1
 
             block.transactions.extend([tx.pbdata])
 
             walletd._public_stub.GetBlockByNumber = Mock(
-                return_value=qrl_pb2.GetBlockResp(block=block))
+                return_value=qsc_pb2.GetBlockResp(block=block))
 
             b = walletd.get_block_by_number(1)
             self.assertEqual(b.header.hash_header, bin2hstr(block.header.hash_header))
@@ -1259,14 +1259,14 @@ class TestWalletD(TestCase):
                                            xmss_pk=alice.pk)
             tx.sign(alice)
 
-            block = qrl_pb2.Block()
+            block = qsc_pb2.Block()
             block.header.hash_header = b'001122'
             block.header.block_number = 1
 
             block.transactions.extend([tx.pbdata])
 
             walletd._public_stub.GetBlockByNumber = Mock(
-                return_value=qrl_pb2.GetBlockResp(block=block))
+                return_value=qsc_pb2.GetBlockResp(block=block))
 
             b = walletd.get_block_by_number(1)
             self.assertEqual(b.header.hash_header, bin2hstr(block.header.hash_header))
@@ -1293,7 +1293,7 @@ class TestWalletD(TestCase):
             block_height = 102345
             block_last_hash = bytes(hstr2bin(block_last_hash_str))
             network_id = "network id"
-            node_info = qrl_pb2.NodeInfo(version=version,
+            node_info = qsc_pb2.NodeInfo(version=version,
                                          num_connections=num_connections,
                                          num_known_peers=num_known_peers,
                                          uptime=uptime,
@@ -1301,7 +1301,7 @@ class TestWalletD(TestCase):
                                          block_last_hash=block_last_hash,
                                          network_id=network_id)
             walletd._public_stub.GetNodeState = Mock(
-                return_value=qrl_pb2.GetNodeStateResp(info=node_info))
+                return_value=qsc_pb2.GetNodeStateResp(info=node_info))
 
             b = walletd.get_node_info()
             self.assertEqual(b.info.version, version)

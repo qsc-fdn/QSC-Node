@@ -508,6 +508,9 @@ class ChainManager:
 
             for tx_idx in range(1, len(genesis_block.transactions)):
                 tx = Transaction.from_pbdata(genesis_block.transactions[tx_idx])
+                if tx.addr_from not in state_container.addresses_state:
+                    state_container.addresses_state[tx.addr_from] = OptimizedAddressState.get_default(tx.addr_from)
+                state_container.addresses_state[tx.addr_from]._data.balance = GenesisBlock().genesis_balance[0].balance
                 tx.apply(self._state, state_container)
 
             state_container.paginated_tx_hash.put_paginated_data(None)
