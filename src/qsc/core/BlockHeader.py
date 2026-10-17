@@ -147,6 +147,11 @@ class BlockHeader(object):
 
         bh._data.reward_block = bh.block_reward_calc(blocknumber, dev_config)
 
+        if seed_hash is None:
+            seed_hash = bytes(32)
+        if seed_height is None:
+            seed_height = 0
+
         bh._seed_hash = seed_hash
         bh._seed_height = seed_height
         bh.set_nonces(dev_config, 0, 0)

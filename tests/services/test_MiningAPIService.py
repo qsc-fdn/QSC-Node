@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from mock import Mock, MagicMock, patch
+from unittest.mock import Mock, MagicMock, patch
 
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
@@ -15,7 +15,7 @@ from qsc.core.node import SyncState
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
-from qsc.generated import qrlmining_pb2
+from qsc.generated import qscmining_pb2
 from qsc.services.MiningAPIService import MiningAPIService
 from tests.misc.helper import replacement_getTime
 
@@ -57,7 +57,7 @@ class TestMiningAPI(TestCase):
         block_header = BlockHeader.create(**self.block_header_params)
         self.qrlnode.get_blockheader_and_metadata = MagicMock(return_value=[block_header, BlockMetadata()])
 
-        req = qrlmining_pb2.GetBlockMiningCompatibleReq(height=10)
+        req = qscmining_pb2.GetBlockMiningCompatibleReq(height=10)
         answer = self.service.GetBlockMiningCompatible(request=req, context=None)
 
         self.assertEqual(10, answer.blockheader.block_number)
@@ -75,7 +75,7 @@ class TestMiningAPI(TestCase):
         self.chain_manager.height = 200
         self.qrlnode.get_blockheader_and_metadata = MagicMock(return_value=[block_header, BlockMetadata()])
 
-        req = qrlmining_pb2.GetLastBlockHeaderReq(height=20)
+        req = qscmining_pb2.GetLastBlockHeaderReq(height=20)
         answer = self.service.GetLastBlockHeader(request=req, context=None)
 
         self.assertEqual(180, answer.depth)
@@ -86,7 +86,7 @@ class TestMiningAPI(TestCase):
         difficulty = 100
         self.qrlnode.get_block_to_mine = MagicMock(return_value=(blocktemplate_blob, difficulty))
 
-        req = qrlmining_pb2.GetBlockToMineReq(wallet_address=b'fake address')
+        req = qscmining_pb2.GetBlockToMineReq(wallet_address=b'fake address')
         answer = self.service.GetBlockToMine(request=req, context=None)
 
         self.assertEqual(answer.height, 1)
@@ -101,7 +101,7 @@ class TestMiningAPI(TestCase):
         self.assertEqual(0, answer.difficulty)
 
     def test_SubmitMinedBlock(self):
-        req = qrlmining_pb2.SubmitMinedBlockReq(blob=b'minedblob')
+        req = qscmining_pb2.SubmitMinedBlockReq(blob=b'minedblob')
 
         # Submit mined block encountered an error
         self.qrlnode.submit_mined_block = MagicMock(return_value=False)

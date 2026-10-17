@@ -1,6 +1,21 @@
 from setuptools import setup, Extension
 from Cython.Build import cythonize
 import os
+import subprocess
+import sys
+
+# Locate OpenSSL headers/libraries (hash.c includes <openssl/sha.h>)
+if sys.platform == 'darwin':
+    try:
+        openssl_prefix = subprocess.check_output(
+            ['brew', '--prefix', 'openssl']).decode().strip()
+    except Exception:
+        openssl_prefix = '/opt/homebrew/opt/openssl'
+    openssl_include = os.path.join(openssl_prefix, 'include')
+    openssl_lib = os.path.join(openssl_prefix, 'lib')
+else:
+    openssl_include = '/usr/include/openssl'
+    openssl_lib = '/usr/lib/x86_64-linux-gnu'
 
 # List of C source files
 c_sources = [
@@ -21,16 +36,13 @@ c_sources = [
 # Include directories
 include_dirs = [
     'xmss-reference',
-    '/usr/include/openssl',
+    openssl_include,
     # Add other include directories if needed
 ]
 
 # Library directories
 library_dirs = [
-    #'/usr/lib',  # Adjust based on your system
-    '/usr/lib/x86_64-linux-gnu',  # For Ubuntu/Debian
-    # On macOS with Homebrew:
-    # '/usr/local/opt/openssl/lib/',
+    openssl_lib,
 ]
 
 # Libraries to link against

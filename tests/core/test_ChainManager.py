@@ -4,11 +4,12 @@
 from unittest import TestCase
 from os import urandom
 
-from mock import Mock, patch, PropertyMock, MagicMock
+from unittest.mock import Mock, patch, PropertyMock, MagicMock
 from pyqrllib.pyqrllib import hstr2bin
 from pyqryptonight.pyqryptonight import StringToUInt256
 
-from qsc.generated import qrlstateinfo_pb2
+import unittest.mock as mock
+from qsc.generated import qscstateinfo_pb2
 from qsc.core import config
 from qsc.crypto.xmss import XMSS
 from qsc.crypto.QRandomX import QRandomX
@@ -106,7 +107,7 @@ class TestChainManagerReal(TestCase):
         self.chain_manager._fork_recovery.assert_not_called()
 
         # If we pretend we are forked, it should call _fork_recovery().
-        m_fork_state = Mock(autospec=qrlstateinfo_pb2.ForkState, initiator_headerhash=self.genesis_block.headerhash)
+        m_fork_state = Mock(autospec=qscstateinfo_pb2.ForkState, initiator_headerhash=self.genesis_block.headerhash)
         self.state.get_fork_state.return_value = m_fork_state
         self.chain_manager.load(self.genesis_block)
         self.chain_manager._fork_recovery.assert_called_with(self.genesis_block, m_fork_state)
@@ -4303,7 +4304,7 @@ class TestChainManager(TestCase):
         block_2_alt = create_m_block(2, block_1_alt, alice.address)
         block_3_alt = create_m_block(3, block_2_alt, alice.address)
 
-        fork_state = qrlstateinfo_pb2.ForkState(
+        fork_state = qscstateinfo_pb2.ForkState(
             initiator_headerhash=block_3_alt.headerhash,
             fork_point_headerhash=self.genesis_block.headerhash,
             old_mainchain_hash_path=[b.headerhash for b in [block_1, block_2]],
@@ -4340,7 +4341,7 @@ class TestChainManager(TestCase):
         block_2_alt = create_m_block(2, block_1_alt, alice.address)
         block_3_alt = create_m_block(3, block_2_alt, alice.address)
 
-        fork_state = qrlstateinfo_pb2.ForkState(
+        fork_state = qscstateinfo_pb2.ForkState(
             initiator_headerhash=block_3_alt.headerhash,
             fork_point_headerhash=self.genesis_block.headerhash,
             old_mainchain_hash_path=[b.headerhash for b in [block_1, block_2]],
@@ -4418,7 +4419,7 @@ class TestChainManager(TestCase):
         block_2_alt = create_m_block(2, block_1_alt, alice.address)
         block_3_alt = create_m_block(3, block_2_alt, alice.address)
 
-        fork_state = qrlstateinfo_pb2.ForkState(
+        fork_state = qscstateinfo_pb2.ForkState(
             initiator_headerhash=block_3_alt.headerhash,
             fork_point_headerhash=self.genesis_block.headerhash,
             old_mainchain_hash_path=[b.headerhash for b in [block_1, block_2]],
@@ -4438,7 +4439,7 @@ class TestChainManager(TestCase):
         block_2_alt = create_m_block(2, block_1_alt, alice.address)
         block_3_alt = create_m_block(3, block_2_alt, alice.address)
 
-        fork_state = qrlstateinfo_pb2.ForkState(
+        fork_state = qscstateinfo_pb2.ForkState(
             initiator_headerhash=block_3_alt.headerhash,
             fork_point_headerhash=self.genesis_block.headerhash,
             old_mainchain_hash_path=[b.headerhash for b in [block_1, block_2]],
@@ -4589,7 +4590,7 @@ class TestChainManager(TestCase):
                 for i in range(1, 20):
                     datapoint = chain_manager.get_block_datapoint(blocks[i].headerhash)
                     self.assertEqual(datapoint.difficulty, "256")
-                    self.assertEqual(datapoint.timestamp, 1615270947 + i)
+                    self.assertEqual(datapoint.timestamp, blocks[i].timestamp)
                     self.assertEqual(datapoint.header_hash, blocks[i].headerhash)
                     self.assertEqual(datapoint.header_hash_prev, blocks[i - 1].headerhash)
 

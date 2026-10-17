@@ -1,8 +1,16 @@
 
 import hashlib
-import xmssmt_wrapper as xmssmt
+import os
+import sys
 
-from pyqrllib.pyqrllib import XmssFast, QRLHelper, QRLDescriptor
+# The compiled xmssmt_wrapper extension is built in-place next to this module;
+# make it importable as a top-level module.
+_here = os.path.dirname(os.path.abspath(__file__))
+if _here not in sys.path:
+    sys.path.insert(0, _here)
+import xmssmt_wrapper as xmssmt  # noqa: E402
+
+from pyqrllib.pyqrllib import XmssFast, QRLHelper, QRLDescriptor  # noqa: E402
 
 ################################################################
 _param_str = "XMSSMT-SHA2_20/4_256" #"XMSSMT-SHA2_20/2_256" 

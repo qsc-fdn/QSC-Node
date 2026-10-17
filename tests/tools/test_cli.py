@@ -9,10 +9,11 @@ from unittest import TestCase, mock
 
 from click.testing import CliRunner
 
+import unittest.mock as mock
 from qsc.cli import qrl as qrl_cli
 from qsc.core import config
 from qsc.core.misc import logger
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 
 logger.initialize_default()
 
@@ -207,7 +208,7 @@ class TestCLI(TestCase):
         self.assertIn(wallet["addresses"][0]["hexseed"], result.output)
 
         result = self.runner.invoke(qrl_cli, ["wallet_decrypt"], input='wrong_password\nwrong_password\n')
-        self.assertEquals(1, result.exit_code)
+        self.assertEqual(1, result.exit_code)
         # TODO: Add appropriate error matching
 
     def test_wallet_secret_invalid_input(self):
@@ -226,32 +227,32 @@ class TestCLI(TestCase):
         result = self.runner.invoke(qrl_cli, ["wallet_rm", "--wallet-idx=2", "--skip-confirmation"], input='y\n')
         self.assertEqual(result.output.strip(), 'Wallet index not found 2')
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_state(self, mock_stub):
         m_node_state_resp_serialized_to_string = b'\n/\n\x160.61.3+ngbd52b1a.dirty\x10\x03\x18\x02 D(\xa7\x010\x83!B\tExcession'
-        m_node_state_resp = qrl_pb2.GetNodeStateResp()
+        m_node_state_resp = qsc_pb2.GetNodeStateResp()
         m_node_state_resp.ParseFromString(m_node_state_resp_serialized_to_string)
 
-        mock_stub_instance = mock.MagicMock(name='this should be qrl_pb2_grpc.PublicAPIStub(channel)')
+        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
         mock_stub_instance.GetNodeState.return_value = m_node_state_resp
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         result = self.runner.invoke(qrl_cli, ["state"])
         self.assertEqual(result.exit_code, 0)
         self.assertIn('Excession', result.output)
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_state_json(self, mock_stub):
         m_node_state_resp_serialized = b'\n/\n\x160.61.3+ngbd52b1a.dirty\x10\x03\x18\x02 D(\xa7\x010\x83!B\tExcession'
-        m_node_state_resp = qrl_pb2.GetNodeStateResp()
+        m_node_state_resp = qsc_pb2.GetNodeStateResp()
         m_node_state_resp.ParseFromString(m_node_state_resp_serialized)
 
-        mock_stub_instance = mock.MagicMock(name='this should be qrl_pb2_grpc.PublicAPIStub(channel)')
+        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
         mock_stub_instance.GetNodeState.return_value = m_node_state_resp
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         result = self.runner.invoke(qrl_cli, ["--json", "state"])
@@ -264,7 +265,7 @@ class TestCLI(TestCase):
 
     @mock.patch('qsc.cli.config', autospec=True)
     @mock.patch('qsc.cli.Transaction', autospec=True)
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_slave_tx_generate(self, mock_stub, mock_transaction, mock_config):
         # Mock out xmss_tree_height so this test runs faster!
         # But first, we must copy all attributes from the real config into the mock.
@@ -281,10 +282,10 @@ class TestCLI(TestCase):
         mock_slave_txn_resp = mock.MagicMock(name='mock slaveTxnResp')
         mock_slave_txn_resp.extended_transaction_unsigned.tx = bin2hstr_unsigned_tx
 
-        mock_stub_instance = mock.MagicMock(name='this should be qrl_pb2_grpc.PublicAPIStub(channel)')
+        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
         mock_stub_instance.GetSlaveTxn.return_value = mock_slave_txn_resp
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         wallet = open_wallet()
@@ -320,7 +321,7 @@ class TestCLI(TestCase):
 
     @mock.patch('qsc.cli.config', autospec=True)
     @mock.patch('qsc.cli.Transaction', autospec=True)
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_slave_tx_generate_invalid_input(self, mock_stub, mock_Transaction, mock_config):
         mock_config.configure_mock(**config.__dict__)
         mock_config.dev.xmss_tree_height = 4
@@ -334,10 +335,10 @@ class TestCLI(TestCase):
         mock_slaveTxnResp = mock.MagicMock(name='mock slaveTxnResp')
         mock_slaveTxnResp.extended_transaction_unsigned.tx = bin2hstr_unsigned_tx
 
-        mock_stub_instance = mock.MagicMock(name='this should be qrl_pb2_grpc.PublicAPIStub(channel)')
+        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
         mock_stub_instance.GetSlaveTxn.return_value = mock_slaveTxnResp
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         wallet = open_wallet()
@@ -376,7 +377,7 @@ class TestCLI(TestCase):
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn('is not valid', result.output)
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_push(self, mock_stub):
         mock_error_code = 'Error? What error? This is a test'
         mock_push_transaction_resp = mock.MagicMock(name='this should be pushTransactionResp',
@@ -386,13 +387,13 @@ class TestCLI(TestCase):
                  "PushTransaction.return_value": mock_push_transaction_resp}
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         result = self.runner.invoke(qrl_cli, ["tx_push", "--txblob", bin2hstr_signed_tx])
         self.assertIn(mock_error_code, result.output)
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_push_invalid_input(self, mock_stub):
         mock_error_code = 'Error? What error? This is a test'
         mock_push_transaction_resp = mock.MagicMock(name='this should be pushTransactionResp',
@@ -402,7 +403,7 @@ class TestCLI(TestCase):
                  "PushTransaction.return_value": mock_push_transaction_resp}
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         # txblob should already be signed
@@ -415,10 +416,10 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertEqual(result.output.strip(), 'tx blob is not valid')
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfer(self, mock_stub):
         tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
-        mock_tx = qrl_pb2.Transaction()
+        mock_tx = qsc_pb2.Transaction()
         mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
 
         m_transfer_coins_resp = mock.MagicMock(name='a fake transferCoinsResp')
@@ -432,7 +433,7 @@ class TestCLI(TestCase):
         }
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = 'a fake qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         wallet = open_wallet()
@@ -496,10 +497,10 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfer_encrypted_wallet(self, mock_stub):
         tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
-        mock_tx = qrl_pb2.Transaction()
+        mock_tx = qsc_pb2.Transaction()
         mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
 
         m_transferCoinsResp = mock.MagicMock(name='a fake transferCoinsResp')
@@ -514,7 +515,7 @@ class TestCLI(TestCase):
         }
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = 'a fake qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         # Simplest use case
@@ -525,10 +526,10 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfer_invalid_input(self, mock_stub):
         tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
-        mock_tx = qrl_pb2.Transaction()
+        mock_tx = qsc_pb2.Transaction()
         mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
 
         m_transfer_coins_resp = mock.MagicMock(name='a fake transferCoinsResp')
@@ -543,7 +544,7 @@ class TestCLI(TestCase):
         }
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = 'a fake qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         # What if I use a ots_key_index larger than the wallet's tree height?
@@ -575,21 +576,21 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn('dsts and amounts should be the same length', result.output.strip())
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_token(self, mock_stub):
         m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
         m_push_transaction_resp.error_code = 'This was a test'
 
-        attrs = {"name": "this should be qrl_pb2_grpc.PublicAPIStub(channel)",
+        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
                  "PushTransaction.return_value": m_push_transaction_resp}
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = "this should be qrl_pb2_grpc.PublicAPIStub"
+        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
         mock_stub.return_value = mock_stub_instance
 
         wallet = open_wallet()
         owner_address = wallet["addresses"][0]["address"]
-        typed_in_input = '\n'.join([owner_address, '100']) + '\n'
+        typed_in_input = '\n'.join([owner_address, '100', '']) + '\n'
         result = self.runner.invoke(qrl_cli, [
             "tx_token",
             "--src=0",
@@ -603,21 +604,21 @@ class TestCLI(TestCase):
         ], input=typed_in_input)
         self.assertIn('This was a test', result.output)
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_token_invalid_input(self, mock_stub):
         m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
         m_push_transaction_resp.error_code = 'This was a test'
 
-        attrs = {"name": "this should be qrl_pb2_grpc.PublicAPIStub(channel)",
+        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
                  "PushTransaction.return_value": m_push_transaction_resp}
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = "this should be qrl_pb2_grpc.PublicAPIStub"
+        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
         mock_stub.return_value = mock_stub_instance
 
         wallet = open_wallet()
         owner_address = wallet["addresses"][0]["address"]
-        typed_in_input = '\n'.join([owner_address, '100']) + '\n'
+        typed_in_input = '\n'.join([owner_address, '100', '']) + '\n'
 
         # Weird token names and symbols shouldn't work
         result = self.runner.invoke(qrl_cli,
@@ -660,16 +661,16 @@ class TestCLI(TestCase):
         print(result.exc_info)
         self.assertEqual(result.exit_code, 1)
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfertoken(self, mock_stub):
         m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
         m_push_transaction_resp.error_code = 'This was a test'
 
-        attrs = {"name": "this should be qrl_pb2_grpc.PublicAPIStub(channel)",
+        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
                  "PushTransaction.return_value": m_push_transaction_resp}
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = "this should be qrl_pb2_grpc.PublicAPIStub"
+        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
         mock_stub.return_value = mock_stub_instance
 
         txhash = '267d9c6e192c78b192b6e835411d30f7cb605ffe9632d668489c579e4230f3c6'  # from sample tx_token run
@@ -691,16 +692,16 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.output.strip(), 'This was a test')
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfertoken_invalid_input(self, mock_stub):
         m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
         m_push_transaction_resp.error_code = 'This was a test'
 
-        attrs = {"name": "this should be qrl_pb2_grpc.PublicAPIStub(channel)",
+        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
                  "PushTransaction.return_value": m_push_transaction_resp}
         mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = "this should be qrl_pb2_grpc.PublicAPIStub"
+        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
         mock_stub.return_value = mock_stub_instance
 
         txhash = '267d9c6e192c78b192b6e835411d30f7cb605ffe9632d668489c579e4230f3c6'  # from sample tx_token run
@@ -733,7 +734,7 @@ class TestCLI(TestCase):
         # self.assertEqual(result.exit_code, 1)
         # self.assertNotIn('This was a test', result.output.strip())
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_token_list(self, mock_stub):
         m_address_state_resp = mock.MagicMock(name='this should be the addressStateResp')
         m_address_state_resp.state.tokens = {'aabb00': 10, 'ccbb11': 100}
@@ -744,11 +745,11 @@ class TestCLI(TestCase):
         tx_extended = mock.MagicMock(tx=transaction)
         get_object_resp = mock.MagicMock(transaction=tx_extended)
 
-        mock_stub_instance = mock.MagicMock(name='this should be qrl_pb2_grpc.PublicAPIStub(channel)')
+        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
         mock_stub_instance.GetAddressState.return_value = m_address_state_resp
         mock_stub_instance.GetObject.return_value = get_object_resp
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         result = self.runner.invoke(qrl_cli, ["token_list", "--owner={}".format(qaddr_1)])
@@ -760,15 +761,15 @@ class TestCLI(TestCase):
                                                                             transaction.token.symbol.decode(),
                                                                             transaction.token.name.decode()), result.output)
 
-    @mock.patch('qsc.cli.qrl_pb2_grpc.PublicAPIStub', autospec=True)
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_token_list_invalid_input(self, mock_stub):
         m_address_state_resp = mock.MagicMock(name='this should be the addressStateResp')
         m_address_state_resp.state.tokens = {qaddr_1: 10, qaddr_2: 100}
 
-        mock_stub_instance = mock.MagicMock(name='this should be qrl_pb2_grpc.PublicAPIStub(channel)')
+        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
         mock_stub_instance.GetAddressState.return_value = m_address_state_resp
 
-        mock_stub.name = 'this should be qrl_pb2_grpc.PublicAPIStub'
+        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
         mock_stub.return_value = mock_stub_instance
 
         # Malformed Qaddress should fail!

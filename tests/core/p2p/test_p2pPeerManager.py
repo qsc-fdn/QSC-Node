@@ -5,17 +5,18 @@ import os
 import time
 from unittest import TestCase
 
-from mock import Mock, patch, mock
+from unittest.mock import Mock, patch
 from pyqrllib.pyqrllib import hstr2bin
 from pyqryptonight.pyqryptonight import StringToUInt256
 
+import unittest.mock as mock
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.p2p.p2pprotocol import P2PProtocol
-from qsc.generated import qrl_pb2, qrllegacy_pb2
+from qsc.generated import qsc_pb2, qsclegacy_pb2
 from tests.misc.helper import replacement_getTime
 from tests.misc.helper import set_qrl_dir
 
@@ -30,7 +31,7 @@ def make_channel(name=''):
 
 
 def make_node_chain_state():
-    node_chain_state = qrl_pb2.NodeChainState(block_number=0,
+    node_chain_state = qsc_pb2.NodeChainState(block_number=0,
                                               header_hash=b'',
                                               cumulative_difficulty=b'0' * 32,
                                               timestamp=int(time.time()))
@@ -200,8 +201,8 @@ class TestP2PPeerManager(TestCase):
         """
         channel = make_channel()
 
-        message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.VE,
-                                              veData=qrllegacy_pb2.VEData(version=config.dev.version,
+        message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.VE,
+                                              veData=qsclegacy_pb2.VEData(version=config.dev.version,
                                                                           genesis_prev_hash=config.user.genesis_prev_headerhash,
                                                                           rate_limit=config.user.peer_rate_limit))
         self.peer_manager.handle_version(channel, message)
@@ -215,8 +216,8 @@ class TestP2PPeerManager(TestCase):
         """
         channel = make_channel()
 
-        message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.VE,
-                                              veData=qrllegacy_pb2.VEData(version='',
+        message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.VE,
+                                              veData=qsclegacy_pb2.VEData(version='',
                                                                           genesis_prev_hash=config.user.genesis_prev_headerhash,
                                                                           rate_limit=config.user.peer_rate_limit))
         self.peer_manager.handle_version(channel, message)
@@ -229,8 +230,8 @@ class TestP2PPeerManager(TestCase):
         with set_qrl_dir('no_data'):
             channel = make_channel()
 
-            message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.VE,
-                                                  veData=qrllegacy_pb2.VEData(version=config.dev.version,
+            message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.VE,
+                                                  veData=qsclegacy_pb2.VEData(version=config.dev.version,
                                                                               genesis_prev_hash=b'TEST123',
                                                                               rate_limit=config.user.peer_rate_limit))
             self.peer_manager.handle_version(channel, message)
@@ -281,8 +282,8 @@ class TestP2PPeerManager(TestCase):
         """
         Heavy error testing should be done in combine_peer_lists() and extend_known_peers(), which this fx uses.
         """
-        peer_list_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.PL,
-                                                        plData=qrllegacy_pb2.PLData(
+        peer_list_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.PL,
+                                                        plData=qsclegacy_pb2.PLData(
                                                             peer_ips={'127.0.0.3:5000', '127.0.0.4:5001'},
                                                             public_port=9000))
         channel = make_channel()
@@ -298,8 +299,8 @@ class TestP2PPeerManager(TestCase):
         """
         An empty plData should result in no further processing being done.
         """
-        peer_list_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.PL,
-                                                        plData=qrllegacy_pb2.PLData(peer_ips={}, public_port=9000))
+        peer_list_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.PL,
+                                                        plData=qsclegacy_pb2.PLData(peer_ips={}, public_port=9000))
         channel = make_channel()
         channel.host_ip = '127.0.0.1'
         channel.peer_ip = '127.0.0.2'
@@ -319,8 +320,8 @@ class TestP2PPeerManager(TestCase):
         If enable_peer_discovery is False, no further processing should be done.
         """
         config.user.enable_peer_discovery = False
-        peer_list_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.PL,
-                                                        plData=qrllegacy_pb2.PLData(
+        peer_list_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.PL,
+                                                        plData=qsclegacy_pb2.PLData(
                                                             peer_ips={'127.0.0.3:5000', '127.0.0.4:5001'},
                                                             public_port=9000))
         channel = make_channel()
@@ -339,8 +340,8 @@ class TestP2PPeerManager(TestCase):
         """
         If a message comes in saying 'Synced': the peer is synced.
         """
-        sync_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.SYNC,
-                                                   syncData=qrllegacy_pb2.SYNCData(state='Synced'))
+        sync_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.SYNC,
+                                                   syncData=qsclegacy_pb2.SYNCData(state='Synced'))
         channel = make_channel()
 
         self.peer_manager.handle_sync(channel, sync_message)
@@ -349,8 +350,8 @@ class TestP2PPeerManager(TestCase):
         """
         If the message says anything else: the peer is unsynced.
         """
-        sync_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.SYNC,
-                                                   syncData=qrllegacy_pb2.SYNCData(state='Unsynced'))
+        sync_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.SYNC,
+                                                   syncData=qsclegacy_pb2.SYNCData(state='Unsynced'))
         channel = make_channel()
 
         self.peer_manager.handle_sync(channel, sync_message)
@@ -359,8 +360,8 @@ class TestP2PPeerManager(TestCase):
         """
         If the message says '': the peer doesn't know, and isn't synced. We tell it that we are synced.
         """
-        sync_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.SYNC,
-                                                   syncData=qrllegacy_pb2.SYNCData(state=''))
+        sync_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.SYNC,
+                                                   syncData=qsclegacy_pb2.SYNCData(state=''))
         channel = make_channel()
 
         # But if we ourselves aren't synced, then we cannot say if anybody else is synced.
@@ -420,7 +421,7 @@ class TestP2PPeerManager(TestCase):
         """
         chain_state_data = make_node_chain_state()
 
-        chain_state_message = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.CHAINSTATE,
+        chain_state_message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CHAINSTATE,
                                                           chainStateData=chain_state_data)
         channel = make_channel()
 
@@ -438,8 +439,8 @@ class TestP2PPeerManager(TestCase):
         """
         Once an acknowledgement is received from a peer, we can update rate counters and send the next message.
         """
-        ack = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.P2P_ACK,
-                                          p2pAckData=qrl_pb2.P2PAcknowledgement(bytes_processed=15))
+        ack = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.P2P_ACK,
+                                          p2pAckData=qsc_pb2.P2PAcknowledgement(bytes_processed=15))
         channel = make_channel()
         channel.bytes_sent = 20
         self.peer_manager.handle_p2p_acknowledgement(channel, ack)
@@ -450,8 +451,8 @@ class TestP2PPeerManager(TestCase):
         """
         If we sent 10 bytes to the peer, but the peer says it processed 20 bytes, disconnect the peer.
         """
-        ack = qrllegacy_pb2.LegacyMessage(func_name=qrllegacy_pb2.LegacyMessage.P2P_ACK,
-                                          p2pAckData=qrl_pb2.P2PAcknowledgement(bytes_processed=20))
+        ack = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.P2P_ACK,
+                                          p2pAckData=qsc_pb2.P2PAcknowledgement(bytes_processed=20))
         channel = make_channel()
         channel.bytes_sent = 10
         self.peer_manager.handle_p2p_acknowledgement(channel, ack)

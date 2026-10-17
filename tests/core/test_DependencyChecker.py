@@ -6,7 +6,8 @@ from unittest import TestCase
 import sys
 
 import os
-from mock import mock, MagicMock
+import unittest.mock as mock
+from unittest.mock import MagicMock
 
 from qsc.core.misc import logger
 from qsc.core.misc.DependencyChecker import DependencyChecker
@@ -24,12 +25,9 @@ class TestDependencyChecker(TestCase):
             DependencyChecker.check()
 
     def test_check_fail(self):
-        with mock.patch('sys.exit'):
-            sys.exit = MagicMock()
-            with mock.patch('qsc.core.misc.DependencyChecker.DependencyChecker') as mockDepChecker:
-                test_path = os.path.dirname(os.path.abspath(__file__))
-                dummy_path = os.path.join(test_path, "..", "data", 'misc', 'dummy_requirements.txt')
-                mockDepChecker._get_requirements_path = MagicMock(return_value=dummy_path)
-
+        with mock.patch('sys.exit') as mock_exit:
+            test_path = os.path.dirname(os.path.abspath(__file__))
+            dummy_path = os.path.join(test_path, "..", "data", 'misc', 'dummy_requirements.txt')
+            with mock.patch.object(DependencyChecker, '_get_requirements_path', return_value=dummy_path):
                 DependencyChecker.check()
-                sys.exit.assert_called()
+                mock_exit.assert_called()

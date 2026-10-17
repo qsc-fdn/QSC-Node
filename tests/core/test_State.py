@@ -2,21 +2,20 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
-import mock
-from mock import MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from qsc.core import config
 from qsc.core.misc import logger, db
 from qsc.core.State import State
 from qsc.core.Block import Block
-from qsc.generated import qrlstateinfo_pb2
+from qsc.generated import qscstateinfo_pb2
 
 from tests.misc.helper import set_qrl_dir, get_alice_xmss, replacement_getTime, gen_blocks
 
 logger.initialize_default()
 
 
-@mock.patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
+@patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
 class TestState(TestCase):
     def setUp(self):
         with set_qrl_dir('no_data'):
@@ -98,7 +97,7 @@ class TestState(TestCase):
         self.assertEqual(self.state.get_mainchain_height(), 5)
 
     def test_fork_state(self):
-        fork_state = qrlstateinfo_pb2.ForkState(
+        fork_state = qscstateinfo_pb2.ForkState(
             initiator_headerhash=b'block2_right',
             fork_point_headerhash=b'block0_base_of_fork',
             old_mainchain_hash_path=[b'block1_right', b'block2_right'],

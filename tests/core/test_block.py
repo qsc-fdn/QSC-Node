@@ -2,13 +2,13 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
-from mock import patch, Mock, PropertyMock
+from unittest.mock import patch, Mock, PropertyMock
 from pyqrllib.pyqrllib import sha2_256
 from collections import OrderedDict
 
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss
 from qsc.core import config
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
 from qsc.core.ChainManager import ChainManager
@@ -345,7 +345,7 @@ class TestBlockApplyStateChanges(TestCase):
                                       m_TransferTransaction_validate_extended,
                                       m_TransferTransaction_apply_state_changes,
                                       m_CoinBase_apply_state_changes):
-        bm = qrl_pb2.BlockNumberMapping()
+        bm = qsc_pb2.BlockNumberMapping()
         Block.put_block_number_mapping(self.state, 0, bm, None)
         read_bm = Block.get_block_number_mapping(self.state, 0)
         self.assertEqual(bm.SerializeToString(),
@@ -358,7 +358,7 @@ class TestBlockApplyStateChanges(TestCase):
                                       m_TransferTransaction_apply_state_changes,
                                       m_CoinBase_apply_state_changes):
         self.assertIsNone(Block.get_block_number_mapping(self.state, 0))
-        bm = qrl_pb2.BlockNumberMapping()
+        bm = qsc_pb2.BlockNumberMapping()
         Block.put_block_number_mapping(self.state, 0, bm, None)
         read_bm = Block.get_block_number_mapping(self.state, 0)
         self.assertEqual(bm.SerializeToString(),
@@ -369,7 +369,7 @@ class TestBlockApplyStateChanges(TestCase):
                                  m_TransferTransaction_validate_extended,
                                  m_TransferTransaction_apply_state_changes,
                                  m_CoinBase_apply_state_changes):
-        bm = qrl_pb2.BlockNumberMapping()
+        bm = qsc_pb2.BlockNumberMapping()
         Block.put_block_number_mapping(self.state, 0, bm, None)
         self.assertIsNone(Block.get_block_by_number(self.state, 4))
 

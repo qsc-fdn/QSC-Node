@@ -58,10 +58,10 @@ class QRandomXMiner(QRXMiner):
                 self._mining_block = mining_block
                 work_seq_id = self.start(mainHeight=mining_block.block_number,
                                          seedHeight=seed_block.block_number,
-                                         seedHash=seed_block.headerhash,
-                                         input=mining_blob,
+                                         seedHash=bytes(seed_block.headerhash),
+                                         input=bytes(mining_blob),
                                          nonceOffset=nonce_offset,
-                                         target=current_target,
+                                         target=bytes(current_target),
                                          thread_count=self._mining_thread_count)
 
                 logger.debug("MINING START [{}]".format(work_seq_id))

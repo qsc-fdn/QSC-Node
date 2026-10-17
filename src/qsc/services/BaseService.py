@@ -2,13 +2,13 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-# FIXME: This is odd...
 import sys
 
 import os
 from grpc._cython.cygrpc import StatusCode
 
 from qsc.core.qrlnode import QRLNode
+from qsc.core.misc import logger
 from qsc.generated.qscbase_pb2 import GetNodeInfoReq, GetNodeInfoResp
 from qsc.generated.qscbase_pb2_grpc import BaseServicer
 
@@ -29,7 +29,7 @@ class BaseService(BaseServicer):
 
             return resp
         except Exception as e:
-            print(f'-> GetNodeInfo error: {e}')
+            logger.error('GetNodeInfo error: %s', e)
             context.set_code(StatusCode.unknown)
             context.set_details(e)
             return GetNodeInfoResp()

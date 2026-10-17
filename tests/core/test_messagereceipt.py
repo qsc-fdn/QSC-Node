@@ -7,7 +7,7 @@ from pyqrllib.pyqrllib import str2bin
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.messagereceipt import MessageReceipt
-from qsc.generated.qrllegacy_pb2 import LegacyMessage
+from qsc.generated.qsclegacy_pb2 import LegacyMessage
 
 logger.initialize_default()
 

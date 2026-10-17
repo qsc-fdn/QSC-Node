@@ -94,6 +94,8 @@ class Miner:
                     parent_difficulty=parent_difficulty,
                     dev_config=dev_config)
 
+                miner.start_mining(self._mining_block, self._current_target, dev_config)
+
         except Exception as e:
             logger.warning("Exception in start_mining")
             logger.exception(e)

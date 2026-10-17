@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from random import shuffle
 from unittest import TestCase
-from mock import Mock, PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from tests.misc.helper import get_alice_xmss, get_slave_xmss, get_random_xmss, set_qrl_dir
 from qsc.core.misc import logger

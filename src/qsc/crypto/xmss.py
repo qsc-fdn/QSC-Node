@@ -8,7 +8,11 @@ from pyqrllib.pyqrllib import XmssFast, QRLDescriptor
 from .xmssmt.xmssmt import XMSSMT
 
 ######################################################################################################
-WITH_XMSSMT = True
+# XMSS^MT requires a pyqrllib build that exposes a dedicated XMSSMT signature
+# type. The released pyqrllib reserves descriptor signature type 1 for
+# MULTISIG, so the custom XMSSMT descriptor is rejected. Fall back to the
+# standard XMSS implementation unless a compatible pyqrllib is available.
+WITH_XMSSMT = False
 
 
 ##################################################################################################
@@ -239,7 +243,7 @@ class XMSS(object):
 
     @property
     def qaddress(self) -> str:
-        return 'q' + bin2hstr(self.address)
+        return 'Q' + bin2hstr(self.address)
 
     @property
     def ots_index(self) -> int:

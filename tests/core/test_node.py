@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import contextlib
 from unittest import TestCase
-from mock import Mock, MagicMock, patch
+from unittest.mock import Mock, MagicMock, patch
 
 from pyqryptonight.pyqryptonight import StringToUInt256
 

@@ -128,7 +128,7 @@ class Wallet:
         else:
             tmp_xmss.set_ots_index(item.index)
 
-        if item.qaddress != 'q' + bin2hstr(tmp_xmss.address):
+        if item.qaddress.lower() != ('q' + bin2hstr(tmp_xmss.address)).lower():
             raise Exception("Mnemonic and address do not match.")
 
         if item.hexseed != tmp_xmss.hexseed:
@@ -160,7 +160,7 @@ class Wallet:
         :param addr:
         :return:
         """
-        return 'q' + bin2hstr(addr)
+        return 'Q' + bin2hstr(addr)
 
     @staticmethod
     def _get_address_item_from_xmss(xmss: XMSS) -> AddressItem:
@@ -179,7 +179,7 @@ class Wallet:
 
     def get_address_item(self, qaddress) -> [Optional[int], AddressItem]:
         for idx, item in enumerate(self._address_items):
-            if item.qaddress == qaddress:
+            if item.qaddress.lower() == qaddress.lower():
                 return idx, item
         return None, None
 

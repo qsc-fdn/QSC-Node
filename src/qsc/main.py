@@ -5,7 +5,7 @@ import argparse
 import faulthandler
 import os
 
-from mock import MagicMock
+from unittest.mock import MagicMock
 from twisted.internet import reactor
 from pyqrllib.pyqrllib import hstr2bin, bin2hstr
 
@@ -63,7 +63,7 @@ def get_mining_address(mining_address: str):
 
 
 def main():
-    print(f'-> 0) ==============================================================')
+    logger.info('-> 0) ==============================================================')
     args = parse_arguments()
 
     qsc_dir_post_fix = ''
@@ -124,7 +124,7 @@ def main():
             logger.warning('%s', args.mining_address)
             return False
 
-    print(f'-> 1) ==============================================================')
+    logger.info('-> 1) ==============================================================')
     chain_manager = ChainManager(state=persistent_state)
     if args.measurement > -1:
         chain_manager.get_measurement = MagicMock(return_value=args.measurement)
@@ -134,7 +134,7 @@ def main():
     qrlnode = QRLNode(mining_address=mining_address)
     qrlnode.set_chain_manager(chain_manager)
 
-    print(f'-> Node info: {qrlnode.get_node_info()}')
+    logger.info('-> Node info: %s', qrlnode.get_node_info())
 
     set_logger.set_logger(args, qrlnode.sync_state)
 

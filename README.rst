@@ -1,49 +1,86 @@
-.. These are examples of badges you might want to add to your README:
-   please update the URLs accordingly
+QSC Node
+========
 
-    .. image:: https://api.cirrus-ci.com/github/<USER>/QSC.svg?branch=main
-        :alt: Built Status
-        :target: https://cirrus-ci.com/github/<USER>/QSC
-    .. image:: https://readthedocs.org/projects/QSC/badge/?version=latest
-        :alt: ReadTheDocs
-        :target: https://QSC.readthedocs.io/en/stable/
-    .. image:: https://img.shields.io/coveralls/github/<USER>/QSC/main.svg
-        :alt: Coveralls
-        :target: https://coveralls.io/r/<USER>/QSC
-    .. image:: https://img.shields.io/pypi/v/QSC.svg
-        :alt: PyPI-Server
-        :target: https://pypi.org/project/QSC/
-    .. image:: https://img.shields.io/conda/vn/conda-forge/QSC.svg
-        :alt: Conda-Forge
-        :target: https://anaconda.org/conda-forge/QSC
-    .. image:: https://pepy.tech/badge/QSC/month
-        :alt: Monthly Downloads
-        :target: https://pepy.tech/project/QSC
-    .. image:: https://img.shields.io/twitter/url/http/shields.io.svg?style=social&label=Twitter
-        :alt: Twitter
-        :target: https://twitter.com/QSC
+QSC (Quantum Safe Coin) is a quantum-resistant cryptocurrency node implementation.
+It uses **XMSS (eXtended Merkle Signature Scheme)** for post-quantum digital
+signatures, designed to remain secure against attacks by quantum computers that
+would break ECDSA/RSA used by Bitcoin and Ethereum.
 
-.. image:: https://img.shields.io/badge/-PyScaffold-005CA0?logo=pyscaffold
-    :alt: Project generated with PyScaffold
-    :target: https://pyscaffold.org/
+Features
+--------
 
-|
+* Full blockchain node with peer-to-peer networking (Twisted)
+* Proof-of-Work mining (Qryptonight / QRandomX algorithms)
+* gRPC-based APIs: Public, Admin, Mining, Debug, Wallet
+* Click-based CLI wallet for addresses, transactions, multi-sig, and tokens
+* Wallet daemon (``walletd``) for wallet-as-a-service
+* gRPC/JSON-RPC proxy for mining pool integration
+* State management with LevelDB (``plyvel``), chain management, transaction pool,
+  and difficulty tracking
 
-===
-QSC
-===
+Installation
+------------
 
+Install from source::
 
-    Add a short description here!
+    git clone https://github.com/jimheapps/QSC-Node.git
+    cd QSC-Node
+    pip install -e .
 
+This installs the ``qsc-node``, ``qsc-cli``, ``qsc-walletd``,
+``qsc-grpcproxy`` and ``qsc-measure`` console scripts.
 
-A longer description of your project goes here...
+Requirements: Python 3.8+
 
+A few dependencies are compiled native extensions
+(``pyqrllib``, ``pyqryptonight``, ``pyqrandomx``, ``plyvel``, and the XMSSMT
+wrapper). Pre-built wheels work on most platforms, but on macOS / Apple Silicon
+they may need to be built from source with specific flags. See
+``docs/development.rst`` for details.
 
-.. _pyscaffold-notes:
+Testing
+-------
 
-Note
-====
+Run the test suite with pytest::
 
-This project has been set up using PyScaffold 4.6. For details and usage
-information on PyScaffold see https://pyscaffold.org/.
+    pip install -e ".[testing]"
+    pytest tests/
+
+The suite runs with ``unittest``-style tests discovered by pytest. Two tests
+covering optional Open Quantum Safe (``oqs``) schemes are skipped when the
+``oqs`` package is not installed.
+
+Running the node
+----------------
+
+Start a mining node::
+
+    qsc-node --mining --miningAddress Q<address>
+
+Start the CLI wallet::
+
+    qsc-cli --help
+
+Start the wallet daemon::
+
+    qsc-walletd
+
+Configuration
+-------------
+
+Configuration is loaded from ``~/.qsc/config.yml`` (YAML). Peer addresses and
+other network settings can be overridden there. The default peer list is empty;
+add known peers to ``config.yml`` under ``peer_list``.
+
+Project structure
+-----------------
+
+* ``src/qsc/`` - source code (namespace package ``qsc``)
+* ``tests/`` - pytest test suite
+* ``docs/`` - Sphinx documentation
+* ``protos/`` - Protocol Buffer definitions
+
+License
+-------
+
+MIT License. See ``LICENSE.txt``.

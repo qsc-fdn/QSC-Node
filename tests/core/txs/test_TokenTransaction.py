@@ -1,7 +1,7 @@
 from unittest import TestCase
 
 import simplejson as json
-from mock import patch, PropertyMock
+from unittest.mock import patch, PropertyMock
 from pyqrllib.pyqrllib import bin2hstr
 
 from qsc.core import config
@@ -12,7 +12,7 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.Transaction import Transaction
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from tests.core.txs.testdata import test_json_Token, test_signature_Token
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, set_qrl_dir
 
@@ -34,8 +34,8 @@ class TestTokenTransaction(TestCase):
         self.maxDiff = None
 
     def setUp(self):
-        self.initial_balances_valid = [qrl_pb2.AddressAmount(address=self.alice.address, amount=1000),
-                                       qrl_pb2.AddressAmount(address=self.bob.address, amount=1000)]
+        self.initial_balances_valid = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
+                                       qsc_pb2.AddressAmount(address=self.bob.address, amount=1000)]
 
         self.params = {"symbol": b'QRL',
                        "name": b'Quantum Resistant Ledger',
@@ -53,9 +53,9 @@ class TestTokenTransaction(TestCase):
     def test_create(self, m_logger):
         # Alice creates Token
         initial_balances = list()
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.alice.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.alice.address,
                                                       amount=400000000))
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.bob.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.bob.address,
                                                       amount=200000000))
 
         tx = self.make_tx(decimals=4, initial_balances=initial_balances)
@@ -74,9 +74,9 @@ class TestTokenTransaction(TestCase):
 
     def test_to_json(self, m_logger):
         initial_balances = list()
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.alice.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.alice.address,
                                                       amount=400000000))
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.bob.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.bob.address,
                                                       amount=200000000))
         tx = TokenTransaction.create(symbol=b'QRL',
                                      name=b'Quantum Resistant Ledger',
@@ -118,9 +118,9 @@ class TestTokenTransaction(TestCase):
 
     def test_validate_tx(self, m_logger):
         initial_balances = list()
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.alice.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.alice.address,
                                                       amount=400000000))
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.bob.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.bob.address,
                                                       amount=200000000))
 
         tx = self.make_tx(decimals=4, initial_balances=initial_balances)
@@ -133,9 +133,9 @@ class TestTokenTransaction(TestCase):
 
     def test_validate_tx2(self, m_logger):
         initial_balances = list()
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.alice.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.alice.address,
                                                       amount=10000000000000000001))
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.bob.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.bob.address,
                                                       amount=10000000000000000001))
 
         # Transaction Validation should fail as the decimals is higher than the possible decimals
@@ -144,9 +144,9 @@ class TestTokenTransaction(TestCase):
 
     def test_validate_tx3(self, m_logger):
         initial_balances = list()
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.alice.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.alice.address,
                                                       amount=1000 * 10 ** self._decimals))
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.bob.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.bob.address,
                                                       amount=1000 * 10 ** self._decimals))
 
         tx = self.make_tx(initial_balances=initial_balances)
@@ -159,9 +159,9 @@ class TestTokenTransaction(TestCase):
 
     def test_validate_tx4(self, m_logger):
         initial_balances = list()
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.alice.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.alice.address,
                                                       amount=1000 * 10 ** self._decimals))
-        initial_balances.append(qrl_pb2.AddressAmount(address=self.bob.address,
+        initial_balances.append(qsc_pb2.AddressAmount(address=self.bob.address,
                                                       amount=1000 * 10 ** self._decimals))
 
         tx = self.make_tx(initial_balances=initial_balances)
@@ -227,8 +227,8 @@ class TestTokenTransaction(TestCase):
 
         with patch('qsc.core.txs.TokenTransaction.TokenTransaction.initial_balances',
                    new_callable=PropertyMock) as m_address_balance:
-            m_address_balance.return_value = [qrl_pb2.AddressAmount(address=b'Invalid Address 1', amount=1000),
-                                              qrl_pb2.AddressAmount(address=b'Invalid Address 2', amount=1000)]
+            m_address_balance.return_value = [qsc_pb2.AddressAmount(address=b'Invalid Address 1', amount=1000),
+                                              qsc_pb2.AddressAmount(address=b'Invalid Address 2', amount=1000)]
             result = tx._validate_extended(state_container)
             self.assertFalse(result)
 
@@ -275,8 +275,8 @@ class TestTokenTransaction(TestCase):
 
         # Invalid initial balances... 0!
         with self.assertRaises(ValueError):
-            initial_balances_0_0 = [qrl_pb2.AddressAmount(address=self.alice.address, amount=0),
-                                    qrl_pb2.AddressAmount(address=self.bob.address, amount=0)]
+            initial_balances_0_0 = [qsc_pb2.AddressAmount(address=self.alice.address, amount=0),
+                                    qsc_pb2.AddressAmount(address=self.bob.address, amount=0)]
             tx = self.make_tx(initial_balances=initial_balances_0_0)
             tx.sign(self.alice)
             self.assertFalse(tx._validate_extended(state_container))
@@ -306,7 +306,7 @@ class TestTokenTransaction(TestCase):
         # If the slave is a recipient of tokens, he should be included too.
         slave = get_slave_xmss()
         result = set()
-        self.initial_balances_valid.append(qrl_pb2.AddressAmount(address=slave.address, amount=1000))
+        self.initial_balances_valid.append(qsc_pb2.AddressAmount(address=slave.address, amount=1000))
         tx = TokenTransaction.create(symbol=b'QRL',
                                      name=b'Quantum Resistant Ledger',
                                      owner=self.alice.address,

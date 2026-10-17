@@ -4,7 +4,7 @@
 from unittest import TestCase
 
 from grpc import ServicerContext
-from mock import Mock, patch
+from unittest.mock import Mock, patch
 from pyqrllib.pyqrllib import bin2hstr, QRLHelper
 
 from qsc.core.ChainManager import ChainManager
@@ -15,7 +15,7 @@ from qsc.core.node import POW
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_default_balance_size, set_qrl_dir, replacement_getTime
 
@@ -48,7 +48,7 @@ class TestPublicAPI(TestCase):
                 alice = get_alice_xmss()
                 my_message = b'Hello QRL!'
 
-                request = qrl_pb2.MessageTxnReq(
+                request = qsc_pb2.MessageTxnReq(
                     message=my_message,
                     fee=12,
                     xmss_pk=alice.pk
@@ -82,14 +82,14 @@ class TestPublicAPI(TestCase):
                 signed_transaction = response.extended_transaction_unsigned.tx
                 signed_transaction.signature = alice.sign(tmp_hash)
 
-                req_push = qrl_pb2.PushTransactionReq(transaction_signed=signed_transaction)
+                req_push = qsc_pb2.PushTransactionReq(transaction_signed=signed_transaction)
 
                 resp_push = service.PushTransaction(req_push, context=context)
                 context.set_code.assert_not_called()
                 context.set_details.assert_not_called()
 
                 self.assertIsNotNone(resp_push)
-                self.assertEqual(qrl_pb2.PushTransactionResp.SUBMITTED,
+                self.assertEqual(qsc_pb2.PushTransactionResp.SUBMITTED,
                                  resp_push.error_code)
                 self.assertEqual('b7ee814a548a6bbb8d97b2d3a0eb9e1f8b6ceee49b764e3c7b23d104aca6abeb',
                                  bin2hstr(resp_push.tx_hash))
@@ -115,7 +115,7 @@ class TestPublicAPI(TestCase):
                 alice = get_alice_xmss()
                 bob = get_bob_xmss()
 
-                request = qrl_pb2.TransferCoinsReq(
+                request = qsc_pb2.TransferCoinsReq(
                     addresses_to=[bob.address],
                     amounts=[101],
                     fee=12,
@@ -162,7 +162,7 @@ class TestPublicAPI(TestCase):
                 alice = get_alice_xmss()
                 bob = get_bob_xmss()
 
-                request = qrl_pb2.TransferCoinsReq(
+                request = qsc_pb2.TransferCoinsReq(
                     addresses_to=[bob.address],
                     amounts=[101],
                     fee=12,
@@ -185,14 +185,14 @@ class TestPublicAPI(TestCase):
                 self.assertEqual(bob.address, response.extended_transaction_unsigned.tx.transfer.addrs_to[0])
                 self.assertEqual(101, response.extended_transaction_unsigned.tx.transfer.amounts[0])
 
-                req_push = qrl_pb2.PushTransactionReq(transaction_signed=response.extended_transaction_unsigned.tx)
+                req_push = qsc_pb2.PushTransactionReq(transaction_signed=response.extended_transaction_unsigned.tx)
 
                 resp_push = service.PushTransaction(req_push, context=context)
                 context.set_code.assert_not_called()
                 context.set_details.assert_not_called()
 
                 self.assertIsNotNone(resp_push)
-                self.assertEqual(qrl_pb2.PushTransactionResp.VALIDATION_FAILED,
+                self.assertEqual(qsc_pb2.PushTransactionResp.VALIDATION_FAILED,
                                  resp_push.error_code)
 
     @set_default_balance_size()
@@ -216,7 +216,7 @@ class TestPublicAPI(TestCase):
                 alice = get_alice_xmss()
                 bob = get_bob_xmss()
 
-                request = qrl_pb2.TransferCoinsReq(
+                request = qsc_pb2.TransferCoinsReq(
                     addresses_to=[bob.address],
                     amounts=[101],
                     fee=12,
@@ -257,14 +257,14 @@ class TestPublicAPI(TestCase):
                 signed_transaction = response.extended_transaction_unsigned.tx
                 signed_transaction.signature = alice.sign(tmp_hash)
 
-                req_push = qrl_pb2.PushTransactionReq(transaction_signed=signed_transaction)
+                req_push = qsc_pb2.PushTransactionReq(transaction_signed=signed_transaction)
 
                 resp_push = service.PushTransaction(req_push, context=context)
                 context.set_code.assert_not_called()
                 context.set_details.assert_not_called()
 
                 self.assertIsNotNone(resp_push)
-                self.assertEqual(qrl_pb2.PushTransactionResp.SUBMITTED,
+                self.assertEqual(qsc_pb2.PushTransactionResp.SUBMITTED,
                                  resp_push.error_code)
                 self.assertEqual('30955fdc5e2d9dbe5fb9bf812f2e1b6c4b409a8a7c7a75f1c3e9ba1ffdd8e60e',
                                  bin2hstr(resp_push.tx_hash))

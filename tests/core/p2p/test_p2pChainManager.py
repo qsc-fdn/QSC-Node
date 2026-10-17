@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from mock import Mock, patch
+from unittest.mock import Mock, patch
 from pyqryptonight.pyqryptonight import StringToUInt256
 
 from qsc.core.misc import logger
@@ -13,13 +13,13 @@ from qsc.core.p2p.p2pChainManager import P2PChainManager
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.crypto.misc import sha256
-from qsc.generated import qrl_pb2, qrllegacy_pb2
+from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 logger.initialize_default()
 
 
 def make_message(**kwargs):
-    return qrllegacy_pb2.LegacyMessage(**kwargs)
+    return qsclegacy_pb2.LegacyMessage(**kwargs)
 
 
 @patch('qsc.core.p2p.p2pChainManager.logger')
@@ -41,8 +41,8 @@ class TestP2PChainManager(TestCase):
         :return:
         """
         self.channel.factory.chain_height = 10
-        self.channel.factory.get_block_by_number.return_value = Mock(autospec=Block, pbdata=qrl_pb2.Block())
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.FB, fbData=qrllegacy_pb2.FBData(index=1))
+        self.channel.factory.get_block_by_number.return_value = Mock(autospec=Block, pbdata=qsc_pb2.Block())
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.FB, fbData=qsclegacy_pb2.FBData(index=1))
         self.manager.handle_fetch_block(self.channel, msg)
 
         self.channel.send.assert_called()
@@ -53,7 +53,7 @@ class TestP2PChainManager(TestCase):
         :return:
         """
         self.channel.factory.chain_height = 10
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.FB, fbData=qrllegacy_pb2.FBData(index=100))
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.FB, fbData=qsclegacy_pb2.FBData(index=100))
         self.manager.handle_fetch_block(self.channel, msg)
 
         self.channel.send.assert_not_called()
@@ -66,7 +66,7 @@ class TestP2PChainManager(TestCase):
         4. The peer sends the new block, which is handled by this function?
         :return:
         """
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.PB, pbData=qrllegacy_pb2.PBData(block=qrl_pb2.Block()))
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.PB, pbData=qsclegacy_pb2.PBData(block=qsc_pb2.Block()))
         self.manager.handle_push_block(self.channel, msg)
 
         self.channel.factory.block_received.assert_called()
@@ -80,13 +80,13 @@ class TestP2PChainManager(TestCase):
         """
         # Case 1: Block() raises an Exception
         m_Block.side_effect = Exception
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.PB, pbData=qrllegacy_pb2.PBData(block=qrl_pb2.Block()))
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.PB, pbData=qsclegacy_pb2.PBData(block=qsc_pb2.Block()))
         self.manager.handle_push_block(self.channel, msg)
 
         self.channel.factory.block_received.assert_not_called()
 
         # Case 2: no protobuf data was in the message.
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.PB)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.PB)
         self.manager.handle_push_block(self.channel, msg)
 
         self.channel.factory.block_received.assert_not_called()
@@ -98,9 +98,9 @@ class TestP2PChainManager(TestCase):
         3. The peer sends the new block, which is handled by this function.
         :return:
         """
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.BK,
-                           block=qrl_pb2.Block(),
-                           mrData=qrllegacy_pb2.MRData()
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.BK,
+                           block=qsc_pb2.Block(),
+                           mrData=qsclegacy_pb2.MRData()
                            )
         self.manager.handle_block(self.channel, msg)
         self.channel.factory.master_mr.register.assert_called()
@@ -120,9 +120,9 @@ class TestP2PChainManager(TestCase):
         :return:
         """
         m_Block.side_effect = Exception
-        msg = make_message(func_name=qrllegacy_pb2.LegacyMessage.BK,
-                           block=qrl_pb2.Block(),
-                           mrData=qrllegacy_pb2.MRData()
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.BK,
+                           block=qsc_pb2.Block(),
+                           mrData=qsclegacy_pb2.MRData()
                            )
         self.manager.handle_block(self.channel, msg)
         self.channel.factory.master_mr.register.assert_not_called()
@@ -140,8 +140,8 @@ class TestP2PChainManager(TestCase):
             last_block=Mock(autospec=Block, block_number=5, headerhash=b''),
             get_cumulative_difficulty=Mock(return_value=(0,)))
 
-        incoming_request = make_message(func_name=qrllegacy_pb2.LegacyMessage.BH,
-                                        bhData=qrl_pb2.BlockHeightData(block_number=0))
+        incoming_request = make_message(func_name=qsclegacy_pb2.LegacyMessage.BH,
+                                        bhData=qsc_pb2.BlockHeightData(block_number=0))
 
         self.manager.handle_block_height(self.channel, incoming_request)
 
@@ -157,8 +157,8 @@ class TestP2PChainManager(TestCase):
             last_block=Mock(autospec=Block, block_number=0, headerhash=b''),
             get_cumulative_difficulty=Mock(return_value=(0,)))
 
-        incoming_request = make_message(func_name=qrllegacy_pb2.LegacyMessage.BH,
-                                        bhData=qrl_pb2.BlockHeightData(
+        incoming_request = make_message(func_name=qsclegacy_pb2.LegacyMessage.BH,
+                                        bhData=qsc_pb2.BlockHeightData(
                                             block_number=0,
                                         ))
         self.manager.handle_block_height(self.channel, incoming_request)
@@ -173,8 +173,8 @@ class TestP2PChainManager(TestCase):
         """
 
         some_cumulative_difficulty = bytes(StringToUInt256('0'))
-        incoming_info = make_message(func_name=qrllegacy_pb2.LegacyMessage.BH,
-                                     bhData=qrl_pb2.BlockHeightData(
+        incoming_info = make_message(func_name=qsclegacy_pb2.LegacyMessage.BH,
+                                     bhData=qsc_pb2.BlockHeightData(
                                          block_number=1,
                                          block_headerhash=sha256(b'some_hash'),
                                          cumulative_difficulty=some_cumulative_difficulty
@@ -191,9 +191,9 @@ class TestP2PChainManager(TestCase):
         If the incoming nodeHeaderHash message object has no headerhashes, let's assume the peer needs to sync and send
         a list of our headerhashes.
         """
-        self.channel.factory.get_headerhashes.return_value = qrl_pb2.NodeHeaderHash()
-        incoming_request = make_message(func_name=qrllegacy_pb2.LegacyMessage.HEADERHASHES,
-                                        nodeHeaderHash=qrl_pb2.NodeHeaderHash(block_number=0)
+        self.channel.factory.get_headerhashes.return_value = qsc_pb2.NodeHeaderHash()
+        incoming_request = make_message(func_name=qsclegacy_pb2.LegacyMessage.HEADERHASHES,
+                                        nodeHeaderHash=qsc_pb2.NodeHeaderHash(block_number=0)
                                         )
         self.manager.handle_node_headerhash(self.channel, incoming_request)
         self.channel.send.assert_called()
@@ -204,8 +204,8 @@ class TestP2PChainManager(TestCase):
         A NodeHeaderHash is a list of blockhashes that a particular node has.
         If the incoming nodeHeaderHash message object has headerhashes, compare our headerhash list and possibly sync.
         """
-        incoming_info = make_message(func_name=qrllegacy_pb2.LegacyMessage.HEADERHASHES,
-                                     nodeHeaderHash=qrl_pb2.NodeHeaderHash(block_number=3,
+        incoming_info = make_message(func_name=qsclegacy_pb2.LegacyMessage.HEADERHASHES,
+                                     nodeHeaderHash=qsc_pb2.NodeHeaderHash(block_number=3,
                                                                            headerhashes=(b'0', b'1', b'2')))
         self.manager.handle_node_headerhash(self.channel, incoming_info)
         self.channel.factory.compare_and_sync.assert_called()

@@ -6,7 +6,7 @@ from unittest import TestCase
 
 from qsc.core import config
 from qsc.core.misc import logger
-from qsc.generated import qrl_pb2
+from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 from tests.blockchain.MockedBlockchain import MockedBlockchain
 
@@ -36,7 +36,7 @@ class TestPublicAPI(TestCase):
                 for i in range(number_blocks + 1, 50):
                     mock_blockchain.add_new_block()
 
-                    request = qrl_pb2.GetStatsReq()
+                    request = qsc_pb2.GetStatsReq()
                     request.include_timeseries = True
 
                     stats = service.GetStats(request=request, context=None)
@@ -49,7 +49,7 @@ class TestPublicAPI(TestCase):
             with set_timeseries_size(timeseries_size):
                 service = PublicAPIService(mock_blockchain.qrlnode)
 
-                request = qrl_pb2.GetStatsReq(include_timeseries=True)
+                request = qsc_pb2.GetStatsReq(include_timeseries=True)
                 stats = service.GetStats(request=request, context=None)
                 self.assertEqual(timeseries_size, len(stats.block_timeseries))
 
@@ -62,7 +62,7 @@ class TestPublicAPI(TestCase):
                 mock_blockchain.add_block(block_11b)
 
                 # Get time series
-                request = qrl_pb2.GetStatsReq(include_timeseries=True)
+                request = qsc_pb2.GetStatsReq(include_timeseries=True)
                 stats = service.GetStats(request=request, context=None)
                 self.assertEqual(timeseries_size, len(stats.block_timeseries))
 
@@ -76,7 +76,7 @@ class TestPublicAPI(TestCase):
                 mock_blockchain.add_block(block_12)
 
                 # Get time series
-                request = qrl_pb2.GetStatsReq(include_timeseries=True)
+                request = qsc_pb2.GetStatsReq(include_timeseries=True)
                 stats = service.GetStats(request=request, context=None)
                 self.assertEqual(timeseries_size, len(stats.block_timeseries))
                 # check stats have moved back to the correct branch

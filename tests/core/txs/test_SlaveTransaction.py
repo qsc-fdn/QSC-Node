@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from mock import patch, PropertyMock
+from unittest.mock import patch, PropertyMock
 
 from qsc.core import config
 from qsc.core.Indexer import Indexer

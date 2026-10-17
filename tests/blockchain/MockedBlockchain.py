@@ -1,7 +1,8 @@
 import contextlib
 from math import ceil, log
 
-from mock import mock, MagicMock, Mock
+import unittest.mock as mock
+from unittest.mock import MagicMock, Mock
 from pyqryptonight.pyqryptonight import StringToUInt256
 
 from qsc.core import config

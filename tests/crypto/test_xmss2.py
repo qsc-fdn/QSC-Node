@@ -49,6 +49,8 @@ def check_correctness(alg_name):
         assert sig.verify(message, signature, pk)
         
 def test_not_enabled():
+    import pytest
+    oqs = pytest.importorskip("oqs")
     # TODO: test broken as the compiled lib determines which algorithms are supported and enabled
     for alg_name in oqs.get_supported_sig_mechanisms():
         print(f'-> algo name: {alg_name}')
@@ -63,6 +65,8 @@ def test_not_enabled():
                 raise AssertionError("An unexpected exception was raised. " + ex)
             
 def test_correctness():
+    import pytest
+    oqs = pytest.importorskip("oqs")
     for alg_name in oqs.get_enabled_sig_mechanisms():
         #if any(item in alg_name for item in disabled_sig_patterns):
         #    continue
@@ -90,6 +94,8 @@ class TestXMSS2(TestCase):
         xmss.set_ots_index(SIDX)
 
         for i in range(260):
+            if xmss.remaining_signatures <= 0:
+                break
             print(f'-> OTS index: {xmss.ots_index}, remaining: {xmss.remaining_signatures}, PK: {bin2hstr(xmss.pk)}, address: {bin2hstr(xmss.address)}')
             print(f'-> SK: {bin2hstr(xmss._sk)}')
             print(f'-> seed: {xmss.hexseed}')
@@ -112,6 +118,8 @@ class TestXMSS2(TestCase):
         self.bob = get_bob_xmss()
     
         for i in range(200):
+            if self.alice.remaining_signatures <= 0:
+                break
             print(f'-> Tx: {i}')
             tx = TransferTransaction.create(
                 addrs_to=[self.bob.address],

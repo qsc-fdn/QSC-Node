@@ -1,0 +1,10 @@
+include README.rst
+include LICENSE.txt
+include requirements.txt
+include setup.cfg
+include pyproject.toml
+include tox.ini
+include .coveragerc
+recursive-include src/qsc/protos *.proto
+recursive-include docs *
+recursive-include src/qsc/network *

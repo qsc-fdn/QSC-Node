@@ -4,7 +4,7 @@
 from collections import OrderedDict
 from unittest import TestCase
 
-from mock import Mock, patch
+from unittest.mock import Mock, patch
 from pyqrllib.pyqrllib import hstr2bin
 from pyqryptonight.pyqryptonight import StringToUInt256
 from twisted.internet import reactor
@@ -27,7 +27,7 @@ from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from qsc.generated import qrl_pb2, qrllegacy_pb2
+from qsc.generated import qsc_pb2, qsclegacy_pb2
 from tests.misc.helper import replacement_getTime
 
 logger.initialize_default()
@@ -38,7 +38,7 @@ def bhstr2bin(a_string: str) -> bytes:
 
 
 def make_message(**kwargs):
-    return qrllegacy_pb2.LegacyMessage(**kwargs)
+    return qsclegacy_pb2.LegacyMessage(**kwargs)
 
 
 def make_address(ip, port=config.user.p2p_public_port):
@@ -68,7 +68,7 @@ class TestP2PFactory(TestCase):
                               name='mock Channel 3',
                               peer=IPMetadata('3.3.3.3', config.user.p2p_public_port))
 
-        self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)), sync_state=None, qrl_node=self.m_qrlnode)
+        self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)), sync_state=None, qsc_node=self.m_qrlnode)
         self.factory.pow = Mock(autospec=POW)
 
         self.factory.add_connection(self.channel_1)
@@ -81,7 +81,7 @@ class TestP2PFactory(TestCase):
         self.factory.remove_connection(self.channel_3)
 
     def test_create_factory(self, m_reactor, m_logger):
-        factory = P2PFactory(chain_manager=ChainManager(None), sync_state=None, qrl_node=None)
+        factory = P2PFactory(chain_manager=ChainManager(None), sync_state=None, qsc_node=None)
         self.assertEqual(P2PProtocol, factory.protocol,
                          "Factory has not been assigned the expected protocol")
 
@@ -128,14 +128,14 @@ class TestP2PFactory(TestCase):
         channel_4 = Mock(autospec=P2PProtocol, name='mock Channel 4',
                          host=IPMetadata('4.4.4.4', config.user.p2p_public_port),
                          peer=IPMetadata('4.4.4.4', config.user.p2p_public_port))
-        self.factory._qrl_node.peer_manager.known_peer_addresses = [make_address('1.1.1.1'),
+        self.factory._qsc_node.peer_manager.known_peer_addresses = [make_address('1.1.1.1'),
                                                                     make_address('2.2.2.2'),
                                                                     make_address('3.3.3.3'),
                                                                     make_address('4.4.4.4')]
         self.assertFalse(self.factory.add_connection(channel_4))
 
         self.assertEqual(self.factory.num_connections, 3)
-        self.factory._qrl_node.peer_manager.extend_known_peers.assert_called_once_with(
+        self.factory._qsc_node.peer_manager.extend_known_peers.assert_called_once_with(
             [make_address('1.1.1.1'), make_address('2.2.2.2'), make_address('3.3.3.3')])
 
     def test_is_block_present(self, m_reactor, m_logger):
@@ -216,7 +216,10 @@ class TestP2PFactory(TestCase):
         self.factory.remove_connection(self.channel_3)
 
         self.factory.connect_peer = Mock(autospec=P2PFactory.connect_peer)
-        self.factory.monitor_connections()
+        with patch('qsc.core.p2p.p2pfactory.config', autospec=True) as m_config:
+            m_config.user.peer_list = ['1.1.1.1', '2.2.2.2', '3.3.3.3', '4.4.4.4']
+            m_config.user.max_peers_limit = 100
+            self.factory.monitor_connections()
         self.assertEqual(self.factory.connect_peer.call_count, 5)
 
     def test_request_full_message(self, m_reactor, m_logger):
@@ -237,7 +240,7 @@ class TestP2PFactory(TestCase):
         received it from the peer
         """
         # The local node does not already have this message.
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL, hash=b'1234')
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL, hash=b'1234')
 
         # You can get this Message from channel_1. No, we have not requested this Message from channel_1 yet.
         message_request = MessageRequest()
@@ -260,7 +263,7 @@ class TestP2PFactory(TestCase):
         and request it from the peer we are currently dealing with.
         """
         # The local node does not already have this message.
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL, hash=b'1234')
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL, hash=b'1234')
 
         # You can get this Message from channel_1. Also, we already requested this Message from channel_2.
         message_request = MessageRequest()
@@ -280,7 +283,7 @@ class TestP2PFactory(TestCase):
 
     def test_request_full_message_already_requested_this_message_from_same_peer(self, m_reactor, m_logger):
         # The local node does not already have this message.
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL, hash=b'1234')
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL, hash=b'1234')
 
         # You can get this Message from channel_1 and channel_2. Also, we already requested this Message from channel_1.
         message_request = MessageRequest()
@@ -301,7 +304,7 @@ class TestP2PFactory(TestCase):
 
     def test_request_full_message_we_already_have_this_message(self, m_reactor, m_logger):
         # The local node already has this message!
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL, hash=b'1234')
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL, hash=b'1234')
         self.factory.master_mr._hash_msg[b'1234'] = Mock(autospec=Message)
         message_request = MessageRequest()
         message_request.peers_connection_list.append(self.channel_1)
@@ -320,7 +323,7 @@ class TestP2PFactory(TestCase):
         Optionally punish peers.
         """
         # The local node does not already have this message.
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL, hash=b'1234')
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL, hash=b'1234')
 
         # No idea where we can get this Message from. We haven't requested this Message from anybody.
         message_request = MessageRequest()
@@ -342,7 +345,7 @@ class TestP2PFactory(TestCase):
         and its hash.
         The next time request_full_message() is called, we find that we have forgotten about the MR and thus do nothing.
         """
-        mrData = qrllegacy_pb2.MRData(type=qrllegacy_pb2.LegacyMessage.SL, hash=b'1234')
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.SL, hash=b'1234')
 
         self.factory.request_full_message(mrData)
 
@@ -350,8 +353,8 @@ class TestP2PFactory(TestCase):
         m_reactor.callLater.assert_not_called()
 
     def test_broadcast(self, m_reactor, m_logger):
-        # broadcast msg_type is qrllegacy_pb2.LegacyMessage
-        self.factory.broadcast(qrllegacy_pb2.LegacyMessage.TX, b'1234')
+        # broadcast msg_type is qsclegacy_pb2.LegacyMessage
+        self.factory.broadcast(qsclegacy_pb2.LegacyMessage.TX, b'1234')
         self.channel_1.send.assert_called_once()
         self.channel_2.send.assert_called_once()
         self.channel_3.send.assert_called_once()
@@ -360,7 +363,7 @@ class TestP2PFactory(TestCase):
         message_request = MessageRequest()
         message_request.peers_connection_list = [self.channel_2, self.channel_3]
         self.factory.master_mr.requested_hash[b'1234'] = message_request
-        self.factory.broadcast(qrllegacy_pb2.LegacyMessage.SL, b'1234')
+        self.factory.broadcast(qsclegacy_pb2.LegacyMessage.SL, b'1234')
         self.channel_1.send.assert_called_once()
         self.channel_2.send.assert_not_called()
         self.channel_3.send.assert_not_called()
@@ -480,7 +483,7 @@ class TestP2PFactoryCompareAndSync(TestCase):
         port = '9000'
         self.m_qrlnode = Mock(autospec=QRLNode, name='Fake QRLNode')
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)), sync_state=None,
-                                  qrl_node=self.m_qrlnode)
+                                  qsc_node=self.m_qrlnode)
 
         self.factory.peer_fetch_block = Mock(autospec=P2PFactory.peer_fetch_block)
         self.factory._chain_manager.get_block_by_number = replacement_get_block_by_number
@@ -493,7 +496,7 @@ class TestP2PFactoryCompareAndSync(TestCase):
             Mock(autospec=Block, name='1st Block', block_number=2, headerhash=bhstr2bin('7890ab')),
             Mock(autospec=Block, name='2nd Block', block_number=3, headerhash=bhstr2bin('deadbeef'))
         ]
-        self.node_header_hash = qrl_pb2.NodeHeaderHash(
+        self.node_header_hash = qsc_pb2.NodeHeaderHash(
             block_number=1,
             headerhashes=[bhstr2bin('123456'), bhstr2bin('7890ab'), bhstr2bin('deadbeef')]
         )
@@ -520,7 +523,7 @@ class TestP2PFactoryCompareAndSync(TestCase):
         peer_fetch_block() should be called.
         """
         # Mess with the expected headerhash value
-        self.node_header_hash = qrl_pb2.NodeHeaderHash(
+        self.node_header_hash = qsc_pb2.NodeHeaderHash(
             block_number=1,
             headerhashes=[bhstr2bin('123456'), bhstr2bin('000000'), bhstr2bin('deadbeef')]
         )
@@ -558,7 +561,7 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
         self.channel_3 = Mock(autospec=P2PProtocol, name='mock Channel 3', peer_ip='3.3.3.3', peer_port=port)
 
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)), sync_state=None,
-                                  qrl_node=self.m_qrlnode)
+                                  qsc_node=self.m_qrlnode)
         self.factory.pow = Mock(autospec=POW)
 
         self.m_qrlnode.is_banned.return_value = False
@@ -568,7 +571,7 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
 
         self.factory._target_channel = self.channel_1
         self.factory.is_syncing_finished = Mock(return_value=False, autospec=P2PFactory.is_syncing_finished)
-        self.factory._target_node_header_hash = qrl_pb2.NodeHeaderHash(
+        self.factory._target_node_header_hash = qsc_pb2.NodeHeaderHash(
             block_number=1,
             headerhashes=[bhstr2bin('123456'), bhstr2bin('deadbeef'), bhstr2bin('abcdef')]
         )
@@ -634,7 +637,7 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.channel_2 = Mock(autospec=P2PProtocol, name='mock Channel 2', peer_ip='2.2.2.2', peer_port=port)
         self.channel_3 = Mock(autospec=P2PProtocol, name='mock Channel 3', peer_ip='3.3.3.3', peer_port=port)
 
-        self.factory = P2PFactory(chain_manager=Mock(autospec=ChainManager), sync_state=None, qrl_node=self.m_qrlnode)
+        self.factory = P2PFactory(chain_manager=Mock(autospec=ChainManager), sync_state=None, qsc_node=self.m_qrlnode)
         self.factory.pow = Mock(autospec=POW)
 
         self.m_qrlnode.is_banned.return_value = False
@@ -644,7 +647,7 @@ class TestP2PFactoryBlockReceived(TestCase):
 
         # The peer has two blocks. It has sent a list of their hashes, and block_number indicates that the first hash
         # in the list is for block_number 1.
-        self.factory._target_node_header_hash = qrl_pb2.NodeHeaderHash(
+        self.factory._target_node_header_hash = qsc_pb2.NodeHeaderHash(
             block_number=1,
             headerhashes=[bhstr2bin('123456'), bhstr2bin('deadbeef')]
         )

@@ -1,7 +1,8 @@
 from unittest import TestCase
 
-from mock import Mock
+from unittest.mock import Mock
 
+import unittest.mock as mock
 from qsc.core import config
 from qsc.core.Indexer import Indexer
 from qsc.core.misc import logger
@@ -10,7 +11,7 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from qsc.generated.qrl_pb2 import TokenBalance
+from qsc.generated.qsc_pb2 import TokenBalance
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, set_qrl_dir
 
 logger.initialize_default()

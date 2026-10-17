@@ -208,6 +208,8 @@ class Block(object):
                                                                 self.block_number,
                                                                 False,
                                                                 None)
+            if state_container is None:
+                return False
 
             coinbase_txn = Transaction.from_pbdata(self.transactions[0])
             coinbase_amount = coinbase_txn.amount
@@ -220,6 +222,18 @@ class Block(object):
                     if proto_tx.WhichOneof('transactionType') == 'coinbase':
                         logger.warning("Multiple coinbase transaction found")
                         return False
+                    tx = Transaction.from_pbdata(proto_tx)
+                    if tx.master_addr:
+                        if not chain_manager.update_state_container(tx, state_container):
+                            return False
+                        if not tx.validate_slave(state_container):
+                            return False
+                    elif proto_tx.WhichOneof('transactionType') == 'slave':
+                        for idx, slave_pk in enumerate(tx.slave_pks):
+                            state_container.slaves.data.setdefault(
+                                (tx.addr_from, slave_pk),
+                                qsc_pb2.SlaveMetadata(access_type=tx.access_types[idx],
+                                                      tx_hash=tx.txhash))
 
         except Exception as e:
             logger.warning('Exception %s', e)
@@ -239,8 +253,9 @@ class Block(object):
         qn = Qryptonight()
         seed_block = chain_manager.get_block_by_number(qn.get_seed_height(self.block_number))
 
-        self.blockheader._seed_height = seed_block.block_number
-        self.blockheader._seed_hash = seed_block.headerhash
+        if not self.blockheader._seed_hash:
+            self.blockheader._seed_height = seed_block.block_number
+            self.blockheader._seed_hash = seed_block.headerhash
 
         if not self.blockheader.validate(fee_reward,
                                          coinbase_amount,
