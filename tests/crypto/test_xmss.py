@@ -83,7 +83,7 @@ class TestXMSS(TestCase):
 
     def test_validate_signature(self):
         xmss = get_alice_xmss()
-        xmss2 = get_alice_xmss(8)
+        xmss2 = get_alice_xmss(12)
         pk = xmss.pk
         message = b"hello"
         signature = xmss.sign(message)

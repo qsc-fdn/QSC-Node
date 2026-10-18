@@ -86,6 +86,29 @@ def set_qrl_dir(data_name):
         config.user.qsc_dir = prev_val
 
 
+def setup_qsc_dir_without_ctx(data_name):
+    """Setup QRL directory without automatic cleanup. Returns (dst_dir, prev_val)"""
+    dst_dir = tempfile.mkdtemp()
+    prev_val = config.user.qsc_dir
+
+    test_path = os.path.dirname(os.path.abspath(__file__))
+    data_dir = os.path.join(test_path, "..", "data")
+    src_dir = os.path.join(data_dir, data_name)
+    shutil.rmtree(dst_dir)
+    shutil.copytree(src_dir, dst_dir)
+    shutil.copy(os.path.join(data_dir, 'core', 'genesis.yml'), dst_dir)
+    shutil.copy(os.path.join(data_dir, 'core', 'config.yml'), dst_dir)
+    config.user.qsc_dir = dst_dir
+
+    return dst_dir, prev_val
+
+
+def cleanup_qsc_dir(dst_dir, prev_val):
+    """Cleanup QRL directory created by setup_qsc_dir"""
+    shutil.rmtree(dst_dir)
+    config.user.qsc_dir = prev_val
+
+
 def get_genesis_with_only_coin_base_txn(coin_base_reward_addr, dev_config):
     g = GenesisBlock()
 
@@ -145,6 +168,13 @@ def get_some_address(idx=0) -> bytes:
     return xmss.address
 
 
+# Token holder paid by token tx 7e94193f...22f1 in mainnet block 1796388. Its
+# descriptor byte 0 is 0x0c (hash function 0xC). qrllib 1.2.8-1.3.1 rejected it,
+# stalling every fresh sync at that block (theQRL/QRL#1816).
+MAINNET_UNKNOWN_HASH_FN_ADDRESS = bytes(hstr2bin('0c0d00e3acde5fa627b3c0f2d723108c265f16b9'
+                                                 '667a19d811b3c99ac329028ec8abf52fc5cca6'))
+
+
 def get_alice_xmss(xmss_height=6) -> XMSS:
     seed = bytes([i for i in range(48)])
     return XMSS(XmssFast(seed, xmss_height))
@@ -172,13 +202,15 @@ def get_token_transaction(xmss1, xmss2, amount1=400000000, amount2=200000000, fe
     initial_balances.append(qsc_pb2.AddressAmount(address=xmss2.address,
                                                   amount=amount2))
 
-    return TokenTransaction.create(symbol=b'QRL',
-                                   name=b'Quantum Resistant Ledger',
-                                   owner=xmss1.address,
-                                   decimals=4,
-                                   initial_balances=initial_balances,
-                                   fee=fee,
-                                   xmss_pk=xmss1.pk)
+    tx = TokenTransaction.create(symbol=b'QRL',
+                                 name=b'Quantum Resistant Ledger',
+                                 owner=xmss1.address,
+                                 decimals=4,
+                                 initial_balances=initial_balances,
+                                 fee=fee,
+                                 xmss_pk=xmss1.pk)
+    tx.sign(xmss1)
+    return tx
 
 
 def destroy_state():

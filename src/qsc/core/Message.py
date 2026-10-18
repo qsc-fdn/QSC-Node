@@ -10,4 +10,4 @@ class Message:
 
     def add_peer(self, msg_type):
         self.msg_type = msg_type
-        return self
+        return self
