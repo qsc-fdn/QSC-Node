@@ -377,6 +377,27 @@ class XMSS(object):
         else:
             return XMSSMT.validate_signature(message_hash, signature, PK[3:])
 
+    @staticmethod
+    def validate_signature_shape(signature, PK):
+        """
+        Cheap structural check: the signature size must be consistent with the
+        height encoded in the public key. This does not verify the signature
+        cryptographically (see validate_signature for that); it is used as a
+        fast pre-filter (e.g. when accepting transactions from peers/API).
+        """
+        if PK is None or len(PK) != 67:
+            return False
+
+        try:
+            height = XMSS.get_height_from_sig_size(len(signature))
+        except Exception:
+            return False
+
+        if height == 0 or 2 * (int(bin2hstr(bytes([PK[1]])), 16) & 0x0F) != height:
+            return False
+
+        return True
+
 
 if __name__ == "__main__":
     import doctest

@@ -2,9 +2,10 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-from pyqrllib.pyqrllib import QRLHelper, bin2hstr
+from pyqrllib.pyqrllib import bin2hstr
 from collections import namedtuple
 
+from qsc.crypto.misc import address_is_well_formed
 from qsc.core import config
 from qsc.core.State import State
 from qsc.generated import qsc_pb2
@@ -43,7 +44,7 @@ class OptimizedAddressState(object):
 
     @staticmethod
     def get_height_from_address(bin_address):
-        return bin_address[1] << 1
+        return (bin_address[1] & 0x0F) << 1
 
     @property
     def pbdata(self):
@@ -60,7 +61,7 @@ class OptimizedAddressState(object):
 
     @property
     def height(self):
-        return self._data.address[1] << 1
+        return (self._data.address[1] & 0x0F) << 1
 
     @property
     def nonce(self):
@@ -237,7 +238,7 @@ class OptimizedAddressState(object):
     @staticmethod
     def address_is_valid(address: bytes) -> bool:
         # Warning: Never pass this validation True for Coinbase Address
-        if not QRLHelper.addressIsValid(address):
+        if not address_is_well_formed(address):
             return False
         if address[0:1] == b'\x11':
             return False

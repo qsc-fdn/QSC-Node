@@ -2,6 +2,37 @@
 Changelog
 =========
 
+Version 1.1.0
+=============
+
+Synced with upstream QRL (v4.0.5 ``df8e0cb2`` → v4.0.12 / master), preserving
+the QSC renames (``qrl`` → ``qsc`` package/modules, ``_qsc_node``,
+``config.user.qsc_dir``) and QSC-specific behaviour.
+
+Added
+-----
+
+- In-tree ``address_is_well_formed`` consensus rule (qrllib v1.2.4 semantics)
+  used by ``AddressState``, ``OptimizedAddressState``, ``MultiSigAddressState``
+  and ``PublicAPIService.ParseAddress`` so a qrllib upgrade cannot change
+  address validity.
+- Transaction-pool size accounting in bytes and a pending-pool validation
+  trigger; ``RequestedHash`` for message-receipt tracking.
+- P2P message-ignoring and transaction rate limiting on the public API.
+- ``Block.validate`` size/node validation and transaction ``max_size_limit``.
+- Additional test coverage (Indexer, address rule, multisig expiry, lattice
+  transactions, grpcProxy).
+
+Changed
+-------
+
+- ``pyqrllib`` pinned to 1.3.2.
+- ``XMSS.validate_signature_shape`` added as the cheap structural check used by
+  ``PushTransaction`` and p2p transaction handling; ``XMSS.validate_signature``
+  remains the full cryptographic check used by ``Transaction.validate``.
+- New configuration defaults from upstream (transaction pool sizes, block
+  buffer, message buffer, TX push rate limits).
+
 Version 1.0.0
 =============
 
