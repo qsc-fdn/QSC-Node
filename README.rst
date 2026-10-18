@@ -6,6 +6,10 @@ It uses **XMSS (eXtended Merkle Signature Scheme)** for post-quantum digital
 signatures, designed to remain secure against attacks by quantum computers that
 would break ECDSA/RSA used by Bitcoin and Ethereum.
 
+QSC Node is a fork of the `QRL <https://github.com/theQRL/QRL>`_ node. See
+``docs/upstream.rst`` for the fork point, our deliberate differences, and the
+upstream changes that have been merged in.
+
 Features
 --------
 

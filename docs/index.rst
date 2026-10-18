@@ -38,6 +38,7 @@ Contents
    Configuration <configuration>
    Usage <usage>
    Development <development>
+   Upstream sync <upstream>
    API Reference <api/modules>
    Contributions & Help <contributing>
    License <license>
