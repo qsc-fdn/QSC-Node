@@ -63,3 +63,97 @@ class TestXMSSMT(TestCase):
         # The index must never go backwards (would reuse a one-time key)
         with self.assertRaises(ValueError):
             xmssmt.setIndex(2)
+
+        # An index beyond the tree is rejected
+        with self.assertRaises(ValueError):
+            xmssmt.setIndex(2 ** 20)
+
+    def test_multiple_signatures_increment_index(self):
+        xmssmt = XMSSMT(bytes([i for i in range(48)]))
+        for expected_index in range(3):
+            self.assertEqual(expected_index, xmssmt.getIndex())
+            message = b'message-%d' % expected_index
+            signature = xmssmt.sign(message)
+            self.assertTrue(XMSSMT.validate_signature(message, signature, xmssmt.getPK()[3:]))
+
+        self.assertEqual(3, xmssmt.getIndex())
+        self.assertEqual(2 ** 20 - 3, xmssmt.getRemainingSignatures())
+
+    def test_validate_rejects_tampered_signature(self):
+        xmssmt = XMSSMT(bytes([i for i in range(48)]))
+        message = b'tamper me'
+        signature = bytearray(xmssmt.sign(message))
+        signature[100] ^= 0xFF
+        self.assertFalse(XMSSMT.validate_signature(message, bytes(signature), xmssmt.getPK()[3:]))
+
+    def test_address_deterministic_and_unique(self):
+        seed_a = bytes([i for i in range(48)])
+        seed_b = bytes([i + 1 for i in range(48)])
+        self.assertEqual(XMSSMT(seed_a).getAddress(), XMSSMT(seed_a).getAddress())
+        self.assertNotEqual(XMSSMT(seed_a).getAddress(), XMSSMT(seed_b).getAddress())
+
+    def test_pk_layout(self):
+        xmssmt = XMSSMT(bytes([i for i in range(48)]))
+        pk = xmssmt.getPK()
+        self.assertEqual(67, len(pk))
+        # descriptor(3) + root(32) + pub_seed(32)
+        self.assertEqual(b'\x10\x0a\x00', bytes(pk[:3]))
+        # The address carries the same descriptor and is 39 bytes
+        self.assertEqual(bytes(pk[:3]), bytes(xmssmt.getAddress()[:3]))
+        self.assertEqual(39, len(xmssmt.getAddress()))
+
+    def test_signature_larger_than_xmss(self):
+        """XMSS^MT signatures are much larger than standard XMSS ones."""
+        from pyqrllib.pyqrllib import XmssFast
+
+        seed = bytes([i for i in range(48)])
+        xmssmt_signature = XMSSMT(seed).sign(b'x')
+        xmss_signature = bytes(XmssFast(seed, 10).sign(b'x'))
+        self.assertGreater(len(xmssmt_signature), len(xmss_signature))
+
+    def test_xmss_routing_with_xmssmt_enabled(self):
+        """
+        With WITH_XMSSMT enabled, XMSS routes every key operation to the XMSS^MT
+        backend: the descriptor/address differ and signatures are XMSS^MT sized.
+        """
+        import qsc.crypto.xmss as xmss_mod
+        from pyqrllib.pyqrllib import XmssFast
+
+        original = xmss_mod.WITH_XMSSMT
+        xmss_mod.WITH_XMSSMT = True
+        try:
+            seed = bytes([i for i in range(48)])
+            xmss = xmss_mod.XMSS(XmssFast(seed, 10))
+
+            self.assertEqual(b'\x10\x0a\x00', bytes(xmss.pk[:3]))
+            self.assertEqual(2 ** 20, xmss.number_signatures)
+            self.assertEqual(2 ** 20, xmss.remaining_signatures)
+            self.assertEqual(0, xmss.ots_index)
+            self.assertEqual(39, len(xmss.address))
+
+            message = b'hello xmssmt'
+            signature = xmss.sign(message)
+            self.assertGreater(len(signature), 5000)
+            self.assertTrue(xmss_mod.XMSS.validate_signature(message, signature, xmss.pk))
+            self.assertFalse(xmss_mod.XMSS.validate_signature(b'wrong', signature, xmss.pk))
+            self.assertTrue(xmss_mod.XMSS.validate_signature_shape(signature, xmss.pk))
+        finally:
+            xmss_mod.WITH_XMSSMT = original
+
+    def test_validate_signature_shape_xmssmt(self):
+        """
+        The cheap shape check accepts XMSS^MT signatures (whose size does not fit
+        the XMSS size/height rule) but still requires a non-empty signature.
+        """
+        import qsc.crypto.xmss as xmss_mod
+
+        xmssmt = XMSSMT(bytes([i for i in range(48)]))
+        signature = xmssmt.sign(b'shape')
+        pk = xmssmt.getPK()
+
+        self.assertTrue(xmss_mod.XMSS.validate_signature_shape(signature, pk))
+        self.assertFalse(xmss_mod.XMSS.validate_signature_shape(b'', pk))
+        # Invalid public key length is rejected
+        self.assertFalse(xmss_mod.XMSS.validate_signature_shape(signature, pk[:10]))
+        self.assertFalse(xmss_mod.XMSS.validate_signature_shape(signature, None))
+

@@ -705,6 +705,72 @@ class TestPublicAPI(TestCase):
 
             self.assertEqual(1, response.next_unused_ots_index)
 
+    def _ots_qrlnode(self, db_state):
+        qrlnode = QRLNode(mining_address=b'')
+        qrlnode.set_chain_manager(ChainManager(db_state))
+        return qrlnode
+
+    def test_getOTS_prefers_onchain_bitfield(self):
+        """
+        GetOTS returns the on-chain bitfield result and does not fall back to
+        deriving the index from signatures.
+        """
+        with set_qrl_dir('no_data'):
+            db_state = State()
+            alice_xmss = get_alice_xmss()
+            optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+                                                                   nonce=0,
+                                                                   balance=0,
+                                                                   ots_bitfield_used_page=0,
+                                                                   transaction_hash_count=0,
+                                                                   tokens_count=0,
+                                                                   lattice_pk_count=0,
+                                                                   slaves_count=0,
+                                                                   multi_sig_address_count=0)
+            AddressState.put_addresses_state(db_state, {alice_xmss.address: optimized_address_state})
+
+            qrlnode = self._ots_qrlnode(db_state)
+            service = PublicAPIService(qrlnode)
+            context = Mock(spec=ServicerContext)
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+
+            qrlnode.get_OTS_from_signatures = Mock(return_value=42)
+            response = service.GetOTS(request=request, context=context)
+
+            self.assertEqual(0, response.next_unused_ots_index)
+            qrlnode.get_OTS_from_signatures.assert_not_called()
+
+    def test_getOTS_falls_back_to_signatures(self):
+        """
+        When the on-chain bitfield lookup yields no index, GetOTS derives the
+        next unused OTS index from the address's on-chain signatures.
+        """
+        with set_qrl_dir('no_data'):
+            db_state = State()
+            alice_xmss = get_alice_xmss()
+            optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+                                                                   nonce=0,
+                                                                   balance=0,
+                                                                   ots_bitfield_used_page=0,
+                                                                   transaction_hash_count=0,
+                                                                   tokens_count=0,
+                                                                   lattice_pk_count=0,
+                                                                   slaves_count=0,
+                                                                   multi_sig_address_count=0)
+            AddressState.put_addresses_state(db_state, {alice_xmss.address: optimized_address_state})
+
+            qrlnode = self._ots_qrlnode(db_state)
+            service = PublicAPIService(qrlnode)
+            context = Mock(spec=ServicerContext)
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+
+            qrlnode.get_ots = Mock(return_value=([], None, False))
+            qrlnode.get_OTS_from_signatures = Mock(return_value=42)
+            response = service.GetOTS(request=request, context=context)
+
+            self.assertEqual(42, response.next_unused_ots_index)
+            qrlnode.get_OTS_from_signatures.assert_called_once_with(alice_xmss.address)
+
     def test_getHeight(self):
         with set_qrl_dir('no_data'):
             db_state = State()

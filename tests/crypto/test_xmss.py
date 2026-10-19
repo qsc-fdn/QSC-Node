@@ -94,3 +94,17 @@ class TestXMSS(TestCase):
             XMSS.validate_signature(message, signature, None)
 
         self.assertFalse(XMSS.validate_signature(message, signature, xmss2.pk))
+
+    def test_validate_signature_shape(self):
+        """
+        The cheap structural check used by the API/p2p pre-filters: the signature
+        size must be consistent with the height encoded in the public key.
+        """
+        xmss = get_alice_xmss()
+        pk = xmss.pk
+        signature = xmss.sign(b"hello")
+
+        self.assertTrue(XMSS.validate_signature_shape(signature, pk))
+        self.assertFalse(XMSS.validate_signature_shape(b"", pk))
+        self.assertFalse(XMSS.validate_signature_shape(signature, None))
+        self.assertFalse(XMSS.validate_signature_shape(signature, pk[:10]))
