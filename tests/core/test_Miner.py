@@ -30,7 +30,7 @@ bob = get_bob_xmss()
 @patch('qsc.core.misc.ntp.getTime')
 class TestMiner(TestCase):
     def setUp(self):
-        self.time = 1526830525
+        self.time = 1728271370
         self.m_mining_qaddress = alice.qaddress
         self.m_mining_address = parse_qaddress(self.m_mining_qaddress)
 
@@ -127,7 +127,7 @@ class TestMiner(TestCase):
         In this test we  check that:
         1. If we don't have a block we're trying to mine on, it generates one on the fly.
         """
-        m_getTime.return_value = 1526830525
+        m_getTime.return_value = 1728271370
         self.miner._current_difficulty = StringToUInt256('1')
 
         blob, difficulty = self.miner.get_block_to_mine(self.m_mining_qaddress.encode(), self.txpool, self.parent_block,
@@ -135,14 +135,14 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '0014db80611fbf16e342a2afb8b77b1f513f9db21de3ff905c0c27ea0078c489248f37f9e2a22400000000000000000000000000000000004bfaabbf147f985be702a373183be1be77100b24')  # noqa
+                         '0021890251d4b0639c3e53b7a6c555ee2ca1bf8ba5800fd8069a2d20f955073cda20f492af1d820000000000000000000000000000000000bbe1ecb1883138df471b8e743198d772a437925c')  # noqa
 
     def test_get_block_to_mine_not_mining_upon_last_block(self, m_getTime, m_logger):
         """
         In this test we  check that:
         2. If we aren't mining upon the last block, it regenerates the blocktemplate.
         """
-        m_getTime.return_value = 1526830525
+        m_getTime.return_value = 1728271370
         self.miner._current_difficulty = StringToUInt256('1')
         m_mining_block = Mock(autospec=Block)
         m_mining_block.mining_blob.return_value = b'big_bad_blob'
@@ -154,7 +154,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '0014db80611fbf16e342a2afb8b77b1f513f9db21de3ff905c0c27ea0078c489248f37f9e2a22400000000000000000000000000000000004bfaabbf147f985be702a373183be1be77100b24')  # noqa
+                         '0021890251d4b0639c3e53b7a6c555ee2ca1bf8ba5800fd8069a2d20f955073cda20f492af1d820000000000000000000000000000000000bbe1ecb1883138df471b8e743198d772a437925c')  # noqa
 
     def test_get_block_to_mine_perfect_block_no_changes(self, m_getTime, m_logger):
         """

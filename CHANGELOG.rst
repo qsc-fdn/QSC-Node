@@ -47,6 +47,10 @@ Changed
   remains the full cryptographic check used by ``Transaction.validate``.
 - New configuration defaults from upstream (transaction pool sizes, block
   buffer, message buffer, TX push rate limits).
+- Test genesis data (``tests/data/core/genesis.yml`` and ``config.yml``) now
+  mirrors the QSC genesis instead of the old QRL one (60M reward / 100M balance
+  / QSC keys), and test block timestamps were moved past the new genesis
+  timestamp so the suite no longer depends on the stale QRL genesis.
 
 Version 1.0.0
 =============
