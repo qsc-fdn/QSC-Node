@@ -87,6 +87,7 @@ class TestQRLNode(TestCase):
 
         self.chain_manager = ChainManager(self.db_state)
         self.chain_manager.tx_pool = Mock(autospec=TransactionPool)
+        self.chain_manager.tx_pool.get_pending_ots_index.return_value = None
         mock_last_block = Mock(autospec=Block, name='mock last Block', block_number=2, headerhash=b'deadbeef')
         self.chain_manager._last_block = mock_last_block
         self.chain_manager.get_unconfirmed_transaction = Mock()
@@ -496,6 +497,68 @@ class TestQRLNode(TestCase):
 
         self.assertEqual(0, self.chain_manager.get_unused_ots_index2(alice.address))
         self.assertTrue(observed.get('lock_held'))
+
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    def test_get_OTS_from_signatures_considers_pending_pool(self, mock_get_optimized_address_state):
+        """
+        Submitted-but-unmined transactions in the transaction pool are taken into
+        account, so a just-submitted transfer is not missed.
+        """
+        alice = get_alice_xmss()
+        xmss2 = get_random_xmss()
+
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 0  # nothing committed yet
+        mock_get_optimized_address_state.return_value = addr_state
+
+        alice_pending = get_alice_xmss()
+        alice_pending.set_ots_index(3)
+        pending_tx = TransferTransaction.create(addrs_to=[xmss2.address],
+                                                amounts=[1],
+                                                message_data=None,
+                                                fee=1,
+                                                xmss_pk=alice_pending.pk)
+        pending_tx.sign(alice_pending)
+        self.assertEqual(3, pending_tx.ots_key)
+
+        self.chain_manager.tx_pool.get_pending_ots_index.return_value = pending_tx.ots_key
+        self.assertEqual(4, self.qrlnode.get_OTS_from_signatures(alice.address))
+
+    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures_uses_max_of_chain_and_pending(self,
+                                                                   mock_get_tx_metadata,
+                                                                   mock_get_optimized_address_state,
+                                                                   mock_get_transaction_hashes):
+        """
+        The result is the max over committed (chain) and pending (pool)
+        transactions.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        alice = get_alice_xmss()
+        alice_chain = get_alice_xmss()
+        alice_chain.set_ots_index(5)
+        xmss2 = get_random_xmss()
+
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 1
+        mock_get_optimized_address_state.return_value = addr_state
+
+        chain_tx = TransferTransaction.create(addrs_to=[xmss2.address],
+                                              amounts=[1],
+                                              message_data=None,
+                                              fee=1,
+                                              xmss_pk=alice_chain.pk)
+        chain_tx.sign(alice_chain)  # OTS index 5
+        get_tx_metadata.register_tx_metadata(chain_tx, 1)
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+        mock_get_transaction_hashes.return_value = [chain_tx.txhash]
+
+        # Pending tx with a lower index must not lower the result
+        self.chain_manager.tx_pool.get_pending_ots_index.return_value = 2
+        self.assertEqual(6, self.qrlnode.get_OTS_from_signatures(alice.address))
 
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     def test_get_optimized_address_state(self, mock_get_optimized_address_state):

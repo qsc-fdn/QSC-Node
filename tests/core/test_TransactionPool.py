@@ -261,6 +261,80 @@ class TestTransactionPool(TestCase):
         tx_timestamp = self.txpool.get_pending_transaction()
         self.assertIsNone(tx_timestamp)
 
+    def test_get_pending_ots_index(self):
+        """
+        get_pending_ots_index returns the highest OTS index over signed
+        transactions in both the validated and the pending pools.
+        """
+        alice = get_alice_xmss()
+        bob = get_bob_xmss()
+
+        tx_low = TransferTransaction.create(addrs_to=[bob.address],
+                                            amounts=[1],
+                                            message_data=None,
+                                            fee=1,
+                                            xmss_pk=alice.pk)
+        tx_low.sign(alice)  # OTS index 0
+
+        alice_hi = get_alice_xmss()
+        alice_hi.set_ots_index(4)
+        tx_hi = TransferTransaction.create(addrs_to=[bob.address],
+                                           amounts=[1],
+                                           message_data=None,
+                                           fee=1,
+                                           xmss_pk=alice_hi.pk)
+        tx_hi.sign(alice_hi)  # OTS index 4
+
+        # One validated (transaction_pool), one still pending (pending_tx_pool)
+        self.txpool.add_tx_to_pool(tx_low, 1, replacement_getTime())
+        self.txpool.update_pending_tx_pool(tx_hi, '127.0.0.1')
+
+        self.assertEqual(0, tx_low.ots_key)
+        self.assertEqual(4, tx_hi.ots_key)
+        self.assertEqual(4, self.txpool.get_pending_ots_index(alice.address))
+
+    def test_get_pending_ots_index_none(self):
+        alice = get_alice_xmss()
+        self.assertIsNone(self.txpool.get_pending_ots_index(alice.address))
+
+    def test_get_pending_ots_index_ignores_other_signers(self):
+        alice = get_alice_xmss()
+        bob = get_bob_xmss()
+
+        tx = TransferTransaction.create(addrs_to=[alice.address],
+                                        amounts=[1],
+                                        message_data=None,
+                                        fee=1,
+                                        xmss_pk=bob.pk)
+        tx.sign(bob)
+        self.txpool.add_tx_to_pool(tx, 1, replacement_getTime())
+
+        self.assertIsNone(self.txpool.get_pending_ots_index(alice.address))
+        self.assertEqual(tx.ots_key, self.txpool.get_pending_ots_index(bob.address))
+
+    def test_get_pending_transactions(self):
+        alice = get_alice_xmss()
+        bob = get_bob_xmss()
+
+        tx1 = TransferTransaction.create(addrs_to=[bob.address],
+                                         amounts=[1],
+                                         message_data=None,
+                                         fee=1,
+                                         xmss_pk=alice.pk)
+        tx1.sign(alice)
+        tx2 = TransferTransaction.create(addrs_to=[alice.address],
+                                         amounts=[1],
+                                         message_data=None,
+                                         fee=1,
+                                         xmss_pk=bob.pk)
+        tx2.sign(bob)
+
+        self.txpool.add_tx_to_pool(tx1, 1, replacement_getTime())
+        self.txpool.update_pending_tx_pool(tx2, '127.0.0.1')
+
+        hashes = {tx.txhash for tx in self.txpool.get_pending_transactions()}
+        self.assertEqual({tx1.txhash, tx2.txhash}, hashes)
+
     @patch('qsc.core.TransactionPool.logger')
     @patch('qsc.core.txs.Transaction.Transaction.from_pbdata', return_value=make_tx())
     @patch('qsc.core.TransactionPool.TransactionPool.add_tx_to_pool', return_value=True)

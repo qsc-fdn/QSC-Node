@@ -81,12 +81,14 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     application and re-orgs (block application holds the same lock, so a
     concurrently committed block cannot make the derived index stale).
 
-    They still reflect **only committed chain data**: transactions that are
-    submitted but not yet mined (in the transaction pool) are not counted, and
-    the returned index can be consumed by another actor before the caller signs
-    (TOCTOU). One-time-key reuse is catastrophic, so this derivation must be
-    used as a **reconciliation aid** (e.g. restoring a wallet) together with the
-    wallet's own OTS accounting - never as the sole allocator of an OTS index
+    The derivation also counts **submitted-but-unmined** transactions taken from
+    the transaction pool (``TransactionPool.get_pending_ots_index``), so a
+    just-submitted transfer is not missed. The pool is **node-local**, not
+    consensus data, so this is a best-effort guard: the returned index can still
+    be consumed by another actor before the caller signs (TOCTOU). One-time-key
+    reuse is catastrophic, so this derivation is a **reconciliation aid** (e.g.
+    restoring a wallet) together with the wallet's own OTS accounting - never as
+    the sole allocator of an OTS index
     when transactions may be submitted concurrently.
 
 **2. Optional XMSS^MT backend (very large tree height).**
