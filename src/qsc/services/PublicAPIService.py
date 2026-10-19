@@ -598,43 +598,22 @@ class PublicAPIService(PublicAPIServicer):
 
     @GrpcExceptionWrapper(qsc_pb2.GetOTSResp)
     def GetOTS(self, request: qsc_pb2.GetOTSReq, context) -> qsc_pb2.GetOTSResp:
-        def get_qaddress(addr_byte):
-            return "q" + bin2hstr(bytes(addr_byte))
-
-        def getOTSIndex(signatures): # NOTE: if lots of Txs, could slow?
-            max_ots_indx = 0
-            for signature in signatures:
-                if signature is not None:
-                    ots_indx = int.from_bytes(signature[:3], "big")
-                    if ots_indx > max_ots_indx:
-                        max_ots_indx = ots_indx
-            return max_ots_indx + 1
-
-        # compute OTS from signatures
-        tx_request = qsc_pb2.GetTransactionsByAddressReq(address=request.address, item_per_page=1000000, page_number=1)
-        response = self.GetTransactionsByAddress(tx_request, context)
-        signatures = []
-        qrl_address = get_qaddress(request.address)
-        for i in range(len(response.transactions_detail)):
-            tx_data = response.transactions_detail[i]
-            addr_from = get_qaddress(tx_data.addr_from)
-            if tx_data.tx:
-                #print(f'-> tx: {tx_data.tx.transfer}, {tx_data.tx.coinbase}')
-                if tx_data.tx.transfer:
-                    transfer = tx_data.tx.transfer
-                    for address_to, amount in zip(transfer.addrs_to, transfer.amounts):
-                        #print(f'-> address_to={address_to}, amount={amount}')
-                        if addr_from == qrl_address and qrl_address != get_qaddress(address_to):
-                            signatures.append(tx_data.tx.signature)
-        #print(f'-> signatures: {signatures}')
-        next_unused_ots_index_s = getOTSIndex(signatures)
-        #print(f'-> OTS index from signature: {next_unused_ots_index}')
-
         logger.debug("[PublicAPI] GetOTS")
-        ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = self.qrlnode.get_ots(request.address, request.page_from, request.page_count, request.unused_ots_index_from) # not working?
+        ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = \
+            self.qrlnode.get_ots(request.address,
+                                 request.page_from,
+                                 request.page_count,
+                                 request.unused_ots_index_from)
+
         if next_unused_ots_index is None:
-            next_unused_ots_index = next_unused_ots_index_s
-        response = qsc_pb2.GetOTSResp(ots_bitfield_by_page=ots_bitfield_by_page, next_unused_ots_index=next_unused_ots_index, unused_ots_index_found=unused_ots_index_found)
+            # Fall back to deriving the index from signatures already committed
+            # to the chain so a wallet restored from a seed can reconcile the
+            # OTS state it has consumed.
+            next_unused_ots_index = self.qrlnode.get_OTS_from_signatures(request.address)
+
+        response = qsc_pb2.GetOTSResp(ots_bitfield_by_page=ots_bitfield_by_page,
+                                      next_unused_ots_index=next_unused_ots_index,
+                                      unused_ots_index_found=unused_ots_index_found)
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetHeightResp)

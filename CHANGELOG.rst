@@ -23,6 +23,21 @@ Added
 - Additional test coverage (Indexer, address rule, multisig expiry, lattice
   transactions, grpcProxy).
 
+QSC-specific features
+---------------------
+
+- **OTS index from chain data.** ``QRLNode.get_OTS_from_signatures(address)``
+  recovers the next unused OTS index from the signatures of an address's
+  transactions already on-chain; ``PublicAPIService.GetOTS`` uses it as a
+  fallback when the on-chain bitfield lookup yields nothing. Covered by new
+  tests in ``tests/core/test_qrlnode.py``.
+- **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
+  ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
+  and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /
+  ``XMSSMTDescriptor``) and ``XMSS.validate_signature_shape`` handles XMSS^MT
+  signatures. Enabled by ``WITH_XMSSMT`` (off by default, as it changes
+  addresses). Covered by ``tests/crypto/test_xmssmt.py``.
+
 Changed
 -------
 

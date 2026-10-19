@@ -388,6 +388,12 @@ class XMSS(object):
         if PK is None or len(PK) != 67:
             return False
 
+        # XMSS^MT keys use a different (much larger) signature size, so the
+        # XMSS size/height rule below does not apply. Defer to the full
+        # cryptographic check for these.
+        if (PK[0] >> 4) == 1:
+            return len(signature) > 0
+
         try:
             height = XMSS.get_height_from_sig_size(len(signature))
         except Exception:

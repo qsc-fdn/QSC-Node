@@ -46,14 +46,49 @@ Consensus and behaviour
   added ``XMSS.validate_signature_shape`` for the cheap pre-checks upstream
   applies in ``PublicAPIService.PushTransaction`` and the p2p transaction
   handler.
-* **XMSS^MT** signing is disabled by default (``WITH_XMSSMT = False``); the
-  released ``pyqrllib`` does not expose an XMSSMT signature type. See
-  :ref:`development`.
 * **Default peer list is empty.** Upstream ships hardcoded public peers;
   we ship none and expect peers to be configured explicitly.
 * **Genesis** was regenerated with a valid XMSS descriptor byte and the
   hardcoded genesis header hash was updated to match.
 * Configuration defaults differ (ports, genesis parameters, etc.).
+
+QSC-specific features
+---------------------
+
+Beyond the rename, the fork adds two features on top of QRL:
+
+**1. Deriving the OTS index from chain data.**
+``QRLNode.get_OTS_from_signatures(address)`` recovers the next unused OTS index
+for an address directly from the signatures of the transactions it has already
+signed on-chain. Every XMSS signature encodes its OTS index in the first four
+bytes, so the index can be reconstructed from the chain data independently of
+the (paginated) on-chain OTS bitfield. ``PublicAPIService.GetOTS`` uses it as a
+fallback when the bitfield lookup yields nothing (for example, when a wallet is
+restored from a seed and has no local OTS state). QRL only derives the index
+from the on-chain bitfield.
+
+The on-chain accounting itself is unchanged from QRL: an address stores
+``ots_bitfield`` / ``ots_bitfield_used_page`` / ``used_ots_key_count`` /
+``ots_counter`` in its state, and ``AddressState.get_unused_ots_index`` scans
+the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
+``ots_counter`` (the mechanism that keeps very large trees cheap).
+
+**2. Optional XMSS^MT backend (very large tree height).**
+``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
+``XMSS`` and is selected with ``WITH_XMSSMT`` in ``qsc/crypto/xmss.py``. Its
+descriptor is ``b'\x10\x0a\x00'`` (signature type 1, SHA2-256, **height 20** →
+2²⁰ ≈ 1,048,576 one-time keys).
+
+The released ``pyqrllib`` has no dedicated XMSS^MT signature type (it reserves
+type 1 for MULTISIG), so ``QRLHelper.getAddress`` / ``QRLDescriptor.fromBytes``
+reject that descriptor. ``xmssmt.py`` therefore computes the address and
+descriptor in Python (``XMSSMT.address_from_extended_pk`` /
+``XMSSMTDescriptor``); the algorithm is verified against ``QRLHelper.getAddress``
+for standard XMSS keys (see ``tests/crypto/test_xmssmt.py``).
+
+``WITH_XMSSMT`` is **off by default**: enabling it changes every address (the
+XMSS^MT public key differs from the XMSS one), which is a hard fork. Turning it
+on requires the compiled ``xmssmt_wrapper`` extension. See :ref:`development`.
 
 Native dependencies
 ~~~~~~~~~~~~~~~~~~~
