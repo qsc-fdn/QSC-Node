@@ -35,8 +35,13 @@ QSC-specific features
   and ``ChainManager.get_unused_ots_index2`` now run under the chain lock so OTS
   index reads are a single consistent snapshot (previously they could interleave
   with block application, risking a stale index and one-time-key reuse). The
-  chain-derived index still ignores the transaction pool, so it remains a
-  reconciliation aid rather than a standalone allocator (documented).
+  chain-derived index also counts submitted-but-unmined transactions via
+  ``TransactionPool.get_pending_ots_index``; the pool is node-local, so it
+  remains a reconciliation aid rather than a standalone allocator (documented).
+- **TransactionPool thread safety.** The pool (both the pending and validated
+  heaps) is now guarded by an ``RLock``; previously it had no lock despite being
+  touched from the reactor, miner and gRPC/p2p threads. ``check_stale_txn``
+  broadcasts outside the lock.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /

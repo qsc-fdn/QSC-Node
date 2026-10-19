@@ -625,37 +625,53 @@ class QRLNode:
     def get_OTS_from_signatures(self, address: bytes) -> Optional[int]:
         """
         Derive the next unused OTS index for an address from the signatures of
-        the transactions it has already signed on the chain.
+        the transactions it has signed, on the chain and in the transaction pool.
 
         Every XMSS signature encodes the OTS index in its first four bytes, so
-        the index can be recovered directly from the chain data, independently
-        of the (paginated) on-chain OTS bitfield. This is useful to reconcile an
-        address (e.g. a wallet restored from a seed that has no local OTS
-        state) against what the chain has already consumed.
+        the index can be recovered directly from the signature bytes,
+        independently of the (paginated) on-chain OTS bitfield. This is useful to
+        reconcile an address (e.g. a wallet restored from a seed that has no
+        local OTS state) against what has already been consumed.
 
         Returns ``max(ots_index) + 1`` over the address's signed transactions,
         or ``None`` when the address has not signed any transaction.
 
-        Concurrency: the scan runs under the chain lock, so it observes a single
-        consistent point in time with respect to block application and re-orgs.
+        Concurrency: the on-chain scan runs under the chain lock, so it observes
+        a single consistent point in time with respect to block application and
+        re-orgs. Submitted-but-unmined transactions are additionally taken from
+        the transaction pool (its own lock) so a just-submitted transfer is not
+        missed.
 
-        This reflects only *committed* chain data; transactions still in the
-        transaction pool are not counted. It must therefore not be used on its
-        own to allocate an OTS index while transactions may be submitted
-        concurrently (that could reuse a one-time key). It is meant to reconcile
-        an address - e.g. a wallet restored from a seed with no local OTS state -
-        together with the wallet's own OTS accounting.
+        The pool is node-local, so this is a best-effort guard: it still cannot
+        be used on its own to allocate an OTS index while transactions may be
+        submitted concurrently (that could reuse a one-time key). It is meant to
+        reconcile an address together with the wallet's own OTS accounting.
         """
+
+        def ots_index_of(tx) -> Optional[int]:
+            if tx is None or isinstance(tx, CoinBase):
+                return None
+            try:
+                if bytes(QRLHelper.getAddress(tx.PK)) != address:
+                    return None
+            except Exception:
+                return None
+            try:
+                return tx.ots_key
+            except Exception:
+                return None
+
+        max_ots_index = -1
+
+        # 1. Transactions already committed on-chain (consistent snapshot).
         # Hold the chain lock for the whole scan so the transaction-hash count
-        # and every page are read as one consistent snapshot. Block application
-        # (which adds signatures and advances the OTS bitfield) also holds this
-        # lock, so a concurrently committed block cannot make the derived index
-        # stale - which would risk one-time-key reuse.
+        # and every page are read atomically. Block application (which adds
+        # signatures and advances the OTS bitfield) also holds this lock, so a
+        # concurrently committed block cannot make the derived index stale.
         with self._chain_manager.lock:
             address_state = self._chain_manager.get_optimized_address_state(address)
             transaction_hash_count = address_state.transaction_hash_count()
 
-            max_ots_index = -1
             start_item_index = 0
             while start_item_index < transaction_hash_count:
                 transaction_hashes = self._chain_manager.get_transaction_hashes(address, start_item_index)
@@ -666,32 +682,21 @@ class QRLNode:
                     metadata = self._chain_manager.get_tx_metadata(tx_hash)
                     if not metadata:
                         continue
-                    tx = metadata[0]
-                    if tx is None or isinstance(tx, CoinBase):
-                        continue
-
-                    try:
-                        signer = bytes(QRLHelper.getAddress(tx.PK))
-                    except Exception:
-                        continue
-
-                    if signer != address:
-                        continue
-
-                    try:
-                        ots_index = tx.ots_key
-                    except Exception:
-                        continue
-
-                    if ots_index > max_ots_index:
+                    ots_index = ots_index_of(metadata[0])
+                    if ots_index is not None and ots_index > max_ots_index:
                         max_ots_index = ots_index
 
                 start_item_index += config.dev.data_per_page
 
-            if max_ots_index < 0:
-                return None
+        # 2. Submitted-but-unmined transactions (best effort, node-local).
+        pending_ots_index = self._chain_manager.tx_pool.get_pending_ots_index(address)
+        if pending_ots_index is not None and pending_ots_index > max_ots_index:
+            max_ots_index = pending_ots_index
 
-            return max_ots_index + 1
+        if max_ots_index < 0:
+            return None
+
+        return max_ots_index + 1
 
     def get_multi_sig_spend_txs_by_address(self,
                                            address: bytes,
