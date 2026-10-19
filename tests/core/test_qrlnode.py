@@ -437,6 +437,66 @@ class TestQRLNode(TestCase):
 
         self.assertIsNone(self.qrlnode.get_OTS_from_signatures(alice.address))
 
+    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures_holds_chain_lock(self,
+                                                      mock_get_tx_metadata,
+                                                      mock_get_optimized_address_state,
+                                                      mock_get_transaction_hashes):
+        """
+        The signature scan runs under the chain lock, so it cannot interleave
+        with block application (which advances the OTS state) - a stale read
+        could hand out an already-used one-time key.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        alice = get_alice_xmss()
+        xmss2 = get_random_xmss()
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 1
+        mock_get_optimized_address_state.return_value = addr_state
+
+        tx = TransferTransaction.create(addrs_to=[xmss2.address],
+                                        amounts=[1],
+                                        message_data=None,
+                                        fee=1,
+                                        xmss_pk=alice.pk)
+        tx.sign(alice)
+        get_tx_metadata.register_tx_metadata(tx, 1)
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        lock = self.qrlnode._chain_manager.lock
+        observed = {}
+
+        def get_hashes(address, item_index):
+            observed['lock_held'] = lock._is_owned()
+            return [tx.txhash]
+
+        mock_get_transaction_hashes.side_effect = get_hashes
+
+        self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
+        self.assertTrue(observed.get('lock_held'))
+
+    @patch('qsc.core.ChainManager.ChainManager.get_unused_ots_index')
+    def test_get_unused_ots_index2_holds_chain_lock(self, mock_get_unused_ots_index):
+        """
+        Reading the next-unused OTS index from the on-chain bitfield is atomic
+        (holds the chain lock across the address-state and bitfield-page reads).
+        """
+        alice = get_alice_xmss()
+        lock = self.chain_manager.lock
+        observed = {}
+
+        def fake_get_unused_ots_index(*args, **kwargs):
+            observed['lock_held'] = lock._is_owned()
+            return 0
+
+        mock_get_unused_ots_index.side_effect = fake_get_unused_ots_index
+
+        self.assertEqual(0, self.chain_manager.get_unused_ots_index2(alice.address))
+        self.assertTrue(observed.get('lock_held'))
+
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     def test_get_optimized_address_state(self, mock_get_optimized_address_state):
         """
