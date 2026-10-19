@@ -251,7 +251,7 @@ def gen_blocks(block_count, state, miner_address):
     blocks = []
     block = None
     with mock.patch('qsc.core.misc.ntp.getTime') as time_mock:
-        time_mock.return_value = 1615270948
+        time_mock.return_value = 1728271370
         addresses_state = dict()
         for i in range(0, block_count):
             if i == 0:

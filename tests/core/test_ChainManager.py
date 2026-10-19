@@ -126,7 +126,7 @@ class TestChainManagerReal(TestCase):
         with patch.object(DifficultyTracker, 'get', return_value=ask_difficulty_tracker('2', config.dev)):
             self.chain_manager.load(self.genesis_block)
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
             from qsc.core.txs.CoinBase import CoinBase
             exploit_tx = CoinBase.create(config.dev, 250000000, alice.address, 1)
             exploit_tx.pbdata.signature = b'00000000'
@@ -170,7 +170,7 @@ class TestChainManagerReal(TestCase):
             transfer_transaction._data.nonce = 1
             transfer_transaction.sign(bob)
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             block_1 = Block.create(dev_config=config.dev,
                                    block_number=1,
@@ -221,7 +221,7 @@ class TestChainManagerReal(TestCase):
             slave_tx._data.nonce = 1
             self.assertTrue(slave_tx.validate())
             with patch('qsc.core.misc.ntp.getTime') as time_mock:
-                time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+                time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
                 block_1 = Block.create(dev_config=config.dev,
                                        block_number=1,
@@ -251,7 +251,7 @@ class TestChainManagerReal(TestCase):
 
             # Add fork block on genesis block
             with patch('qsc.core.misc.ntp.getTime') as time_mock:
-                time_mock.return_value = 1715270948  # Very high to get an easy difficulty
+                time_mock.return_value = 1728271370  # Very high to get an easy difficulty
                 fork_block = Block.create(dev_config=config.dev,
                                           block_number=1,
                                           prev_headerhash=self.genesis_block.headerhash,
@@ -369,7 +369,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=bob_xmss.pk)
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -567,7 +567,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=alice_xmss.pk)
             multi_sig_vote1.sign(alice_xmss)
             multi_sig_vote1.pbdata.nonce = 3
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             # Blocks 1-4 reuse the proven setup (and mining nonces) from test_add_block2
             # to reach a real state where VoteStats records alice's vote1.
@@ -672,7 +672,7 @@ class TestChainManagerReal(TestCase):
         """
         with patch.object(DifficultyTracker, 'get', return_value=ask_difficulty_tracker('2', config.dev)):
             self.chain_manager.load(self.genesis_block)
-            time_mock.return_value = 1615270948
+            time_mock.return_value = 1728271370
 
             alice_xmss = get_alice_xmss(4)
 
@@ -760,7 +760,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=bob_xmss.pk)
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -929,7 +929,7 @@ class TestChainManagerReal(TestCase):
             lattice_pk.sign(alice_xmss)
             lattice_pk.pbdata.nonce = 1
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -1071,7 +1071,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote1.sign(alice_xmss)
             multi_sig_vote1.pbdata.nonce = 3
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -1169,7 +1169,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=bob_xmss.pk)
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -1386,7 +1386,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote3.sign(alice_xmss)
             multi_sig_vote3.pbdata.nonce = 4
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -1607,7 +1607,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote3.sign(alice_xmss)
             multi_sig_vote3.pbdata.nonce = 4
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             block_1 = Block.create(dev_config=config.dev,
                                    block_number=1,
@@ -1708,7 +1708,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote2.sign(alice_xmss)
             multi_sig_vote2.pbdata.nonce = 4
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             block_1 = Block.create(dev_config=config.dev,
                                    block_number=1,
@@ -1828,7 +1828,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote4.sign(bob_xmss)
             multi_sig_vote4.pbdata.nonce = 3
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -2163,7 +2163,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote4.sign(bob_xmss)
             multi_sig_vote4.pbdata.nonce = 3
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -2699,7 +2699,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -2835,7 +2835,7 @@ class TestChainManagerReal(TestCase):
             slave_txn2.sign(alice_xmss)
             slave_txn2.pbdata.nonce = 2
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             block_1 = Block.create(dev_config=config.dev,
                                    block_number=1,
@@ -2962,7 +2962,7 @@ class TestChainManagerReal(TestCase):
             transfer_txn.sign(random_xmss2)
             transfer_txn.pbdata.nonce = 1
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             block_1 = Block.create(dev_config=config.dev,
                                    block_number=1,
@@ -3043,7 +3043,7 @@ class TestChainManagerReal(TestCase):
             slave_txn2.sign(alice_xmss)
             slave_txn2.pbdata.nonce = 2
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             block_1 = Block.create(dev_config=config.dev,
                                    block_number=1,
@@ -3100,7 +3100,7 @@ class TestChainManagerReal(TestCase):
             self.chain_manager.load(self.genesis_block)
             alice_xmss = get_alice_xmss(4)
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             prev_block = self.genesis_block
             prev_block_alt = self.genesis_block
@@ -3213,7 +3213,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=bob_xmss.pk)
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -3465,7 +3465,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote4.sign(bob_xmss)
             multi_sig_vote4.pbdata.nonce = 3
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -3790,7 +3790,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote4.sign(bob_xmss)
             multi_sig_vote4.pbdata.nonce = 3
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -4338,7 +4338,7 @@ class TestChainManagerReal(TestCase):
             multi_sig_vote1.sign(alice_xmss)
             multi_sig_vote1.pbdata.nonce = 3
 
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -4434,7 +4434,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=bob_xmss.pk)
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,
@@ -4530,7 +4530,7 @@ class TestChainManagerReal(TestCase):
                                                   xmss_pk=bob_xmss.pk)
             multi_sig_vote2.sign(bob_xmss)
             multi_sig_vote2.pbdata.nonce = 2
-            time_mock.return_value = 1615270948  # Very high to get an easy difficulty
+            time_mock.return_value = 1728271370  # Very high to get an easy difficulty
 
             seed_block = self.chain_manager.get_block_by_number(self._qn.get_seed_height(1))
             block_1 = Block.create(dev_config=config.dev,

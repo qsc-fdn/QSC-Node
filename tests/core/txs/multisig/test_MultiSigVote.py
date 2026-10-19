@@ -431,7 +431,7 @@ class TestMultiSigVoteExpiry(MultiSigExpiryTestCase):
         block = Block.create(dev_config=config.dev,
                              block_number=self.tip - 2,
                              prev_headerhash=b'\x04' * 32,
-                             prev_timestamp=1526830525,
+                             prev_timestamp=1728271370,
                              transactions=spends,
                              miner_address=self.bob.address,
                              seed_height=0,

@@ -15,10 +15,10 @@ from qsc.crypto.misc import sha256
 logger.initialize_default()
 
 
-@mock.patch('qsc.core.misc.ntp.getTime', return_value=1615270948)
+@mock.patch('qsc.core.misc.ntp.getTime', return_value=1728271370)
 class TestBlockHeader(TestCase):
     def setUp(self):
-        with mock.patch('qsc.core.misc.ntp.getTime', return_value=1615270948) as time_mock:
+        with mock.patch('qsc.core.misc.ntp.getTime', return_value=1728271370) as time_mock:
             self.block_header = BlockHeader.create(config.dev,
                                                    1,
                                                    sha256(b'prev'),
@@ -73,15 +73,15 @@ class TestBlockHeader(TestCase):
         self.assertIsNotNone(self.block_header)  # just to avoid warnings
 
     def test_blob(self, time_mock):
-        self.assertEqual('00501846b24200c31fca7172a7f701ae50322579cfdf1d7777daab4ce6ead70b76debb2c51a1'
-                          'c700000000000000000000000000000000002b80aecec05ad5c7c4f2259c8f69e2966a6ce102',
+        self.assertEqual('0020a70364ecd54d7b2183dae8d560401ad2083eb067f2f23e102576fe8b19a2178c22d91e43dc'
+                          '000000000000000000000000000000000012c2b06e3393e7289161850ec8e8e99df30518d0',
                           bin2hstr(self.block_header.mining_blob(config.dev)))
         self.assertEqual(config.dev.mining_blob_size_in_bytes, len(self.block_header.mining_blob(config.dev)))
 
     def test_hash(self, time_mock):
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('02c6bf280352a33cf54aef1dae792f9ae61f02fb07ddb6f53260e730ef134a45', bin2hstr(header_hash))
+        self.assertEqual('967688dce6d30b7eb8d168b9f3d887a5d95f9c913e538aedbdd6e1444d86ccd2', bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash), bin2hstr(self.block_header.headerhash))
 
@@ -92,7 +92,7 @@ class TestBlockHeader(TestCase):
 
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('586207c560d0e46ff4495b1a7a0c1dd02c148fe302a6fa65db1b3f0b1b6c11e6',
+        self.assertEqual('31d7a7c43da6fdb25cd7a3ac7b570de0d84a9132f3eb242603da25313f421708',
                           bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash),
@@ -112,14 +112,14 @@ class TestBlockHeader(TestCase):
         result = self.block_header.validate(self.fee_reward, self.coinbase_amount,
                                             self.block_header.tx_merkle_root, config.dev)
         self.assertFalse(result)
-        time_mock.return_value = 1615270948
+        time_mock.return_value = 1728271370
 
         # Block came out before Genesis block?!
         self.block_header._data.timestamp_seconds = 0
         result = self.block_header.validate(self.fee_reward, self.coinbase_amount,
                                             self.block_header.tx_merkle_root, config.dev)
         self.assertFalse(result)
-        self.block_header._data.timestamp_seconds = 1615270948
+        self.block_header._data.timestamp_seconds = 1728271370
 
     def test_validate_fail_headerhash(self, time_mock):
         # BlockHeader recalculates the headerhash. If the recalculation is different...
