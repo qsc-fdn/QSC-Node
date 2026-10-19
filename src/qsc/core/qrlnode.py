@@ -620,18 +620,60 @@ class QRLNode:
 
         return response
 
-    def get_OTS_from_signatures(self, address: bytes):
+    def get_OTS_from_signatures(self, address: bytes) -> Optional[int]:
+        """
+        Derive the next unused OTS index for an address from the signatures of
+        the transactions it has already signed on the chain.
 
+        Every XMSS signature encodes the OTS index in its first four bytes, so
+        the index can be recovered directly from the chain data, independently
+        of the (paginated) on-chain OTS bitfield. This is useful to reconcile an
+        address (e.g. a wallet restored from a seed that has no local OTS
+        state) against what the chain has already consumed.
 
+        Returns ``max(ots_index) + 1`` over the address's signed transactions,
+        or ``None`` when the address has not signed any transaction.
+        """
+        address_state = self._chain_manager.get_optimized_address_state(address)
+        transaction_hash_count = address_state.transaction_hash_count()
 
-        
-        pass
+        max_ots_index = -1
+        start_item_index = 0
+        while start_item_index < transaction_hash_count:
+            transaction_hashes = self._chain_manager.get_transaction_hashes(address, start_item_index)
+            if not transaction_hashes:
+                break
 
+            for tx_hash in transaction_hashes:
+                metadata = self._chain_manager.get_tx_metadata(tx_hash)
+                if not metadata:
+                    continue
+                tx = metadata[0]
+                if tx is None or isinstance(tx, CoinBase):
+                    continue
 
+                try:
+                    signer = bytes(QRLHelper.getAddress(tx.PK))
+                except Exception:
+                    continue
 
+                if signer != address:
+                    continue
 
+                try:
+                    ots_index = tx.ots_key
+                except Exception:
+                    continue
 
+                if ots_index > max_ots_index:
+                    max_ots_index = ots_index
 
+            start_item_index += config.dev.data_per_page
+
+        if max_ots_index < 0:
+            return None
+
+        return max_ots_index + 1
 
     def get_multi_sig_spend_txs_by_address(self,
                                            address: bytes,

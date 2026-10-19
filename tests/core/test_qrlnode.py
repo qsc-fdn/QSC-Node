@@ -222,6 +222,82 @@ class TestQRLNode(TestCase):
 
         self.assertEqual(balance, 100)
 
+    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures(self,
+                                     mock_get_tx_metadata,
+                                     mock_get_optimized_address_state,
+                                     mock_get_paginated_data):
+        """
+        QRLNode.get_OTS_from_signatures() derives the next unused OTS index from
+        the signatures of the address's transactions already committed on-chain.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        xmss = get_alice_xmss()
+        xmss2 = get_random_xmss()
+        addr_state = OptimizedAddressState.get_default(xmss.address)
+        addr_state.pbdata.transaction_hash_count = 2
+        mock_get_optimized_address_state.return_value = addr_state
+
+        # Two transfers signed by alice consume OTS indices 0 and 1
+        tx1 = TransferTransaction.create(addrs_to=[xmss2.address],
+                                         amounts=[10],
+                                         message_data=None,
+                                         fee=1,
+                                         xmss_pk=xmss.pk)
+        tx1.sign(xmss)
+        get_tx_metadata.register_tx_metadata(tx1, 1)
+
+        tx2 = TransferTransaction.create(addrs_to=[xmss2.address],
+                                         amounts=[10],
+                                         message_data=None,
+                                         fee=1,
+                                         xmss_pk=xmss.pk)
+        tx2.sign(xmss)
+        get_tx_metadata.register_tx_metadata(tx2, 1)
+
+        mock_get_paginated_data.return_value = [tx1.txhash, tx2.txhash]
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        self.assertEqual(0, tx1.ots_key)
+        self.assertEqual(1, tx2.ots_key)
+        self.assertEqual(2, self.qrlnode.get_OTS_from_signatures(xmss.address))
+
+    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures_no_signed_tx(self,
+                                                  mock_get_tx_metadata,
+                                                  mock_get_optimized_address_state,
+                                                  mock_get_paginated_data):
+        """
+        An address that has not signed any transaction (or whose transactions
+        were signed by another key) has no derivable OTS index.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        xmss = get_alice_xmss()
+        xmss2 = get_random_xmss()
+        addr_state = OptimizedAddressState.get_default(xmss.address)
+        addr_state.pbdata.transaction_hash_count = 1
+        mock_get_optimized_address_state.return_value = addr_state
+
+        # Transaction signed by a different key
+        tx1 = TransferTransaction.create(addrs_to=[xmss.address],
+                                         amounts=[10],
+                                         message_data=None,
+                                         fee=1,
+                                         xmss_pk=xmss2.pk)
+        tx1.sign(xmss2)
+        get_tx_metadata.register_tx_metadata(tx1, 1)
+
+        mock_get_paginated_data.return_value = [tx1.txhash]
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        self.assertIsNone(self.qrlnode.get_OTS_from_signatures(xmss.address))
+
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     def test_get_optimized_address_state(self, mock_get_optimized_address_state):
         """

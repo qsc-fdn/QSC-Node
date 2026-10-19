@@ -19,9 +19,37 @@ _desc_bytes = b'\x10\x0a\x00' # NOTE: XMSSMT, SHA2-256, height=20
 VERBOSE = False
 ##############################################################
 
+
+class XMSSMTDescriptor(object):
+    """
+    Lightweight descriptor for XMSS^MT keys.
+
+    The released pyqrllib has no dedicated XMSS^MT signature type (it reserves
+    signature type 1 for MULTISIG), so ``QRLDescriptor.fromBytes`` rejects our
+    descriptor byte. This exposes the same accessors without validating it.
+    """
+
+    def __init__(self, desc_bytes):
+        self._descr = bytes(desc_bytes)
+
+    def getHashFunction(self):
+        return self._descr[0] & 0x0F
+
+    def getSignatureType(self):
+        return (self._descr[0] >> 4) & 0x0F
+
+    def getHeight(self):
+        return (self._descr[1] & 0x0F) << 1
+
+    def getAddrFormatType(self):
+        return (self._descr[1] & 0xF0) >> 4
+
+    def getBytes(self):
+        return self._descr
+
+
 class XMSSMT(object):
-    def __init__(self, seed, height=20, hash_function=None):
-        # Convert parameter string to OID
+    def __init__(self, seed, height=20, hash_function=None):        # Convert parameter string to OID
         try:
             oid = xmssmt.str_to_oid(_param_str)
             #if VERBOSE: print(f"OID for '{_param_str}': {oid}")
@@ -48,7 +76,7 @@ class XMSSMT(object):
 
 
     def getDescriptor(self):
-        return QRLDescriptor.fromBytes(_desc_bytes)
+        return XMSSMTDescriptor(_desc_bytes)
 
     def getHeight(self):
         return 20
@@ -67,10 +95,24 @@ class XMSSMT(object):
         ots_idx, rs = XMSSMT.get_ots_index_and_remaining_signatures(self.params, self.sk)
         return rs
 
+    @staticmethod
+    def address_from_extended_pk(extended_pk: bytes) -> bytes:
+        """
+        Compute a QRL address from an extended public key without going through
+        ``QRLHelper.getAddress`` (which parses - and rejects - the XMSS^MT
+        descriptor).
+
+        address = descriptor(3) + sha256(extended_pk)(32) + sha256(body)[-4:](4)
+        """
+        extended_pk = bytes(extended_pk)
+        descr = extended_pk[:3]
+        hashed_key = hashlib.sha256(extended_pk).digest()
+        body = descr + hashed_key
+        checksum = hashlib.sha256(body).digest()[-4:]
+        return body + checksum
+
     def getAddress(self):
-        pk = self.getPK()
-        if VERBOSE: print(f'-> pk={pk}, length={len(pk)}')
-        return QRLHelper.getAddress(pk)
+        return XMSSMT.address_from_extended_pk(self.getPK())
 
     def getIndex(self):
         ots_idx, rs = XMSSMT.get_ots_index_and_remaining_signatures(self.params, self.sk)

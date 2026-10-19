@@ -121,11 +121,21 @@ OpenSSL include/library paths. After populating the reference sources::
 
 .. note::
 
-    XMSS^MT signing is disabled by default (``WITH_XMSSMT = False`` in
-    ``src/qsc/crypto/xmss.py``). The released ``pyqrllib`` reserves descriptor
-    signature type ``1`` for multi-sig and does not expose a dedicated XMSSMT
-    type, so the custom XMSSMT descriptor is rejected. The node falls back to
-    standard XMSS.
+    The released ``pyqrllib`` reserves descriptor signature type ``1`` for
+    multi-sig and does not expose a dedicated XMSS^MT type, so
+    ``QRLHelper.getAddress`` / ``QRLDescriptor.fromBytes`` reject the XMSS^MT
+    descriptor. ``qsc.crypto.xmssmt`` works around this by computing the address
+    and descriptor in Python (``XMSSMT.address_from_extended_pk`` /
+    ``XMSSMTDescriptor``); the algorithm is checked against pyqrllib in
+    ``tests/crypto/test_xmssmt.py``.
+
+    ``WITH_XMSSMT`` (``src/qsc/crypto/xmss.py``) is **off by default** because
+    enabling it changes every address (a hard fork). With the wrapper built you
+    can exercise it directly::
+
+        from qsc.crypto.xmssmt.xmssmt import XMSSMT
+        m = XMSSMT(bytes(range(48)))     # height 20 -> 2**20 OTS keys
+        m.getAddress(); m.sign(b'msg'); m.getRemainingSignatures()
 
 Running the tests
 -----------------
