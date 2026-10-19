@@ -31,6 +31,12 @@ QSC-specific features
   transactions already on-chain; ``PublicAPIService.GetOTS`` uses it as a
   fallback when the on-chain bitfield lookup yields nothing. Covered by new
   tests in ``tests/core/test_qrlnode.py``.
+- **OTS concurrency safety.** ``get_OTS_from_signatures``, ``QRLNode.get_ots``
+  and ``ChainManager.get_unused_ots_index2`` now run under the chain lock so OTS
+  index reads are a single consistent snapshot (previously they could interleave
+  with block application, risking a stale index and one-time-key reuse). The
+  chain-derived index still ignores the transaction pool, so it remains a
+  reconciliation aid rather than a standalone allocator (documented).
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /

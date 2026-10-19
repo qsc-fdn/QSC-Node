@@ -1350,12 +1350,18 @@ class ChainManager:
         """
         Convenience wrapper for get_unused_ots_index that reads bitfield pages
         straight from the state DB (no pre-loaded caches).
+
+        Holds the chain lock so the address state and every bitfield page are
+        read as one consistent snapshot: block application (which writes OTS
+        keys) also holds this lock, so the index cannot be observed stale with
+        respect to a block that is being committed concurrently.
         """
-        return self.get_unused_ots_index(addresses_bitfield=dict(),
-                                         addresses_state=dict(),
-                                         address=address,
-                                         paginated_bitfield=PaginatedBitfield(False, self._state._db),
-                                         start_ots_index=start_ots_index)
+        with self.lock:
+            return self.get_unused_ots_index(addresses_bitfield=dict(),
+                                             addresses_state=dict(),
+                                             address=address,
+                                             paginated_bitfield=PaginatedBitfield(False, self._state._db),
+                                             start_ots_index=start_ots_index)
 
     def get_unused_ots_index(self,
                              addresses_bitfield: dict,

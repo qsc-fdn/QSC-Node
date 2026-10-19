@@ -412,20 +412,22 @@ class QRLNode:
         if not OptimizedAddressState.address_is_valid(address):
             return None, None, None
 
-        max_bitfield = 2 ** OptimizedAddressState.get_height_from_address(address)
-        max_pages = (max_bitfield // config.dev.ots_tracking_per_page) + 1
-        page_from = min(page_from, max_pages)
-        max_pages = min(page_from + page_count - 1, max_pages)
-        #print(f'-> [qrlnode] max_bitfield={max_bitfield}, pages: {page_from} to {max_pages}')
+        # Read the bitfield pages and the next-unused index as a single
+        # consistent snapshot under the chain lock (block application, which
+        # advances the OTS bitfield, holds the same lock).
+        with self._chain_manager.lock:
+            max_bitfield = 2 ** OptimizedAddressState.get_height_from_address(address)
+            max_pages = (max_bitfield // config.dev.ots_tracking_per_page) + 1
+            page_from = min(page_from, max_pages)
+            max_pages = min(page_from + page_count - 1, max_pages)
 
-        bitfields = list()
-        for page in range(page_from, max_pages + 1):
-            bitfield = self._chain_manager.get_bitfield(address, page)
-            #print(f'-> bitfield: {bitfield}')
-            bitfields.append(qsc_pb2.OTSBitfieldByPage(ots_bitfield=bitfield, page_number=page))
+            bitfields = list()
+            for page in range(page_from, max_pages + 1):
+                bitfield = self._chain_manager.get_bitfield(address, page)
+                bitfields.append(qsc_pb2.OTSBitfieldByPage(ots_bitfield=bitfield, page_number=page))
 
-        unused_ots_index = self._chain_manager.get_unused_ots_index2(address, unused_ots_index_from)
-        unused_ots_index_found = unused_ots_index is not None
+            unused_ots_index = self._chain_manager.get_unused_ots_index2(address, unused_ots_index_from)
+            unused_ots_index_found = unused_ots_index is not None
 
         return bitfields, unused_ots_index, unused_ots_index_found
 
@@ -633,47 +635,63 @@ class QRLNode:
 
         Returns ``max(ots_index) + 1`` over the address's signed transactions,
         or ``None`` when the address has not signed any transaction.
+
+        Concurrency: the scan runs under the chain lock, so it observes a single
+        consistent point in time with respect to block application and re-orgs.
+
+        This reflects only *committed* chain data; transactions still in the
+        transaction pool are not counted. It must therefore not be used on its
+        own to allocate an OTS index while transactions may be submitted
+        concurrently (that could reuse a one-time key). It is meant to reconcile
+        an address - e.g. a wallet restored from a seed with no local OTS state -
+        together with the wallet's own OTS accounting.
         """
-        address_state = self._chain_manager.get_optimized_address_state(address)
-        transaction_hash_count = address_state.transaction_hash_count()
+        # Hold the chain lock for the whole scan so the transaction-hash count
+        # and every page are read as one consistent snapshot. Block application
+        # (which adds signatures and advances the OTS bitfield) also holds this
+        # lock, so a concurrently committed block cannot make the derived index
+        # stale - which would risk one-time-key reuse.
+        with self._chain_manager.lock:
+            address_state = self._chain_manager.get_optimized_address_state(address)
+            transaction_hash_count = address_state.transaction_hash_count()
 
-        max_ots_index = -1
-        start_item_index = 0
-        while start_item_index < transaction_hash_count:
-            transaction_hashes = self._chain_manager.get_transaction_hashes(address, start_item_index)
-            if not transaction_hashes:
-                break
+            max_ots_index = -1
+            start_item_index = 0
+            while start_item_index < transaction_hash_count:
+                transaction_hashes = self._chain_manager.get_transaction_hashes(address, start_item_index)
+                if not transaction_hashes:
+                    break
 
-            for tx_hash in transaction_hashes:
-                metadata = self._chain_manager.get_tx_metadata(tx_hash)
-                if not metadata:
-                    continue
-                tx = metadata[0]
-                if tx is None or isinstance(tx, CoinBase):
-                    continue
+                for tx_hash in transaction_hashes:
+                    metadata = self._chain_manager.get_tx_metadata(tx_hash)
+                    if not metadata:
+                        continue
+                    tx = metadata[0]
+                    if tx is None or isinstance(tx, CoinBase):
+                        continue
 
-                try:
-                    signer = bytes(QRLHelper.getAddress(tx.PK))
-                except Exception:
-                    continue
+                    try:
+                        signer = bytes(QRLHelper.getAddress(tx.PK))
+                    except Exception:
+                        continue
 
-                if signer != address:
-                    continue
+                    if signer != address:
+                        continue
 
-                try:
-                    ots_index = tx.ots_key
-                except Exception:
-                    continue
+                    try:
+                        ots_index = tx.ots_key
+                    except Exception:
+                        continue
 
-                if ots_index > max_ots_index:
-                    max_ots_index = ots_index
+                    if ots_index > max_ots_index:
+                        max_ots_index = ots_index
 
-            start_item_index += config.dev.data_per_page
+                start_item_index += config.dev.data_per_page
 
-        if max_ots_index < 0:
-            return None
+            if max_ots_index < 0:
+                return None
 
-        return max_ots_index + 1
+            return max_ots_index + 1
 
     def get_multi_sig_spend_txs_by_address(self,
                                            address: bytes,

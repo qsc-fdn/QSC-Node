@@ -73,6 +73,22 @@ The on-chain accounting itself is unchanged from QRL: an address stores
 the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
 ``ots_counter`` (the mechanism that keeps very large trees cheap).
 
+.. warning::
+
+    **Concurrency.** ``get_OTS_from_signatures`` and the on-chain index lookup
+    (``get_ots`` / ``ChainManager.get_unused_ots_index2``) run under the chain
+    lock, so they see a single consistent point in time with respect to block
+    application and re-orgs (block application holds the same lock, so a
+    concurrently committed block cannot make the derived index stale).
+
+    They still reflect **only committed chain data**: transactions that are
+    submitted but not yet mined (in the transaction pool) are not counted, and
+    the returned index can be consumed by another actor before the caller signs
+    (TOCTOU). One-time-key reuse is catastrophic, so this derivation must be
+    used as a **reconciliation aid** (e.g. restoring a wallet) together with the
+    wallet's own OTS accounting - never as the sole allocator of an OTS index
+    when transactions may be submitted concurrently.
+
 **2. Optional XMSS^MT backend (very large tree height).**
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
 ``XMSS`` and is selected with ``WITH_XMSSMT`` in ``qsc/crypto/xmss.py``. Its
