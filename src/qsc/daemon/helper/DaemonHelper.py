@@ -11,6 +11,7 @@ from pyqrllib.pyqrllib import mnemonic2bin, bin2hstr, hstr2bin
 
 from qsc.core import config
 from qsc.core.misc import logger
+from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
 from qsc.crypto.xmss import XMSS
 
@@ -281,28 +282,27 @@ class Wallet:
             return
 
     def save_wallet(self, filename):
-        with open(filename, "wb") as outfile:
-            address_items_asdict = [a._asdict() for a in self._address_items]
-            for a in address_items_asdict:
-                a["address"] = a.pop("qaddress")  # for backwards compatibility with webwallet
-                a.pop('encrypted')  # ver1 wallet AddressItems do not have encrypted field.
+        address_items_asdict = [a._asdict() for a in self._address_items]
+        for a in address_items_asdict:
+            a["address"] = a.pop("qaddress")  # for backwards compatibility with webwallet
+            a.pop('encrypted')  # ver1 wallet AddressItems do not have encrypted field.
 
-                slave_group_asdict = []
-                for slaves in a['slaves']:
-                    slave_list_asdict = []
-                    for i in range(len(slaves)):
-                        slave_list_asdict.append(slaves[i]._asdict())
-                        slave_list_asdict[i]["address"] = slave_list_asdict[i].pop("qaddress")
-                    slave_group_asdict.append(slave_list_asdict)
-                a['slaves'] = slave_group_asdict
+            slave_group_asdict = []
+            for slaves in a['slaves']:
+                slave_list_asdict = []
+                for i in range(len(slaves)):
+                    slave_list_asdict.append(slaves[i]._asdict())
+                    slave_list_asdict[i]["address"] = slave_list_asdict[i].pop("qaddress")
+                slave_group_asdict.append(slave_list_asdict)
+            a['slaves'] = slave_group_asdict
 
-            output = {
-                "addresses": address_items_asdict,
-                "encrypted": self.encrypted,
-                "version": 1
-            }
-            data_out = simplejson.dumps(output).encode('ascii')
-            outfile.write(data_out)
+        output = {
+            "addresses": address_items_asdict,
+            "encrypted": self.encrypted,
+            "version": 1
+        }
+        data_out = simplejson.dumps(output).encode('ascii')
+        atomic_write(filename, data_out)
 
     def decrypt_address_item(self, item: AddressItem, key: str):
         cipher = AESHelper(key)

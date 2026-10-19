@@ -4,7 +4,7 @@
 from unittest import TestCase
 import threading
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from pyqrllib.pyqrllib import bin2hstr, hstr2bin
 
 from qsc.daemon.walletd import WalletD
@@ -538,6 +538,35 @@ class TestWalletD(TestCase):
             self.assertEqual(2, len(pushed))
             ots_keys = sorted(Transaction.get_ots_from_signature(pb.signature) for pb in pushed)
             self.assertEqual([0, 1], ots_keys)
+
+    def test_sign_and_push_reserves_ots_index_before_signing(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            walletd._public_stub.PushTransaction = Mock(
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
+
+            qaddress = walletd.add_new_address(height=8)
+            index, _ = walletd._wallet.get_address_item(qaddress)
+            xmss = walletd._wallet.get_xmss_by_index(index)
+            self.assertEqual(0, xmss.ots_index)
+
+            bob_xmss = get_bob_xmss(4)
+            tx = TransferTransaction.create(addrs_to=[bob_xmss.address],
+                                            amounts=[1],
+                                            message_data=None,
+                                            fee=1,
+                                            xmss_pk=xmss.pk)
+
+            # A failed validation must not lose the reservation: the next index
+            # is written to disk *before* signing, so a crash/failure between
+            # signing and persisting can never cause the key to be reused.
+            with patch.object(TransferTransaction, 'validate', return_value=False):
+                with self.assertRaises(Exception):
+                    walletd.sign_and_push_transaction(tx, xmss, index)
+
+            self.assertFalse(walletd._public_stub.PushTransaction.called)
+            _, item_after = walletd._wallet.get_address_item(qaddress)
+            self.assertEqual(1, item_after.index)
 
     def test_relay_transfer_txn2(self):
         with set_qrl_dir("wallet_ver1"):

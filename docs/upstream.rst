@@ -96,7 +96,12 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     persist* for ``relay_*``/``add_new_address_with_slaves``. Without it two
     concurrent requests for the same address share the ``lru_cache``-d XMSS and
     can sign with the same one-time key; the lock makes the daemon (and the CLI,
-    which signs through it) allocate distinct OTS indices.
+    which signs through it) allocate distinct OTS indices. Within that critical
+    section the next index is persisted *before* signing (reserve-ahead), and the
+    wallet file is written atomically (temp file + fsync + ``os.replace``), so a
+    crash cannot leave the used key recorded as unused. Offline CLI signing
+    (``--src_hexseed``/``--src_mnemonic``) bypasses the daemon and remains the
+    caller's responsibility to track.
 
 **2. Optional XMSS^MT backend (very large tree height).**
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
