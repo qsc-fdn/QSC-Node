@@ -42,6 +42,14 @@ QSC-specific features
   heaps) is now guarded by an ``RLock``; previously it had no lock despite being
   touched from the reactor, miner and gRPC/p2p threads. ``check_stale_txn``
   broadcasts outside the lock.
+- **Wallet daemon OTS signing lock.** ``WalletD`` serializes OTS access with a
+  reentrant ``ots_locked`` lock: the ``relay_*`` methods and
+  ``add_new_address_with_slaves`` hold it across *select index -> verify ->
+  sign -> persist*. Without it, two concurrent requests for the same address
+  shared the ``lru_cache``-d XMSS and could each read the same ``ots_index``,
+  signing two transactions with the same one-time key (catastrophic for
+  XMSS/WOTS). Reproduced deterministically before the fix (both signed index 0);
+  now distinct indices are used.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /

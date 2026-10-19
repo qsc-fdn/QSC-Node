@@ -4,8 +4,10 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import argparse
+import functools
 import os
 import logging
+import threading
 import grpc
 from typing import Optional
 from time import sleep
@@ -32,12 +34,30 @@ config.create_path(config.user.wallet_dir)
 pid = os.path.join(config.user.wallet_dir, 'qsc_walletd.pid')
 
 
+def ots_locked(method):
+    """
+    Serialize a wallet method that selects, signs with, and persists an OTS
+    index. Without this, concurrent requests for the same address share the
+    ``lru_cache``-d XMSS returned by ``Wallet.get_xmss_by_index`` and can each
+    read the same ``ots_index``, signing two different transactions with the
+    same one-time key (which is catastrophic for XMSS/WOTS).
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._tx_lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class WalletD:
     def __init__(self):
         self._wallet_path = os.path.join(config.user.wallet_dir, 'walletd.json')
         self._public_stub = qsc_pb2_grpc.PublicAPIStub(grpc.insecure_channel(config.user.public_api_server))
         self._wallet = None
         self._passphrase = None
+        # Reentrant: signing entry points (relay_*/add_new_address_with_slaves)
+        # and the inner sign_and_push_transaction all take this lock.
+        self._tx_lock = threading.RLock()
         self.load_wallet()
 
     def to_plain_blocks(self, block):
@@ -208,6 +228,7 @@ class WalletD:
         logger.info("Added New Address")
         return self._wallet.address_items[-1].qaddress
 
+    @ots_locked
     def add_new_address_with_slaves(self,
                                     height=10,
                                     number_of_slaves=config.user.number_of_slaves,
@@ -309,6 +330,7 @@ class WalletD:
         resp = self._public_stub.GetAddressState(request=request)
         return AddressState(resp.state)
 
+    @ots_locked
     def sign_and_push_transaction(self,
                                   tx,
                                   xmss,
@@ -507,6 +529,7 @@ class WalletD:
         else:
             xmss.set_ots_index(verified_ots_index)
 
+    @ots_locked
     def relay_transfer_txn(self,
                            qaddresses_to: list,
                            amounts: list,
@@ -529,6 +552,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_transfer_txn_by_slave(self,
                                     qaddresses_to: list,
                                     amounts: list,
@@ -550,6 +574,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_message_txn(self,
                           message: str,
                           fee: int,
@@ -570,6 +595,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_message_txn_by_slave(self,
                                    message: str,
                                    fee: int,
@@ -589,6 +615,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_token_txn(self,
                         symbol: str,
                         name: str,
@@ -625,6 +652,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_token_txn_by_slave(self,
                                  symbol: str,
                                  name: str,
@@ -660,6 +688,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_transfer_token_txn(self,
                                  qaddresses_to: list,
                                  amounts: list,
@@ -683,6 +712,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_transfer_token_txn_by_slave(self,
                                           qaddresses_to: list,
                                           amounts: list,
@@ -705,6 +735,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_slave_txn(self,
                         slave_pks: list,
                         access_types: list,
@@ -726,6 +757,7 @@ class WalletD:
 
         return self.to_plain_transaction(tx.pbdata)
 
+    @ots_locked
     def relay_slave_txn_by_slave(self,
                                  slave_pks: list,
                                  access_types: list,
