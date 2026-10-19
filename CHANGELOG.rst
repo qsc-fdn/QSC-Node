@@ -50,6 +50,17 @@ QSC-specific features
   signing two transactions with the same one-time key (catastrophic for
   XMSS/WOTS). Reproduced deterministically before the fix (both signed index 0);
   now distinct indices are used.
+- **Reserve-ahead OTS persistence.** ``WalletD.sign_and_push_transaction`` now
+  writes the *next* OTS index to the wallet **before** signing (previously it
+  persisted only after signing). A crash or validation failure between signing
+  and persisting can no longer leave a just-used index on disk as "next unused"
+  (which would reuse the one-time key on the next start).
+- **Atomic wallet persistence.** Wallet files are written to a temporary file in
+  the same directory, flushed+fsync'd (data and directory), then ``os.replace``d
+  into place (``qsc.core.misc.fileutils.atomic_write``), in both
+  ``qsc.core.Wallet`` and the daemon wallet. A crash mid-write can no longer
+  truncate the wallet and lose the persisted OTS index; existing file permissions
+  are preserved.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /

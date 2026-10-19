@@ -3,10 +3,14 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
+import os
+import tempfile
+
 from pyqrllib.pyqrllib import bin2hstr
 
 from qsc.core.Wallet import Wallet, WalletEncryptionError, WalletVersionError, WalletDecryptionError
 from qsc.core.misc import logger
+from qsc.core.misc.fileutils import atomic_write
 from tests.misc.helper import set_qrl_dir
 
 logger.initialize_default()
@@ -327,3 +331,49 @@ class TestWallet(TestCase):
             wallet_c.decrypt(TEST_KEY)
             self.assertFalse(wallet_c.address_items[0].encrypted)
             self.assertEqual(wallet.address_items[0], wallet_c.address_items[0])
+
+
+class TestAtomicWalletWrite(TestCase):
+    def test_atomic_write_replaces_existing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, 'wallet.json')
+            with open(target, 'wb') as outfile:
+                outfile.write(b'old-content')
+
+            atomic_write(target, b'new-content')
+
+            with open(target, 'rb') as infile:
+                self.assertEqual(b'new-content', infile.read())
+            # no temporary files left behind
+            self.assertEqual(['wallet.json'], sorted(os.listdir(tmp)))
+
+    def test_atomic_write_preserves_existing_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, 'wallet.json')
+            with open(target, 'wb') as outfile:
+                outfile.write(b'old-content')
+            os.chmod(target, 0o640)
+
+            atomic_write(target, b'new-content')
+
+            self.assertEqual(0o640, os.stat(target).st_mode & 0o777)
+
+    def test_atomic_write_creates_missing_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, 'nested', 'wallet.json')
+            atomic_write(target, b'created')
+            with open(target, 'rb') as infile:
+                self.assertEqual(b'created', infile.read())
+
+    def test_save_leaves_no_temp_files_and_round_trips(self):
+        with set_qrl_dir("no_data"):
+            wallet = Wallet()
+            wallet.add_new_address(height=4)
+            wallet.save()
+
+            directory = os.path.dirname(os.path.abspath(wallet.wallet_path))
+            leftovers = [f for f in os.listdir(directory) if f.startswith('.tmp-')]
+            self.assertEqual([], leftovers)
+
+            wallet_b = Wallet()
+            self.assertEqual(wallet.address_items[0], wallet_b.address_items[0])

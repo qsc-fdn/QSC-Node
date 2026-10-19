@@ -339,15 +339,22 @@ class WalletD:
                                   slave_index=None,
                                   enable_save=True):
         logger.info("Signing %s transaction by %s | OTS index %s", tx.type, xmss.qaddress, xmss.ots_index)
+
+        # Reserve the one-time key *before* signing: persist the next index
+        # first, so a crash between signing and writing the wallet cannot leave
+        # the just-used index on disk as "next unused" (which would reuse the
+        # key on the next start). Signing advances xmss.ots_index to exactly the
+        # reserved value, so the persisted state matches the on-chain state.
+        if enable_save:
+            reserved_index = xmss.ots_index + 1
+            if slave_index is None:  # noqa
+                self._wallet.set_ots_index(index, reserved_index)
+            else:
+                self._wallet.set_slave_ots_index(index, group_index, slave_index, reserved_index)
+
         tx.sign(xmss)
         if not tx.validate(True):
             raise Exception("Invalid Transaction")
-
-        if enable_save:
-            if slave_index is None:  # noqa
-                self._wallet.set_ots_index(index, xmss.ots_index)  # Move to next OTS index before broadcasting txn
-            else:
-                self._wallet.set_slave_ots_index(index, group_index, slave_index, xmss.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = self._public_stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
