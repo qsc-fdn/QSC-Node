@@ -91,6 +91,13 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     the sole allocator of an OTS index
     when transactions may be submitted concurrently.
 
+    **Wallet signing is serialized.** The wallet daemon (``WalletD``) holds a
+    reentrant lock (``ots_locked``) across *select index → verify → sign →
+    persist* for ``relay_*``/``add_new_address_with_slaves``. Without it two
+    concurrent requests for the same address share the ``lru_cache``-d XMSS and
+    can sign with the same one-time key; the lock makes the daemon (and the CLI,
+    which signs through it) allocate distinct OTS indices.
+
 **2. Optional XMSS^MT backend (very large tree height).**
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
 ``XMSS`` and is selected with ``WITH_XMSSMT`` in ``qsc/crypto/xmss.py``. Its

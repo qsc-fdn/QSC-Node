@@ -2,6 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
+import threading
 
 from unittest.mock import Mock
 from pyqrllib.pyqrllib import bin2hstr, hstr2bin
@@ -9,6 +10,7 @@ from pyqrllib.pyqrllib import bin2hstr, hstr2bin
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qsc_pb2
 from qsc.core.AddressState import AddressState
+from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.daemon.helper.DaemonHelper import WalletDecryptionError
@@ -443,6 +445,99 @@ class TestWalletD(TestCase):
                                             signer_address=qaddress,
                                             ots_index=0)
             self.assertIsNotNone(tx)
+
+    def test_relay_transfer_txn_holds_ots_lock(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            walletd._public_stub.PushTransaction = Mock(
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
+            walletd._public_stub.IsSlave = Mock(
+                return_value=qsc_pb2.IsSlaveResp(result=True))
+            walletd._public_stub.GetOTS = Mock(
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
+                                                unused_ots_index_found=True))
+            qaddress = walletd.add_new_address(height=8)
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
+
+            observed = []
+            real_sign = walletd.sign_and_push_transaction
+
+            def spy(*args, **kwargs):
+                observed.append(walletd._tx_lock._is_owned())
+                return real_sign(*args, **kwargs)
+
+            walletd.sign_and_push_transaction = spy
+
+            alice_xmss = get_alice_xmss(4)
+            bob_xmss = get_bob_xmss(4)
+            walletd.relay_transfer_txn(qaddresses_to=[alice_xmss.qaddress, bob_xmss.qaddress],
+                                       amounts=[1000000000, 1000000000],
+                                       fee=100000000,
+                                       master_qaddress=None,
+                                       signer_address=qaddress,
+                                       ots_index=0)
+
+            # The whole select-index/sign/persist path must run under the lock.
+            self.assertEqual([True], observed)
+
+    def test_concurrent_transfer_uses_distinct_ots_indices(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+
+            pushed = []
+
+            def push(request, *args, **kwargs):
+                pushed.append(request.transaction_signed)
+                return qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED)
+
+            # Echo the requested start index, i.e. "that index is free". Without
+            # the signing lock both threads would echo the same index and sign
+            # with the same one-time key.
+            def get_ots(request, *args, **kwargs):
+                return qsc_pb2.GetOTSResp(next_unused_ots_index=request.unused_ots_index_from,
+                                          unused_ots_index_found=True)
+
+            walletd._public_stub.PushTransaction = Mock(side_effect=push)
+            walletd._public_stub.IsSlave = Mock(return_value=qsc_pb2.IsSlaveResp(result=True))
+            walletd._public_stub.GetOTS = Mock(side_effect=get_ots)
+
+            qaddress = walletd.add_new_address(height=8)
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
+
+            alice_xmss = get_alice_xmss(4)
+            bob_xmss = get_bob_xmss(4)
+            qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
+            amounts = [1000000000, 1000000000]
+
+            barrier = threading.Barrier(2)
+            errors = []
+
+            def worker():
+                try:
+                    barrier.wait(timeout=10)
+                    walletd.relay_transfer_txn(qaddresses_to=qaddresses_to,
+                                               amounts=amounts,
+                                               fee=100000000,
+                                               master_qaddress=None,
+                                               signer_address=qaddress,
+                                               ots_index=0)
+                except Exception as exc:  # noqa
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=60)
+
+            self.assertEqual([], errors)
+            self.assertEqual(2, len(pushed))
+            ots_keys = sorted(Transaction.get_ots_from_signature(pb.signature) for pb in pushed)
+            self.assertEqual([0, 1], ots_keys)
 
     def test_relay_transfer_txn2(self):
         with set_qrl_dir("wallet_ver1"):
