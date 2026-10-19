@@ -298,6 +298,145 @@ class TestQRLNode(TestCase):
 
         self.assertIsNone(self.qrlnode.get_OTS_from_signatures(xmss.address))
 
+    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures_returns_max_plus_one(self,
+                                                          mock_get_tx_metadata,
+                                                          mock_get_optimized_address_state,
+                                                          mock_get_paginated_data):
+        """
+        The result is max(OTS index over the address's signed transactions) + 1,
+        independent of the order the transactions are returned in.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        alice = get_alice_xmss()
+        alice_hi = get_alice_xmss()
+        alice_hi.set_ots_index(5)
+        xmss2 = get_random_xmss()
+
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 2
+        mock_get_optimized_address_state.return_value = addr_state
+
+        tx_lo = TransferTransaction.create(addrs_to=[xmss2.address],
+                                           amounts=[1],
+                                           message_data=None,
+                                           fee=1,
+                                           xmss_pk=alice.pk)
+        tx_lo.sign(alice)
+        tx_hi = TransferTransaction.create(addrs_to=[xmss2.address],
+                                           amounts=[1],
+                                           message_data=None,
+                                           fee=1,
+                                           xmss_pk=alice_hi.pk)
+        tx_hi.sign(alice_hi)
+        get_tx_metadata.register_tx_metadata(tx_lo, 1)
+        get_tx_metadata.register_tx_metadata(tx_hi, 1)
+
+        # Newest first: the high index is visited before the low one
+        mock_get_paginated_data.return_value = [tx_hi.txhash, tx_lo.txhash]
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        self.assertEqual(0, tx_lo.ots_key)
+        self.assertEqual(5, tx_hi.ots_key)
+        self.assertEqual(6, self.qrlnode.get_OTS_from_signatures(alice.address))
+
+    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures_ignores_coinbase(self,
+                                                      mock_get_tx_metadata,
+                                                      mock_get_optimized_address_state,
+                                                      mock_get_paginated_data):
+        """
+        CoinBase transactions carry no XMSS signature and must not contribute.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        alice = get_alice_xmss()
+        xmss2 = get_random_xmss()
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 2
+        mock_get_optimized_address_state.return_value = addr_state
+
+        coinbase = CoinBase.create(config.dev, 100, alice.address, 5)
+        get_tx_metadata.register_tx_metadata(coinbase, 1)
+
+        tx = TransferTransaction.create(addrs_to=[xmss2.address],
+                                        amounts=[1],
+                                        message_data=None,
+                                        fee=1,
+                                        xmss_pk=alice.pk)
+        tx.sign(alice)  # OTS index 0
+        get_tx_metadata.register_tx_metadata(tx, 1)
+
+        mock_get_paginated_data.return_value = [coinbase.txhash, tx.txhash]
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
+
+    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_OTS_from_signatures_paginates(self,
+                                               mock_get_tx_metadata,
+                                               mock_get_optimized_address_state,
+                                               mock_get_transaction_hashes):
+        """
+        Every transaction page is scanned, not just the first.
+        """
+        get_tx_metadata = GetTXMetadata()
+
+        alice = get_alice_xmss()
+        alice_hi = get_alice_xmss()
+        alice_hi.set_ots_index(9)
+        xmss2 = get_random_xmss()
+
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = config.dev.data_per_page + 1
+        mock_get_optimized_address_state.return_value = addr_state
+
+        tx_page1 = TransferTransaction.create(addrs_to=[xmss2.address],
+                                              amounts=[1],
+                                              message_data=None,
+                                              fee=1,
+                                              xmss_pk=alice.pk)
+        tx_page1.sign(alice)  # OTS index 0
+        tx_page2 = TransferTransaction.create(addrs_to=[xmss2.address],
+                                              amounts=[1],
+                                              message_data=None,
+                                              fee=1,
+                                              xmss_pk=alice_hi.pk)
+        tx_page2.sign(alice_hi)  # OTS index 9
+        get_tx_metadata.register_tx_metadata(tx_page1, 1)
+        get_tx_metadata.register_tx_metadata(tx_page2, 2)
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        def get_hashes(address, item_index):
+            if item_index == 0:
+                return [tx_page1.txhash]
+            if item_index == config.dev.data_per_page:
+                return [tx_page2.txhash]
+            return []
+
+        mock_get_transaction_hashes.side_effect = get_hashes
+
+        self.assertEqual(10, self.qrlnode.get_OTS_from_signatures(alice.address))
+
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    def test_get_OTS_from_signatures_empty_chain(self, mock_get_optimized_address_state):
+        """
+        An address with no transactions on-chain has no derivable OTS index.
+        """
+        alice = get_alice_xmss()
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 0
+        mock_get_optimized_address_state.return_value = addr_state
+
+        self.assertIsNone(self.qrlnode.get_OTS_from_signatures(alice.address))
+
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     def test_get_optimized_address_state(self, mock_get_optimized_address_state):
         """
