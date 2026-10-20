@@ -596,6 +596,31 @@ class TestCLI(TestCase):
         self.assertIn('dsts and amounts should be the same length', result.output.strip())
 
     @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
+    def test_tx_transfer_enforces_protocol_reserve_when_configured_lower(self, mock_stub):
+        """
+        A wallet may reserve more keys than the protocol minimum but never fewer:
+        reserved_ots_keys=0 must not allow the last (reserved) index.
+        """
+        mock_stub_instance = mock.MagicMock(name='a fake stub')
+        mock_stub_instance.PushTransaction.return_value = mock.MagicMock(error_code=3)
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
+        mock_stub.return_value = mock_stub_instance
+
+        with mock.patch.object(config.user, 'reserved_ots_keys', 0):
+            result = self.runner.invoke(qrl_cli, [
+                "tx_transfer",
+                "--src=0",
+                "--master=",
+                "--dsts={}".format(qaddr_1),
+                "--amounts=1",
+                "--message_data=",
+                "--fee=0",
+                "--ots_key_index=15"], input='15')
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn('OTS key index must be between 0 and 14', result.output.strip())
+
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfer_all(self, mock_stub):
         mock_stub_instance = mock.MagicMock(name='a fake stub')
         mock_stub_instance.GetOptimizedAddressState.return_value.state.balance = 1000

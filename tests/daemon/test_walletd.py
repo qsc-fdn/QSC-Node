@@ -9,6 +9,7 @@ from pyqrllib.pyqrllib import bin2hstr, hstr2bin
 
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qsc_pb2
+from qsc.core import config
 from qsc.core.AddressState import AddressState
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
@@ -676,6 +677,40 @@ class TestWalletD(TestCase):
                                            ots_index=15)
 
             self.assertIn('transfer_all', str(ctx.exception))
+            self.assertFalse(walletd._public_stub.PushTransaction.called)
+
+    def test_relay_transfer_enforces_protocol_reserve_when_configured_lower(self):
+        """
+        A wallet may reserve more keys than the protocol minimum but never fewer:
+        setting reserved_ots_keys=0 locally must not allow the reserved key.
+        """
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            walletd._public_stub.PushTransaction = Mock(
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
+            walletd._public_stub.IsSlave = Mock(
+                return_value=qsc_pb2.IsSlaveResp(result=True))
+            walletd._public_stub.GetOTS = Mock(
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=15,
+                                                unused_ots_index_found=True))
+
+            qaddress = walletd.add_new_address(height=4)
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
+
+            alice_xmss = get_alice_xmss(4)
+            bob_xmss = get_bob_xmss(4)
+
+            with patch.object(config.user, 'reserved_ots_keys', 0):
+                with self.assertRaises(Exception):
+                    walletd.relay_transfer_txn(qaddresses_to=[alice_xmss.qaddress, bob_xmss.qaddress],
+                                               amounts=[1, 1],
+                                               fee=1,
+                                               master_qaddress=None,
+                                               signer_address=qaddress,
+                                               ots_index=15)
+
             self.assertFalse(walletd._public_stub.PushTransaction.called)
 
     def test_relay_transfer_txn2(self):
