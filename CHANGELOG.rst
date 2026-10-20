@@ -61,6 +61,15 @@ QSC-specific features
   ``qsc.core.Wallet`` and the daemon wallet. A crash mid-write can no longer
   truncate the wallet and lose the persisted OTS index; existing file permissions
   are preserved.
+- **Final "transfer all" sweep (funds can no longer be locked by OTS
+  exhaustion).** An XMSS address can only sign ``2**tree_height`` transactions
+  (4096 at the default height 12); once every one-time key is used the coins are
+  unspendable. The top ``config.user.reserved_ots_keys`` (default ``1``) keys of
+  each address are now kept in reserve, and normal transactions refuse to
+  consume them (walletd ``verify_ots`` and the CLI's ``validate_ots_index``).
+  The new ``tx_transfer_all`` CLI command and ``WalletD.transfer_all`` sweep the
+  entire balance to a target address using the reserved key, so funds can always
+  be rescued before the key space runs out.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /

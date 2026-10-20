@@ -130,6 +130,12 @@ class UserConfig(object):
         self.wallet_daemon_host = "127.0.0.1"
         self.wallet_daemon_port = 18091
         self.number_of_slaves = 3
+        # One-time-signature keys reserved at the top of each address's tree for
+        # the final "transfer all" (sweep) transaction. Normal transactions must
+        # not consume them, so a wallet can always move its remaining funds to a
+        # new address before the key space is exhausted (otherwise the coins are
+        # locked forever once every OTS key has been used). Must be >= 1.
+        self.reserved_ots_keys = 1
 
         # ======================================
         #        WALLET API CONFIGURATION

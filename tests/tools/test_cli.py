@@ -13,6 +13,7 @@ import unittest.mock as mock
 from qsc.cli import qrl as qrl_cli
 from qsc.core import config
 from qsc.core.misc import logger
+from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsc_pb2
 
 logger.initialize_default()
@@ -564,6 +565,8 @@ class TestCLI(TestCase):
         mock_stub.return_value = mock_stub_instance
 
         # What if I use a ots_key_index larger than the wallet's tree height?
+        # The top reserved_ots_keys keys are kept for tx_transfer_all, so a
+        # height-4 wallet (16 keys) only accepts indices 0..14 for normal txs.
         result = self.runner.invoke(qrl_cli, [
             "tx_transfer",
             "--src=0",
@@ -574,7 +577,7 @@ class TestCLI(TestCase):
             "--fee=0",
             "--ots_key_index=16"], input='16')
         self.assertEqual(result.exit_code, 1)
-        self.assertIn('OTS key index must be between 0 and 15', result.output.strip())
+        self.assertIn('OTS key index must be between 0 and 14', result.output.strip())
 
         # dsts and amounts with different lengths should fail
         dsts = [qaddr_1, qaddr_2, qaddr_3]
@@ -591,6 +594,49 @@ class TestCLI(TestCase):
         ])
         self.assertEqual(result.exit_code, 1)
         self.assertIn('dsts and amounts should be the same length', result.output.strip())
+
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
+    def test_tx_transfer_all(self, mock_stub):
+        mock_stub_instance = mock.MagicMock(name='a fake stub')
+        mock_stub_instance.GetOptimizedAddressState.return_value.state.balance = 1000
+        mock_stub_instance.PushTransaction.return_value = mock.MagicMock(
+            name='a fake pushTransactionResp', error_code=3)
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
+        mock_stub.return_value = mock_stub_instance
+
+        result = self.runner.invoke(qrl_cli, [
+            "tx_transfer_all",
+            "--src=0",
+            "--dst={}".format(qaddr_1),
+            "--fee=0",
+        ])
+        self.assertEqual(result.exit_code, 0)
+        self.assertIn('a fake pushTransactionResp', result.output.strip())
+
+        # The whole balance is swept using the last (reserved) OTS key: a
+        # height-4 address has 16 keys, so index 15 is the final one.
+        push_req = mock_stub_instance.PushTransaction.call_args[0][0]
+        tx_pb = push_req.transaction_signed
+        self.assertEqual(1000, tx_pb.transfer.amounts[0])
+        self.assertEqual(15, Transaction.get_ots_from_signature(tx_pb.signature))
+
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
+    def test_tx_transfer_all_insufficient_balance(self, mock_stub):
+        mock_stub_instance = mock.MagicMock(name='a fake stub')
+        mock_stub_instance.GetOptimizedAddressState.return_value.state.balance = 10
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
+        mock_stub.return_value = mock_stub_instance
+
+        # fee=1 Quanta == 1e9 shor, far more than the 10-shor balance.
+        result = self.runner.invoke(qrl_cli, [
+            "tx_transfer_all",
+            "--src=0",
+            "--dst={}".format(qaddr_1),
+            "--fee=1",
+        ])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn('not enough to cover the fee', result.output)
+        self.assertFalse(mock_stub_instance.PushTransaction.called)
 
     @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_token(self, mock_stub):

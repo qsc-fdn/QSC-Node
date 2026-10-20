@@ -534,7 +534,52 @@ class WalletD:
             if verified_ots_index != xmss.ots_index:
                 raise Exception("Used OTS Index %s" % user_ots_index)
         else:
+            # The top keys are reserved for the final "transfer all" sweep; a
+            # normal transaction must not consume them or the funds could be
+            # locked once the key space is exhausted.
+            reserved_from = xmss.number_signatures - config.user.reserved_ots_keys
+            if verified_ots_index >= reserved_from:
+                raise Exception(
+                    "Address %s has no spendable OTS keys left (only the reserved "
+                    "key for the final transfer-all remains). Use transfer_all to "
+                    "move the funds to a new address." % signer_address)
             xmss.set_ots_index(verified_ots_index)
+
+    @ots_locked
+    def transfer_all(self, signer_address: str, target_address: str, fee: int):
+        """
+        Sweep the entire balance of ``signer_address`` to ``target_address``.
+
+        An XMSS address can only sign ``2**height`` transactions; once every
+        one-time key has been used no further transaction can be produced and
+        the coins are locked forever. This uses the address's last (reserved)
+        OTS key to move everything out, and is the intended recovery path once
+        normal transactions are no longer possible.
+        """
+        index, item = self._wallet.get_address_item(signer_address)
+        if index is None:
+            raise Exception("Signer Address Not Found %s" % signer_address)
+
+        balance = self.get_balance(signer_address)
+        amount = balance - fee
+        if amount <= 0:
+            raise Exception("Balance (%s) is not enough to cover the fee (%s)" % (balance, fee))
+
+        xmss = self._wallet.get_xmss_by_index(index, self._passphrase)
+
+        # Use the last usable one-time key. This is the final signature this
+        # address can ever produce.
+        xmss.set_ots_index(xmss.number_signatures - 1)
+
+        tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],
+                                        amounts=[amount],
+                                        message_data=None,
+                                        fee=fee,
+                                        xmss_pk=xmss.pk)
+
+        self.sign_and_push_transaction(tx, xmss, index)
+
+        return self.to_plain_transaction(tx.pbdata)
 
     @ots_locked
     def relay_transfer_txn(self,

@@ -103,6 +103,16 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     (``--src_hexseed``/``--src_mnemonic``) bypasses the daemon and remains the
     caller's responsibility to track.
 
+    **OTS exhaustion is finite.** An address can sign at most ``2**height``
+    times; after that its coins are unspendable. The top
+    ``config.user.reserved_ots_keys`` keys of each address are kept in reserve:
+    normal transactions (walletd ``verify_ots`` and the CLI's
+    ``validate_ots_index``) do not use them, and the dedicated
+    ``tx_transfer_all`` CLI command / ``WalletD.transfer_all`` sweep the whole
+    balance to a fresh address with the reserved key. This is the intended way
+    to rescue funds before the key space (or a plain address without slaves)
+    runs out.
+
 **2. Optional XMSS^MT backend (very large tree height).**
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
 ``XMSS`` and is selected with ``WITH_XMSSMT`` in ``qsc/crypto/xmss.py``. Its
