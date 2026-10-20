@@ -280,6 +280,55 @@ class TestSimpleTransaction(TestCase):
         result = self.tx.validate_all(state_container)
         self.assertFalse(result)
 
+    def test_validate_all_reserved_ots_key_requires_full_sweep(self, m_logger):
+        """
+        A reserved OTS key (the top of the tree) is only valid for a transaction
+        that drains the spending account; a partial spend would burn the sweep
+        reserve and leave the remaining funds locked.
+        """
+        alice_address_state = OptimizedAddressState.get_default(self.alice.address)
+        addresses_state = {
+            self.alice.address: alice_address_state
+        }
+        alice_address_state.pbdata.balance = 200
+
+        state_container = StateContainer(addresses_state=addresses_state,
+                                         tokens=Indexer(b'token', None),
+                                         slaves=Indexer(b'slave', None),
+                                         lattice_pk=Indexer(b'lattice_pk', None),
+                                         multi_sig_spend_txs=dict(),
+                                         votes_stats=dict(),
+                                         block_number=1,
+                                         total_coin_supply=100,
+                                         current_dev_config=config.dev,
+                                         write_access=True,
+                                         my_db=self.state._db,
+                                         batch=None)
+
+        # height 6 -> 64 keys; index 63 is the reserved sweep key
+        alice_partial = get_alice_xmss()
+        alice_partial.set_ots_index(63)
+        partial = TransferTransaction.create(addrs_to=[self.bob.address],
+                                             amounts=[100],
+                                             message_data=None,
+                                             fee=5,
+                                             xmss_pk=alice_partial.pk)
+        partial._data.nonce = 1
+        partial.sign(alice_partial)
+        self.assertFalse(partial.validate_all(state_container))
+
+        # Draining the account (amount + fee == balance) is allowed
+        alice_sweep = get_alice_xmss()
+        alice_sweep.set_ots_index(63)
+        sweep = TransferTransaction.create(addrs_to=[self.bob.address],
+                                           amounts=[195],
+                                           message_data=None,
+                                           fee=5,
+                                           xmss_pk=alice_sweep.pk)
+        sweep._data.nonce = 1
+        sweep.sign(alice_sweep)
+        self.assertTrue(sweep.validate_all(state_container))
+
     def test_validate_transaction_pool(self, m_logger):
         """
         Two TransferTransactions. Although they're the same, they are signed with different OTS indexes.

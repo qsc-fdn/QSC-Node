@@ -533,8 +533,10 @@ class WalletD:
         # The top keys are reserved for the final "transfer all" sweep; a normal
         # transaction must not consume them or the funds could be locked once the
         # key space is exhausted. Check the explicitly requested index too, so a
-        # daemon client cannot bypass the reserve.
-        reserved_from = xmss.number_signatures - config.user.reserved_ots_keys
+        # daemon client cannot bypass the reserve. A wallet may reserve more than
+        # the protocol minimum, but never fewer.
+        reserved = max(config.user.reserved_ots_keys, config.RESERVED_OTS_KEYS)
+        reserved_from = xmss.number_signatures - reserved
 
         def _check_reserved(index_to_use):
             if index_to_use >= reserved_from:

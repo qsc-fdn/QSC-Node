@@ -116,7 +116,10 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     a custom client cannot obtain the reserve through the node. The reserve size
     is the protocol constant ``config.RESERVED_OTS_KEYS`` (not a per-node
     setting), so all nodes agree on the boundary, and walletd rejects an
-    explicitly requested reserved OTS index as well.
+    explicitly requested reserved OTS index as well. Since the QSC genesis is
+    regenerated, this is enforced by consensus too: ``Transaction.validate_all``
+    rejects a reserved-key transaction unless it drains the spending account
+    (``sum(amounts) + fee == balance``), i.e. unless it is the final sweep.
 
 **2. Optional XMSS^MT backend (very large tree height).**
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
