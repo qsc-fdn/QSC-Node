@@ -611,6 +611,14 @@ class PublicAPIService(PublicAPIServicer):
             # OTS state it has consumed.
             next_unused_ots_index = self.qrlnode.get_OTS_from_signatures(request.address)
 
+        # Node-level enforcement: never advertise a reserved key as the next
+        # normal OTS index. The top config.user.reserved_ots_keys keys are kept
+        # for the final "transfer all" sweep, which computes the index itself.
+        limit = self.qrlnode.normal_ots_index_limit(request.address)
+        if next_unused_ots_index is not None and limit is not None and next_unused_ots_index >= limit:
+            next_unused_ots_index = None
+            unused_ots_index_found = False
+
         response = qsc_pb2.GetOTSResp(ots_bitfield_by_page=ots_bitfield_by_page,
                                       next_unused_ots_index=next_unused_ots_index,
                                       unused_ots_index_found=unused_ots_index_found)

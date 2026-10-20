@@ -771,6 +771,66 @@ class TestPublicAPI(TestCase):
             self.assertEqual(42, response.next_unused_ots_index)
             qrlnode.get_OTS_from_signatures.assert_called_once_with(alice_xmss.address)
 
+    def _reserved_ots_setup(self):
+        db_state = State()
+        alice_xmss = get_alice_xmss()  # height 6 -> 64 keys, 63 is reserved
+        optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+                                                               nonce=0,
+                                                               balance=0,
+                                                               ots_bitfield_used_page=0,
+                                                               transaction_hash_count=0,
+                                                               tokens_count=0,
+                                                               lattice_pk_count=0,
+                                                               slaves_count=0,
+                                                               multi_sig_address_count=0)
+        AddressState.put_addresses_state(db_state, {alice_xmss.address: optimized_address_state})
+        qrlnode = self._ots_qrlnode(db_state)
+        return qrlnode, PublicAPIService(qrlnode), alice_xmss
+
+    def test_getOTS_does_not_hand_out_reserved_key_from_bitfield(self):
+        """
+        Node-level enforcement: once only the reserved key(s) remain, GetOTS
+        reports no unused index so clients cannot consume the sweep reserve.
+        """
+        with set_qrl_dir('no_data'):
+            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            context = Mock(spec=ServicerContext)
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+
+            qrlnode._chain_manager.get_unused_ots_index2 = Mock(return_value=63)
+            response = service.GetOTS(request=request, context=context)
+
+            self.assertFalse(response.unused_ots_index_found)
+
+    def test_getOTS_does_not_hand_out_reserved_key_from_fallback(self):
+        """
+        The signature-derived fallback is clamped too, otherwise a restored
+        wallet would be told the reserved key is the next one to use.
+        """
+        with set_qrl_dir('no_data'):
+            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            context = Mock(spec=ServicerContext)
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+
+            qrlnode.get_ots = Mock(return_value=([], None, False))
+            qrlnode.get_OTS_from_signatures = Mock(return_value=63)
+            response = service.GetOTS(request=request, context=context)
+
+            self.assertFalse(response.unused_ots_index_found)
+
+    def test_getOTS_still_hands_out_last_spendable_key(self):
+        """Index 62 is the last non-reserved key for a height-6 address."""
+        with set_qrl_dir('no_data'):
+            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            context = Mock(spec=ServicerContext)
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+
+            qrlnode._chain_manager.get_unused_ots_index2 = Mock(return_value=62)
+            response = service.GetOTS(request=request, context=context)
+
+            self.assertTrue(response.unused_ots_index_found)
+            self.assertEqual(62, response.next_unused_ots_index)
+
     def test_getHeight(self):
         with set_qrl_dir('no_data'):
             db_state = State()
