@@ -113,7 +113,10 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     to rescue funds before the key space (or a plain address without slaves)
     runs out. The node enforces this too: ``GetOTS`` never advertises a reserved
     key as the next normal index (including the signature-derived fallback), so
-    a custom client cannot obtain the reserve through the node.
+    a custom client cannot obtain the reserve through the node. The reserve size
+    is the protocol constant ``config.RESERVED_OTS_KEYS`` (not a per-node
+    setting), so all nodes agree on the boundary, and walletd rejects an
+    explicitly requested reserved OTS index as well.
 
 **2. Optional XMSS^MT backend (very large tree height).**
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
