@@ -75,12 +75,17 @@ def _serialize_output(ctx, addresses: List[OutputMessage], source_description) -
 
 
 def validate_ots_index(ots_key_index, src_xmss, prompt=True):
-    while not (0 <= ots_key_index < src_xmss.number_signatures):
+    # The top `reserved_ots_keys` OTS keys are kept in reserve for the final
+    # "transfer all" sweep (see `tx_transfer_all`), so normal transactions may
+    # only use the keys below them. Otherwise the reserve would be consumed and
+    # the funds could end up locked once every key has been used.
+    max_normal_index = src_xmss.number_signatures - config.user.reserved_ots_keys - 1
+    while not (0 <= ots_key_index <= max_normal_index):
         if prompt:
-            ots_key_index = click.prompt('OTS key Index [{}..{}]'.format(0, src_xmss.number_signatures - 1), type=int)
+            ots_key_index = click.prompt('OTS key Index [{}..{}]'.format(0, max_normal_index), type=int)
             prompt = False
         else:
-            click.echo("OTS key index must be between {} and {} (inclusive)".format(0, src_xmss.number_signatures - 1))
+            click.echo("OTS key index must be between {} and {} (inclusive)".format(0, max_normal_index))
             quit(1)
 
     return ots_key_index
@@ -764,6 +769,81 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
 
         # Print result
+        print(push_transaction_resp)
+    except Exception as e:
+        print("Error {}".format(str(e)))
+
+
+@qrl.command(name='tx_transfer_all')
+@click.option('--src', type=str, default='', prompt=True, help='signer QRL address')
+@click.option('--dst', type=str, default='', prompt=True, help='destination QRL address')
+@click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
+@click.pass_context
+def tx_transfer_all(ctx, src, dst, fee):
+    """
+    Transfer the entire balance of src to dst using the address's reserved OTS key.
+
+    XMSS addresses can only sign a finite number of transactions (2**tree_height,
+    by default 4096). Once every one-time key has been used a normal transaction
+    can no longer be created and the coins are locked forever. To prevent that,
+    the top OTS key is always kept in reserve (config.user.reserved_ots_keys) and
+    is used only by this command, which sweeps everything to a fresh address.
+    """
+    fee_shor = 0
+    amount = 0
+
+    try:
+        selected_wallet = _select_wallet(ctx, src)
+        if selected_wallet is None or len(selected_wallet) != 2:
+            click.echo("A wallet was not found")
+            quit(1)
+
+        _, src_xmss = selected_wallet
+        if not src_xmss:
+            click.echo("A local wallet is required to sign the transaction")
+            quit(1)
+
+        dst_address = parse_qaddress(dst)
+        fee_shor = _quanta_to_shor(fee)
+
+        balance = _public_get_address_balance(ctx, src_xmss.qaddress)
+        amount = balance - fee_shor
+        if amount <= 0:
+            click.echo("Balance ({}) is not enough to cover the fee ({})".format(balance, fee_shor))
+            quit(1)
+
+        # This is the address's last usable one-time key: nothing may be signed
+        # with this address afterwards.
+        reserved_ots_index = src_xmss.number_signatures - 1
+        src_xmss.set_ots_index(reserved_ots_index)
+    except Exception as e:
+        click.echo("Error validating arguments: {}".format(e))
+        quit(1)
+
+    try:
+        tx = TransferTransaction.create(addrs_to=[dst_address],
+                                        amounts=[amount],
+                                        message_data=None,
+                                        fee=fee_shor,
+                                        xmss_pk=src_xmss.pk)
+        tx.sign(src_xmss)
+
+        txjson = tx_unbase64(tx.to_json())
+        print(txjson)
+
+        if not tx.validate():
+            print("It was not possible to validate the signature")
+            quit(1)
+
+        print("\nTransaction Blob (signed): \n")
+        txblob = tx.pbdata.SerializeToString()
+        print(hexlify(txblob).decode())
+
+        print("Sending to a QRL Node...")
+        stub = ctx.obj.get_stub_public_api()
+        push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
+        push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
+
         print(push_transaction_resp)
     except Exception as e:
         print("Error {}".format(str(e)))
