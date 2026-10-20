@@ -77,6 +77,15 @@ QSC-specific features
   the protocol constant ``config.RESERVED_OTS_KEYS`` rather than per-node
   settings, so every node agrees on the boundary; walletd's ``verify_ots`` also
   rejects an explicitly requested reserved index, closing the daemon bypass.
+- **Consensus rule for reserved keys (genesis regenerated).** Because the QSC
+  genesis is being regenerated, the reserve is now a protocol rule rather than
+  an advisory wallet/API policy: ``Transaction.validate_all`` rejects any
+  transaction that uses a reserved OTS key unless it drains the spending account
+  (``sum(amounts) + fee == balance``), i.e. unless it is a final "transfer all".
+  A buggy or custom client can therefore no longer burn the sweep key with a
+  normal transaction. ``config.RESERVED_OTS_KEYS`` is the protocol constant; the
+  wallet-side ``reserved_ots_keys`` may be larger but is clamped to at least the
+  protocol value.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /

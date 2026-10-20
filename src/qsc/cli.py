@@ -78,8 +78,10 @@ def validate_ots_index(ots_key_index, src_xmss, prompt=True):
     # The top `reserved_ots_keys` OTS keys are kept in reserve for the final
     # "transfer all" sweep (see `tx_transfer_all`), so normal transactions may
     # only use the keys below them. Otherwise the reserve would be consumed and
-    # the funds could end up locked once every key has been used.
-    max_normal_index = src_xmss.number_signatures - config.user.reserved_ots_keys - 1
+    # the funds could end up locked once every key has been used. A wallet may
+    # reserve more, but never fewer than the protocol (consensus) minimum.
+    reserved = max(config.user.reserved_ots_keys, config.RESERVED_OTS_KEYS)
+    max_normal_index = src_xmss.number_signatures - reserved - 1
     while not (0 <= ots_key_index <= max_normal_index):
         if prompt:
             ots_key_index = click.prompt('OTS key Index [{}..{}]'.format(0, max_normal_index), type=int)

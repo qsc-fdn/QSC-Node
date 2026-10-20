@@ -293,7 +293,35 @@ class Transaction(object, metaclass=ABCMeta):
             logger.warning('subtype: %s', self.type)
             return False
 
+        # The top config.RESERVED_OTS_KEYS OTS keys of every tree are kept in
+        # reserve for the final "transfer all" sweep. A reserved key may only be
+        # used by a transaction that drains the spending account; otherwise a
+        # normal transaction could consume the reserve and lock the remaining
+        # funds forever.
+        reserved_from = (2 ** OptimizedAddressState.get_height_from_address(addr_from_pk)) - config.RESERVED_OTS_KEYS
+        if self.ots_key >= reserved_from and not self._is_final_sweep(state_container):
+            logger.warning('reserved OTS key used by a non-sweeping transaction: invalid tx %s',
+                           bin2hstr(self.txhash))
+            logger.warning('subtype: %s', self.type)
+            return False
+
         return True
+
+    def _is_final_sweep(self, state_container: StateContainer) -> bool:
+        """
+        True if this transaction spends the entire balance of the spending
+        account (a "transfer all"). Only such transactions may use a reserved
+        OTS key.
+        """
+        if self.pbdata.WhichOneof('transactionType') != 'transfer':
+            return False
+
+        addr_from_state = state_container.addresses_state.get(self.addr_from)
+        if addr_from_state is None:
+            return False
+
+        total_out = sum(self.pbdata.transfer.amounts)
+        return addr_from_state.balance > 0 and total_out + self.fee == addr_from_state.balance
 
     # TODO: will need state_container
     def _coinbase_filter(self):
