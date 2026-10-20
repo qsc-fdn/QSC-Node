@@ -403,6 +403,20 @@ class QRLNode:
 
         return multi_sig_address_state
 
+    def normal_ots_index_limit(self, address: bytes) -> Optional[int]:
+        """
+        Highest OTS index the node will hand out for a normal transaction.
+
+        The top ``config.user.reserved_ots_keys`` keys of each address are kept
+        in reserve for the final "transfer all" sweep, so the node must not
+        advertise them as the next unused index. Returns ``None`` for an invalid
+        address.
+        """
+        if not OptimizedAddressState.address_is_valid(address):
+            return None
+        number_signatures = 2 ** OptimizedAddressState.get_height_from_address(address)
+        return max(0, number_signatures - config.user.reserved_ots_keys)
+
     def get_ots(self,
                 address: bytes,
                 page_from: int,
@@ -427,6 +441,14 @@ class QRLNode:
                 bitfields.append(qsc_pb2.OTSBitfieldByPage(ots_bitfield=bitfield, page_number=page))
 
             unused_ots_index = self._chain_manager.get_unused_ots_index2(address, unused_ots_index_from)
+
+            # Never hand out a reserved key for normal use: once only the
+            # reserve is left, report "no unused index" so clients must use an
+            # explicit transfer-all sweep with the reserved key.
+            reserved_from = max_bitfield - config.user.reserved_ots_keys
+            if unused_ots_index is not None and unused_ots_index >= reserved_from:
+                unused_ots_index = None
+
             unused_ots_index_found = unused_ots_index is not None
 
         return bitfields, unused_ots_index, unused_ots_index_found

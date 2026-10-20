@@ -70,6 +70,10 @@ QSC-specific features
   The new ``tx_transfer_all`` CLI command and ``WalletD.transfer_all`` sweep the
   entire balance to a target address using the reserved key, so funds can always
   be rescued before the key space runs out.
+- **Node-level OTS reservation.** ``QRLNode.get_ots`` and the public API
+  ``GetOTS`` never advertise a reserved key as the next normal OTS index (the
+  bitfield result *and* the signature-derived fallback are clamped), so a custom
+  client cannot obtain the sweep reserve through the node.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /
