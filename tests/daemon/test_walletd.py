@@ -644,6 +644,40 @@ class TestWalletD(TestCase):
             self.assertIn('transfer_all', str(ctx.exception))
             self.assertFalse(walletd._public_stub.PushTransaction.called)
 
+    def test_relay_transfer_rejects_explicit_reserved_ots_index(self):
+        """
+        A daemon client cannot bypass the reserve by explicitly requesting the
+        reserved OTS index (user_ots_index > 0 path).
+        """
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            walletd._public_stub.PushTransaction = Mock(
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
+            walletd._public_stub.IsSlave = Mock(
+                return_value=qsc_pb2.IsSlaveResp(result=True))
+            walletd._public_stub.GetOTS = Mock(
+                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=15,
+                                                unused_ots_index_found=True))
+
+            qaddress = walletd.add_new_address(height=4)
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
+
+            alice_xmss = get_alice_xmss(4)
+            bob_xmss = get_bob_xmss(4)
+
+            with self.assertRaises(Exception) as ctx:
+                walletd.relay_transfer_txn(qaddresses_to=[alice_xmss.qaddress, bob_xmss.qaddress],
+                                           amounts=[1, 1],
+                                           fee=1,
+                                           master_qaddress=None,
+                                           signer_address=qaddress,
+                                           ots_index=15)
+
+            self.assertIn('transfer_all', str(ctx.exception))
+            self.assertFalse(walletd._public_stub.PushTransaction.called)
+
     def test_relay_transfer_txn2(self):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()

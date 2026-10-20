@@ -530,19 +530,25 @@ class WalletD:
         if verified_ots_index is None:  # noqa
             raise Exception("No Unused OTS key found")
 
-        if user_ots_index > 0:
-            if verified_ots_index != xmss.ots_index:
-                raise Exception("Used OTS Index %s" % user_ots_index)
-        else:
-            # The top keys are reserved for the final "transfer all" sweep; a
-            # normal transaction must not consume them or the funds could be
-            # locked once the key space is exhausted.
-            reserved_from = xmss.number_signatures - config.user.reserved_ots_keys
-            if verified_ots_index >= reserved_from:
+        # The top keys are reserved for the final "transfer all" sweep; a normal
+        # transaction must not consume them or the funds could be locked once the
+        # key space is exhausted. Check the explicitly requested index too, so a
+        # daemon client cannot bypass the reserve.
+        reserved_from = xmss.number_signatures - config.user.reserved_ots_keys
+
+        def _check_reserved(index_to_use):
+            if index_to_use >= reserved_from:
                 raise Exception(
                     "Address %s has no spendable OTS keys left (only the reserved "
                     "key for the final transfer-all remains). Use transfer_all to "
                     "move the funds to a new address." % signer_address)
+
+        if user_ots_index > 0:
+            _check_reserved(xmss.ots_index)
+            if verified_ots_index != xmss.ots_index:
+                raise Exception("Used OTS Index %s" % user_ots_index)
+        else:
+            _check_reserved(verified_ots_index)
             xmss.set_ots_index(verified_ots_index)
 
     @ots_locked

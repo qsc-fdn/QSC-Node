@@ -16,6 +16,13 @@ import yaml
 from math import ceil, log
 
 
+# One-time-signature keys kept at the top of every address's tree for the final
+# "transfer all" (sweep) transaction. This is a protocol-wide constant (not a
+# per-node setting) so every node and wallet agrees on the boundary; the node
+# refuses to hand these keys out for normal transactions. Must be >= 1.
+RESERVED_OTS_KEYS = 1
+
+
 class UserConfig(object):
     __instance = None
 
@@ -134,8 +141,10 @@ class UserConfig(object):
         # the final "transfer all" (sweep) transaction. Normal transactions must
         # not consume them, so a wallet can always move its remaining funds to a
         # new address before the key space is exhausted (otherwise the coins are
-        # locked forever once every OTS key has been used). Must be >= 1.
-        self.reserved_ots_keys = 1
+        # locked forever once every OTS key has been used). Defaults to the
+        # protocol constant; a wallet may reserve more locally, but never fewer
+        # than the node enforces.
+        self.reserved_ots_keys = RESERVED_OTS_KEYS
 
         # ======================================
         #        WALLET API CONFIGURATION

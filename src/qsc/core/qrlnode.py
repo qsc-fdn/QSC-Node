@@ -407,7 +407,7 @@ class QRLNode:
         """
         Highest OTS index the node will hand out for a normal transaction.
 
-        The top ``config.user.reserved_ots_keys`` keys of each address are kept
+        The top ``config.RESERVED_OTS_KEYS`` keys of each address are kept
         in reserve for the final "transfer all" sweep, so the node must not
         advertise them as the next unused index. Returns ``None`` for an invalid
         address.
@@ -415,7 +415,7 @@ class QRLNode:
         if not OptimizedAddressState.address_is_valid(address):
             return None
         number_signatures = 2 ** OptimizedAddressState.get_height_from_address(address)
-        return max(0, number_signatures - config.user.reserved_ots_keys)
+        return max(0, number_signatures - config.RESERVED_OTS_KEYS)
 
     def get_ots(self,
                 address: bytes,
@@ -445,7 +445,7 @@ class QRLNode:
             # Never hand out a reserved key for normal use: once only the
             # reserve is left, report "no unused index" so clients must use an
             # explicit transfer-all sweep with the reserved key.
-            reserved_from = max_bitfield - config.user.reserved_ots_keys
+            reserved_from = max_bitfield - config.RESERVED_OTS_KEYS
             if unused_ots_index is not None and unused_ots_index >= reserved_from:
                 unused_ots_index = None
 

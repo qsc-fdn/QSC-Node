@@ -73,7 +73,10 @@ QSC-specific features
 - **Node-level OTS reservation.** ``QRLNode.get_ots`` and the public API
   ``GetOTS`` never advertise a reserved key as the next normal OTS index (the
   bitfield result *and* the signature-derived fallback are clamped), so a custom
-  client cannot obtain the sweep reserve through the node.
+  client cannot obtain the sweep reserve through the node. The reserve size is
+  the protocol constant ``config.RESERVED_OTS_KEYS`` rather than per-node
+  settings, so every node agrees on the boundary; walletd's ``verify_ots`` also
+  rejects an explicitly requested reserved index, closing the daemon bypass.
 - **XMSS^MT (very large tree height).** ``qsc.crypto.xmssmt`` (height 20,
   ≈1M one-time keys) is now usable with the released ``pyqrllib``: the address
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /
