@@ -658,10 +658,12 @@ class QRLNode:
         Returns ``max(ots_index) + 1`` over the address's signed transactions,
         or ``None`` when the address has not signed any transaction.
 
-        Concurrency: the on-chain scan runs under the chain lock, so it observes
-        a single consistent point in time with respect to block application and
-        re-orgs. Submitted-but-unmined transactions are additionally taken from
-        the transaction pool (its own lock) so a just-submitted transfer is not
+        Concurrency: the transaction-hash list is snapshotted under the chain
+        lock (a cheap read), while the immutable committed transactions are
+        scanned outside it, so a large scan cannot stall block application; the
+        snapshot is retried if the chain tip moves underneath it.
+        Submitted-but-unmined transactions are additionally taken from the
+        transaction pool (its own lock) so a just-submitted transfer is not
         missed.
 
         The pool is node-local, so this is a best-effort guard: it still cannot
@@ -685,30 +687,53 @@ class QRLNode:
 
         max_ots_index = -1
 
-        # 1. Transactions already committed on-chain (consistent snapshot).
-        # Hold the chain lock for the whole scan so the transaction-hash count
-        # and every page are read atomically. Block application (which adds
-        # signatures and advances the OTS bitfield) also holds this lock, so a
-        # concurrently committed block cannot make the derived index stale.
-        with self._chain_manager.lock:
-            address_state = self._chain_manager.get_optimized_address_state(address)
-            transaction_hash_count = address_state.transaction_hash_count()
+        def snapshot_hashes():
+            # Cheap part under the chain lock: the committed transaction-hash
+            # list and the current tip. The expensive part (loading/decoding each
+            # transaction) runs outside the lock.
+            with self._chain_manager.lock:
+                address_state = self._chain_manager.get_optimized_address_state(address)
+                transaction_hash_count = address_state.transaction_hash_count()
 
-            start_item_index = 0
-            while start_item_index < transaction_hash_count:
-                transaction_hashes = self._chain_manager.get_transaction_hashes(address, start_item_index)
-                if not transaction_hashes:
+                hashes = []
+                start_item_index = 0
+                while start_item_index < transaction_hash_count:
+                    page = self._chain_manager.get_transaction_hashes(address, start_item_index)
+                    if not page:
+                        break
+                    hashes.extend(page)
+                    start_item_index += config.dev.data_per_page
+
+                last_block = self._chain_manager.last_block
+                tip = last_block.headerhash if last_block is not None else None
+            return hashes, tip
+
+        def scan(hashes) -> int:
+            found = -1
+            for tx_hash in hashes:
+                metadata = self._chain_manager.get_tx_metadata(tx_hash)
+                if not metadata:
+                    continue
+                ots_index = ots_index_of(metadata[0])
+                if ots_index is not None and ots_index > found:
+                    found = ots_index
+            return found
+
+        # 1. Transactions already committed on-chain.
+        #
+        # Committed transactions are immutable, so scanning them does not need
+        # the chain lock. Holding it for the whole O(n) scan would stall block
+        # application - and this path is reachable from the unauthenticated
+        # GetOTS endpoint, so a large address could be used to DoS the node.
+        # Instead, take a cheap snapshot under the lock and re-snapshot if the
+        # chain moved underneath us, keeping the view consistent.
+        for _ in range(3):
+            hashes, tip = snapshot_hashes()
+            max_ots_index = scan(hashes)
+            with self._chain_manager.lock:
+                last_block = self._chain_manager.last_block
+                if (last_block.headerhash if last_block is not None else None) == tip:
                     break
-
-                for tx_hash in transaction_hashes:
-                    metadata = self._chain_manager.get_tx_metadata(tx_hash)
-                    if not metadata:
-                        continue
-                    ots_index = ots_index_of(metadata[0])
-                    if ots_index is not None and ots_index > max_ots_index:
-                        max_ots_index = ots_index
-
-                start_item_index += config.dev.data_per_page
 
         # 2. Submitted-but-unmined transactions (best effort, node-local).
         pending_ots_index = self._chain_manager.tx_pool.get_pending_ots_index(address)
