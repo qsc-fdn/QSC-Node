@@ -12,6 +12,7 @@ from click.testing import CliRunner
 import unittest.mock as mock
 from qsc.cli import qrl as qrl_cli
 from qsc.core import config
+from qsc.core.AddressState import AddressState
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsc_pb2
@@ -627,6 +628,8 @@ class TestCLI(TestCase):
     def test_tx_transfer_all(self, mock_stub):
         mock_stub_instance = mock.MagicMock(name='a fake stub')
         mock_stub_instance.GetOptimizedAddressState.return_value.state.balance = 1000
+        addr_state = AddressState.get_default(b'\x00' * 39)
+        mock_stub_instance.GetAddressState.return_value = qsc_pb2.GetAddressStateResp(state=addr_state.pbdata)
         mock_stub_instance.PushTransaction.return_value = mock.MagicMock(
             name='a fake pushTransactionResp', error_code=3)
         mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'

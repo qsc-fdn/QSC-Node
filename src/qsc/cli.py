@@ -14,6 +14,7 @@ from pyqrllib.pyqrllib import mnemonic2bin, hstr2bin, bin2hstr
 from qsc.core import config
 from qsc.core.Wallet import Wallet, WalletDecryptionError
 from qsc.core.misc.helper import parse_hexblob, parse_qaddress
+from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
@@ -176,6 +177,13 @@ def _public_get_address_balance(ctx, address):
     get_address_state_req = qsc_pb2.GetAddressStateReq(address=parse_qaddress(address))
     get_optimized_address_state_resp = stub.GetOptimizedAddressState(get_address_state_req, timeout=CONNECTION_TIMEOUT)
     return get_optimized_address_state_resp.state.balance
+
+
+def _public_get_address_state(ctx, address):
+    stub = ctx.obj.get_stub_public_api()
+    request = qsc_pb2.GetAddressStateReq(address=parse_qaddress(address))
+    response = stub.GetAddressState(request, timeout=CONNECTION_TIMEOUT)
+    return AddressState(response.state)
 
 
 def _select_wallet(ctx, address_or_index):
@@ -842,6 +850,10 @@ def tx_transfer_all(ctx, src, dst, fee):
             quit(1)
 
         dst_address = parse_qaddress(dst)
+        if dst_address == parse_qaddress(src_xmss.qaddress):
+            click.echo("Cannot sweep an address to itself")
+            quit(1)
+
         fee_shor = _quanta_to_shor(fee)
 
         balance = _public_get_address_balance(ctx, src_xmss.qaddress)
@@ -850,13 +862,20 @@ def tx_transfer_all(ctx, src, dst, fee):
             click.echo("Balance ({}) is not enough to cover the fee ({})".format(balance, fee_shor))
             quit(1)
 
-        # Use the next reserved key. (The CLI does not persist the wallet's OTS
-        # index, so repeated invocations reuse the same key; run this once and
-        # keep the signed blob if you need to retry.)
-        reserved_from = src_xmss.number_signatures - config.RESERVED_OTS_KEYS
-        sweep_index = max(src_xmss.ots_index, reserved_from)
-        if sweep_index >= src_xmss.number_signatures:
-            click.echo("No reserved OTS key left for a sweep; address is exhausted")
+        # Reconcile with on-chain OTS usage rather than trusting the local index
+        # (a restored/stale wallet would otherwise sign with an already-used key,
+        # which leaks the private key). Use the lowest reserved key that is not
+        # used on-chain and not below the wallet's local index.
+        address_state = _public_get_address_state(ctx, src_xmss.qaddress)
+        number_signatures = src_xmss.number_signatures
+        reserved_from = number_signatures - config.RESERVED_OTS_KEYS
+        sweep_index = None
+        for candidate in range(max(src_xmss.ots_index, reserved_from), number_signatures):
+            if not AddressState.is_ots_key_used(address_state.ots_bitfield, candidate):
+                sweep_index = candidate
+                break
+        if sweep_index is None:
+            click.echo("No unused reserved OTS key left for a sweep; address is exhausted")
             quit(1)
         src_xmss.set_ots_index(sweep_index)
     except Exception as e:

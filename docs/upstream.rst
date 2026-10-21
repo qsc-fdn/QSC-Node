@@ -116,7 +116,10 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     ``tx_transfer_all`` CLI command / ``WalletD.transfer_all`` sweep the whole
     balance to a fresh address with a reserved key. The sweep consumes the next
     reserved key on each attempt (XMSS cannot rewind), so a transient failed
-    attempt does not exhaust the reserve. This is the intended way to rescue
+    attempt does not exhaust the reserve. It reconciles with the on-chain OTS
+    bitfield first, so a restored or stale wallet never signs with an
+    already-used key (which would leak the private key), and it refuses to sweep
+    an address to itself. This is the intended way to rescue
     funds before the key space (or a plain address without slaves) runs out. The
     node enforces this too: ``GetOTS`` never advertises a reserved key as the
     next normal index (including the signature-derived fallback), so a custom

@@ -574,6 +574,9 @@ class WalletD:
         if index is None:
             raise Exception("Signer Address Not Found %s" % signer_address)
 
+        if self.qaddress_to_address(target_address) == self.qaddress_to_address(signer_address):
+            raise Exception("Cannot sweep an address to itself")
+
         balance = self.get_balance(signer_address)
         amount = balance - fee
         if amount <= 0:
@@ -581,13 +584,21 @@ class WalletD:
 
         xmss = self._wallet.get_xmss_by_index(index, self._passphrase)
 
-        # Use the next reserved key. Skipping any remaining normal keys is fine
-        # for a final sweep, and keeps the index monotonically increasing (XMSS
-        # cannot rewind).
-        reserved_from = xmss.number_signatures - config.RESERVED_OTS_KEYS
-        sweep_index = max(xmss.ots_index, reserved_from)
-        if sweep_index >= xmss.number_signatures:
-            raise Exception("No reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
+        # Reconcile with on-chain OTS usage rather than trusting the (possibly
+        # stale, e.g. restored-wallet) local index: pick the lowest reserved key
+        # that is neither used on-chain nor below the wallet's local index (which
+        # may be ahead after a previous attempt). Never sign with an already-used
+        # key - that would leak the private key.
+        address_state = self.get_address_state(signer_address)
+        number_signatures = xmss.number_signatures
+        reserved_from = number_signatures - config.RESERVED_OTS_KEYS
+        sweep_index = None
+        for candidate in range(max(xmss.ots_index, reserved_from), number_signatures):
+            if not AddressState.is_ots_key_used(address_state.ots_bitfield, candidate):
+                sweep_index = candidate
+                break
+        if sweep_index is None:
+            raise Exception("No unused reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
         xmss.set_ots_index(sweep_index)
 
         tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],

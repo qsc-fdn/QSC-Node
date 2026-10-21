@@ -584,6 +584,9 @@ class TestWalletD(TestCase):
                 return_value=qsc_pb2.GetBalanceResp(balance=1000))
 
             qaddress = walletd.add_new_address(height=4)
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
             bob_xmss = get_bob_xmss(4)
 
             walletd.transfer_all(qaddress, bob_xmss.qaddress, fee=10)
@@ -619,6 +622,9 @@ class TestWalletD(TestCase):
                 return_value=qsc_pb2.GetBalanceResp(balance=1000))
 
             qaddress = walletd.add_new_address(height=4)
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
             index, _ = walletd._wallet.get_address_item(qaddress)
             reserved_from = 2 ** 4 - config.RESERVED_OTS_KEYS
 
@@ -632,6 +638,79 @@ class TestWalletD(TestCase):
             self.assertEqual(1, len(pushed))
             self.assertEqual(reserved_from + 1,
                              Transaction.get_ots_from_signature(pushed[0].signature))
+
+    def test_transfer_all_skips_keys_used_on_chain(self):
+        """
+        A restored/stale wallet (local index behind the chain) must not sign
+        with a reserved key that is already used on-chain - that would leak the
+        private key. It should pick the next unused reserved key.
+        """
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+
+            pushed = []
+
+            def push(request, *args, **kwargs):
+                pushed.append(request.transaction_signed)
+                return qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED)
+
+            walletd._public_stub.PushTransaction = Mock(side_effect=push)
+            walletd._public_stub.GetBalance = Mock(
+                return_value=qsc_pb2.GetBalanceResp(balance=1000))
+
+            qaddress = walletd.add_new_address(height=4)
+            reserved_from = 2 ** 4 - config.RESERVED_OTS_KEYS
+
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            addr_state.set_ots_key(reserved_from)  # first reserved key already used on-chain
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
+
+            bob_xmss = get_bob_xmss(4)
+            walletd.transfer_all(qaddress, bob_xmss.qaddress, fee=10)
+
+            self.assertEqual(1, len(pushed))
+            self.assertEqual(reserved_from + 1,
+                             Transaction.get_ots_from_signature(pushed[0].signature))
+
+    def test_transfer_all_rejects_when_all_reserved_keys_used(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            pushed = []
+
+            def push(request, *args, **kwargs):
+                pushed.append(request.transaction_signed)
+                return qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED)
+
+            walletd._public_stub.PushTransaction = Mock(side_effect=push)
+            walletd._public_stub.GetBalance = Mock(
+                return_value=qsc_pb2.GetBalanceResp(balance=1000))
+
+            qaddress = walletd.add_new_address(height=4)
+            reserved_from = 2 ** 4 - config.RESERVED_OTS_KEYS
+            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
+            for key in range(reserved_from, 2 ** 4):
+                addr_state.set_ots_key(key)
+            walletd._public_stub.GetAddressState = Mock(
+                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
+
+            bob_xmss = get_bob_xmss(4)
+            with self.assertRaises(Exception):
+                walletd.transfer_all(qaddress, bob_xmss.qaddress, fee=10)
+            self.assertEqual([], pushed)
+
+    def test_transfer_all_rejects_self_send(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            walletd._public_stub.PushTransaction = Mock(
+                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
+            walletd._public_stub.GetBalance = Mock(
+                return_value=qsc_pb2.GetBalanceResp(balance=1000))
+
+            qaddress = walletd.add_new_address(height=4)
+            with self.assertRaises(Exception):
+                walletd.transfer_all(qaddress, qaddress, fee=10)
+            self.assertFalse(walletd._public_stub.PushTransaction.called)
 
     def test_transfer_all_rejects_insufficient_balance(self):
         with set_qrl_dir("wallet_ver1"):
