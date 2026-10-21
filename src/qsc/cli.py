@@ -93,6 +93,42 @@ def validate_ots_index(ots_key_index, src_xmss, prompt=True):
     return ots_key_index
 
 
+def _resolve_ots_index(ots_key_index, src_xmss):
+    """
+    Resolve and validate the OTS index to sign with.
+
+    When ``--ots_key_index`` is omitted, continue from the wallet's stored next
+    index. A fixed default (the previous behaviour, index 1) would sign every
+    invocation with the same one-time key and leak the XMSS private key.
+    """
+    if ots_key_index is None:
+        ots_key_index = src_xmss.ots_index
+    if ots_key_index < src_xmss.ots_index:
+        click.echo("OTS index {} has already been used (the wallet is at {}). "
+                   "Reusing a one-time key would leak the private key."
+                   .format(ots_key_index, src_xmss.ots_index))
+        quit(1)
+    ots_key_index = validate_ots_index(ots_key_index, src_xmss)
+    src_xmss.set_ots_index(ots_key_index)
+    return ots_key_index
+
+
+def _persist_ots_index(ctx, qaddress: str, ots_index: int):
+    """
+    Persist the address's next OTS index after signing, so a later CLI
+    invocation does not reuse the one-time key that was just consumed.
+    """
+    try:
+        wallet = Wallet(wallet_path=ctx.obj.wallet_path)
+        idx, item = wallet.get_address_item(qaddress)
+        if idx is None:
+            return
+        if ots_index > item.index:
+            wallet.set_ots_index(idx, ots_index)
+    except Exception as e:
+        click.echo("Warning: could not persist the OTS index: {}".format(e))
+
+
 def get_item_from_wallet(wallet, wallet_idx):
     if 0 <= wallet_idx < len(wallet.address_items):
         return wallet.address_items[wallet_idx]
@@ -473,7 +509,7 @@ def tx_push(ctx, txblob):
 @click.option('--addr_to', type=str, default='', prompt=True, help='QRL Address receiving this message (optional)')
 @click.option('--message', type=str, prompt=True, help='Message (max 80 bytes)')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
-@click.option('--ots_key_index', default=1, prompt=True, help='OTS key Index (1..XMSS num signatures)')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
 @click.pass_context
 def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
     """
@@ -487,8 +523,7 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
 
         address_src_pk = src_xmss.pk
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
         message = message.encode()
         if addr_to:
@@ -512,6 +547,7 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
                                        xmss_pk=address_src_pk,
                                        master_addr=master_addr)
         tx.sign(src_xmss)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -526,7 +562,7 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
 @click.option('--master', type=str, default='', prompt=True, help='master QRL address')
 @click.option('--threshold', default=0, prompt=True, help='Threshold')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
-@click.option('--ots_key_index', default=1, prompt=True, help='OTS key Index (1..XMSS num signatures)')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
 @click.pass_context
 def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
     """
@@ -550,8 +586,7 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
 
         address_src_pk = src_xmss.pk
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
         master_addr = None
         if master:
@@ -576,6 +611,7 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
                                    master_addr=master_addr)
 
         tx.sign(src_xmss)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -594,7 +630,7 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
 @click.option('--amounts', type=str, prompt=True, help='List of amounts to transfer (Quanta)')
 @click.option('--expiry_block_number', type=int, prompt=True, help='Expiry Blocknumber')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
-@click.option('--ots_key_index', default=1, help='OTS key Index (1..XMSS num signatures)')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
 @click.pass_context
 def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expiry_block_number, fee, ots_key_index):
     """
@@ -624,8 +660,7 @@ def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expir
 
         address_src_pk = src_xmss.pk
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
         signing_object = src_xmss
 
@@ -651,6 +686,7 @@ def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expir
 
         # Sign transaction
         tx.sign(signing_object)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         if not tx.validate():
             print("It was not possible to validate the signature")
@@ -694,7 +730,7 @@ def tx_unbase64(tx_json_str):
 @click.option('--amounts', type=str, prompt=True, help='List of amounts to transfer (Quanta)')
 @click.option('--message_data', type=str, default='', help='Message (Optional)')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
-@click.option('--ots_key_index', default=1, help='OTS key Index (1..XMSS num signatures)')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
 @click.pass_context
 def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_index):
     """
@@ -725,8 +761,7 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
 
         address_src_pk = src_xmss.pk
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
         signing_object = src_xmss
 
@@ -750,6 +785,7 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
 
         # Sign transaction
         tx.sign(signing_object)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         # Print result
         txjson = tx_unbase64(tx.to_json())
@@ -834,6 +870,7 @@ def tx_transfer_all(ctx, src, dst, fee):
                                         fee=fee_shor,
                                         xmss_pk=src_xmss.pk)
         tx.sign(src_xmss)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         txjson = tx_unbase64(tx.to_json())
         print(txjson)
@@ -864,7 +901,7 @@ def tx_transfer_all(ctx, src, dst, fee):
 @click.option('--owner', default='', prompt=True, help='Owner QRL address')
 @click.option('--decimals', default=0, prompt=True, help='decimals')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
-@click.option('--ots_key_index', default=1, prompt=True, help='OTS key Index (1..XMSS num signatures)')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
 @click.pass_context
 def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index):
     """
@@ -893,8 +930,7 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
 
         address_src_pk = src_xmss.pk
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
         address_owner = parse_qaddress(owner)
         master_addr = None
@@ -927,6 +963,7 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
                                      master_addr=master_addr)
 
         tx.sign(src_xmss)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -944,7 +981,7 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
 @click.option('--amounts', type=str, prompt=True, help='List of amounts to transfer (Quanta)')
 @click.option('--decimals', default=0, prompt=True, help='decimals')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
-@click.option('--ots_key_index', default=1, prompt=True, help='OTS key Index (1..XMSS num signatures)')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
 @click.pass_context
 def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fee, ots_key_index):
     """
@@ -971,8 +1008,7 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
 
         address_src_pk = src_xmss.pk
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
     except KeyboardInterrupt:
         click.echo("Terminated by user")
@@ -990,6 +1026,7 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
                                              xmss_pk=address_src_pk,
                                              master_addr=master_addr)
         tx.sign(src_xmss)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -1006,7 +1043,7 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
 @click.option('--access_type', default=0, type=int, prompt=True, help='0 - All Permission, 1 - Only Mining Permission')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee (Quanta)')
 @click.option('--pk', default=0, prompt=False, help='public key (when local wallet is missing)')
-@click.option('--ots_key_index', default=1, prompt=False, help='OTS index (when local wallet is missing)')
+@click.option('--ots_key_index', type=int, default=None, prompt=False, help='OTS index (default: wallet next unused index)')
 @click.pass_context
 def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, ots_key_index):
     """
@@ -1015,8 +1052,7 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
     try:
         _, src_xmss = _select_wallet(ctx, src)
 
-        ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-        src_xmss.set_ots_index(ots_key_index)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
 
         if src_xmss:
             address_src_pk = src_xmss.pk
@@ -1055,6 +1091,7 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
                                      xmss_pk=address_src_pk,
                                      master_addr=master_addr)
         tx.sign(src_xmss)
+        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
         with open('slaves.json', 'w') as f:
             json.dump([bin2hstr(src_xmss.address), slave_xmss_seed, tx.to_json()], f)
         click.echo('Successfully created slaves.json')
