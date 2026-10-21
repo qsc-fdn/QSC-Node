@@ -77,6 +77,13 @@ QSC-specific features
   the protocol constant ``config.RESERVED_OTS_KEYS`` rather than per-node
   settings, so every node agrees on the boundary; walletd's ``verify_ots`` also
   rejects an explicitly requested reserved index, closing the daemon bypass.
+- **OTS reconciliation no longer holds the chain lock during the scan.**
+  ``QRLNode.get_OTS_from_signatures`` now snapshots the address's
+  transaction-hash list under the chain lock (a cheap read) and scans the
+  immutable committed transactions outside it, re-snapshotting if the chain tip
+  moved. Previously the whole O(n) scan held the chain lock, so an
+  unauthenticated ``GetOTS`` call for an exhausted address with a long history
+  could stall block application.
 - **Consensus rule for reserved keys (genesis regenerated).** Because the QSC
   genesis is being regenerated, the reserve is now a protocol rule rather than
   an advisory wallet/API policy: ``Transaction.validate_all`` rejects any

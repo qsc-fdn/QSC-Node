@@ -441,14 +441,13 @@ class TestQRLNode(TestCase):
     @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures_holds_chain_lock(self,
-                                                      mock_get_tx_metadata,
-                                                      mock_get_optimized_address_state,
-                                                      mock_get_transaction_hashes):
+    def test_get_OTS_from_signatures_snapshots_hashes_under_chain_lock(self,
+                                                                       mock_get_tx_metadata,
+                                                                       mock_get_optimized_address_state,
+                                                                       mock_get_transaction_hashes):
         """
-        The signature scan runs under the chain lock, so it cannot interleave
-        with block application (which advances the OTS state) - a stale read
-        could hand out an already-used one-time key.
+        The transaction-hash snapshot is taken under the chain lock, so the set
+        of committed transactions is consistent with the chain tip.
         """
         get_tx_metadata = GetTXMetadata()
 
@@ -478,6 +477,45 @@ class TestQRLNode(TestCase):
 
         self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
         self.assertTrue(observed.get('lock_held'))
+
+    @patch('qsc.core.ChainManager.ChainManager.get_tx_metadata')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
+    def test_get_OTS_from_signatures_scans_without_chain_lock(self,
+                                                              mock_get_transaction_hashes,
+                                                              mock_get_optimized_address_state,
+                                                              mock_get_tx_metadata):
+        """
+        The (potentially large) scan of immutable committed transactions must
+        run outside the chain lock: holding it for the whole scan would stall
+        block application and is reachable from the unauthenticated GetOTS
+        endpoint.
+        """
+        alice = get_alice_xmss()
+        xmss2 = get_random_xmss()
+        addr_state = OptimizedAddressState.get_default(alice.address)
+        addr_state.pbdata.transaction_hash_count = 1
+        mock_get_optimized_address_state.return_value = addr_state
+
+        tx = TransferTransaction.create(addrs_to=[xmss2.address],
+                                        amounts=[1],
+                                        message_data=None,
+                                        fee=1,
+                                        xmss_pk=alice.pk)
+        tx.sign(alice)
+        mock_get_transaction_hashes.return_value = [tx.txhash]
+
+        lock = self.qrlnode._chain_manager.lock
+        observed = {}
+
+        def get_metadata(tx_hash):
+            observed['lock_held'] = lock._is_owned()
+            return [tx, 1]
+
+        mock_get_tx_metadata.side_effect = get_metadata
+
+        self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
+        self.assertFalse(observed.get('lock_held'))
 
     @patch('qsc.core.ChainManager.ChainManager.get_unused_ots_index')
     def test_get_unused_ots_index2_holds_chain_lock(self, mock_get_unused_ots_index):

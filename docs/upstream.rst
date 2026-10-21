@@ -75,11 +75,13 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
 
 .. warning::
 
-    **Concurrency.** ``get_OTS_from_signatures`` and the on-chain index lookup
-    (``get_ots`` / ``ChainManager.get_unused_ots_index2``) run under the chain
-    lock, so they see a single consistent point in time with respect to block
-    application and re-orgs (block application holds the same lock, so a
-    concurrently committed block cannot make the derived index stale).
+    **Concurrency.** ``get_ots`` / ``ChainManager.get_unused_ots_index2`` run
+    under the chain lock, so the bitfield read is a single consistent snapshot
+    with respect to block application and re-orgs. ``get_OTS_from_signatures``
+    snapshots the address's transaction-hash list under the lock (a cheap read)
+    and scans the immutable committed transactions *outside* it, re-snapshotting
+    if the chain tip moved - so a long reconciliation cannot stall block
+    application.
 
     The derivation also counts **submitted-but-unmined** transactions taken from
     the transaction pool (``TransactionPool.get_pending_ots_index``), so a
