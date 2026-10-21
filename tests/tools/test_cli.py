@@ -577,7 +577,7 @@ class TestCLI(TestCase):
             "--fee=0",
             "--ots_key_index=16"], input='16')
         self.assertEqual(result.exit_code, 1)
-        self.assertIn('OTS key index must be between 0 and 14', result.output.strip())
+        self.assertIn('OTS key index must be between 0 and 12', result.output.strip())
 
         # dsts and amounts with different lengths should fail
         dsts = [qaddr_1, qaddr_2, qaddr_3]
@@ -618,7 +618,7 @@ class TestCLI(TestCase):
                 "--ots_key_index=15"], input='15')
 
         self.assertEqual(result.exit_code, 1)
-        self.assertIn('OTS key index must be between 0 and 14', result.output.strip())
+        self.assertIn('OTS key index must be between 0 and 12', result.output.strip())
 
     @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfer_all(self, mock_stub):
@@ -638,12 +638,13 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-        # The whole balance is swept using the last (reserved) OTS key: a
-        # height-4 address has 16 keys, so index 15 is the final one.
+        # The whole balance is swept using the first reserved OTS key: a
+        # height-4 address has 16 keys, so the reserve starts at 16 - 3 = 13.
         push_req = mock_stub_instance.PushTransaction.call_args[0][0]
         tx_pb = push_req.transaction_signed
         self.assertEqual(1000, tx_pb.transfer.amounts[0])
-        self.assertEqual(15, Transaction.get_ots_from_signature(tx_pb.signature))
+        self.assertEqual(2 ** 4 - config.RESERVED_OTS_KEYS,
+                         Transaction.get_ots_from_signature(tx_pb.signature))
 
     @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_transfer_all_insufficient_balance(self, mock_stub):

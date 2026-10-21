@@ -814,10 +814,15 @@ def tx_transfer_all(ctx, src, dst, fee):
             click.echo("Balance ({}) is not enough to cover the fee ({})".format(balance, fee_shor))
             quit(1)
 
-        # This is the address's last usable one-time key: nothing may be signed
-        # with this address afterwards.
-        reserved_ots_index = src_xmss.number_signatures - 1
-        src_xmss.set_ots_index(reserved_ots_index)
+        # Use the next reserved key. (The CLI does not persist the wallet's OTS
+        # index, so repeated invocations reuse the same key; run this once and
+        # keep the signed blob if you need to retry.)
+        reserved_from = src_xmss.number_signatures - config.RESERVED_OTS_KEYS
+        sweep_index = max(src_xmss.ots_index, reserved_from)
+        if sweep_index >= src_xmss.number_signatures:
+            click.echo("No reserved OTS key left for a sweep; address is exhausted")
+            quit(1)
+        src_xmss.set_ots_index(sweep_index)
     except Exception as e:
         click.echo("Error validating arguments: {}".format(e))
         quit(1)

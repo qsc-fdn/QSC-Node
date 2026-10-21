@@ -196,10 +196,11 @@ class TestReservedOTS(TestCase):
             self.assertTrue(sweep.validate_all(self._container(200)))
 
     def test_boundary_follows_tree_height(self):
-        small = get_alice_xmss(4)  # 16 keys -> reserve starts at 15
+        small = get_alice_xmss(4)  # 16 keys
+        reserved_from = 2 ** small.height - config.RESERVED_OTS_KEYS
         container = self._container(200, address=small.address)
 
-        small.set_ots_index(15)
+        small.set_ots_index(reserved_from)
         sweep = TransferTransaction.create(addrs_to=[self.bob.address],
                                            amounts=[195],
                                            message_data=None,
@@ -210,7 +211,7 @@ class TestReservedOTS(TestCase):
         self.assertTrue(sweep.validate_all(container))
 
         small_partial = get_alice_xmss(4)
-        small_partial.set_ots_index(15)
+        small_partial.set_ots_index(reserved_from)
         partial = TransferTransaction.create(addrs_to=[self.bob.address],
                                              amounts=[100],
                                              message_data=None,

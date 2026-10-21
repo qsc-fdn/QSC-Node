@@ -19,8 +19,11 @@ from math import ceil, log
 # One-time-signature keys kept at the top of every address's tree for the final
 # "transfer all" (sweep) transaction. This is a protocol-wide constant (not a
 # per-node setting) so every node and wallet agrees on the boundary; the node
-# refuses to hand these keys out for normal transactions. Must be >= 1.
-RESERVED_OTS_KEYS = 1
+# refuses to hand these keys out for normal transactions. The sweep walks these
+# keys in order, so a transiently failed attempt consumes one key and the next
+# attempt uses a fresh one (re-using a key after an ambiguous broadcast could
+# leak it). Must be >= 1.
+RESERVED_OTS_KEYS = 3
 
 
 class UserConfig(object):

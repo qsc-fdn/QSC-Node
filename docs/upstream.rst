@@ -107,17 +107,19 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
 
     **OTS exhaustion is finite.** An address can sign at most ``2**height``
     times; after that its coins are unspendable. The top
-    ``config.user.reserved_ots_keys`` keys of each address are kept in reserve:
+    ``config.RESERVED_OTS_KEYS`` keys of each address are kept in reserve:
     normal transactions (walletd ``verify_ots`` and the CLI's
     ``validate_ots_index``) do not use them, and the dedicated
     ``tx_transfer_all`` CLI command / ``WalletD.transfer_all`` sweep the whole
-    balance to a fresh address with the reserved key. This is the intended way
-    to rescue funds before the key space (or a plain address without slaves)
-    runs out. The node enforces this too: ``GetOTS`` never advertises a reserved
-    key as the next normal index (including the signature-derived fallback), so
-    a custom client cannot obtain the reserve through the node. The reserve size
-    is the protocol constant ``config.RESERVED_OTS_KEYS`` (not a per-node
-    setting), so all nodes agree on the boundary, and walletd rejects an
+    balance to a fresh address with a reserved key. The sweep consumes the next
+    reserved key on each attempt (XMSS cannot rewind), so a transient failed
+    attempt does not exhaust the reserve. This is the intended way to rescue
+    funds before the key space (or a plain address without slaves) runs out. The
+    node enforces this too: ``GetOTS`` never advertises a reserved key as the
+    next normal index (including the signature-derived fallback), so a custom
+    client cannot obtain the reserve through the node. The reserve size is the
+    protocol constant ``config.RESERVED_OTS_KEYS`` (not a per-node setting), so
+    all nodes agree on the boundary, and walletd rejects an
     explicitly requested reserved OTS index as well. Since the QSC genesis is
     regenerated, this is enforced by consensus too: ``Transaction.validate_all``
     rejects a reserved-key transaction unless it drains the spending account

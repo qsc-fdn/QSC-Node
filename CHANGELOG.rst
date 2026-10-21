@@ -64,12 +64,19 @@ QSC-specific features
 - **Final "transfer all" sweep (funds can no longer be locked by OTS
   exhaustion).** An XMSS address can only sign ``2**tree_height`` transactions
   (4096 at the default height 12); once every one-time key is used the coins are
-  unspendable. The top ``config.user.reserved_ots_keys`` (default ``1``) keys of
+  unspendable. The top ``config.RESERVED_OTS_KEYS`` (default ``3``) keys of
   each address are now kept in reserve, and normal transactions refuse to
   consume them (walletd ``verify_ots`` and the CLI's ``validate_ots_index``).
   The new ``tx_transfer_all`` CLI command and ``WalletD.transfer_all`` sweep the
   entire balance to a target address using the reserved key, so funds can always
   be rescued before the key space runs out.
+- **The sweep walks several reserved keys.** ``config.RESERVED_OTS_KEYS`` is now
+  ``3`` and ``transfer_all`` consumes the *next* reserved key on each attempt
+  instead of always using the last one. XMSS cannot rewind, so previously a
+  single failed/raced sweep (e.g. the balance changed before mining, so the
+  consensus drain check rejected it) left the wallet index past the reserve and
+  the funds could no longer be swept. A transient failure now consumes one
+  reserved key and the next attempt uses a fresh one.
 - **Node-level OTS reservation.** ``QRLNode.get_ots`` and the public API
   ``GetOTS`` never advertise a reserved key as the next normal OTS index (the
   bitfield result *and* the signature-derived fallback are clamped), so a custom
