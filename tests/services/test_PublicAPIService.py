@@ -819,17 +819,18 @@ class TestPublicAPI(TestCase):
             self.assertFalse(response.unused_ots_index_found)
 
     def test_getOTS_still_hands_out_last_spendable_key(self):
-        """Index 62 is the last non-reserved key for a height-6 address."""
+        """The key just below the reserve is the last spendable one."""
         with set_qrl_dir('no_data'):
             qrlnode, service, alice_xmss = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
 
-            qrlnode._chain_manager.get_unused_ots_index2 = Mock(return_value=62)
+            last_spendable = 2 ** alice_xmss.height - config.RESERVED_OTS_KEYS - 1
+            qrlnode._chain_manager.get_unused_ots_index2 = Mock(return_value=last_spendable)
             response = service.GetOTS(request=request, context=context)
 
             self.assertTrue(response.unused_ots_index_found)
-            self.assertEqual(62, response.next_unused_ots_index)
+            self.assertEqual(last_spendable, response.next_unused_ots_index)
 
     def test_getHeight(self):
         with set_qrl_dir('no_data'):

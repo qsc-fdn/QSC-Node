@@ -560,9 +560,15 @@ class WalletD:
 
         An XMSS address can only sign ``2**height`` transactions; once every
         one-time key has been used no further transaction can be produced and
-        the coins are locked forever. This uses the address's last (reserved)
-        OTS key to move everything out, and is the intended recovery path once
-        normal transactions are no longer possible.
+        the coins are locked forever. This uses the address's reserved OTS keys
+        (the top ``config.RESERVED_OTS_KEYS``) to move everything out, and is the
+        intended recovery path once normal transactions are no longer possible.
+
+        The keys are consumed in order: if an attempt fails the wallet's index
+        has already advanced, so the next attempt uses the next reserved key
+        instead of rewinding (XMSS cannot rewind, and re-signing with the same
+        key after an ambiguous broadcast could leak it). This gives a few
+        retries before the address is truly exhausted.
         """
         index, item = self._wallet.get_address_item(signer_address)
         if index is None:
@@ -575,9 +581,14 @@ class WalletD:
 
         xmss = self._wallet.get_xmss_by_index(index, self._passphrase)
 
-        # Use the last usable one-time key. This is the final signature this
-        # address can ever produce.
-        xmss.set_ots_index(xmss.number_signatures - 1)
+        # Use the next reserved key. Skipping any remaining normal keys is fine
+        # for a final sweep, and keeps the index monotonically increasing (XMSS
+        # cannot rewind).
+        reserved_from = xmss.number_signatures - config.RESERVED_OTS_KEYS
+        sweep_index = max(xmss.ots_index, reserved_from)
+        if sweep_index >= xmss.number_signatures:
+            raise Exception("No reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
+        xmss.set_ots_index(sweep_index)
 
         tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],
                                         amounts=[amount],

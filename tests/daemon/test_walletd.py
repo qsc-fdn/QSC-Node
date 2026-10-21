@@ -591,12 +591,47 @@ class TestWalletD(TestCase):
             self.assertEqual(1, len(pushed))
             tx_pb = pushed[0]
             self.assertEqual(990, tx_pb.transfer.amounts[0])
-            # height 4 -> 16 keys, so the last (reserved) index is 15
-            self.assertEqual(15, Transaction.get_ots_from_signature(tx_pb.signature))
+            # height 4 -> 16 keys; the sweep starts at the first reserved key
+            reserved_from = 2 ** 4 - config.RESERVED_OTS_KEYS
+            self.assertEqual(reserved_from, Transaction.get_ots_from_signature(tx_pb.signature))
 
-            # the address is now fully consumed (next index == number_signatures)
+            # the address's next index advanced past the used key
             _, item_after = walletd._wallet.get_address_item(qaddress)
-            self.assertEqual(16, item_after.index)
+            self.assertEqual(reserved_from + 1, item_after.index)
+
+    def test_transfer_all_walks_reserved_keys_after_failure(self):
+        """
+        XMSS cannot rewind, so after a failed attempt (whose index was already
+        persisted) the next sweep must use the next reserved key instead of
+        being bricked - a transient failure should not exhaust the reserve.
+        """
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+
+            pushed = []
+
+            def push(request, *args, **kwargs):
+                pushed.append(request.transaction_signed)
+                return qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED)
+
+            walletd._public_stub.PushTransaction = Mock(side_effect=push)
+            walletd._public_stub.GetBalance = Mock(
+                return_value=qsc_pb2.GetBalanceResp(balance=1000))
+
+            qaddress = walletd.add_new_address(height=4)
+            index, _ = walletd._wallet.get_address_item(qaddress)
+            reserved_from = 2 ** 4 - config.RESERVED_OTS_KEYS
+
+            # Simulate a previous attempt having consumed the first reserved key.
+            walletd._wallet.set_ots_index(index, reserved_from + 1)
+            walletd._wallet.get_xmss_by_index.cache_clear()
+
+            bob_xmss = get_bob_xmss(4)
+            walletd.transfer_all(qaddress, bob_xmss.qaddress, fee=10)
+
+            self.assertEqual(1, len(pushed))
+            self.assertEqual(reserved_from + 1,
+                             Transaction.get_ots_from_signature(pushed[0].signature))
 
     def test_transfer_all_rejects_insufficient_balance(self):
         with set_qrl_dir("wallet_ver1"):
