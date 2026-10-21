@@ -77,6 +77,13 @@ QSC-specific features
   consensus drain check rejected it) left the wallet index past the reserve and
   the funds could no longer be swept. A transient failure now consumes one
   reserved key and the next attempt uses a fresh one.
+- **CLI OTS index defaults and persistence (key-leak fix).** The ``tx_*``
+  commands previously defaulted ``--ots_key_index`` to ``1`` and never persisted
+  the advanced index, so running a command twice could sign two transactions
+  with the same one-time key and leak the XMSS private key. The index now
+  defaults to the wallet's stored next index, the advanced index is persisted
+  after signing, and explicitly requesting an already-used index is refused with
+  a clear error.
 - **Node-level OTS reservation.** ``QRLNode.get_ots`` and the public API
   ``GetOTS`` never advertise a reserved key as the next normal OTS index (the
   bitfield result *and* the signature-derived fallback are clamped), so a custom

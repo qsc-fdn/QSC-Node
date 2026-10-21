@@ -417,8 +417,11 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertEqual(result.output.strip(), 'tx blob is not valid')
 
+    @mock.patch('qsc.cli._persist_ots_index')
     @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer(self, mock_stub):
+    def test_tx_transfer(self, mock_stub, mock_persist_ots_index):
+        # This test deliberately reuses --ots_key_index=0 for several
+        # invocations, so persistence (covered separately) is disabled here.
         tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
         mock_tx = qsc_pb2.Transaction()
         mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
@@ -663,6 +666,40 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn('not enough to cover the fee', result.output)
         self.assertFalse(mock_stub_instance.PushTransaction.called)
+
+    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
+    def test_tx_transfer_defaults_to_wallet_ots_index_and_advances(self, mock_stub):
+        """
+        Without --ots_key_index the CLI must use the wallet's stored next index
+        (not a fixed 1) and persist the advanced index, otherwise a second
+        invocation would re-use the one-time key and leak the private key.
+        """
+        pushed = []
+
+        def push(request, *args, **kwargs):
+            pushed.append(request.transaction_signed)
+            return mock.MagicMock(error_code=3)
+
+        mock_stub_instance = mock.MagicMock(name='a fake stub')
+        mock_stub_instance.PushTransaction.side_effect = push
+        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
+        mock_stub.return_value = mock_stub_instance
+
+        for _ in range(2):
+            result = self.runner.invoke(qrl_cli, [
+                "tx_transfer",
+                "--src=0",
+                "--master=",
+                "--dsts={}".format(qaddr_1),
+                "--amounts=1",
+                "--message_data=",
+                "--fee=0",
+            ])
+            self.assertEqual(result.exit_code, 0)
+
+        ots_keys = [Transaction.get_ots_from_signature(pb.signature) for pb in pushed]
+        self.assertEqual([0, 1], ots_keys)
+        self.assertEqual(2, open_wallet()['addresses'][0]['index'])
 
     @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
     def test_tx_token(self, mock_stub):

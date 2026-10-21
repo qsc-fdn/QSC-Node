@@ -101,9 +101,12 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     which signs through it) allocate distinct OTS indices. Within that critical
     section the next index is persisted *before* signing (reserve-ahead), and the
     wallet file is written atomically (temp file + fsync + ``os.replace``), so a
-    crash cannot leave the used key recorded as unused. Offline CLI signing
-    (``--src_hexseed``/``--src_mnemonic``) bypasses the daemon and remains the
-    caller's responsibility to track.
+    crash cannot leave the used key recorded as unused. The ``tx_*`` CLI
+    commands default ``--ots_key_index`` to the wallet's stored next index,
+    persist the advanced index after signing, and refuse an explicitly requested
+    already-used index (reusing a one-time key would leak the private key).
+    Fully offline signing with a bare key (``--src_hexseed``/``--src_mnemonic``)
+    remains the caller's responsibility to track.
 
     **OTS exhaustion is finite.** An address can sign at most ``2**height``
     times; after that its coins are unspendable. The top
