@@ -96,9 +96,10 @@ class TestReservedOTS(TestCase):
         self.assertTrue(tx.validate_all(self._container(200)))
 
     def test_reserved_key_allows_full_drain_with_multiple_outputs(self):
+        other = get_slave_xmss()
         xmss = get_alice_xmss()
         xmss.set_ots_index(self.reserved_from)
-        tx = TransferTransaction.create(addrs_to=[self.bob.address, self.alice.address],
+        tx = TransferTransaction.create(addrs_to=[self.bob.address, other.address],
                                         amounts=[100, 95],
                                         message_data=None,
                                         fee=5,
@@ -115,6 +116,49 @@ class TestReservedOTS(TestCase):
         # sum + fee > balance is rejected by the balance check anyway
         tx = self._transfer(self.reserved_from, [200], 5)
         self.assertFalse(tx.validate_all(self._container(200)))
+
+    def test_reserved_key_rejects_self_transfer(self):
+        """
+        Sending the whole balance back to the sender does not drain the account
+        (it only pays the fee); it must not be accepted as a sweep, otherwise the
+        reserved key is burned while the coins stay locked.
+        """
+        xmss = get_alice_xmss()
+        xmss.set_ots_index(self.reserved_from)
+        tx = TransferTransaction.create(addrs_to=[self.alice.address],
+                                        amounts=[195],
+                                        message_data=None,
+                                        fee=5,
+                                        xmss_pk=xmss.pk)
+        tx._data.nonce = 1
+        tx.sign(xmss)
+        self.assertFalse(tx.validate_all(self._container(200)))
+
+    def test_reserved_key_rejects_sweep_that_partially_returns_to_sender(self):
+        xmss = get_alice_xmss()
+        xmss.set_ots_index(self.reserved_from)
+        tx = TransferTransaction.create(addrs_to=[self.bob.address, self.alice.address],
+                                        amounts=[100, 95],
+                                        message_data=None,
+                                        fee=5,
+                                        xmss_pk=xmss.pk)
+        tx._data.nonce = 1
+        tx.sign(xmss)
+        # Only 100 leaves the account (+5 fee), so 95 would remain.
+        self.assertFalse(tx.validate_all(self._container(200)))
+
+    def test_reserved_key_allows_mixed_sweep_that_really_drains(self):
+        other = get_slave_xmss()
+        xmss = get_alice_xmss()
+        xmss.set_ots_index(self.reserved_from)
+        tx = TransferTransaction.create(addrs_to=[self.bob.address, other.address],
+                                        amounts=[100, 95],
+                                        message_data=None,
+                                        fee=5,
+                                        xmss_pk=xmss.pk)
+        tx._data.nonce = 1
+        tx.sign(xmss)
+        self.assertTrue(tx.validate_all(self._container(200)))
 
     # ------------------------------------------------------------------
     # Only balance-draining transfers may use the reserve
@@ -197,7 +241,8 @@ class TestReservedOTS(TestCase):
         """
         xmss = get_alice_xmss()
         xmss.set_ots_index(self.reserved_from)
-        tx = TransferTransaction.create(addrs_to=[self.bob.address],
+        dest = get_slave_xmss()
+        tx = TransferTransaction.create(addrs_to=[dest.address],
                                         amounts=[195],
                                         message_data=None,
                                         fee=5,

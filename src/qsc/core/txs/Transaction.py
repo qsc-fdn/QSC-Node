@@ -320,8 +320,16 @@ class Transaction(object, metaclass=ABCMeta):
         if addr_from_state is None:
             return False
 
-        total_out = sum(self.pbdata.transfer.amounts)
-        return addr_from_state.balance > 0 and total_out + self.fee == addr_from_state.balance
+        # Only outputs that leave the account reduce its balance. A transfer back
+        # to the sender must not be counted as "draining" it, otherwise a
+        # self-send would be accepted as a sweep, burn the reserved key and
+        # leave the remaining coins locked.
+        addr_from = self.addr_from
+        outgoing = sum(amount
+                       for addr_to, amount in zip(self.pbdata.transfer.addrs_to,
+                                                  self.pbdata.transfer.amounts)
+                       if addr_to != addr_from)
+        return addr_from_state.balance > 0 and outgoing + self.fee == addr_from_state.balance
 
     # TODO: will need state_container
     def _coinbase_filter(self):
