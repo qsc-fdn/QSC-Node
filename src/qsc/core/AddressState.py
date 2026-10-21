@@ -177,6 +177,19 @@ class AddressState(object):
 
         return False
 
+    @staticmethod
+    def is_ots_key_used(ots_bitfield, ots_key_index) -> bool:
+        """
+        Whether ``ots_key_index`` is set in the full OTS bitfield returned by
+        ``ChainManager.get_address_state``. Unlike ``ots_key_reuse`` this does
+        not fall back to ``ots_counter``, so it is also correct for keys at or
+        above ``max_ots_tracking_index`` (the API returns the whole bitfield).
+        """
+        byte_index = ots_key_index >> 3
+        if byte_index >= len(ots_bitfield):
+            return False
+        return bool((ots_bitfield[byte_index][0] >> (ots_key_index % 8)) & 1)
+
     def set_ots_key(self, ots_key_index):
         if ots_key_index < config.dev.max_ots_tracking_index:
             offset = ots_key_index >> 3

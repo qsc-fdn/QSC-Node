@@ -40,6 +40,14 @@ class TestAddressState(TestCase):
         self.assertEqual(a.pbdata.latticePK_list, a.latticePK_list)
         self.assertEqual(a.pbdata.slave_pks_access_type, a.slave_pks_access_type)
 
+    def test_is_ots_key_used(self):
+        self.assertFalse(AddressState.is_ots_key_used(self.addr_state.ots_bitfield, 13))
+        self.addr_state.set_ots_key(13)
+        self.assertTrue(AddressState.is_ots_key_used(self.addr_state.ots_bitfield, 13))
+        self.assertFalse(AddressState.is_ots_key_used(self.addr_state.ots_bitfield, 14))
+        # keys beyond the tracked bitfield are reported unused, not an error
+        self.assertFalse(AddressState.is_ots_key_used(self.addr_state.ots_bitfield, 10 ** 6))
+
     def test_token_balance_functionality(self):
         # If I update an AddressState's token balance, it should do what the function name says.
         self.addr_state.update_token_balance(b'010101', 10)

@@ -77,6 +77,14 @@ QSC-specific features
   consensus drain check rejected it) left the wallet index past the reserve and
   the funds could no longer be swept. A transient failure now consumes one
   reserved key and the next attempt uses a fresh one.
+- **The sweep reconciles the reserved key with the chain.** ``transfer_all`` now
+  reads the address's full on-chain OTS bitfield (``GetAddressState``) and picks
+  the lowest reserved key that is neither used on-chain nor below the wallet's
+  local index. Previously it trusted the local index, so a restored or stale
+  wallet could sign with an already-used reserved key - leaking the private key.
+  It also refuses to sweep an address to itself. Added
+  ``AddressState.is_ots_key_used`` (full-bitfield check, also correct above
+  ``max_ots_tracking_index``).
 - **CLI OTS index defaults and persistence (key-leak fix).** The ``tx_*``
   commands previously defaulted ``--ots_key_index`` to ``1`` and never persisted
   the advanced index, so running a command twice could sign two transactions
