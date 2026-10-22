@@ -359,7 +359,7 @@ class DevConfig(object):
         # ======================================
         # New Block CONFIG
         # ======================================
-        self.block_max_size_limit_in_bytes = 2 * 1024 * 1024  # Max block size
+        self.block_max_size_limit_in_bytes = 16 * 1024 * 1024  # Max block size
 
     @property
     def pbdata(self):
@@ -541,7 +541,7 @@ class DevConfig(object):
                                         complete_emission_time_span_in_years=200)
         block_size_controller = qsc_pb2.DevConfig.Block.BlockSizeController(number_of_blocks_analyze=10,
                                                                             size_multiplier=110,  # 1.1
-                                                                            block_min_size_limit_in_bytes=1024 * 1024)
+                                                                            block_min_size_limit_in_bytes=8 * 1024 * 1024)
         block = qsc_pb2.DevConfig.Block(mining_nonce_offset=39,
                                         extra_nonce_offset=43,
                                         mining_blob_size_in_bytes=76,

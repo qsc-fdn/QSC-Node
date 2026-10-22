@@ -76,7 +76,8 @@ class TestState(TestCase):
     def test_get_block_size_limit(self):
         alice_xmss = get_alice_xmss()
         blocks = gen_blocks(20, self.state, alice_xmss.address)
-        self.assertEqual(Block.get_block_size_limit(self.state, blocks[-1], config.dev), 1048576)
+        self.assertEqual(Block.get_block_size_limit(self.state, blocks[-1], config.dev),
+                         config.dev.block_min_size_limit_in_bytes)
 
         # get_block_size_limit() should return None if it couldn't get any blocks from db
         with patch('qsc.core.Block.Block.get_block', return_value=None):
