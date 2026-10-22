@@ -472,7 +472,7 @@ def tx_inspect(ctx, txblob):
         pbdata = qsc_pb2.Transaction()
         pbdata.ParseFromString(txbin)
         tx = Transaction.from_pbdata(pbdata)
-    except Exception as e:
+    except Exception:
         click.echo("tx blob is not valid")
         quit(1)
 
@@ -494,7 +494,7 @@ def tx_push(ctx, txblob):
         pbdata = qsc_pb2.Transaction()
         pbdata.ParseFromString(txbin)
         tx = Transaction.from_pbdata(pbdata)
-    except Exception as e:
+    except Exception:
         click.echo("tx blob is not valid")
         quit(1)
 
@@ -867,13 +867,8 @@ def tx_transfer_all(ctx, src, dst, fee):
         # which leaks the private key). Use the lowest reserved key that is not
         # used on-chain and not below the wallet's local index.
         address_state = _public_get_address_state(ctx, src_xmss.qaddress)
-        number_signatures = src_xmss.number_signatures
-        reserved_from = number_signatures - config.RESERVED_OTS_KEYS
-        sweep_index = None
-        for candidate in range(max(src_xmss.ots_index, reserved_from), number_signatures):
-            if not AddressState.is_ots_key_used(address_state.ots_bitfield, candidate):
-                sweep_index = candidate
-                break
+        sweep_index = AddressState.find_unused_reserved_ots_index(
+            address_state.ots_bitfield, src_xmss.number_signatures, src_xmss.ots_index)
         if sweep_index is None:
             click.echo("No unused reserved OTS key left for a sweep; address is exhausted")
             quit(1)

@@ -590,13 +590,8 @@ class WalletD:
         # may be ahead after a previous attempt). Never sign with an already-used
         # key - that would leak the private key.
         address_state = self.get_address_state(signer_address)
-        number_signatures = xmss.number_signatures
-        reserved_from = number_signatures - config.RESERVED_OTS_KEYS
-        sweep_index = None
-        for candidate in range(max(xmss.ots_index, reserved_from), number_signatures):
-            if not AddressState.is_ots_key_used(address_state.ots_bitfield, candidate):
-                sweep_index = candidate
-                break
+        sweep_index = AddressState.find_unused_reserved_ots_index(
+            address_state.ots_bitfield, xmss.number_signatures, xmss.ots_index)
         if sweep_index is None:
             raise Exception("No unused reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
         xmss.set_ots_index(sweep_index)

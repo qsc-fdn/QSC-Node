@@ -4,6 +4,8 @@
 
 from pyqrllib.pyqrllib import bin2hstr
 
+from typing import Optional
+
 from qsc.crypto.misc import address_is_well_formed
 from qsc.core import config
 from qsc.core.State import State
@@ -189,6 +191,20 @@ class AddressState(object):
         if byte_index >= len(ots_bitfield):
             return False
         return bool((ots_bitfield[byte_index][0] >> (ots_key_index % 8)) & 1)
+
+    @staticmethod
+    def find_unused_reserved_ots_index(ots_bitfield, number_signatures: int,
+                                       local_index: int) -> Optional[int]:
+        """
+        Lowest reserved OTS key that is neither used in the on-chain bitfield
+        nor below ``local_index`` (the wallet's next index, which may be ahead
+        after a previous attempt). Returns ``None`` when the reserve is spent.
+        """
+        reserved_from = number_signatures - config.RESERVED_OTS_KEYS
+        for candidate in range(max(local_index, reserved_from), number_signatures):
+            if not AddressState.is_ots_key_used(ots_bitfield, candidate):
+                return candidate
+        return None
 
     def set_ots_key(self, ots_key_index):
         if ots_key_index < config.dev.max_ots_tracking_index:
