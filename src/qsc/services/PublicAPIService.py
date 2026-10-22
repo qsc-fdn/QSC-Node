@@ -7,6 +7,8 @@ import os
 from statistics import variance, mean
 import threading
 
+import grpc
+
 from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor, bin2hstr
 
 from qsc.core import config
@@ -29,14 +31,21 @@ class PublicAPIService(PublicAPIServicer):
         self.qrlnode = qrlnode
         self._tx_rate_limiter = OrderedDict()
         self._tx_rate_limiter_lock = threading.Lock()
+        self._ots_rate_limiter = OrderedDict()
+        self._ots_rate_limiter_lock = threading.Lock()
 
-    def _check_and_update_tx_rate_limit(self, peer_ip: str, now: int) -> bool:
-        window = config.user.public_api_tx_push_rate_limit_window
-        limit = config.user.public_api_tx_push_rate_limit
-        max_ips = config.user.public_api_tx_push_rate_limit_max_ips
+    @staticmethod
+    def _peer_ip(context) -> str:
+        try:
+            return context.peer().rsplit(':', 1)[0]
+        except Exception:
+            return 'unknown'
 
-        with self._tx_rate_limiter_lock:
-            existing = self._tx_rate_limiter.get(peer_ip)
+    @staticmethod
+    def _rate_limit_ok(store, lock, peer_ip: str, now: int,
+                       limit: int, window: int, max_ips: int) -> bool:
+        with lock:
+            existing = store.get(peer_ip)
             if existing is not None:
                 count, window_start = existing
                 if now - window_start >= window:
@@ -45,29 +54,41 @@ class PublicAPIService(PublicAPIServicer):
                 if count >= limit:
                     return False
 
-                self._tx_rate_limiter[peer_ip] = [count + 1, window_start]
-                self._tx_rate_limiter.move_to_end(peer_ip)
+                store[peer_ip] = [count + 1, window_start]
+                store.move_to_end(peer_ip)
                 return True
 
             # New IP path: prune expired windows only when at capacity.
-            if len(self._tx_rate_limiter) >= max_ips:
+            if len(store) >= max_ips:
                 expired_ips = [
                     ip
-                    for ip, (_, window_start) in self._tx_rate_limiter.items()
+                    for ip, (_, window_start) in store.items()
                     if now - window_start >= window
                 ]
                 for ip in expired_ips:
-                    self._tx_rate_limiter.pop(ip, None)
+                    store.pop(ip, None)
 
             # Still full after pruning: evict one least-recently-used entry.
-            if len(self._tx_rate_limiter) >= max_ips:
-                self._tx_rate_limiter.popitem(last=False)
+            if len(store) >= max_ips:
+                store.popitem(last=False)
 
             if 0 >= limit:
                 return False
 
-            self._tx_rate_limiter[peer_ip] = [1, now]
+            store[peer_ip] = [1, now]
             return True
+
+    def _check_and_update_tx_rate_limit(self, peer_ip: str, now: int) -> bool:
+        return self._rate_limit_ok(self._tx_rate_limiter, self._tx_rate_limiter_lock, peer_ip, now,
+                                   config.user.public_api_tx_push_rate_limit,
+                                   config.user.public_api_tx_push_rate_limit_window,
+                                   config.user.public_api_tx_push_rate_limit_max_ips)
+
+    def _check_and_update_ots_rate_limit(self, peer_ip: str, now: int) -> bool:
+        return self._rate_limit_ok(self._ots_rate_limiter, self._ots_rate_limiter_lock, peer_ip, now,
+                                   config.user.public_api_ots_rate_limit,
+                                   config.user.public_api_ots_rate_limit_window,
+                                   config.user.public_api_ots_rate_limit_max_ips)
 
     @GrpcExceptionWrapper(qsc_pb2.GetAddressFromPKResp)
     def GetAddressFromPK(self, request: qsc_pb2.GetAddressFromPKReq, context) -> qsc_pb2.GetAddressFromPKResp:
@@ -192,10 +213,8 @@ class PublicAPIService(PublicAPIServicer):
         logger.debug("[PublicAPI] PushTransaction")
         answer = qsc_pb2.PushTransactionResp()
 
-        peer = context.peer()  # returns "ipv4:1.2.3.4:port" or "ipv6:[::1]:port"
-        peer_ip = peer.rsplit(':', 1)[0]  # "ipv4:1.2.3.4"
+        peer_ip = self._peer_ip(context)
         current_time = ntp.getTime()
-
         if not self._check_and_update_tx_rate_limit(peer_ip, current_time):
             answer.error_description = 'rate limit exceeded'
             answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
@@ -599,6 +618,15 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetOTSResp)
     def GetOTS(self, request: qsc_pb2.GetOTSReq, context) -> qsc_pb2.GetOTSResp:
         logger.debug("[PublicAPI] GetOTS")
+
+        # The signature-derived fallback scans the whole address history, so
+        # rate-limit this unauthenticated endpoint to avoid turning that into a
+        # cheap DoS vector.
+        if not self._check_and_update_ots_rate_limit(self._peer_ip(context), ntp.getTime()):
+            context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+            context.set_details('rate limit exceeded')
+            return qsc_pb2.GetOTSResp()
+
         ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = \
             self.qrlnode.get_ots(request.address,
                                  request.page_from,

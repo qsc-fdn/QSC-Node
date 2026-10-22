@@ -108,6 +108,9 @@ class UserConfig(object):
         self.public_api_tx_push_rate_limit = 20            # max PushTransaction calls per IP per window
         self.public_api_tx_push_rate_limit_window = 60     # window in seconds
         self.public_api_tx_push_rate_limit_max_ips = 1000  # max tracked IPs
+        self.public_api_ots_rate_limit = 600               # max GetOTS calls per IP per window
+        self.public_api_ots_rate_limit_window = 60         # window in seconds
+        self.public_api_ots_rate_limit_max_ips = 1000      # max tracked IPs
 
         # ======================================
         #        MINING API CONFIGURATION

@@ -832,6 +832,22 @@ class TestPublicAPI(TestCase):
             self.assertTrue(response.unused_ots_index_found)
             self.assertEqual(last_spendable, response.next_unused_ots_index)
 
+    def test_getOTS_rate_limited(self):
+        with set_qrl_dir('no_data'):
+            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            context = Mock(spec=ServicerContext)
+            context.peer.return_value = 'ipv4:1.2.3.4:1234'
+            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+
+            with patch.object(config.user, 'public_api_ots_rate_limit', 2):
+                service.GetOTS(request=request, context=context)
+                service.GetOTS(request=request, context=context)
+                response = service.GetOTS(request=request, context=context)
+
+            context.set_code.assert_called_with(StatusCode.RESOURCE_EXHAUSTED)
+            context.set_details.assert_called_with('rate limit exceeded')
+            self.assertFalse(response.unused_ots_index_found)
+
     def test_getHeight(self):
         with set_qrl_dir('no_data'):
             db_state = State()

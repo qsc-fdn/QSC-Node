@@ -85,6 +85,12 @@ QSC-specific features
   It also refuses to sweep an address to itself. Added
   ``AddressState.is_ots_key_used`` (full-bitfield check, also correct above
   ``max_ots_tracking_index``).
+- **GetOTS is rate-limited.** The unauthenticated ``GetOTS`` endpoint is now
+  throttled per IP (``public_api_ots_rate_limit``, default 600 per 60 s) and
+  returns ``RESOURCE_EXHAUSTED`` when exceeded. The signature-derived fallback
+  scans an address's whole transaction history, so unthrottled calls were a
+  CPU/DB denial-of-service vector. The PushTransaction limiter was generalised
+  into a shared helper used by both.
 - **CLI OTS index defaults and persistence (key-leak fix).** The ``tx_*``
   commands previously defaulted ``--ots_key_index`` to ``1`` and never persisted
   the advanced index, so running a command twice could sign two transactions
