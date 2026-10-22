@@ -436,7 +436,7 @@ class Wallet:
             slaves_item.append(item)
         self._address_items[index].slaves.append(slaves_item)
 
-    def add_new_address(self, height, hash_function="shake128", force=False):
+    def add_new_address(self, height, hash_function="sha2_256", force=False):
         if not force:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
@@ -446,7 +446,7 @@ class Wallet:
         self.append_xmss(tmp_xmss)
         return tmp_xmss
 
-    def add_slave(self, index, height, number_of_slaves=1, passphrase: str=None, hash_function="shake128", force=False):
+    def add_slave(self, index, height, number_of_slaves=1, passphrase: str=None, hash_function="sha2_256", force=False):
         if not force:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
