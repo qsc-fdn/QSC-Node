@@ -133,7 +133,7 @@ class TestXMSSMT(TestCase):
 
             message = b'hello xmssmt'
             signature = xmss.sign(message)
-            self.assertGreater(len(signature), 5000)
+            self.assertGreater(len(signature), 4000)
             self.assertTrue(xmss_mod.XMSS.validate_signature(message, signature, xmss.pk))
             self.assertFalse(xmss_mod.XMSS.validate_signature(b'wrong', signature, xmss.pk))
             self.assertTrue(xmss_mod.XMSS.validate_signature_shape(signature, xmss.pk))

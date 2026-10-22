@@ -137,7 +137,11 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
 ``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
 ``XMSS`` and is selected with ``WITH_XMSSMT`` in ``qsc/crypto/xmss.py``. Its
 descriptor is ``b'\x10\x0a\x00'`` (signature type 1, SHA2-256, **height 20** →
-2²⁰ ≈ 1,048,576 one-time keys).
+2²⁰ ≈ 1,048,576 one-time keys). The parameter set is
+``XMSSMT-SHA2_20/2_256`` (two layers of height 10): ~4.97 KB signatures
+(vs ~9.25 KB for ``20/4``), ~2.2 s to sign and ~1.2 ms to verify on an M-series
+Mac. Adding a layer (e.g. ``20/4``) speeds signing up but nearly doubles the
+signature; raising the height to 24 costs only ~128 B more for 16× the keys.
 
 The released ``pyqrllib`` has no dedicated XMSS^MT signature type (it reserves
 type 1 for MULTISIG), so ``QRLHelper.getAddress`` / ``QRLDescriptor.fromBytes``
@@ -149,6 +153,21 @@ for standard XMSS keys (see ``tests/crypto/test_xmssmt.py``).
 ``WITH_XMSSMT`` is **off by default**: enabling it changes every address (the
 XMSS^MT public key differs from the XMSS one), which is a hard fork. Turning it
 on requires the compiled ``xmssmt_wrapper`` extension. See :ref:`development`.
+
+Throughput and signature size
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Throughput is bounded by the block byte/time budget, not by XMSS verification
+(~1.5 ms). The block-size controller floor is 8 MiB with a 16 MiB cap and a 60 s
+block time, giving roughly 50-100 TPS at ~2.7 KiB per transfer. Increasing the
+byte budget does not change emission or difficulty.
+
+Signature size is fixed by the per-tree height: an XMSS signature is
+``(height + 68) * 32 + 4`` bytes (2372 B at height 6, 2564 B at height 12). Key
+capacity and signature size trade off one-to-one, so an address that supports
+millions of OTS keys necessarily has multi-KiB signatures. Capacity is extended
+with slave trees rather than by shrinking signatures; signatures can only be
+made smaller by using smaller per-signature trees (and more slaves).
 
 Native dependencies
 ~~~~~~~~~~~~~~~~~~~

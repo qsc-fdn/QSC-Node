@@ -13,7 +13,7 @@ import xmssmt_wrapper as xmssmt  # noqa: E402
 from pyqrllib.pyqrllib import XmssFast, QRLHelper, QRLDescriptor  # noqa: E402
 
 ################################################################
-_param_str = "XMSSMT-SHA2_20/4_256" #"XMSSMT-SHA2_20/2_256" 
+_param_str = "XMSSMT-SHA2_20/2_256" #2 layers of height 10: 2**20 OTS keys, half the signature of 20/4
 _desc_bytes = b'\x10\x0a\x00' # NOTE: XMSSMT, SHA2-256, height=20
 
 VERBOSE = False

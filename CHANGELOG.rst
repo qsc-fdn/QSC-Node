@@ -91,6 +91,14 @@ QSC-specific features
   scans an address's whole transaction history, so unthrottled calls were a
   CPU/DB denial-of-service vector. The PushTransaction limiter was generalised
   into a shared helper used by both.
+- **Higher throughput (larger block byte budget).** The block-size controller's
+  floor is raised from 1 MiB to 8 MiB and the hard cap from 2 MiB to 16 MiB.
+  Block time (60 s), difficulty and emission are unchanged. At roughly 2.7 KiB
+  per transfer this raises the steady-state ceiling from ~6-13 TPS to
+  ~50-100 TPS. Signature size is unchanged: an XMSS signature is
+  ``(height + 68) * 32 + 4`` bytes, so keeping millions of OTS keys per address
+  (large trees/slaves) fixes the ~2.5 KiB size - shrinking it would shrink the
+  per-tree key capacity.
 - **CLI OTS index defaults and persistence (key-leak fix).** The ``tx_*``
   commands previously defaulted ``--ots_key_index`` to ``1`` and never persisted
   the advanced index, so running a command twice could sign two transactions
