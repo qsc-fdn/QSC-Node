@@ -173,10 +173,18 @@ XMSS^MT scales with ``(layers * len + height) * n``. Measured large-tree sets
   sign 2.5 s, verify 1.2 ms. Default large-tree backend.
 * ``XMSSMT-SHA2_20/4_256`` - 2²⁰ keys, 9,254 B, keygen 0.04 s, sign 0.15 s,
   verify 2.2 ms.
-* ``XMSSMT-SHA2_20/2_192`` - 2²⁰ keys, 2,958 B (NIST Level 3), keygen 1.5 s,
-  sign 2.7 s, verify 1.5 ms.
+* ``XMSSMT-SHA2_20/2_192`` - 2²⁰ keys, 2,958 B (NIST Level 3 - **not used**;
+  the chain targets Level 5).
 * ``XMSSMT-SHA2_24/4_256`` - 2²⁴ keys, 9,382 B, keygen 0.06 s, sign 0.26 s,
   verify 2.1 ms (not enabled; needs a reference ``params.c`` entry).
+
+QSC targets **NIST Level 5** (256-bit hash width, n=32). New addresses default
+to SHA-256 (``sha2_256``); the genesis key and the XMSS^MT backend
+(``20/2_256``, a NIST SP 800-208 approved set) also use SHA-256. The 192-bit
+(Level 3) sets are available for measurement but are not used. Note that strict
+SP 800-208 also constrains the single-tree height to 10/16/20; the standard
+XMSS wallet default (height 12) predates that requirement, while the XMSS^MT
+backend uses the approved ``20/2`` set.
 
 For comparison, ECDSA/Schnorr signatures are 64-72 B because they are reusable
 and **not** post-quantum. Hash-based signatures are inherently multi-KiB;

@@ -350,7 +350,7 @@ class Wallet:
         tmp_item = self._get_address_item_from_xmss(xmss)
         self._address_items.append(tmp_item)
 
-    def add_new_address(self, height, hash_function="shake128", force=False):
+    def add_new_address(self, height, hash_function="sha2_256", force=False):
         if not force:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")

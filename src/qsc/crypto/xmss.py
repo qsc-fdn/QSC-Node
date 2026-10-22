@@ -41,7 +41,7 @@ class XMSS(object):
         return XMSS(tmp)
 
     @staticmethod
-    def from_height(tree_height: int, hash_function="shake128"):
+    def from_height(tree_height: int, hash_function="sha2_256"):
         if hash_function not in hash_functions:
             raise Exception("XMSS does not support this hash function!")
 

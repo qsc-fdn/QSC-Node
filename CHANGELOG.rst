@@ -136,8 +136,11 @@ QSC-specific features
   ``XMSSMT-SHA2_20/2_256`` (two layers of height 10): ~4,966 B signatures
   instead of ~9,254 B for ``20/4``, and verification is faster (~1.2 ms vs
   ~2.2 ms), at the cost of slower signing/key generation (~2.5 s / ~1.5 s vs
-  ~0.15 s / ~0.04 s). The 192-bit ``20/2_192`` set would give ~2,958 B at NIST
-  Level 3 if size ever matters more than 256-bit security.
+  ~0.15 s / ~0.04 s).
+- **NIST Level 5 defaults.** New addresses are created with SHA-256
+  (``sha2_256``) instead of SHAKE128, giving 256-bit hash width (NIST Level 5);
+  the genesis key and the XMSS^MT backend already use SHA-256. The 192-bit
+  (Level 3) parameter set is intentionally not used.
 
 Changed
 -------

@@ -134,7 +134,7 @@ class TestCLI(TestCase):
     def test_wallet_add_different_hash_function(self):
         self.runner.invoke(qrl_cli, ["wallet_add", "--height=4", "--hash_function=shake256"])
         wallet = open_wallet()
-        self.assertEqual(wallet["addresses"][0]["hashFunction"], "shake128")
+        self.assertEqual(wallet["addresses"][0]["hashFunction"], "sha2_256")
         self.assertEqual(wallet["addresses"][1]["hashFunction"], "shake256")
 
     def test_wallet_recover_hexseed(self):
