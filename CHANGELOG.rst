@@ -95,10 +95,8 @@ QSC-specific features
   floor is raised from 1 MiB to 8 MiB and the hard cap from 2 MiB to 16 MiB.
   Block time (60 s), difficulty and emission are unchanged. At roughly 2.7 KiB
   per transfer this raises the steady-state ceiling from ~6-13 TPS to
-  ~50-100 TPS. Signature size is unchanged: an XMSS signature is
-  ``(height + 68) * 32 + 4`` bytes, so keeping millions of OTS keys per address
-  (large trees/slaves) fixes the ~2.5 KiB size - shrinking it would shrink the
-  per-tree key capacity.
+  ~50-100 TPS. This does not change signature size (see the XMSS^MT entry for
+  the large-tree signature reduction).
 - **CLI OTS index defaults and persistence (key-leak fix).** The ``tx_*``
   commands previously defaulted ``--ots_key_index`` to ``1`` and never persisted
   the advanced index, so running a command twice could sign two transactions
@@ -134,7 +132,12 @@ QSC-specific features
   and descriptor are computed in Python (``XMSSMT.address_from_extended_pk`` /
   ``XMSSMTDescriptor``) and ``XMSS.validate_signature_shape`` handles XMSS^MT
   signatures. Enabled by ``WITH_XMSSMT`` (off by default, as it changes
-  addresses). Covered by ``tests/crypto/test_xmssmt.py``.
+  addresses). Covered by ``tests/crypto/test_xmssmt.py``. It uses
+  ``XMSSMT-SHA2_20/2_256`` (two layers of height 10): ~4,966 B signatures
+  instead of ~9,254 B for ``20/4``, and verification is faster (~1.2 ms vs
+  ~2.2 ms), at the cost of slower signing/key generation (~2.5 s / ~1.5 s vs
+  ~0.15 s / ~0.04 s). The 192-bit ``20/2_192`` set would give ~2,958 B at NIST
+  Level 3 if size ever matters more than 256-bit security.
 
 Changed
 -------
