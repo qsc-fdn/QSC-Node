@@ -9,7 +9,6 @@ from unittest import TestCase, mock
 
 from click.testing import CliRunner
 
-import unittest.mock as mock
 from qsc.cli import qrl as qrl_cli
 from qsc.core import config
 from qsc.core.AddressState import AddressState

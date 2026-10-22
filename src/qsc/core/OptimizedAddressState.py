@@ -91,10 +91,6 @@ class OptimizedAddressState(object):
     def ots_bitfield(self):
         return self._data.ots_bitfield
 
-    @property
-    def ots_counter(self):
-        return self._data.ots_counter
-
     # @property
     def transaction_hash_count(self):
         return self._data.transaction_hash_count

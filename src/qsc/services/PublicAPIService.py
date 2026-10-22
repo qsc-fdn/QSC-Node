@@ -9,7 +9,7 @@ import threading
 
 import grpc
 
-from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor, bin2hstr
+from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor
 
 from qsc.core import config
 from qsc.core.AddressState import AddressState

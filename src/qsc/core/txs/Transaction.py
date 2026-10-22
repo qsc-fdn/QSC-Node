@@ -6,7 +6,7 @@ from abc import ABCMeta, abstractmethod
 from math import log, floor
 
 from google.protobuf.json_format import MessageToJson, Parse
-from pyqrllib.pyqrllib import bin2hstr, QRLHelper, XmssFast
+from pyqrllib.pyqrllib import bin2hstr, QRLHelper
 
 from qsc.core import config
 from qsc.core.State import State
@@ -364,7 +364,7 @@ class Transaction(object, metaclass=ABCMeta):
         if verify_signature:
             # Temporarily disabled following new added lines.
             # Note: revised by Jim
-            print(f'-> validate signature with XMSS: ')
+            print('-> validate signature with XMSS: ')
             print(f'--> data={self.get_data_hash()}')
             print(f'--> signature={self.signature}')
             print(f'--> PK={self.PK}')

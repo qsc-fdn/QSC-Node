@@ -1,7 +1,6 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch, PropertyMock
 
-import unittest.mock as mock
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState

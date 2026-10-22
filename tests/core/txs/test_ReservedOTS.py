@@ -10,7 +10,7 @@ balance``) - i.e. by the final "transfer all". Otherwise a normal transaction
 could burn the reserve and leave the remaining coins locked forever.
 """
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from qsc.core import config
 from qsc.core.Indexer import Indexer
