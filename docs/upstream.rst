@@ -81,7 +81,9 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     snapshots the address's transaction-hash list under the lock (a cheap read)
     and scans the immutable committed transactions *outside* it, re-snapshotting
     if the chain tip moved - so a long reconciliation cannot stall block
-    application.
+    application. The unauthenticated ``GetOTS`` endpoint is rate-limited per IP
+    (``public_api_ots_rate_limit``) to keep that scan from being a cheap DoS
+    vector.
 
     The derivation also counts **submitted-but-unmined** transactions taken from
     the transaction pool (``TransactionPool.get_pending_ots_index``), so a
