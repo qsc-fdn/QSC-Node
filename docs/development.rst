@@ -119,6 +119,13 @@ OpenSSL include/library paths. After populating the reference sources::
     pip install Cython
     python setup.py build_ext --inplace
 
+The parameter set is selected by ``_param_str`` in ``xmssmt.py``; the default is
+``XMSSMT-SHA2_20/2_256`` (2²⁰ OTS keys, ~4.9 KB signatures). The reference
+``params.c`` table in the pinned sources provides the ``20/2`` and ``20/4``
+variants (SHA-2/SHAKE, 192/256/512-bit). Building a different height or hash
+width requires extending that table first (e.g. the measured height-24 sets are
+not part of the pinned table).
+
 .. note::
 
     The released ``pyqrllib`` reserves descriptor signature type ``1`` for
