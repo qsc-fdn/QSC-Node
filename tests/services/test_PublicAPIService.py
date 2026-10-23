@@ -893,7 +893,7 @@ class TestPublicAPI(TestCase):
             response = service.ParseAddress(request=request, context=context)
 
             self.assertTrue(response.is_valid)
-            self.assertEqual('SLH-DSA', response.desc.signature_scheme)
+            self.assertEqual('PQC', response.desc.signature_scheme)
             self.assertEqual('SHA2-512', response.desc.address_format)
 
     def test_getOTS_slhdsa_has_no_ots(self):

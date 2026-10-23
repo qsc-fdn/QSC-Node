@@ -25,7 +25,7 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.crypto.xmss import XMSS, hash_functions
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEME_NAME as SLHDSA_SCHEME
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES
 from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
@@ -288,7 +288,7 @@ def wallet_ls(ctx):
 @click.pass_context
 @click.option('--height', default=config.dev.xmss_tree_height,
               help='XMSS tree height. The resulting tree will be good for 2^height signatures')
-@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + [SLHDSA_SCHEME]), default='sha2_256',
+@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + list(SLHDSA_SCHEMES)), default='sha2_256',
               help='Hash function used to build the XMSS tree [default=sha2_256]')
 @click.option('--encrypt', default=False, is_flag=True, help='Encrypts important fields with AES')
 def wallet_gen(ctx, height, hash_function, encrypt):
@@ -313,7 +313,7 @@ def wallet_gen(ctx, height, hash_function, encrypt):
 
 @qrl.command(name='wallet_add')
 @click.option('--height', type=int, default=config.dev.xmss_tree_height, prompt=False)
-@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + [SLHDSA_SCHEME]), default='sha2_256',
+@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + list(SLHDSA_SCHEMES)), default='sha2_256',
               help='Hash function used to build the XMSS tree [default=sha2_256]')
 @click.pass_context
 def wallet_add(ctx, height, hash_function):

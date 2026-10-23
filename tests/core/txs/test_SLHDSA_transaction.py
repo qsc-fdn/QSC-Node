@@ -100,3 +100,30 @@ class TestSLHDSATransaction(TestCase):
         tx = self._tx(alice)
         tx.sign(alice)
         self.assertTrue(tx.validate_transaction_pool([]))
+
+
+class TestMLDSATransaction(TestCase):
+    def test_transfer_signs_and_validates(self):
+        for scheme in ('ml_dsa_44', 'ml_dsa_65', 'ml_dsa_87'):
+            alice = slhdsa.KeyPair.generate(scheme)
+            bob = get_bob_xmss()
+            tx = TransferTransaction.create(addrs_to=[bob.address],
+                                            amounts=[1],
+                                            message_data=None,
+                                            fee=1,
+                                            xmss_pk=alice.pk)
+            self.assertEqual(slhdsa_address_from_pk(alice.pk), tx.addr_from)
+            self.assertEqual(64, len(tx.addr_from))
+            self.assertTrue(address_is_well_formed(tx.addr_from))
+            self.assertIsNone(tx.ots_key)
+
+            tx.sign(alice)
+            self.assertEqual(slhdsa.SCHEMES[scheme].SIGNATURE_SIZE, len(tx.signature))
+            self.assertTrue(tx.validate(True))
+            self.assertTrue(tx.validate_size())
+
+            tampered = bytearray(tx.signature)
+            tampered[10] ^= 0xFF
+            tx._data.signature = bytes(tampered)
+            tx.update_txhash()
+            self.assertFalse(tx.validate(True))

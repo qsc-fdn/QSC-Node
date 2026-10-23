@@ -164,7 +164,7 @@ class PublicAPIService(PublicAPIServicer):
         response.is_valid = address_is_well_formed(request.address)
         if len(request.address) == 64:
             response.desc.hash_function = 'SHA2-256'
-            response.desc.signature_scheme = 'SLH-DSA'
+            response.desc.signature_scheme = 'PQC'
             response.desc.tree_height = 0
             response.desc.signatures = 0
             response.desc.address_format = 'SHA2-512'
@@ -639,7 +639,7 @@ class PublicAPIService(PublicAPIServicer):
             return qsc_pb2.GetOTSResp()
 
         if len(request.address) == 64:
-            # Stateless SLH-DSA address: there is no OTS index.
+            # Stateless PQ address: there is no OTS index.
             return qsc_pb2.GetOTSResp()
 
         ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = \
