@@ -14,7 +14,7 @@ from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
 from qsc.crypto.xmss import XMSS
-from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEME_NAME as SLHDSA_SCHEME, SIGNATURE_TYPE as SLHDSA_SIGNATURE_TYPE
+from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES
 
 AddressItem = namedtuple('AddressItem',
                          'qaddress pk hexseed mnemonic height hashFunction signatureType index encrypted')
@@ -38,8 +38,8 @@ class WalletVersionError(WalletException):
 
 
 def _is_slhdsa_item(item) -> bool:
-    return item is not None and (getattr(item, 'signatureType', None) == SLHDSA_SIGNATURE_TYPE or
-                                 getattr(item, 'hashFunction', None) == SLHDSA_SCHEME)
+    return item is not None and (getattr(item, 'signatureType', None) in SLHDSA_SIGNATURE_TYPES or
+                                 getattr(item, 'hashFunction', None) in SLHDSA_SCHEMES)
 
 
 class Wallet:
@@ -129,7 +129,10 @@ class Wallet:
 
         item = self._address_items[idx]
         if _is_slhdsa_item(item):
-            tmp_xmss = SLHDSAKey.from_secret_key(bytes.fromhex(item.hexseed))
+            scheme = item.hashFunction
+            sk = bytes.fromhex(item.hexseed)
+            pk = bytes(hstr2bin(item.pk)) if item.pk else sk[64:]
+            tmp_xmss = SLHDSAKey.from_keys(pk, sk, scheme)
             if item.qaddress.lower() != tmp_xmss.qaddress.lower():
                 raise Exception("Address does not match.")
             if item.hexseed != tmp_xmss.hexseed:
@@ -167,7 +170,7 @@ class Wallet:
     def _get_address_item_from_xmss(xmss: XMSS) -> AddressItem:
         return AddressItem(
             qaddress=Wallet._get_Qaddress(xmss.address),
-            pk=None,
+            pk=bin2hstr(xmss.pk) if isinstance(xmss, SLHDSAKey) else None,
             hexseed=xmss.hexseed,
             mnemonic=xmss.mnemonic,
             height=xmss.height,
@@ -372,8 +375,8 @@ class Wallet:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
 
-        if hash_function == SLHDSA_SCHEME:
-            tmp_xmss = SLHDSAKey.generate()
+        if hash_function in SLHDSA_SCHEMES:
+            tmp_xmss = SLHDSAKey.generate(hash_function)
         else:
             tmp_xmss = XMSS.from_height(height, hash_function)
 

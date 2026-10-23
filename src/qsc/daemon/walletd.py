@@ -29,7 +29,7 @@ from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.crypto.xmss import XMSS
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEME_NAME as SLHDSA_SCHEME
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES
 
 CONNECTION_TIMEOUT = 30
 config.create_path(config.user.wallet_dir)
@@ -240,7 +240,7 @@ class WalletD:
         if not hash_function:
             hash_function = 'sha2_256'
 
-        if hash_function == SLHDSA_SCHEME:
+        if hash_function in SLHDSA_SCHEMES:
             # Stateless keys need no slave trees; a plain address is enough.
             return self.add_new_address(height, hash_function)
 

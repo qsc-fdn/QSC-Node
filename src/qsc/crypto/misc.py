@@ -31,8 +31,8 @@ def address_from_pk(pk: bytes) -> bytes:
     descriptor || sha256(extended_pk) || last 4 bytes of sha256(descriptor||hash).
     """
     pk = bytes(pk)
-    if len(pk) == 64:
-        # SLH-DSA public key -> QRL 2.0 64-byte Keccak-512 address
+    if len(pk) in (64, 1312, 1952, 2592):
+        # Stateless PQ public key (SLH-DSA / ML-DSA) -> 64-byte Keccak-512 address
         return _slhdsa_address_from_pk(pk)
     if len(pk) >= ADDRESS_DESCRIPTOR_SIZE and (pk[0] >> 4) == 1:
         descr = pk[:ADDRESS_DESCRIPTOR_SIZE]
