@@ -415,6 +415,9 @@ class QRLNode:
         """
         if not OptimizedAddressState.address_is_valid(address):
             return None
+        if len(address) == 64:
+            # Stateless SLH-DSA address: no OTS index limit.
+            return None
         number_signatures = 2 ** OptimizedAddressState.get_height_from_address(address)
         return max(0, number_signatures - config.RESERVED_OTS_KEYS)
 
@@ -426,6 +429,10 @@ class QRLNode:
         #print(f'-> [qrlnode] get_ots')
         if not OptimizedAddressState.address_is_valid(address):
             return None, None, None
+
+        if len(address) == 64:
+            # Stateless SLH-DSA address: no OTS index/bitfield.
+            return [], None, False
 
         # Read the bitfield pages and the next-unused index as a single
         # consistent snapshot under the chain lock (block application, which

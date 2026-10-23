@@ -33,6 +33,9 @@ class AddressState(object):
 
     @property
     def height(self):
+        if len(self._data.address) == 64:
+            # SLH-DSA address (64-byte hash): no XMSS tree height.
+            return 0
         return (self._data.address[1] & 0x0F) << 1
 
     @property
@@ -306,4 +309,4 @@ class AddressState(object):
             pbdata.ParseFromString(bytes(data))
             address_state = AddressState(pbdata)
             addresses.append(address_state)
-        return addresses
+        return addresses
