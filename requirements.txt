@@ -30,3 +30,6 @@ json-rpc==1.13.0
 idna>=3.0
 cryptography>=40.0
 daemonize>=2.5
+
+pqcrypto>=1.0.0
+pycryptodome>=3.20
