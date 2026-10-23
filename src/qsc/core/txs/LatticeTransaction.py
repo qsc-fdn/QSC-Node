@@ -14,7 +14,7 @@ class LatticeTransaction(Transaction):
 
     @property
     def max_size_limit(self):
-        return 5945
+        return self._max_size_limit(5945)
 
     @property
     def pk1(self):  # kyber_pk

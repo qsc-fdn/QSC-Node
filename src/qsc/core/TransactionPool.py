@@ -6,6 +6,7 @@ import heapq
 import threading
 
 from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
 from qsc.core.misc import logger
@@ -66,13 +67,15 @@ class TransactionPool:
             if isinstance(tx, CoinBase):
                 continue
             try:
-                if bytes(QRLHelper.getAddress(tx.PK)) != address:
+                if address_from_pk(tx.PK) != address:
                     continue
             except Exception:
                 continue
             try:
                 ots_index = tx.ots_key
             except Exception:
+                continue
+            if ots_index is None:
                 continue
             if ots_index > max_ots_index:
                 max_ots_index = ots_index

@@ -14,7 +14,7 @@ from pyqrllib.pyqrllib import XmssFast, QRLHelper, QRLDescriptor  # noqa: E402
 
 ################################################################
 _param_str = "XMSSMT-SHA2_20/2_256" #2 layers of height 10: 2**20 OTS keys, half the signature of 20/4
-_desc_bytes = b'\x10\x0a\x00' # NOTE: XMSSMT, SHA2-256, height=20
+_desc_bytes = b'\x10\x1a\x00' # XMSSMT, SHA2-256, height=20, 64-byte address hash
 
 VERBOSE = False
 ##############################################################
@@ -106,9 +106,14 @@ class XMSSMT(object):
         """
         extended_pk = bytes(extended_pk)
         descr = extended_pk[:3]
-        hashed_key = hashlib.sha256(extended_pk).digest()
-        body = descr + hashed_key
-        checksum = hashlib.sha256(body).digest()[-4:]
+        if (descr[1] >> 4) == 1:
+            # 64-byte SHA-512 address hash (71-byte address)
+            body = descr + hashlib.sha512(extended_pk).digest()
+            checksum = hashlib.sha512(body).digest()[-4:]
+        else:
+            # legacy 32-byte SHA-256 address hash (39-byte address)
+            body = descr + hashlib.sha256(extended_pk).digest()
+            checksum = hashlib.sha256(body).digest()[-4:]
         return body + checksum
 
     def getAddress(self):
@@ -155,7 +160,8 @@ class XMSSMT(object):
         
 
     def getExtendedSeed(self):
-        pass
+        # descriptor(3) + 48-byte seed, same layout as a standard XMSS extended seed
+        return _desc_bytes + bytes(self.seed)
 
     def getSeed(self):
         return self.seed

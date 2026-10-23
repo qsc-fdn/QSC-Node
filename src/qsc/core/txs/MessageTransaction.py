@@ -1,4 +1,5 @@
 from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.misc import address_from_pk
 from typing import Union
 
 from qsc.core.State import State
@@ -15,7 +16,7 @@ class MessageTransaction(Transaction):
 
     @property
     def max_size_limit(self):
-        return 3434
+        return self._max_size_limit(3434)
 
     @property
     def message_hash(self):
@@ -101,7 +102,7 @@ class MessageTransaction(Transaction):
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
 
         if self.addr_to:
-            addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+            addr_from_pk = address_from_pk(self.PK)
             address_state = state_container.addresses_state[self.addr_to]
             if self.addr_to not in (self.addr_from, addr_from_pk):
                 state_container.paginated_tx_hash.insert(address_state, self.txhash)
@@ -118,7 +119,7 @@ class MessageTransaction(Transaction):
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
 
         if self.addr_to:
-            addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+            addr_from_pk = address_from_pk(self.PK)
             address_state = state_container.addresses_state[self.addr_to]
             if self.addr_to not in (self.addr_from, addr_from_pk):
                 state_container.paginated_tx_hash.remove(address_state, self.txhash)

@@ -7,6 +7,8 @@ from math import log, floor
 
 from google.protobuf.json_format import MessageToJson, Parse
 from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.misc import address_from_pk
+from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature as slhdsa_validate_signature, SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE
 
 from qsc.core import config
 from qsc.core.State import State
@@ -56,6 +58,15 @@ class Transaction(object, metaclass=ABCMeta):
     def size(self):
         return self._data.ByteSize()
 
+    # Largest XMSS signature the per-type limits were sized for (height 30).
+    XMSS_MAX_SIGNATURE_SIZE = 3140
+
+    def _max_size_limit(self, base_limit: int) -> int:
+        """Per-type size limit, widened for SLH-DSA's fixed 29,792-byte signature."""
+        if is_slhdsa_pk(self.PK):
+            return base_limit - self.XMSS_MAX_SIGNATURE_SIZE + SLHDSA_SIGNATURE_SIZE
+        return base_limit
+
     @property
     def max_size_limit(self):
         raise NotImplementedError
@@ -90,10 +101,13 @@ class Transaction(object, metaclass=ABCMeta):
         if self.master_addr:
             return self.master_addr
 
-        return bytes(QRLHelper.getAddress(self.PK))
+        return address_from_pk(self.PK)
 
     @property
     def ots_key(self):
+        # SLH-DSA is stateless: there is no one-time-signature index.
+        if is_slhdsa_pk(self.PK):
+            return None
         return self.get_ots_from_signature(self.signature)
 
     @staticmethod
@@ -133,7 +147,7 @@ class Transaction(object, metaclass=ABCMeta):
 
     @staticmethod
     def get_slave(tx):
-        addr_from_pk = bytes(QRLHelper.getAddress(tx.PK))
+        addr_from_pk = address_from_pk(tx.PK)
         if addr_from_pk != tx.addr_from:
             return addr_from_pk
         return None
@@ -175,7 +189,7 @@ class Transaction(object, metaclass=ABCMeta):
 
     def set_affected_address(self, addresses_set: set):
         addresses_set.add(self.addr_from)
-        addresses_set.add(bytes(QRLHelper.getAddress(self.PK)))
+        addresses_set.add(address_from_pk(self.PK))
 
     @abstractmethod
     def _validate_custom(self) -> bool:
@@ -202,6 +216,8 @@ class Transaction(object, metaclass=ABCMeta):
         raise NotImplementedError
 
     def validate_transaction_pool(self, transaction_pool):
+        if is_slhdsa_pk(self.PK):
+            return True
         for tx_set in transaction_pool:
             txn = tx_set[1].transaction
             if txn.txhash == self.txhash:
@@ -242,7 +258,7 @@ class Transaction(object, metaclass=ABCMeta):
                 tx_type = self.pbdata.WhichOneof('transactionType')
                 addr_from_pk = None
                 if tx_type != 'coinbase':
-                    addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+                    addr_from_pk = address_from_pk(self.PK)
 
                 if addr_from_pk == banned_address or self.master_addr == banned_address:
                     logger.warning("Banned QRL Address found in master_addr or pk")
@@ -273,7 +289,7 @@ class Transaction(object, metaclass=ABCMeta):
         if not self._validate_extended(state_container):
             return False
 
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         addr_from_pk_state = state_container.addresses_state[addr_from_pk]
 
         expected_nonce = addr_from_pk_state.nonce + 1
@@ -287,23 +303,22 @@ class Transaction(object, metaclass=ABCMeta):
                            expected_nonce)
             return False
 
-        if state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(addr_from_pk_state.address,
-                                                                              self.ots_key):
-            logger.warning('pubkey reuse detected: invalid tx %s', bin2hstr(self.txhash))
-            logger.warning('subtype: %s', self.type)
-            return False
+        if not is_slhdsa_pk(self.PK):
+            if state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(addr_from_pk_state.address,
+                                                                                  self.ots_key):
+                logger.warning('pubkey reuse detected: invalid tx %s', bin2hstr(self.txhash))
+                logger.warning('subtype: %s', self.type)
+                return False
 
-        # The top config.RESERVED_OTS_KEYS OTS keys of every tree are kept in
-        # reserve for the final "transfer all" sweep. A reserved key may only be
-        # used by a transaction that drains the spending account; otherwise a
-        # normal transaction could consume the reserve and lock the remaining
-        # funds forever.
-        reserved_from = (2 ** OptimizedAddressState.get_height_from_address(addr_from_pk)) - config.RESERVED_OTS_KEYS
-        if self.ots_key >= reserved_from and not self._is_final_sweep(state_container):
-            logger.warning('reserved OTS key used by a non-sweeping transaction: invalid tx %s',
-                           bin2hstr(self.txhash))
-            logger.warning('subtype: %s', self.type)
-            return False
+            # The top config.RESERVED_OTS_KEYS OTS keys of every tree are kept in
+            # reserve for the final "transfer all" sweep. A reserved key may only
+            # be used by a transaction that drains the spending account.
+            reserved_from = (2 ** OptimizedAddressState.get_height_from_address(addr_from_pk)) - config.RESERVED_OTS_KEYS
+            if self.ots_key >= reserved_from and not self._is_final_sweep(state_container):
+                logger.warning('reserved OTS key used by a non-sweeping transaction: invalid tx %s',
+                               bin2hstr(self.txhash))
+                logger.warning('subtype: %s', self.type)
+                return False
 
         return True
 
@@ -333,7 +348,7 @@ class Transaction(object, metaclass=ABCMeta):
 
     # TODO: will need state_container
     def _coinbase_filter(self):
-        if config.dev.coinbase_address in [bytes(QRLHelper.getAddress(self.PK)), self.master_addr]:
+        if config.dev.coinbase_address in [address_from_pk(self.PK), self.master_addr]:
             raise ValueError('Coinbase Address only allowed to do Coinbase Transaction')
 
     def _get_allowed_access_types(self):
@@ -362,22 +377,17 @@ class Transaction(object, metaclass=ABCMeta):
             raise ValueError("Invalid Transaction Hash")
 
         if verify_signature:
-            # Temporarily disabled following new added lines.
-            # Note: revised by Jim
-            print('-> validate signature with XMSS: ')
-            print(f'--> data={self.get_data_hash()}')
-            print(f'--> signature={self.signature}')
-            print(f'--> PK={self.PK}')
-            if not XMSS.validate_signature(self.get_data_hash(), self.signature, self.PK):
-                raise ValueError("Invalid xmss signature")
-
-            #if not XmssFast.verify(self.get_data_hash(), self.signature, self.PK):
-            #    raise ValueError("Invalid xmss signature")
+            if is_slhdsa_pk(self.PK):
+                valid = slhdsa_validate_signature(self.get_data_hash(), self.signature, self.PK)
+            else:
+                valid = XMSS.validate_signature(self.get_data_hash(), self.signature, self.PK)
+            if not valid:
+                raise ValueError("Invalid signature")
 
         return True
 
     def validate_slave(self, state_container: StateContainer) -> bool:
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
 
         master_address = self._get_master_address()
         allowed_access_types = self._get_allowed_access_types()
@@ -419,22 +429,24 @@ class Transaction(object, metaclass=ABCMeta):
 
     def _apply_state_changes_for_PK(self,
                                     state_container: StateContainer) -> bool:
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         address_state = state_container.addresses_state[addr_from_pk]
         if self.addr_from != addr_from_pk:
             state_container.paginated_tx_hash.insert(address_state, self.txhash)
         address_state.increase_nonce()
-        state_container.paginated_bitfield.set_ots_key(state_container.addresses_state, addr_from_pk, self.ots_key)
+        if not is_slhdsa_pk(self.PK):
+            state_container.paginated_bitfield.set_ots_key(state_container.addresses_state, addr_from_pk, self.ots_key)
 
         return True
 
     def _revert_state_changes_for_PK(self,
                                      state_container: StateContainer) -> bool:
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         address_state = state_container.addresses_state[addr_from_pk]
         if self.addr_from != addr_from_pk:
             state_container.paginated_tx_hash.remove(address_state, self.txhash)
         address_state.decrease_nonce()
-        state_container.paginated_bitfield.unset_ots_key(state_container.addresses_state, addr_from_pk, self.ots_key)
+        if not is_slhdsa_pk(self.PK):
+            state_container.paginated_bitfield.unset_ots_key(state_container.addresses_state, addr_from_pk, self.ots_key)
 
         return True

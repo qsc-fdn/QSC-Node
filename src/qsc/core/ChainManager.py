@@ -14,6 +14,7 @@ from math import ceil
 
 import functools
 from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.slhdsa import is_slhdsa_pk
 from pyqryptonight.pyqryptonight import StringToUInt256, UInt256ToString
 
 from qsc.core import config, BlockHeader
@@ -1164,7 +1165,9 @@ class ChainManager:
                 logger.warning('%s actual: %s expected: %s', tx.addr_from, tx.nonce, addr_from_pk_state.nonce)
                 return False
 
-            if not state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(addr_from_pk_state.address, tx.ots_key):
+            if not is_slhdsa_pk(tx.PK) and \
+                    not state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(
+                        addr_from_pk_state.address, tx.ots_key):
                 logger.warning('pubkey reuse not detected: invalid tx %s', bin2hstr(tx.txhash))
                 logger.warning('subtype: %s', tx.type)
                 return False

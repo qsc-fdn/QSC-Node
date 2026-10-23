@@ -270,7 +270,7 @@ class DevConfig(object):
         self.timestamp_error = 5  # Error in second
 
         self.blocks_per_epoch = 100
-        self.xmss_tree_height = 12
+        self.xmss_tree_height = 20
         self.slave_xmss_height = int(ceil(log(self.blocks_per_epoch * 3, 2)))
         self.slave_xmss_height += self.slave_xmss_height % 2
 

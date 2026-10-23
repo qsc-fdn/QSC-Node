@@ -18,7 +18,7 @@ class TransferTokenTransaction(Transaction):
 
     @property
     def max_size_limit(self):
-        return 8449
+        return self._max_size_limit(8449)
 
     @property
     def token_txhash(self):

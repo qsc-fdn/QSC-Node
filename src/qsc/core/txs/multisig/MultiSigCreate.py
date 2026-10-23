@@ -1,4 +1,5 @@
 from pyqrllib.pyqrllib import QRLHelper, bin2hstr
+from qsc.crypto.misc import address_from_pk
 
 from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
@@ -159,7 +160,7 @@ class MultiSigCreate(Transaction):
         state_container.addresses_state[multi_sig_address_state.address] = multi_sig_address_state
         state_container.paginated_tx_hash.insert(multi_sig_address_state, self.txhash)
 
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         for index in range(0, len(self.signatories)):
             signatory = self.signatories[index]
             address_state = state_container.addresses_state[signatory]
@@ -179,7 +180,7 @@ class MultiSigCreate(Transaction):
         multi_sig_address = MultiSigAddressState.generate_multi_sig_address(self.txhash)
         MultiSigAddressState.remove_multi_sig_address_state(state, multi_sig_address, state_container.batch)
 
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         for index in range(0, len(self.signatories)):
             signatory = self.signatories[index]
             address_state = state_container.addresses_state[signatory]
