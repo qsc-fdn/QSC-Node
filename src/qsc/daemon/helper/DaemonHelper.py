@@ -14,6 +14,7 @@ from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
 from qsc.crypto.xmss import XMSS
+from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEME_NAME as SLHDSA_SCHEME, SIGNATURE_TYPE as SLHDSA_SIGNATURE_TYPE
 
 AddressItem = namedtuple('AddressItem',
                          'qaddress pk hexseed mnemonic height hashFunction signatureType index encrypted slaves')
@@ -36,6 +37,12 @@ class WalletDecryptionError(WalletException):
 
 class WalletVersionError(WalletException):
     pass
+
+
+
+def _is_slhdsa_item(item) -> bool:
+    return item is not None and (getattr(item, 'signatureType', None) == SLHDSA_SIGNATURE_TYPE or
+                                 getattr(item, 'hashFunction', None) == SLHDSA_SCHEME)
 
 
 class Wallet:
@@ -122,6 +129,14 @@ class Wallet:
         :return:
         """
 
+        if _is_slhdsa_item(item):
+            tmp_xmss = SLHDSAKey.from_secret_key(bytes.fromhex(item.hexseed))
+            if item.qaddress.lower() != tmp_xmss.qaddress.lower():
+                raise Exception("Address does not match.")
+            if item.hexseed != tmp_xmss.hexseed:
+                raise Exception("hexseed does not match.")
+            return tmp_xmss
+
         extended_seed = mnemonic2bin(item.mnemonic.strip())
         tmp_xmss = XMSS.from_extended_seed(extended_seed)
         if ots_index > -1:
@@ -198,6 +213,8 @@ class Wallet:
 
     def set_ots_index(self, index, ots_index):
         item = self._address_items[index]
+        if _is_slhdsa_item(item):
+            return
         self._address_items[index] = AddressItem(
             qaddress=item.qaddress,
             pk=item.pk,
@@ -441,7 +458,10 @@ class Wallet:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
 
-        tmp_xmss = XMSS.from_height(height, hash_function)
+        if hash_function == SLHDSA_SCHEME:
+            tmp_xmss = SLHDSAKey.generate()
+        else:
+            tmp_xmss = XMSS.from_height(height, hash_function)
 
         self.append_xmss(tmp_xmss)
         return tmp_xmss

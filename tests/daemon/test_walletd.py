@@ -7,6 +7,7 @@ import threading
 from unittest.mock import Mock, patch
 from pyqrllib.pyqrllib import bin2hstr, hstr2bin
 
+from qsc.crypto import slhdsa
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qsc_pb2
 from qsc.core import config
@@ -39,6 +40,41 @@ class TestWalletD(TestCase):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
             self.assertIsNotNone(walletd)
+
+    def test_add_slhdsa_address(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            qaddress = walletd.add_new_address(height=4, hash_function=slhdsa.SCHEME_NAME)
+            self.assertEqual('Q', qaddress[0])
+            self.assertEqual(1 + 2 * 64, len(qaddress))
+
+    def test_relay_transfer_slhdsa(self):
+        with set_qrl_dir("wallet_ver1"):
+            walletd = WalletD()
+            pushed = []
+
+            def push(request, *args, **kwargs):
+                pushed.append(request.transaction_signed)
+                return qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED)
+
+            walletd._public_stub.PushTransaction = Mock(side_effect=push)
+
+            qaddress = walletd.add_new_address(height=4, hash_function=slhdsa.SCHEME_NAME)
+            alice_xmss = get_alice_xmss(4)
+            bob_xmss = get_bob_xmss(4)
+
+            walletd.relay_transfer_txn(qaddresses_to=[alice_xmss.qaddress, bob_xmss.qaddress],
+                                       amounts=[1, 1],
+                                       fee=1,
+                                       master_qaddress=None,
+                                       signer_address=qaddress,
+                                       ots_index=0)
+
+            self.assertEqual(1, len(pushed))
+            tx = TransferTransaction.from_pbdata(pushed[0])
+            self.assertEqual(64, len(tx.addr_from))
+            self.assertIsNone(tx.ots_key)
+            self.assertTrue(tx.validate(True))
 
     def test_qaddress_to_address(self):
         with set_qrl_dir("wallet_ver1"):

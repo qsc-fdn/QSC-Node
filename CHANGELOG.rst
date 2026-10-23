@@ -137,6 +137,13 @@ QSC-specific features
   instead of ~9,254 B for ``20/4``, and verification is faster (~1.2 ms vs
   ~2.2 ms), at the cost of slower signing/key generation (~2.5 s / ~1.5 s vs
   ~0.15 s / ~0.04 s).
+- **SLH-DSA migration (in progress).** Stateless SLH-DSA-SHA2-256s signing
+  (FIPS 205, ~29.8 KB signatures) and QRL-2.0 64-byte Keccak-512 addresses are
+  wired into transactions, consensus, the wallet, daemon and CLI. It is opt-in
+  via ``hash_function=slh_dsa_sha2_256s``; XMSS remains the default until the
+  XMSS/OTS machinery is removed and the genesis is regenerated. The 128-byte
+  SLH-DSA secret key is backed up as a hexseed (it is not a multiple of 3, so
+  the mnemonic encoder cannot represent it directly).
 - **NIST Level 5 large-tree default.** New addresses are XMSS^MT
   ``XMSSMT-SHA2_20/2_256``: 2^20 (1,048,576) OTS keys, SHA-256 (256-bit,
   NIST Level 5), an SP 800-208 approved set, with ~4,966 B signatures.

@@ -57,6 +57,14 @@ class TestCLI_Wallet_Gen(TestCase):
         self.assertIn(self.temp_dir, result.output)
         self.assertEqual(wallet["addresses"][0]["height"], 12)
 
+    def test_wallet_gen_slhdsa(self):
+        result = self.runner.invoke(qrl_cli, [
+            "wallet_gen", "--height=4", "--hash_function=slh_dsa_sha2_256s"])
+        self.assertEqual(result.exit_code, 0)
+        wallet = open_wallet()
+        self.assertEqual("slh_dsa_sha2_256s", wallet["addresses"][0]["hashFunction"])
+        self.assertEqual(1 + 2 * 64, len(wallet["addresses"][0]["address"]))
+
     def test_wallet_gen_different_height(self):
         result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4"])
         wallet = open_wallet()
