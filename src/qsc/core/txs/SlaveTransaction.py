@@ -14,7 +14,7 @@ class SlaveTransaction(Transaction):
 
     @property
     def max_size_limit(self):
-        return 10314
+        return self._max_size_limit(10314)
 
     @property
     def slave_pks(self):

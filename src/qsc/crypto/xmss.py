@@ -14,6 +14,9 @@ from .xmssmt.xmssmt import XMSSMT
 # standard XMSS implementation unless a compatible pyqrllib is available.
 WITH_XMSSMT = False
 
+# Total height of the XMSS^MT address type (2**20 OTS keys).
+XMSSMT_TREE_HEIGHT = 20
+
 
 ##################################################################################################
 hash_functions = {
@@ -31,6 +34,11 @@ class XMSS(object):
         if len(extended_seed) != 51:
             raise Exception('Extended seed should be 51 bytes long')
 
+        # XMSS^MT addresses carry signature type 1, which the released pyqrllib
+        # rejects; handle them before parsing with QRLDescriptor.
+        if (extended_seed[0] >> 4) == 1:
+            return XMSS.from_xmssmt(bytes(extended_seed[3:]))
+
         descr = QRLDescriptor.fromBytes(extended_seed[0:3])
         if descr.getSignatureType() != pyqrllib.XMSS:
             raise Exception('Signature type nor supported')
@@ -45,8 +53,24 @@ class XMSS(object):
         if hash_function not in hash_functions:
             raise Exception("XMSS does not support this hash function!")
 
+        # Large-tree addresses use XMSS^MT (2**20 keys) without the slow
+        # single-tree key generation.
+        if tree_height == XMSSMT_TREE_HEIGHT:
+            return XMSS.from_xmssmt()
+
         seed = getRandomSeed(48, '')
         return XMSS(XmssFast(seed, tree_height, hash_functions[hash_function]))
+
+    @staticmethod
+    def from_xmssmt(seed: bytes = None):
+        """Build an XMSS^MT (large-tree) key directly from a 48-byte seed."""
+        if seed is None:
+            seed = getRandomSeed(48, '')
+        obj = XMSS.__new__(XMSS)
+        obj._xmss = None
+        obj._xmssmt = XMSSMT(seed)
+        obj._is_xmssmt = True
+        return obj
 
     def __init__(self, _xmssfast):
         """
@@ -110,18 +134,20 @@ class XMSS(object):
         '00020096e5c065cf961565169e795803c1e60f521af7a3ea0326b42aa40c0e75390e5d8f4336de'
         """
         self._xmss = _xmssfast
+        self._is_xmssmt = False
 
         if WITH_XMSSMT:
             print(f'-> XMSSMT_v1 is used!')
             self._xmssmt = XMSSMT(self._xmss.getSeed())
+            self._is_xmssmt = True
 
         
 
     @property
     def hash_function(self) -> str:
-        descr = self._xmss.getDescriptor()
+        descr = self._xmssmt.getDescriptor() if self._is_xmssmt else self._xmss.getDescriptor()
         function_num = descr.getHashFunction()
-        function_name = hash_functions_reverse[function_num]
+        function_name = hash_functions_reverse.get(function_num)
         if not function_name:
             raise Exception("Could not reverse-lookup the hash function")
 
@@ -129,13 +155,12 @@ class XMSS(object):
 
     @property
     def signature_type(self):
-        descr = self._xmss.getDescriptor()
-        answer = descr.getSignatureType()
-        return answer
+        descr = self._xmssmt.getDescriptor() if self._is_xmssmt else self._xmss.getDescriptor()
+        return descr.getSignatureType()
 
     @property
     def height(self):
-        return self._xmss.getHeight()
+        return self._xmssmt.getHeight() if self._is_xmssmt else self._xmss.getHeight()
 
     @property
     def _sk(self):
@@ -155,7 +180,7 @@ class XMSS(object):
         >>> bin2hstr(tmp._sk) == xmss_sk_expected2
         True
         """
-        return bytes(self._xmss.getSK()) if not WITH_XMSSMT else bytes(self._xmssmt.getSK())
+        return bytes(self._xmss.getSK()) if not self._is_xmssmt else bytes(self._xmssmt.getSK())
 
     @property
     def pk(self):
@@ -174,7 +199,7 @@ class XMSS(object):
             # TODO: warn the user?
             pass
             
-        return bytes(self._xmss.getPK()) if not WITH_XMSSMT else bytes(self._xmssmt.getPK())
+        return bytes(self._xmss.getPK()) if not self._is_xmssmt else bytes(self._xmssmt.getPK())
 
     @property
     def number_signatures(self) -> int:
@@ -192,7 +217,7 @@ class XMSS(object):
         >>> tmp.number_signatures
         16
         """
-        return self._xmss.getNumberSignatures() if not WITH_XMSSMT else self._xmssmt.getNumberSignatures()
+        return self._xmss.getNumberSignatures() if not self._is_xmssmt else self._xmssmt.getNumberSignatures()
 
     @property
     def remaining_signatures(self):
@@ -210,7 +235,7 @@ class XMSS(object):
         >>> tmp.remaining_signatures
         16
         """
-        return self._xmss.getRemainingSignatures() if not WITH_XMSSMT else self._xmssmt.getRemainingSignatures()
+        return self._xmss.getRemainingSignatures() if not self._is_xmssmt else self._xmssmt.getRemainingSignatures()
 
     @property
     def mnemonic(self) -> str:
@@ -235,11 +260,11 @@ class XMSS(object):
         >>> tmp.mnemonic == xmss_mnemonic_test2
         True
         """
-        return bin2mnemonic(self._xmss.getExtendedSeed())
+        return bin2mnemonic(self.extended_seed)
 
     @property
     def address(self) -> bytes:
-        return bytes(self._xmss.getAddress()) if not WITH_XMSSMT else bytes(self._xmssmt.getAddress())
+        return bytes(self._xmss.getAddress()) if not self._is_xmssmt else bytes(self._xmssmt.getAddress())
 
     @property
     def qaddress(self) -> str:
@@ -265,7 +290,7 @@ class XMSS(object):
         >>> tmp.ots_index
         1
         """
-        return self._xmss.getIndex() if not WITH_XMSSMT else self._xmssmt.getIndex()
+        return self._xmss.getIndex() if not self._is_xmssmt else self._xmssmt.getIndex()
 
     def set_ots_index(self, new_index):
         """
@@ -284,7 +309,7 @@ class XMSS(object):
         10
         """
 
-        self._xmss.setIndex(new_index) if not WITH_XMSSMT else self._xmssmt.setIndex(new_index)
+        self._xmss.setIndex(new_index) if not self._is_xmssmt else self._xmssmt.setIndex(new_index)
         
     @property
     def hexseed(self) -> str:
@@ -301,7 +326,7 @@ class XMSS(object):
         >>> tmp.hexseed
         '000200010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101'
         """
-        return bin2hstr(self._xmss.getExtendedSeed())
+        return bin2hstr(self.extended_seed)
 
     @property
     def extended_seed(self):
@@ -319,7 +344,7 @@ class XMSS(object):
         >>> bin2hstr( tmp.extended_seed )
         '000200010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101'
         """
-        return self._xmss.getExtendedSeed() 
+        return self._xmssmt.getExtendedSeed() if self._is_xmssmt else self._xmss.getExtendedSeed()
 
     @property
     def seed(self):
@@ -337,7 +362,7 @@ class XMSS(object):
         >>> bin2hstr( tmp.seed )
         '010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101'
         """
-        return self._xmss.getSeed()
+        return self._xmssmt.getSeed() if self._is_xmssmt else self._xmss.getSeed()
 
     def sign(self, message: bytes) -> bytes:
         """
@@ -354,7 +379,7 @@ class XMSS(object):
         True
         """
         
-        return bytes(self._xmss.sign(message)) if not WITH_XMSSMT else bytes(self._xmssmt.sign(message))
+        return bytes(self._xmss.sign(message)) if not self._is_xmssmt else bytes(self._xmssmt.sign(message))
 
     @staticmethod
     def get_height_from_sig_size(sig_size: int) -> int:
@@ -372,10 +397,11 @@ class XMSS(object):
 
     @staticmethod
     def validate_signature(message_hash, signature, PK):
-        if not WITH_XMSSMT:
-            return XmssFast.verify(message_hash, signature, PK)
-        else:
+        # XMSS^MT public keys carry signature type 1; verify them with the
+        # XMSS^MT reference implementation regardless of the global switch.
+        if PK is not None and len(PK) > 0 and (PK[0] >> 4) == 1:
             return XMSSMT.validate_signature(message_hash, signature, PK[3:])
+        return XmssFast.verify(message_hash, signature, PK)
 
     @staticmethod
     def validate_signature_shape(signature, PK):

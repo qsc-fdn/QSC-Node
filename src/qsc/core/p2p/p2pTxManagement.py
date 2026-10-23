@@ -9,6 +9,7 @@ from qsc.core.messagereceipt import MessageReceipt
 from qsc.core.misc import logger, ntp
 from qsc.core.p2p.p2pObserver import P2PBaseObserver
 from qsc.crypto.xmss import XMSS
+from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature_shape as slhdsa_validate_signature_shape
 from qsc.generated import qsclegacy_pb2
 
 
@@ -257,7 +258,8 @@ class P2PTxManagement(P2PBaseObserver):
                 logger.error('%s txn rejected - invalid tx size - closing connection', tx_type_str)
                 source.loseConnection()
                 return
-            if not XMSS.validate_signature_shape(tx.signature, tx.PK):
+            if not (slhdsa_validate_signature_shape(tx.signature, tx.PK) if is_slhdsa_pk(tx.PK)
+                    else XMSS.validate_signature_shape(tx.signature, tx.PK)):
                 logger.error('%s txn rejected - failed to verify - closing connection', tx_type_str)
                 source.loseConnection()
                 return

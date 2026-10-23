@@ -1,4 +1,6 @@
 from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.misc import address_from_pk
+from qsc.crypto.slhdsa import is_slhdsa_pk
 
 from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
@@ -18,7 +20,7 @@ class TokenTransaction(Transaction):
 
     @property
     def max_size_limit(self):
-        return 8797
+        return self._max_size_limit(8797)
 
     @property
     def symbol(self):
@@ -184,7 +186,7 @@ class TokenTransaction(Transaction):
     def apply(self,
               state: State,
               state_container: StateContainer) -> bool:
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         owner_processed = False
         addr_from_processed = False
         addr_from_pk_processed = False
@@ -227,16 +229,17 @@ class TokenTransaction(Transaction):
             if not addr_from_pk_processed:
                 state_container.paginated_tx_hash.insert(address_state, self.txhash)
         address_state.increase_nonce()
-        state_container.paginated_bitfield.set_ots_key(state_container.addresses_state,
-                                                       addr_from_pk,
-                                                       self.ots_key)
+        if not is_slhdsa_pk(self.PK):
+            state_container.paginated_bitfield.set_ots_key(state_container.addresses_state,
+                                                           addr_from_pk,
+                                                           self.ots_key)
 
         return True
 
     def revert(self,
                state: State,
                state_container: StateContainer) -> bool:
-        addr_from_pk = bytes(QRLHelper.getAddress(self.PK))
+        addr_from_pk = address_from_pk(self.PK)
         owner_processed = False
         addr_from_processed = False
         addr_from_pk_processed = False
@@ -269,6 +272,7 @@ class TokenTransaction(Transaction):
             if not addr_from_pk_processed:
                 state_container.paginated_tx_hash.remove(address_state, self.txhash)
         address_state.decrease_nonce()
-        state_container.paginated_bitfield.unset_ots_key(state_container.addresses_state, addr_from_pk, self.ots_key)
+        if not is_slhdsa_pk(self.PK):
+            state_container.paginated_bitfield.unset_ots_key(state_container.addresses_state, addr_from_pk, self.ots_key)
 
         return True

@@ -23,9 +23,9 @@ class TestXMSSMT(TestCase):
         self.assertEqual(2 ** 20, xmssmt.getRemainingSignatures())
 
         address = xmssmt.getAddress()
-        self.assertEqual(39, len(address))
+        self.assertEqual(71, len(address))
         # XMSS^MT descriptor: signature type 1, SHA2-256, height 20
-        self.assertEqual(b'\x10\x0a\x00', bytes(address[:3]))
+        self.assertEqual(b'\x10\x1a\x00', bytes(address[:3]))
 
         message = b'xmssmt test message'
         signature = xmssmt.sign(message)
@@ -39,7 +39,7 @@ class TestXMSSMT(TestCase):
         self.assertEqual(0, descr.getHashFunction())
         self.assertEqual(1, descr.getSignatureType())
         self.assertEqual(20, descr.getHeight())
-        self.assertEqual(b'\x10\x0a\x00', bytes(descr.getBytes()))
+        self.assertEqual(b'\x10\x1a\x00', bytes(descr.getBytes()))
 
     def test_address_algorithm_matches_pyqrllib(self):
         """
@@ -97,10 +97,10 @@ class TestXMSSMT(TestCase):
         pk = xmssmt.getPK()
         self.assertEqual(67, len(pk))
         # descriptor(3) + root(32) + pub_seed(32)
-        self.assertEqual(b'\x10\x0a\x00', bytes(pk[:3]))
-        # The address carries the same descriptor and is 39 bytes
+        self.assertEqual(b'\x10\x1a\x00', bytes(pk[:3]))
+        # The address carries the same descriptor and is 71 bytes (64-byte SHA-512 hash)
         self.assertEqual(bytes(pk[:3]), bytes(xmssmt.getAddress()[:3]))
-        self.assertEqual(39, len(xmssmt.getAddress()))
+        self.assertEqual(71, len(xmssmt.getAddress()))
 
     def test_signature_larger_than_xmss(self):
         """XMSS^MT signatures are much larger than standard XMSS ones."""
@@ -125,11 +125,11 @@ class TestXMSSMT(TestCase):
             seed = bytes([i for i in range(48)])
             xmss = xmss_mod.XMSS(XmssFast(seed, 10))
 
-            self.assertEqual(b'\x10\x0a\x00', bytes(xmss.pk[:3]))
+            self.assertEqual(b'\x10\x1a\x00', bytes(xmss.pk[:3]))
             self.assertEqual(2 ** 20, xmss.number_signatures)
             self.assertEqual(2 ** 20, xmss.remaining_signatures)
             self.assertEqual(0, xmss.ots_index)
-            self.assertEqual(39, len(xmss.address))
+            self.assertEqual(71, len(xmss.address))
 
             message = b'hello xmssmt'
             signature = xmss.sign(message)

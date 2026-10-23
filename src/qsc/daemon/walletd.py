@@ -14,6 +14,7 @@ from time import sleep
 from daemonize import Daemonize
 
 from pyqrllib.pyqrllib import hstr2bin, mnemonic2bin, bin2hstr, QRLHelper
+from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
 from qsc.core.AddressState import AddressState
@@ -213,14 +214,14 @@ class WalletD:
     def get_pk_list_from_xmss_list(self, slave_xmss_list):
         return [xmss.pk for xmss in slave_xmss_list]
 
-    def add_new_address(self, height=10, hash_function='shake128') -> str:
+    def add_new_address(self, height=config.dev.xmss_tree_height, hash_function='sha2_256') -> str:
         self.authenticate()
 
         if not hash_function:
-            hash_function = 'shake128'
+            hash_function = 'sha2_256'
 
         if not height:
-            height = 10
+            height = config.dev.xmss_tree_height
 
         self._wallet.add_new_address(height, hash_function, True)
         self._encrypt_last_item()
@@ -230,16 +231,16 @@ class WalletD:
 
     @ots_locked
     def add_new_address_with_slaves(self,
-                                    height=10,
+                                    height=config.dev.xmss_tree_height,
                                     number_of_slaves=config.user.number_of_slaves,
-                                    hash_function='shake128') -> str:
+                                    hash_function='sha2_256') -> str:
         self.authenticate()
 
         if not hash_function:
-            hash_function = 'shake128'
+            hash_function = 'sha2_256'
 
         if not height:
-            height = 10
+            height = config.dev.xmss_tree_height
 
         if height < 6:
             raise Exception("Height cannot be less than 6")
@@ -956,7 +957,7 @@ class WalletD:
         return self.to_plain_blocks(response.block)
 
     def get_address_from_pk(self, pk: str) -> str:
-        return self.address_to_qaddress(QRLHelper.getAddress(bytes(hstr2bin(pk))))
+        return self.address_to_qaddress(address_from_pk(bytes(hstr2bin(pk))))
 
     def get_node_info(self):
         return self._public_stub.GetNodeState(qsc_pb2.GetNodeStateReq())

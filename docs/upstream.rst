@@ -133,28 +133,33 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     rejects a reserved-key transaction unless it drains the spending account
     (``sum(amounts) + fee == balance``), i.e. unless it is the final sweep.
 
-**2. Optional XMSS^MT backend (very large tree height).**
-``qsc.crypto.xmssmt`` wraps an XMSS reference implementation behind
-``XMSS`` and is selected with ``WITH_XMSSMT`` in ``qsc/crypto/xmss.py``. Its
+**2. XMSS^MT backend (large tree, 2²⁰ keys) - the default for new addresses.**
+``qsc.crypto.xmssmt`` wraps an XMSS reference implementation. New addresses use
+it by default: ``XMSS.from_height(20)`` (and therefore ``wallet_gen`` and the
+daemon with the default height 20) builds an ``XMSSMT-SHA2_20/2_256`` key
+**directly from the seed**, skipping the slow single-tree key generation. The
 descriptor is ``b'\x10\x0a\x00'`` (signature type 1, SHA2-256, **height 20** →
-2²⁰ ≈ 1,048,576 one-time keys). The parameter set is
-``XMSSMT-SHA2_20/2_256`` (two layers of height 10): ~4,966 B signatures
-(vs ~9,254 B for ``20/4``), ~2.5 s to sign and ~1.2 ms to verify on an M-series
-Mac (key generation ~1.5 s). Adding a layer (``20/4``) speeds signing up ~17×
-but nearly doubles the signature. Raising the height to 24 adds only ~128 B for
-16× the keys, but requires an extra parameter-set entry in the reference
-``params.c`` and is not enabled.
+2²⁰ ≈ 1,048,576 one-time keys). Measurements: ~4,966 B signatures (vs ~9,254 B
+for ``20/4``), ~1.5 s key generation, ~2.5 s to sign and ~1.2 ms to verify on an
+M-series Mac. Explicit lower heights (e.g. 10) still use standard XMSS. The
+192-bit ``20/2_192`` set (~2,958 B) exists for measurement but is not used
+because the chain targets NIST Level 5; height 24 needs an extra reference
+``params.c`` entry and is not enabled.
 
 The released ``pyqrllib`` has no dedicated XMSS^MT signature type (it reserves
 type 1 for MULTISIG), so ``QRLHelper.getAddress`` / ``QRLDescriptor.fromBytes``
 reject that descriptor. ``xmssmt.py`` therefore computes the address and
-descriptor in Python (``XMSSMT.address_from_extended_pk`` /
-``XMSSMTDescriptor``); the algorithm is verified against ``QRLHelper.getAddress``
-for standard XMSS keys (see ``tests/crypto/test_xmssmt.py``).
+descriptor in Python (``XMSSMT.address_from_extended_pk``), and
+``qsc.crypto.misc.address_from_pk`` (used everywhere a public key is mapped to an
+address) applies the same derivation so the node accepts XMSS^MT senders.
+``XMSS.validate_signature`` dispatches type-1 keys to the XMSS^MT verifier, and
+``XMSS.from_extended_seed`` restores MT keys from their extended seed/mnemonic.
+The algorithm is verified against ``QRLHelper.getAddress`` for standard XMSS keys
+(see ``tests/crypto/test_xmssmt.py``).
 
-``WITH_XMSSMT`` is **off by default**: enabling it changes every address (the
-XMSS^MT public key differs from the XMSS one), which is a hard fork. Turning it
-on requires the compiled ``xmssmt_wrapper`` extension. See :ref:`development`.
+``WITH_XMSSMT`` remains a legacy global switch (off); per-address XMSS^MT is
+selected by height 20. The backend requires the compiled ``xmssmt_wrapper``
+extension. See :ref:`development`.
 
 Throughput and signature size
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -179,12 +184,13 @@ XMSS^MT scales with ``(layers * len + height) * n``. Measured large-tree sets
   verify 2.1 ms (not enabled; needs a reference ``params.c`` entry).
 
 QSC targets **NIST Level 5** (256-bit hash width, n=32). New addresses default
-to SHA-256 (``sha2_256``); the genesis key and the XMSS^MT backend
-(``20/2_256``, a NIST SP 800-208 approved set) also use SHA-256. The 192-bit
-(Level 3) sets are available for measurement but are not used. Note that strict
-SP 800-208 also constrains the single-tree height to 10/16/20; the standard
-XMSS wallet default (height 12) predates that requirement, while the XMSS^MT
-backend uses the approved ``20/2`` set.
+to the XMSS^MT ``20/2_256`` set (SHA-256, a NIST SP 800-208 approved set) with
+2²⁰ keys and ~4,966 B signatures; explicit lower heights use standard XMSS with
+SHA-256. The genesis key is ``XMSS-SHA2_10_256``. The 192-bit (Level 3) sets are
+available for measurement but are not used. The default single-tree height is
+**20** when requested through the XMSS^MT backend; a literal single-tree height
+20 (``XMSS-SHA2_20_256``) is also SP 800-208 compliant but costs ~1.7 hours to
+generate a key, so the XMSS^MT backend is used for new addresses instead.
 
 For comparison, ECDSA/Schnorr signatures are 64-72 B because they are reusable
 and **not** post-quantum. Hash-based signatures are inherently multi-KiB;

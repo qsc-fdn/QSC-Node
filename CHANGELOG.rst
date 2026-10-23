@@ -137,10 +137,16 @@ QSC-specific features
   instead of ~9,254 B for ``20/4``, and verification is faster (~1.2 ms vs
   ~2.2 ms), at the cost of slower signing/key generation (~2.5 s / ~1.5 s vs
   ~0.15 s / ~0.04 s).
-- **NIST Level 5 defaults.** New addresses are created with SHA-256
-  (``sha2_256``) instead of SHAKE128, giving 256-bit hash width (NIST Level 5);
-  the genesis key and the XMSS^MT backend already use SHA-256. The 192-bit
-  (Level 3) parameter set is intentionally not used.
+- **NIST Level 5 large-tree default.** New addresses are XMSS^MT
+  ``XMSSMT-SHA2_20/2_256``: 2^20 (1,048,576) OTS keys, SHA-256 (256-bit,
+  NIST Level 5), an SP 800-208 approved set, with ~4,966 B signatures.
+  Address creation builds the XMSS^MT key directly from the seed, avoiding the
+  single-tree keygen cost (~1.5 s instead of ~1.7 h at height 20).
+  ``XMSS.from_height(20)`` selects this backend; explicit lower heights still
+  use standard XMSS. ``qsc.crypto.misc.address_from_pk`` derives type-1
+  (XMSS^MT) addresses so the node can validate transactions sent from them, and
+  ``XMSS.validate_signature`` dispatches on the descriptor. The 192-bit
+  (Level 3) parameter sets are intentionally not used.
 
 Changed
 -------

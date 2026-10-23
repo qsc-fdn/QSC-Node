@@ -7,14 +7,41 @@ from math import ceil, log
 import hashlib
 import itertools
 
-from pyqrllib.pyqrllib import sha2_256, bin2hstr, hstr2bin, sha2_256_n  # noqa
+from pyqrllib.pyqrllib import sha2_256, bin2hstr, hstr2bin, sha2_256_n, QRLHelper  # noqa
+from qsc.crypto.address import address_from_pk as _slhdsa_address_from_pk
 
 ADDRESS_DESCRIPTOR_SIZE = 3
 ADDRESS_HASH_SIZE = 32
 ADDRESS_CHECKSUM_SIZE = 4
 ADDRESS_SIZE = ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE + ADDRESS_CHECKSUM_SIZE
 ADDRESS_FORMAT_SHA256_2X = 0
+ADDRESS_FORMAT_SHA512 = 1
+ADDRESS_HASH_SIZE_SHA512 = 64
+ADDRESS_SIZE_SHA512 = ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512 + ADDRESS_CHECKSUM_SIZE
 
+
+
+def address_from_pk(pk: bytes) -> bytes:
+    """
+    Derive a QRL address from an extended public key.
+
+    Standard XMSS keys (descriptor type 0) are handled by pyqrllib. XMSS^MT keys
+    use signature type 1, which the released pyqrllib rejects (it reserves type 1
+    for MULTISIG), so their address is computed with the same rule:
+    descriptor || sha256(extended_pk) || last 4 bytes of sha256(descriptor||hash).
+    """
+    pk = bytes(pk)
+    if len(pk) == 64:
+        # SLH-DSA public key -> QRL 2.0 64-byte Keccak-512 address
+        return _slhdsa_address_from_pk(pk)
+    if len(pk) >= ADDRESS_DESCRIPTOR_SIZE and (pk[0] >> 4) == 1:
+        descr = pk[:ADDRESS_DESCRIPTOR_SIZE]
+        if (descr[1] >> 4) == ADDRESS_FORMAT_SHA512:
+            body = descr + hashlib.sha512(pk).digest()
+            return body + hashlib.sha512(body).digest()[-ADDRESS_CHECKSUM_SIZE:]
+        body = descr + bytes(sha2_256(pk))
+        return body + bytes(sha2_256(body))[-ADDRESS_CHECKSUM_SIZE:]
+    return bytes(QRLHelper.getAddress(pk))
 
 def address_is_well_formed(address: bytes) -> bool:
     """
@@ -35,12 +62,20 @@ def address_is_well_formed(address: bytes) -> bool:
     >>> address_is_well_formed(b'')
     False
     """
-    if not isinstance(address, (bytes, bytearray)) or len(address) != ADDRESS_SIZE:
+    if not isinstance(address, (bytes, bytearray)):
         return False
-    if address[1] >> 4 != ADDRESS_FORMAT_SHA256_2X:
-        return False
-    payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE]
-    return hashlib.sha256(payload).digest()[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
+    # QRL 2.0 SLH-DSA address: a 64-byte hash, no in-band checksum.
+    if len(address) == 64:
+        return True
+    # Legacy 39-byte format: 32-byte SHA-256 address hash.
+    if len(address) == ADDRESS_SIZE and address[1] >> 4 == ADDRESS_FORMAT_SHA256_2X:
+        payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE]
+        return hashlib.sha256(payload).digest()[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
+    # 64-byte SHA-512 address hash (71-byte address): 3 + 64 + 4.
+    if len(address) == ADDRESS_SIZE_SHA512 and address[1] >> 4 == ADDRESS_FORMAT_SHA512:
+        payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512]
+        return hashlib.sha512(payload).digest()[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
+    return False
 
 
 def sha256(message: bytes) -> bytes:

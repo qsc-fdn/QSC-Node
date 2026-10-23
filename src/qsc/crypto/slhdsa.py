@@ -46,3 +46,25 @@ def validate_signature_shape(signature, public_key) -> bool:
     """Cheap structural check (used when accepting txs from peers/API)."""
     return (public_key is not None and len(public_key) == PUBLIC_KEY_SIZE and
             signature is not None and len(signature) == SIGNATURE_SIZE)
+
+
+
+def is_slhdsa_pk(public_key) -> bool:
+    """SLH-DSA public keys are exactly 64 bytes (XMSS/XMSS^MT keys are 67)."""
+    return public_key is not None and len(public_key) == PUBLIC_KEY_SIZE
+
+
+class KeyPair:
+    """Minimal SLH-DSA key pair used by wallets and tests."""
+
+    def __init__(self, public_key: bytes, secret_key: bytes):
+        self.pk = bytes(public_key)
+        self.sk = bytes(secret_key)
+
+    @classmethod
+    def generate(cls):
+        public_key, secret_key = generate_keypair()
+        return cls(public_key, secret_key)
+
+    def sign(self, message: bytes) -> bytes:
+        return sign(self.sk, message)

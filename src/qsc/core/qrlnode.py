@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Optional, List, Iterator, Tuple
 
 from pyqrllib.pyqrllib import QRLHelper, bin2hstr
+from qsc.crypto.misc import address_from_pk
 from twisted.internet import reactor
 
 from qsc.core import config
@@ -366,7 +367,7 @@ class QRLNode:
         if master_addr:
             return master_addr
 
-        return bytes(QRLHelper.getAddress(xmss_pk))
+        return address_from_pk(xmss_pk)
 
     def get_address_is_used(self, address: bytes) -> bool:
         if not OptimizedAddressState.address_is_valid(address):
@@ -676,7 +677,7 @@ class QRLNode:
             if tx is None or isinstance(tx, CoinBase):
                 return None
             try:
-                if bytes(QRLHelper.getAddress(tx.PK)) != address:
+                if address_from_pk(tx.PK) != address:
                     return None
             except Exception:
                 return None
@@ -850,7 +851,7 @@ class QRLNode:
         for tx_hash in slave_hashes:
             tx, _ = self._chain_manager.get_tx_metadata(tx_hash)
             for index in range(0, len(tx.slave_pks)):
-                transaction_detail = qsc_pb2.SlaveDetail(slave_address=bytes(QRLHelper.getAddress(tx.slave_pks[index])),
+                transaction_detail = qsc_pb2.SlaveDetail(slave_address=address_from_pk(tx.slave_pks[index]),
                                                          access_type=tx.access_types[index])
                 response.slaves_detail.extend([transaction_detail])
 

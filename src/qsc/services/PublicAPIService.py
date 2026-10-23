@@ -10,6 +10,7 @@ import threading
 import grpc
 
 from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor
+from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
 from qsc.core.AddressState import AddressState
@@ -17,7 +18,9 @@ from qsc.core.misc import logger, ntp
 from qsc.core.qrlnode import QRLNode
 from qsc.core.txs.Transaction import Transaction, CODEMAP
 from qsc.crypto.misc import address_is_well_formed
+from qsc.crypto.xmssmt.xmssmt import XMSSMTDescriptor
 from qsc.crypto.xmss import XMSS
+from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature_shape as slhdsa_validate_signature_shape
 from qsc.generated import qsc_pb2
 from qsc.generated.qsc_pb2_grpc import PublicAPIServicer
 from qsc.services.grpcHelper import GrpcExceptionWrapper
@@ -92,7 +95,7 @@ class PublicAPIService(PublicAPIServicer):
 
     @GrpcExceptionWrapper(qsc_pb2.GetAddressFromPKResp)
     def GetAddressFromPK(self, request: qsc_pb2.GetAddressFromPKReq, context) -> qsc_pb2.GetAddressFromPKResp:
-        return qsc_pb2.GetAddressFromPKResp(address=bytes(QRLHelper.getAddress(request.pk)))
+        return qsc_pb2.GetAddressFromPKResp(address=address_from_pk(request.pk))
 
     @GrpcExceptionWrapper(qsc_pb2.GetPeersStatResp)
     def GetPeersStat(self, request: qsc_pb2.GetPeersStatReq, context) -> qsc_pb2.GetPeersStatResp:
@@ -159,10 +162,10 @@ class PublicAPIService(PublicAPIServicer):
     def ParseAddress(self, request: qsc_pb2.ParseAddressReq, context) -> qsc_pb2.ParseAddressResp:
         response = qsc_pb2.ParseAddressResp()
         response.is_valid = address_is_well_formed(request.address)
-        descriptor = QRLDescriptor.fromBytes(request.address[:3])
+        descriptor = XMSSMTDescriptor(request.address[:3])
         hf_dict = {0: 'SHA2-256', 1: 'SHAKE-128', 2: 'SHAKE-256', 3: 'RESERVED'}
         ss_dict = {0: 'XMSS', 1: 'XMSS-MT'}
-        af_dict = {0: 'SHA2-256', 1: 'RESERVED', 3: 'RESERVED'}
+        af_dict = {0: 'SHA2-256', 1: 'SHA2-512', 3: 'RESERVED'}
         response.desc.hash_function = hf_dict[descriptor.getHashFunction()]
         response.desc.tree_height = descriptor.getHeight()
         response.desc.signatures = 2**response.desc.tree_height
@@ -229,7 +232,8 @@ class PublicAPIService(PublicAPIServicer):
             if not tx.validate_size():
                 answer.error_description = 'transaction size is too long'
                 answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
-            elif XMSS.validate_signature_shape(tx.signature, tx.PK):
+            elif (slhdsa_validate_signature_shape(tx.signature, tx.PK) if is_slhdsa_pk(tx.PK)
+                  else XMSS.validate_signature_shape(tx.signature, tx.PK)):
                 self.qrlnode.submit_send_tx(tx)
                 answer.error_code = qsc_pb2.PushTransactionResp.SUBMITTED
                 answer.tx_hash = tx.txhash
