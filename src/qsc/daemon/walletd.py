@@ -29,6 +29,7 @@ from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.crypto.xmss import XMSS
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEME_NAME as SLHDSA_SCHEME
 
 CONNECTION_TIMEOUT = 30
 config.create_path(config.user.wallet_dir)
@@ -239,6 +240,10 @@ class WalletD:
         if not hash_function:
             hash_function = 'sha2_256'
 
+        if hash_function == SLHDSA_SCHEME:
+            # Stateless keys need no slave trees; a plain address is enough.
+            return self.add_new_address(height, hash_function)
+
         if not height:
             height = config.dev.xmss_tree_height
 
@@ -346,7 +351,7 @@ class WalletD:
         # the just-used index on disk as "next unused" (which would reuse the
         # key on the next start). Signing advances xmss.ots_index to exactly the
         # reserved value, so the persisted state matches the on-chain state.
-        if enable_save:
+        if enable_save and not is_slhdsa_key(xmss):
             reserved_index = xmss.ots_index + 1
             if slave_index is None:  # noqa
                 self._wallet.set_ots_index(index, reserved_index)
@@ -524,6 +529,9 @@ class WalletD:
         return addr_item.slaves
 
     def verify_ots(self, signer_address, xmss, user_ots_index):
+        if is_slhdsa_key(xmss):
+            # SLH-DSA is stateless: there is no one-time-signature index.
+            return
         addr_state = self.get_address_state(signer_address)
 
         verified_ots_index = self.get_unused_ots_index(addr_state.address, xmss.ots_index)
@@ -590,12 +598,13 @@ class WalletD:
         # that is neither used on-chain nor below the wallet's local index (which
         # may be ahead after a previous attempt). Never sign with an already-used
         # key - that would leak the private key.
-        address_state = self.get_address_state(signer_address)
-        sweep_index = AddressState.find_unused_reserved_ots_index(
-            address_state.ots_bitfield, xmss.number_signatures, xmss.ots_index)
-        if sweep_index is None:
-            raise Exception("No unused reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
-        xmss.set_ots_index(sweep_index)
+        if not is_slhdsa_key(xmss):
+            address_state = self.get_address_state(signer_address)
+            sweep_index = AddressState.find_unused_reserved_ots_index(
+                address_state.ots_bitfield, xmss.number_signatures, xmss.ots_index)
+            if sweep_index is None:
+                raise Exception("No unused reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
+            xmss.set_ots_index(sweep_index)
 
         tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],
                                         amounts=[amount],

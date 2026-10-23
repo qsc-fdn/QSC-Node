@@ -25,6 +25,7 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.crypto.xmss import XMSS, hash_functions
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEME_NAME as SLHDSA_SCHEME
 from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
@@ -102,6 +103,9 @@ def _resolve_ots_index(ots_key_index, src_xmss):
     index. A fixed default (the previous behaviour, index 1) would sign every
     invocation with the same one-time key and leak the XMSS private key.
     """
+    if is_slhdsa_key(src_xmss):
+        # Stateless: no OTS index to resolve or persist.
+        return None
     if ots_key_index is None:
         ots_key_index = src_xmss.ots_index
     if ots_key_index < src_xmss.ots_index:
@@ -284,7 +288,7 @@ def wallet_ls(ctx):
 @click.pass_context
 @click.option('--height', default=config.dev.xmss_tree_height,
               help='XMSS tree height. The resulting tree will be good for 2^height signatures')
-@click.option('--hash_function', type=click.Choice(list(hash_functions.keys())), default='sha2_256',
+@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + [SLHDSA_SCHEME]), default='sha2_256',
               help='Hash function used to build the XMSS tree [default=sha2_256]')
 @click.option('--encrypt', default=False, is_flag=True, help='Encrypts important fields with AES')
 def wallet_gen(ctx, height, hash_function, encrypt):
@@ -309,7 +313,7 @@ def wallet_gen(ctx, height, hash_function, encrypt):
 
 @qrl.command(name='wallet_add')
 @click.option('--height', type=int, default=config.dev.xmss_tree_height, prompt=False)
-@click.option('--hash_function', type=click.Choice(list(hash_functions.keys())), default='sha2_256',
+@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + [SLHDSA_SCHEME]), default='sha2_256',
               help='Hash function used to build the XMSS tree [default=sha2_256]')
 @click.pass_context
 def wallet_add(ctx, height, hash_function):
@@ -866,13 +870,14 @@ def tx_transfer_all(ctx, src, dst, fee):
         # (a restored/stale wallet would otherwise sign with an already-used key,
         # which leaks the private key). Use the lowest reserved key that is not
         # used on-chain and not below the wallet's local index.
-        address_state = _public_get_address_state(ctx, src_xmss.qaddress)
-        sweep_index = AddressState.find_unused_reserved_ots_index(
-            address_state.ots_bitfield, src_xmss.number_signatures, src_xmss.ots_index)
-        if sweep_index is None:
-            click.echo("No unused reserved OTS key left for a sweep; address is exhausted")
-            quit(1)
-        src_xmss.set_ots_index(sweep_index)
+        if not is_slhdsa_key(src_xmss):
+            address_state = _public_get_address_state(ctx, src_xmss.qaddress)
+            sweep_index = AddressState.find_unused_reserved_ots_index(
+                address_state.ots_bitfield, src_xmss.number_signatures, src_xmss.ots_index)
+            if sweep_index is None:
+                click.echo("No unused reserved OTS key left for a sweep; address is exhausted")
+                quit(1)
+            src_xmss.set_ots_index(sweep_index)
     except Exception as e:
         click.echo("Error validating arguments: {}".format(e))
         quit(1)
