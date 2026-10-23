@@ -60,11 +60,16 @@ class Transaction(object, metaclass=ABCMeta):
 
     # Largest XMSS signature the per-type limits were sized for (height 30).
     XMSS_MAX_SIGNATURE_SIZE = 3140
+    # Headroom over the XMSS^MT 20/2 signature (4,966 bytes).
+    XMSSMT_MAX_SIGNATURE_SIZE = 8192
 
     def _max_size_limit(self, base_limit: int) -> int:
-        """Per-type size limit, widened for SLH-DSA's fixed 29,792-byte signature."""
-        if is_slhdsa_pk(self.PK):
+        """Per-type size limit, widened for the larger modern signature schemes."""
+        pk = self.PK
+        if is_slhdsa_pk(pk):
             return base_limit - self.XMSS_MAX_SIGNATURE_SIZE + SLHDSA_SIGNATURE_SIZE
+        if pk and len(pk) == 67 and (pk[0] >> 4) == 1:  # XMSS^MT descriptor
+            return base_limit - self.XMSS_MAX_SIGNATURE_SIZE + self.XMSSMT_MAX_SIGNATURE_SIZE
         return base_limit
 
     @property

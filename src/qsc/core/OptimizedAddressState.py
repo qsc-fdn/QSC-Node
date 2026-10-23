@@ -44,6 +44,9 @@ class OptimizedAddressState(object):
 
     @staticmethod
     def get_height_from_address(bin_address):
+        if len(bin_address) == 64:
+            # SLH-DSA address (64-byte hash): no XMSS tree/OTS height.
+            return 0
         return (bin_address[1] & 0x0F) << 1
 
     @property
@@ -61,6 +64,9 @@ class OptimizedAddressState(object):
 
     @property
     def height(self):
+        if len(self._data.address) == 64:
+            # SLH-DSA address (64-byte hash): no XMSS tree height.
+            return 0
         return (self._data.address[1] & 0x0F) << 1
 
     @property

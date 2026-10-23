@@ -162,6 +162,13 @@ class PublicAPIService(PublicAPIServicer):
     def ParseAddress(self, request: qsc_pb2.ParseAddressReq, context) -> qsc_pb2.ParseAddressResp:
         response = qsc_pb2.ParseAddressResp()
         response.is_valid = address_is_well_formed(request.address)
+        if len(request.address) == 64:
+            response.desc.hash_function = 'SHA2-256'
+            response.desc.signature_scheme = 'SLH-DSA'
+            response.desc.tree_height = 0
+            response.desc.signatures = 0
+            response.desc.address_format = 'SHA2-512'
+            return response
         descriptor = XMSSMTDescriptor(request.address[:3])
         hf_dict = {0: 'SHA2-256', 1: 'SHAKE-128', 2: 'SHAKE-256', 3: 'RESERVED'}
         ss_dict = {0: 'XMSS', 1: 'XMSS-MT'}
@@ -629,6 +636,10 @@ class PublicAPIService(PublicAPIServicer):
         if not self._check_and_update_ots_rate_limit(self._peer_ip(context), ntp.getTime()):
             context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
             context.set_details('rate limit exceeded')
+            return qsc_pb2.GetOTSResp()
+
+        if len(request.address) == 64:
+            # Stateless SLH-DSA address: there is no OTS index.
             return qsc_pb2.GetOTSResp()
 
         ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = \

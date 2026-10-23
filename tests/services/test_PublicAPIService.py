@@ -180,6 +180,38 @@ class TestPublicAPI(TestCase):
             self.assertEqual([b'\x00'] * config.dev.ots_bitfield_size, response.state.ots_bitfield)
             self.assertEqual([], response.state.transaction_hashes)
 
+    def test_getAddressState_slhdsa(self):
+        with set_qrl_dir('no_data'):
+            from qsc.crypto import slhdsa
+            from qsc.crypto.address import address_from_pk
+            pk, _ = slhdsa.generate_keypair()
+            addr = address_from_pk(pk)
+
+            db_state = State()
+            optimized_address_state = OptimizedAddressState.create(address=addr,
+                                                                   nonce=7,
+                                                                   balance=123,
+                                                                   ots_bitfield_used_page=0,
+                                                                   transaction_hash_count=0,
+                                                                   tokens_count=0,
+                                                                   lattice_pk_count=0,
+                                                                   slaves_count=0,
+                                                                   multi_sig_address_count=0)
+            AddressState.put_address_state(db_state, optimized_address_state)
+
+            qrlnode = QRLNode(mining_address=b'')
+            qrlnode.set_chain_manager(ChainManager(db_state))
+            service = PublicAPIService(qrlnode)
+            context = Mock(spec=ServicerContext)
+
+            response = service.GetAddressState(
+                request=qsc_pb2.GetAddressStateReq(address=addr), context=context)
+            context.set_code.assert_not_called()
+            self.assertEqual(addr, response.state.address)
+            self.assertEqual(123, response.state.balance)
+            self.assertEqual(7, response.state.nonce)
+            self.assertEqual(config.dev.ots_bitfield_size, len(response.state.ots_bitfield))
+
     def test_getObject(self):
         SOME_ODD_HASH = sha256(b'this should not be found')
 
@@ -846,6 +878,37 @@ class TestPublicAPI(TestCase):
 
             context.set_code.assert_called_with(StatusCode.RESOURCE_EXHAUSTED)
             context.set_details.assert_called_with('rate limit exceeded')
+            self.assertFalse(response.unused_ots_index_found)
+
+    def test_parseAddress_slhdsa(self):
+        with set_qrl_dir('no_data'):
+            qrlnode = self._ots_qrlnode(State())
+            service = PublicAPIService(qrlnode)
+            context = Mock(spec=ServicerContext)
+
+            from qsc.crypto import slhdsa
+            from qsc.crypto.address import address_from_pk
+            pk, _ = slhdsa.generate_keypair()
+            request = qsc_pb2.ParseAddressReq(address=address_from_pk(pk))
+            response = service.ParseAddress(request=request, context=context)
+
+            self.assertTrue(response.is_valid)
+            self.assertEqual('SLH-DSA', response.desc.signature_scheme)
+            self.assertEqual('SHA2-512', response.desc.address_format)
+
+    def test_getOTS_slhdsa_has_no_ots(self):
+        with set_qrl_dir('no_data'):
+            qrlnode = self._ots_qrlnode(State())
+            service = PublicAPIService(qrlnode)
+            context = Mock(spec=ServicerContext)
+            context.peer.return_value = 'ipv4:1.2.3.4:1'
+
+            from qsc.crypto import slhdsa
+            from qsc.crypto.address import address_from_pk
+            pk, _ = slhdsa.generate_keypair()
+            request = qsc_pb2.GetOTSReq(address=address_from_pk(pk))
+            response = service.GetOTS(request=request, context=context)
+
             self.assertFalse(response.unused_ots_index_found)
 
     def test_getHeight(self):
