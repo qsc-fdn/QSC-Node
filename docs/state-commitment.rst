@@ -3,8 +3,15 @@
 State commitment and light clients
 ==================================
 
-Status: **phase 1 (primitive) implemented** in ``qsc.core.state_tree`` and
-``qsc.core.state_commitment``. Consensus integration is the next phase.
+Status:
+
+* **phase 1 (primitive): done** - in-memory SMT, canonical account values,
+  inclusion/non-inclusion proofs.
+* **phase 2a (persistence): done** - ``PersistentStateTree`` stores nodes and
+  values lazily in LevelDB with a journal, and ``state_root_from_state`` /
+  ``build_persistent_tree`` compute the full account-state root.
+* **phase 2b (consensus): next** - ``state_root`` in headers, genesis/block
+  validation, miner and reorg handling, then regenerate the genesis.
 
 Design
 ------
@@ -36,10 +43,13 @@ Phases
 
 1. **Primitive (done):** tree, canonical account value, inclusion/non-inclusion
    proofs, tests.
-2. **Consensus integration:** maintain the tree over the full account state,
+2. **Persistence (done):** lazy LevelDB-backed nodes/values with a journal and
+   full-state-root helpers over the committed account set (normal addresses plus
+   the 32-byte max-supply marker).
+3. **Consensus integration:** maintain the tree over the full account state,
    add ``state_root`` to ``BlockHeader`` at an activation height, validate it
    during block import, migrate the state DB, and regenerate the genesis.
-3. **Light clients and sync:** expose account proofs via the public API, add a
+4. **Light clients and sync:** expose account proofs via the public API, add a
    stateless verification path, then snapshot/headers-first sync.
 
 Extension: auxiliary state (token balances, slaves, lattice keys, multisig
