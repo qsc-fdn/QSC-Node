@@ -38,7 +38,13 @@ class StateContainer:
         self.multi_sig_spend_txs = multi_sig_spend_txs
         self.votes_stats = votes_stats
         self.block_number = block_number  # Block number that is being processed
-        self.block_reward = int(block_reward(block_number, current_dev_config))
+        if block_number == 0:
+            # The genesis coinbase is the initial allocation, not an emission
+            # reward. Debiting it from the max-supply account leaves exactly the
+            # emission reserve for the following blocks.
+            self.block_reward = int(current_dev_config.supplied_coins)
+        else:
+            self.block_reward = int(block_reward(block_number, current_dev_config))
         self.batch = batch
         self.db = my_db
         self.current_dev_config = current_dev_config

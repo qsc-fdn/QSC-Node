@@ -135,7 +135,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '0021890251d4b0639c3e53b7a6c555ee2ca1bf8ba5800fd8069a2d20f955073cda20f492af1d820000000000000000000000000000000000bbe1ecb1883138df471b8e743198d772a437925c')  # noqa
+                         '00e2d29af18e718777f647cf8f9053a69f56329437522a1714e60f2e9fb2d09d951cf237c576360000000000000000000000000000000000e57e7cd17265009d7558362d9f47fc0ecc77a660')  # noqa
 
     def test_get_block_to_mine_not_mining_upon_last_block(self, m_getTime, m_logger):
         """
@@ -154,7 +154,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '0021890251d4b0639c3e53b7a6c555ee2ca1bf8ba5800fd8069a2d20f955073cda20f492af1d820000000000000000000000000000000000bbe1ecb1883138df471b8e743198d772a437925c')  # noqa
+                         '00e2d29af18e718777f647cf8f9053a69f56329437522a1714e60f2e9fb2d09d951cf237c576360000000000000000000000000000000000e57e7cd17265009d7558362d9f47fc0ecc77a660')  # noqa
 
     def test_get_block_to_mine_perfect_block_no_changes(self, m_getTime, m_logger):
         """

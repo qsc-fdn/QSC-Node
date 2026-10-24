@@ -70,7 +70,9 @@ Genesis and premine keys
 
 The mainnet genesis block and premine addresses use the critical scheme
 (``slh_dsa_sha2_256s``); the testnet genesis uses the daily default
-(``ml_dsa_44``). ``tools/create_genesis.py`` regenerates the block and
+(``ml_dsa_44``). The genesis allocation is 40M QRL - 30M founders/investors and
+10M treasury - with 60M emitted to miners over 200 years (100M max); see
+:ref:`tokenomics`. ``tools/create_genesis.py`` regenerates the block and
 re-signs the premine transfer; the new secret keys are written to
 ``~/.qsc/genesis_keys.json`` (mode ``0600``), **outside** the repository. Back
 that file up: without it the premine funds cannot be spent. Regenerating the

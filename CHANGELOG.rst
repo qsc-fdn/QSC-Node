@@ -2,6 +2,27 @@
 Changelog
 =========
 
+Version 1.3.0
+=============
+
+Tokenomics correction.
+
+Changed
+-------
+
+- Genesis allocation is **40M QRL** (30M founders/investors + 10M treasury) and
+  the miner emission pool is **60M QRL** over 200 years (max supply 100M).
+- ``block_reward`` pays the full remaining-emission decay to miners; the 0.4
+  factor (which left ~24M of the old pool unemitted) was removed.
+- Genesis loading no longer double-credits the transfer sender. The maximum
+  supply account holds 60M after the genesis coinbase and is drawn down by
+  block rewards; tracked supply starts at 40M.
+- The node enforces the 100M supply cap on every block and verifies the genesis
+  invariants at startup.
+- Mainnet and testnet genesis blocks were regenerated with the treasury/founder
+  layout. ``tools/create_genesis.py`` now writes ``treasury`` and ``founders``
+  keys plus an ``allocation`` summary.
+
 Version 1.2.0
 =============
 

@@ -41,6 +41,7 @@ Contents
    Configuration <configuration>
    Usage <usage>
    Development <development>
+   Tokenomics <tokenomics>
    Benchmarks <benchmarks>
    Global network config <network-config>
    Upstream sync <upstream>

@@ -192,7 +192,9 @@ def main():
     if args.measurement > -1:
         chain_manager.get_measurement = MagicMock(return_value=args.measurement)
 
-    chain_manager.load(Block.deserialize(GenesisBlock().serialize()))
+    if not chain_manager.load(Block.deserialize(GenesisBlock().serialize())):
+        logger.error('Failed to load the chain state (genesis invariant failed)')
+        return False
 
     qrlnode = QRLNode(mining_address=mining_address)
     qrlnode.set_chain_manager(chain_manager)

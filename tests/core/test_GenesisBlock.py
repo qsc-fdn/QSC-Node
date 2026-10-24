@@ -14,7 +14,7 @@ from qsc.generated import qsc_pb2
 from qsc.core.misc import logger
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.txs.Transaction import Transaction
-from tests.misc.helper import clean_genesis
+from tests.misc.helper import clean_genesis, set_qrl_dir
 
 logger.initialize_default()
 

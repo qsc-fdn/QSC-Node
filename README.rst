@@ -73,6 +73,13 @@ Start the wallet daemon::
 
     qsc-walletd
 
+Tokenomics
+----------
+
+QSC has a fixed **100,000,000 QRL** supply: **40M at genesis**
+(30M founders/investors + 10M treasury) and **60M emitted to miners** over
+200 years. See ``docs/tokenomics.rst``.
+
 Configuration
 -------------
 
