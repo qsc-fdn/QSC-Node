@@ -95,13 +95,17 @@ def make_envelope(payload: dict,
     return envelope
 
 
-def sign_envelope(envelope: dict, algorithm: str, secret_key: bytes) -> bytes:
+def sign_message(message: bytes, algorithm: str, secret_key: bytes) -> bytes:
     if algorithm == 'ed25519':
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        return Ed25519PrivateKey.from_private_bytes(bytes(secret_key)).sign(signed_bytes(envelope))
+        return Ed25519PrivateKey.from_private_bytes(bytes(secret_key)).sign(bytes(message))
     if algorithm in slhdsa.SCHEMES:
-        return bytes(slhdsa.SCHEMES[algorithm].sign(bytes(secret_key), signed_bytes(envelope)))
+        return bytes(slhdsa.SCHEMES[algorithm].sign(bytes(secret_key), bytes(message)))
     raise ManifestError('unsupported signature algorithm: %s' % algorithm)
+
+
+def sign_envelope(envelope: dict, algorithm: str, secret_key: bytes) -> bytes:
+    return sign_message(signed_bytes(envelope), algorithm, secret_key)
 
 
 def generate_signing_key(algorithm: str):
@@ -119,6 +123,32 @@ def generate_signing_key(algorithm: str):
     if algorithm in slhdsa.SCHEMES:
         return slhdsa.SCHEMES[algorithm].keygen()
     raise ManifestError('unsupported signature algorithm: %s' % algorithm)
+
+
+def verify_threshold(message: bytes, signatures: list, keyring: dict, threshold: int) -> set:
+    """Verify a threshold of distinct, valid signatures over ``message``."""
+    if not isinstance(threshold, int) or threshold < 1:
+        raise ManifestError('threshold must be >= 1')
+    signers = set()
+    for signature in signatures:
+        key_id = signature.get('key_id')
+        algorithm = signature.get('algorithm')
+        signing_key = keyring.get(key_id)
+        if signing_key is None:
+            raise ManifestError('unknown signing key: %s' % key_id)
+        if algorithm not in SIGNATURE_ALGORITHMS:
+            raise ManifestError('unsupported signature algorithm: %s' % algorithm)
+        if signing_key.get('algorithm') != algorithm:
+            raise ManifestError('algorithm mismatch for key %s' % key_id)
+        if key_id in signers:
+            raise ManifestError('duplicate signature from key %s' % key_id)
+        if not _verify_one(algorithm, bytes.fromhex(signing_key['public_key']),
+                           message, bytes.fromhex(signature['signature'])):
+            raise ManifestError('invalid signature from key %s' % key_id)
+        signers.add(key_id)
+    if len(signers) < threshold:
+        raise ManifestError('insufficient signatures: %d < %d' % (len(signers), threshold))
+    return signers
 
 
 def _verify_one(algorithm: str, public_key: bytes, message: bytes, signature: bytes) -> bool:
@@ -212,27 +242,8 @@ def verify_manifest(envelope: dict,
         raise ManifestError('stale manifest: sequence %d <= last seen %d' %
                             (envelope['sequence'], last_sequence))
 
-    message = signed_bytes(envelope)
-    signers = set()
-    for signature in envelope['signatures']:
-        key_id = signature.get('key_id')
-        algorithm = signature.get('algorithm')
-        signing_key = keyring.get(key_id)
-        if signing_key is None:
-            raise ManifestError('unknown signing key: %s' % key_id)
-        if algorithm not in SIGNATURE_ALGORITHMS:
-            raise ManifestError('unsupported signature algorithm: %s' % algorithm)
-        if signing_key.get('algorithm') != algorithm:
-            raise ManifestError('algorithm mismatch for key %s' % key_id)
-        if key_id in signers:
-            raise ManifestError('duplicate signature from key %s' % key_id)
-        if not _verify_one(algorithm, bytes.fromhex(signing_key['public_key']),
-                           message, bytes.fromhex(signature['signature'])):
-            raise ManifestError('invalid signature from key %s' % key_id)
-        signers.add(key_id)
-
-    if len(signers) < threshold:
-        raise ManifestError('insufficient signatures: %d < %d' % (len(signers), threshold))
+    signers = verify_threshold(signed_bytes(envelope), envelope['signatures'],
+                               keyring, threshold)
 
     return {
         'envelope': envelope,

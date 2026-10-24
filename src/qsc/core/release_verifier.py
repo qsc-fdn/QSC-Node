@@ -1,0 +1,160 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""
+TUF-style release metadata verification (compact reference).
+
+A release document lists downloadable artifacts by size and SHA-256 and is
+signed by a threshold of release keys. The node downloads to a staging area,
+verifies the metadata and then the artifact hashes; it never executes anything
+it has not verified. Key roles are split: artifact/config signing keys must not
+be the same as manifest signing keys (distinct offline keyrings).
+
+This is deliberately smaller than full TUF (no delegated roles/snapshot
+rotation); it encodes the properties that matter here: threshold signatures,
+expiry, monotonic sequence, and hash-pinned artifacts.
+"""
+import hashlib
+import os
+import re
+from datetime import datetime, timedelta, timezone
+
+from qsc.network_manifest import (DEFAULT_CLOCK_SKEW_SECONDS, ManifestError,
+                                  canonical_json, sign_message, verify_threshold)
+
+RELEASE_VERSION = 1
+RELEASE_DOMAIN = b'QSC-RELEASE-V1'
+RELEASE_FIELDS = ('release_version', 'sequence', 'published_at', 'expires_at', 'artifacts')
+SHA256_HEX = re.compile(r'^[0-9a-fA-F]{64}$')
+_CHUNK = 1024 * 1024
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def _signed_bytes(metadata: dict) -> bytes:
+    return RELEASE_DOMAIN + canonical_json({field: metadata[field] for field in RELEASE_FIELDS})
+
+
+def _parse_time(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _validate_artifacts(artifacts):
+    if not isinstance(artifacts, list) or not artifacts:
+        raise ReleaseError('artifacts must be a non-empty list')
+    names = set()
+    for artifact in artifacts:
+        if not isinstance(artifact, dict):
+            raise ReleaseError('artifact must be an object')
+        name = artifact.get('name')
+        digest = artifact.get('sha256')
+        size = artifact.get('size')
+        if not isinstance(name, str) or not name:
+            raise ReleaseError('artifact name must be a non-empty string')
+        if name in names:
+            raise ReleaseError('duplicate artifact name: %s' % name)
+        if not isinstance(digest, str) or not SHA256_HEX.match(digest):
+            raise ReleaseError('invalid sha256 for %s' % name)
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ReleaseError('invalid size for %s' % name)
+        names.add(name)
+
+
+def make_release(sequence: int, published_at: str, expires_at: str, artifacts: list,
+                 release_version: int = RELEASE_VERSION) -> dict:
+    _validate_artifacts(artifacts)
+    return {
+        'release_version': release_version,
+        'sequence': sequence,
+        'published_at': published_at,
+        'expires_at': expires_at,
+        'artifacts': artifacts,
+        'signatures': [],
+    }
+
+
+def artifact_entry(path: str, name: str = None) -> dict:
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(_CHUNK), b''):
+            digest.update(chunk)
+    return {'name': name or os.path.basename(path),
+            'sha256': digest.hexdigest(),
+            'size': os.path.getsize(path)}
+
+
+def sign_release(metadata: dict, algorithm: str, secret_key: bytes) -> bytes:
+    return sign_message(_signed_bytes(metadata), algorithm, secret_key)
+
+
+def add_signature(metadata: dict, key_id: str, algorithm: str, secret_key: bytes):
+    metadata.setdefault('signatures', []).append({
+        'key_id': key_id,
+        'algorithm': algorithm,
+        'signature': sign_release(metadata, algorithm, secret_key).hex(),
+    })
+
+
+def verify_release(metadata: dict, keyring: dict, threshold: int,
+                   min_sequence: int = None, now: datetime = None,
+                   clock_skew_seconds: int = DEFAULT_CLOCK_SKEW_SECONDS) -> dict:
+    if not isinstance(metadata, dict):
+        raise ReleaseError('release metadata must be an object')
+    missing = [field for field in RELEASE_FIELDS if field not in metadata]
+    if missing:
+        raise ReleaseError('missing fields: %s' % ', '.join(missing))
+    if metadata['release_version'] != RELEASE_VERSION:
+        raise ReleaseError('unsupported release_version: %s' % metadata['release_version'])
+    if isinstance(metadata['sequence'], bool) or not isinstance(metadata['sequence'], int) \
+            or metadata['sequence'] < 0:
+        raise ReleaseError('sequence must be a non-negative integer')
+    _validate_artifacts(metadata['artifacts'])
+    if not isinstance(metadata.get('signatures'), list) or not metadata['signatures']:
+        raise ReleaseError('signatures must be a non-empty list')
+
+    now = now or datetime.now(timezone.utc)
+    published_at = _parse_time(metadata['published_at'])
+    expires_at = _parse_time(metadata['expires_at'])
+    skew = timedelta(seconds=clock_skew_seconds)
+    if expires_at <= published_at:
+        raise ReleaseError('expires_at must be after published_at')
+    if now < published_at - skew:
+        raise ReleaseError('release metadata is not valid yet')
+    if now > expires_at + skew:
+        raise ReleaseError('release metadata has expired')
+    if min_sequence is not None and metadata['sequence'] <= min_sequence:
+        raise ReleaseError('stale release metadata: sequence %d <= last seen %d' %
+                           (metadata['sequence'], min_sequence))
+
+    try:
+        signers = verify_threshold(_signed_bytes(metadata), metadata['signatures'],
+                                   keyring, threshold)
+    except ManifestError as exc:
+        raise ReleaseError(str(exc))
+
+    return {
+        'metadata': metadata,
+        'artifacts': {artifact['name']: artifact for artifact in metadata['artifacts']},
+        'signers': signers,
+        'release_hash': hashlib.sha256(canonical_json(metadata)).hexdigest(),
+    }
+
+
+def verify_artifact(path: str, artifact: dict) -> str:
+    expected_size = artifact.get('size')
+    if not isinstance(expected_size, int) or os.path.getsize(path) != expected_size:
+        raise ReleaseError('size mismatch for %s (expected %s, got %s)' %
+                           (path, expected_size, os.path.getsize(path)))
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(_CHUNK), b''):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    expected = artifact.get('sha256', '').lower()
+    if actual != expected:
+        raise ReleaseError('sha256 mismatch for %s (expected %s, got %s)' %
+                           (path, expected, actual))
+    return actual
