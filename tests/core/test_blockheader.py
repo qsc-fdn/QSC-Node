@@ -73,15 +73,15 @@ class TestBlockHeader(TestCase):
         self.assertIsNotNone(self.block_header)  # just to avoid warnings
 
     def test_blob(self, time_mock):
-        self.assertEqual('009046e85d607a36a136052055e9c9f3b92553c2c8bf80faf8d4cb69972f1050761b47a0d890bd'
-                          '0000000000000000000000000000000000ca68712c1b0d3ae04f679f3dd0e7e046920917bc',
+        self.assertEqual('0058372a7d020d1801e511232b255c26d63f7e61347d8e312b6d1e85bd949a706fac17f59aaf1f'
+                          '0000000000000000000000000000000000115335a25c5e92863f67d36c44d5ba66dadadc29',
                           bin2hstr(self.block_header.mining_blob(config.dev)))
         self.assertEqual(config.dev.mining_blob_size_in_bytes, len(self.block_header.mining_blob(config.dev)))
 
     def test_hash(self, time_mock):
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('88bbc22ddbb085a981cba245fda6c6a86ff405252956438b775dcd361f2fc8bd', bin2hstr(header_hash))
+        self.assertEqual('01f8353ad03d97dae080b451046264557db46744f781089baf664394203649d5', bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash), bin2hstr(self.block_header.headerhash))
 
@@ -92,7 +92,7 @@ class TestBlockHeader(TestCase):
 
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('334d374b33f393cbf057744d132b2a7678b37798b214205c6a2e1b64b04a2900',
+        self.assertEqual('61c7966656b53ebb8342a00271fc756e33f4041170046fb1abc9a2053cb53b38',
                           bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash),

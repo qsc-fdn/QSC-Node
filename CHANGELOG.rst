@@ -2,6 +2,28 @@
 Changelog
 =========
 
+Version 1.4.0
+=============
+
+State commitment (roadmap #1, phase 2b).
+
+Added
+-----
+
+- ``state_root`` in ``BlockHeader`` (field 10), committed by the header/PoW
+  hash.
+- Persistent sparse Merkle tree over committed accounts; roots are persisted
+  and validated on block import and reorg, and the miner computes the root for
+  each candidate block.
+- Genesis state-root computation and verification; mainnet and testnet genesis
+  regenerated with the root.
+
+Next
+----
+
+- Account-proof public API, stateless light-client verification and snapshot/
+  headers-first sync (phase 3).
+
 Version 1.3.0
 =============
 

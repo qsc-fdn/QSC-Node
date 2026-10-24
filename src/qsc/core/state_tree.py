@@ -153,6 +153,9 @@ class PersistentStateTree:
         self._values = {}
         self._journal = None
 
+    def set_batch(self, batch):
+        self._batch = batch
+
     def begin(self):
         self._journal = []
 

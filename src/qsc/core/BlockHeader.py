@@ -61,6 +61,10 @@ class BlockHeader(object):
         return self._data.merkle_root
 
     @property
+    def state_root(self):
+        return self._data.state_root
+
+    @property
     def extra_nonce(self):
         return self._data.extra_nonce
 
@@ -82,7 +86,8 @@ class BlockHeader(object):
                + self.prev_headerhash \
                + self.block_reward.to_bytes(8, byteorder='big', signed=False) \
                + self.fee_reward.to_bytes(8, byteorder='big', signed=False) \
-               + self.tx_merkle_root
+               + self.tx_merkle_root \
+               + (self.state_root or bytes(32))
 
         # reduce mining blob: 1 byte zero + 4 bytes nonce + 8 bytes extra_nonce by pool + 5 bytes for pool (17 bytes)
         blob = bytes(shake128(dev_config.mining_blob_size_in_bytes - 18, blob))
@@ -125,7 +130,8 @@ class BlockHeader(object):
                hashedtransactions: bytes,
                fee_reward: int,
                seed_height: int,
-               seed_hash: bytes):
+               seed_hash: bytes,
+               state_root: bytes = None):
         bh = BlockHeader()
         bh._data.block_number = blocknumber
 
@@ -144,6 +150,7 @@ class BlockHeader(object):
         bh._data.hash_header_prev = prev_headerhash
         bh._data.merkle_root = hashedtransactions
         bh._data.reward_fee = fee_reward
+        bh._data.state_root = bytes(state_root or bytes(32))
 
         bh._data.reward_block = bh.block_reward_calc(blocknumber, dev_config)
 

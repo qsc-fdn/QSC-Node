@@ -10,8 +10,11 @@ Status:
 * **phase 2a (persistence): done** - ``PersistentStateTree`` stores nodes and
   values lazily in LevelDB with a journal, and ``state_root_from_state`` /
   ``build_persistent_tree`` compute the full account-state root.
-* **phase 2b (consensus): next** - ``state_root`` in headers, genesis/block
-  validation, miner and reorg handling, then regenerate the genesis.
+* **phase 2b (consensus): done** - ``state_root`` in headers/PoW hash, genesis
+  state-root computation and verification, block import validation, miner root
+  calculation, reorg/revert handling, and a regenerated genesis.
+* **phase 3 (light clients): next** - proof API, stateless verification, then
+  snapshot/headers-first sync.
 
 Design
 ------
@@ -46,10 +49,12 @@ Phases
 2. **Persistence (done):** lazy LevelDB-backed nodes/values with a journal and
    full-state-root helpers over the committed account set (normal addresses plus
    the 32-byte max-supply marker).
-3. **Consensus integration:** maintain the tree over the full account state,
-   add ``state_root`` to ``BlockHeader`` at an activation height, validate it
-   during block import, migrate the state DB, and regenerate the genesis.
-4. **Light clients and sync:** expose account proofs via the public API, add a
+3. **Consensus integration (done):** maintain the tree over the full account state,
+   add ``state_root`` to ``BlockHeader``, include it in the header/PoW hash,
+   validate it during block import and reorg, compute it for mined blocks, and
+   regenerate the genesis. It is genesis-active (QSC is pre-launch), so no
+   activation height/migration is needed.
+4. **Light clients and sync (next):** expose account proofs via the public API, add a
    stateless verification path, then snapshot/headers-first sync.
 
 Extension: auxiliary state (token balances, slaves, lattice keys, multisig

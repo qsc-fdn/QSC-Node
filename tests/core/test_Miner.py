@@ -40,6 +40,7 @@ class TestMiner(TestCase):
         self.chain_manager.get_block_by_number.return_value = Mock(autospec=Block,
                                                                    block_number=0,
                                                                    headerhash=bytes(32))
+        self.chain_manager.compute_block_state_root.return_value = bytes(32)
 
         self.parent_block = Block()
         self.parent_difficulty = StringToUInt256('0')  # tuple (0,0,0,0,0...) length 32
@@ -135,7 +136,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '00e2d29af18e718777f647cf8f9053a69f56329437522a1714e60f2e9fb2d09d951cf237c576360000000000000000000000000000000000e57e7cd17265009d7558362d9f47fc0ecc77a660')  # noqa
+                         '00a39e2651682d02ad82bdd4aed4ce75b74f9f8caeb21b12e18519aca79be54247a28be28cb3dc0000000000000000000000000000000000cf92bfcf783e9c8c6e9853d467c1ca92d9b106b4')  # noqa
 
     def test_get_block_to_mine_not_mining_upon_last_block(self, m_getTime, m_logger):
         """
@@ -154,7 +155,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '00e2d29af18e718777f647cf8f9053a69f56329437522a1714e60f2e9fb2d09d951cf237c576360000000000000000000000000000000000e57e7cd17265009d7558362d9f47fc0ecc77a660')  # noqa
+                         '00a39e2651682d02ad82bdd4aed4ce75b74f9f8caeb21b12e18519aca79be54247a28be28cb3dc0000000000000000000000000000000000cf92bfcf783e9c8c6e9853d467c1ca92d9b106b4')  # noqa
 
     def test_get_block_to_mine_perfect_block_no_changes(self, m_getTime, m_logger):
         """

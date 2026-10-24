@@ -219,6 +219,7 @@ class TestBlockApplyStateChanges(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
         self.chain_manager = ChainManager(self.state)
+        self.chain_manager.validate_state_root = False
         self.alice = get_alice_xmss()
         self.bob = get_bob_xmss()
         self.slave = get_slave_xmss()

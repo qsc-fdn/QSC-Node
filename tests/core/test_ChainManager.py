@@ -89,6 +89,7 @@ class TestChainManagerReal(TestCase):
 
         self.chain_manager = ChainManager(self.state)
         self.chain_manager._difficulty_tracker = Mock()
+        self.chain_manager.validate_state_root = False
 
     def tearDown(self):
         cleanup_qsc_dir(self.dst_dir, self.prev_val)
