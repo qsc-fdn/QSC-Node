@@ -4,6 +4,7 @@
 import argparse
 import faulthandler
 import os
+import sys
 
 from unittest.mock import MagicMock
 from twisted.internet import reactor
@@ -12,6 +13,7 @@ from pyqrllib.pyqrllib import hstr2bin, bin2hstr
 from qsc.core.AddressState import AddressState
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
+from qsc.core.manifest_manager import ManifestManager, format_report, log_report
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.misc import ntp, logger, set_logger
 from qsc.core.qrlnode import QRLNode
@@ -42,6 +44,16 @@ def parse_arguments():
                         help="Enables fault handler")
     parser.add_argument('--mocknet', dest='mocknet', action='store_true', default=False,
                         help="Enables default mocknet settings")
+    parser.add_argument('--manifest', dest='manifest', default=None,
+                        help="Signed network manifest (file path or https URL)")
+    parser.add_argument('--manifest-keyring', dest='manifest_keyring', default=None,
+                        help="JSON keyring of trusted manifest signing keys")
+    parser.add_argument('--manifest-threshold', dest='manifest_threshold', type=int, default=1,
+                        help="Number of valid manifest signatures required")
+    parser.add_argument('--manifest-refresh', dest='manifest_refresh', type=int, default=0,
+                        help="Manifest refresh interval in seconds (0 disables)")
+    parser.add_argument('--check-config', dest='check_config', action='store_true', default=False,
+                        help="Verify the network manifest, print the report and exit")
     return parser.parse_args()
 
 
@@ -83,6 +95,33 @@ def main():
     config.user.qsc_dir = os.path.expanduser(os.path.normpath(args.qsc_dir) + qsc_dir_post_fix)
     config.create_path(config.user.qsc_dir, copy_files)
     config.user.load_yaml(config.user.config_path)
+
+    manifest_manager = None
+    if args.check_config and not args.manifest:
+        logger.error('--check-config requires --manifest')
+        return False
+    if args.manifest:
+        if not args.manifest_keyring:
+            logger.error('--manifest requires --manifest-keyring')
+            return False
+        network_id = 'qsc-testnet' if args.network_type == 'testnet' else 'qsc-mainnet'
+        expected_immutable = {
+            'genesis_header_hash': GenesisBlock().headerhash.hex(),
+            'address_format': 'qrl2-64',
+        }
+        try:
+            manifest_manager = ManifestManager.from_keyring_file(
+                args.manifest, args.manifest_keyring, args.manifest_threshold,
+                network_id, expected_immutable, config.user.qsc_dir)
+        except (OSError, ValueError) as exc:
+            logger.error('Failed to load the manifest keyring: %s', exc)
+            return False
+
+        if args.check_config:
+            report = manifest_manager.check()
+            print(format_report(report))
+            ok = report['status'] in ('verified', 'applied', 'cached') and not report['fatal']
+            sys.exit(0 if ok else 1)
 
     if args.mining_thread_count is None:
         args.mining_thread_count = config.user.mining_thread_count
@@ -138,6 +177,13 @@ def main():
 
     set_logger.set_logger(args, qrlnode.sync_state)
 
+    if manifest_manager is not None:
+        report = manifest_manager.refresh()
+        log_report(report)
+        if report['status'] == 'error' and report['fatal']:
+            logger.error('Refusing to start: network manifest verification failed')
+            return False
+
     #######
     # NOTE: Keep assigned to a variable or might get collected
     admin_service, grpc_service, mining_service, debug_service = start_services(qrlnode)
@@ -153,9 +199,20 @@ def main():
     elif args.mining_address or args.mining_thread_count:
         logger.warning('Mining is not enabled but you sent some "mining related" param via CLI')
 
+    if manifest_manager is not None and args.manifest_refresh > 0:
+        def _refresh_manifest():
+            try:
+                log_report(manifest_manager.refresh())
+            except Exception as exc:  # never let a refresh kill the node
+                logger.warning('Network manifest refresh failed: %s', exc)
+            reactor.callLater(args.manifest_refresh, _refresh_manifest)
+
+        reactor.callLater(args.manifest_refresh, _refresh_manifest)
+
     reactor.run()
 
 
 
 if __name__ == '__main__':
-    main()
+    if main() is False:
+        raise SystemExit(1)
