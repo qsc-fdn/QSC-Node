@@ -2,6 +2,41 @@
 Changelog
 =========
 
+Version 1.2.0
+=============
+
+Post-quantum signature tiering and stateless schemes.
+
+Added
+-----
+
+- ML-DSA-44/65/87 alongside SLH-DSA-SHA2-256s (``pqcrypto``). The verifier
+  dispatches on public-key length and every stateless scheme uses the QRL 2.0
+  64-byte Keccak-512 address format.
+- Tiered signing policy: SLH-DSA for critical/high-value use, ML-DSA-44 as the
+  daily default, and XMSS-SHA2_20/2_256 as the daily fallback
+  (``config.user.daily_signature_scheme`` / ``critical_signature_scheme``).
+- ``tools/create_genesis.py`` regenerates the genesis block with SLH-DSA keys
+  and writes the premine secrets to ``~/.qsc/genesis_keys.json`` (mode 0600).
+- 64-byte stateless addresses throughout the wallet, daemon, CLI, public API,
+  transactions and chain state; OTS checks are bypassed for stateless keys.
+- Wallet items store the public key for stateless schemes, because ML-DSA
+  public keys are not derivable from their secret key.
+
+Changed
+-------
+
+- Genesis/premine regenerated with SLH-DSA; ``genesis_header_hash`` changed.
+- New addresses default to ML-DSA-44 (previously XMSS^MT at height 20).
+- ``CoinBase.max_size_limit`` accounts for 64-byte and 71-byte addresses.
+- ``PublicAPIService.ParseAddress`` reports ``PQC`` for 64-byte addresses.
+
+Fixed
+-----
+
+- Wallet, daemon and CLI can create, save, restore and sign every supported
+  scheme.
+
 Version 1.1.0
 =============
 

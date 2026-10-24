@@ -48,14 +48,15 @@ Consensus and behaviour
   handler.
 * **Default peer list is empty.** Upstream ships hardcoded public peers;
   we ship none and expect peers to be configured explicitly.
-* **Genesis** was regenerated with a valid XMSS descriptor byte and the
-  hardcoded genesis header hash was updated to match.
+* **Genesis** uses the critical stateless scheme (``slh_dsa_sha2_256s``) and
+  the hardcoded genesis header hash was updated to match. See
+  ``tools/create_genesis.py``.
 * Configuration defaults differ (ports, genesis parameters, etc.).
 
 QSC-specific features
 ---------------------
 
-Beyond the rename, the fork adds two features on top of QRL:
+Beyond the rename, the fork adds three features on top of QRL:
 
 **1. Deriving the OTS index from chain data.**
 ``QRLNode.get_OTS_from_signatures(address)`` recovers the next unused OTS index
@@ -133,11 +134,12 @@ the bitfield up to ``config.dev.max_ots_tracking_index`` before falling back to
     rejects a reserved-key transaction unless it drains the spending account
     (``sum(amounts) + fee == balance``), i.e. unless it is the final sweep.
 
-**2. XMSS^MT backend (large tree, 2²⁰ keys) - the default for new addresses.**
-``qsc.crypto.xmssmt`` wraps an XMSS reference implementation. New addresses use
-it by default: ``XMSS.from_height(20)`` (and therefore ``wallet_gen`` and the
-daemon with the default height 20) builds an ``XMSSMT-SHA2_20/2_256`` key
-**directly from the seed**, skipping the slow single-tree key generation. The
+**2. XMSS^MT backend (large tree, 2²⁰ keys).**
+``qsc.crypto.xmssmt`` wraps an XMSS reference implementation. It is the
+stateful daily fallback: ``XMSS.from_height(20)`` (and therefore
+``--hash_function=xmss_mt`` / ``daily_signature_scheme: xmss_mt``) builds an
+``XMSSMT-SHA2_20/2_256`` key **directly from the seed**, skipping the slow
+single-tree key generation. The default daily scheme is ML-DSA-44. The
 descriptor is ``b'\x10\x0a\x00'`` (signature type 1, SHA2-256, **height 20** →
 2²⁰ ≈ 1,048,576 one-time keys). Measurements: ~4,966 B signatures (vs ~9,254 B
 for ``20/4``), ~1.5 s key generation, ~2.5 s to sign and ~1.2 ms to verify on an
@@ -161,6 +163,30 @@ The algorithm is verified against ``QRLHelper.getAddress`` for standard XMSS key
 selected by height 20. The backend requires the compiled ``xmssmt_wrapper``
 extension. See :ref:`development`.
 
+**3. Stateless post-quantum signatures (SLH-DSA and ML-DSA).**
+New addresses default to ``ml_dsa_44`` for daily use; ``slh_dsa_sha2_256s`` is
+the critical/high-value tier; XMSS^MT is the daily fallback. SLH-DSA and ML-DSA
+are stateless - no one-time-key index, no tree height and no key exhaustion - so
+an address is a 64-byte Keccak-512 hash and the verifier dispatches on
+public-key length (SLH-DSA 64 B; ML-DSA 1,312/1,952/2,592 B; XMSS/XMSS^MT
+67 B).
+
+* ``qsc.crypto.slhdsa`` is the scheme registry (``SCHEMES``, ``SIGNATURE_TYPES``,
+  ``scheme_from_public_key``) and provides a wallet-shaped ``KeyPair`` for all
+  four schemes. ``qsc.crypto.address`` implements the QRL 2.0 64-byte address
+  (``Keccak-512("QRL-ADDR-v1" || pk)[-64:]``) and its QIP-55 string form.
+* Transactions with a stateless public key have ``ots_key is None``; OTS
+  validation, reservation and the reserved-key sweep apply only to
+  XMSS / XMSS^MT.
+* Wallet items store the public key for stateless schemes because an ML-DSA
+  public key is not derivable from its secret key (SLH-DSA's is). Back stateless
+  keys up from the hexseed.
+* ``PublicAPIService.ParseAddress`` reports the generic ``PQC`` scheme for
+  64-byte addresses, because the scheme is not encoded in the address.
+* Genesis and premine use the critical scheme; ``tools/create_genesis.py``
+  rebuilds the block and writes the premine secret keys to
+  ``~/.qsc/genesis_keys.json`` (outside the repository).
+
 Throughput and signature size
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -183,20 +209,21 @@ XMSS^MT scales with ``(layers * len + height) * n``. Measured large-tree sets
 * ``XMSSMT-SHA2_24/4_256`` - 2²⁴ keys, 9,382 B, keygen 0.06 s, sign 0.26 s,
   verify 2.1 ms (not enabled; needs a reference ``params.c`` entry).
 
-QSC targets **NIST Level 5** (256-bit hash width, n=32). New addresses default
-to the XMSS^MT ``20/2_256`` set (SHA-256, a NIST SP 800-208 approved set) with
-2²⁰ keys and ~4,966 B signatures; explicit lower heights use standard XMSS with
-SHA-256. The genesis key is ``XMSS-SHA2_10_256``. The 192-bit (Level 3) sets are
-available for measurement but are not used. The default single-tree height is
-**20** when requested through the XMSS^MT backend; a literal single-tree height
-20 (``XMSS-SHA2_20_256``) is also SP 800-208 compliant but costs ~1.7 hours to
-generate a key, so the XMSS^MT backend is used for new addresses instead.
+QSC targets **NIST Level 5** for critical keys: SLH-DSA-SHA2-256s (n=32) is used
+for critical/high-value addresses and for the genesis/premine. Daily addresses
+default to ML-DSA-44 (NIST Level 2, ~2.4 KB signatures); the XMSS^MT
+``20/2_256`` set (SHA-256, a NIST SP 800-208 approved set, 2²⁰ keys and
+~4,966 B signatures) is the daily fallback. Explicit lower heights use standard
+XMSS with SHA-256, and the 192-bit (Level 3) sets are available for measurement
+but are not used. The default single-tree height is **20** when requested
+through the XMSS^MT backend; a literal single-tree height 20
+(``XMSS-SHA2_20_256``) is also SP 800-208 compliant but costs ~1.7 hours to
+generate a key, so the XMSS^MT backend is used for the fallback instead.
 
 For comparison, ECDSA/Schnorr signatures are 64-72 B because they are reusable
-and **not** post-quantum. Hash-based signatures are inherently multi-KiB;
-reaching ~1 KB needs a different signature family (e.g. Falcon ≈ 666 B,
-ML-DSA-44 ≈ 2.4 KB), which is a protocol redesign rather than a parameter
-choice.
+and **not** post-quantum. Hash-based signatures are inherently multi-KiB, so
+daily transactions use the stateless lattice scheme ML-DSA-44 (~2.4 KB) and
+SLH-DSA remains the conservative critical tier (~29.8 KB).
 
 Native dependencies
 ~~~~~~~~~~~~~~~~~~~

@@ -3,9 +3,10 @@ QSC
 ===
 
 QSC (Quantum Safe Coin) is a quantum-resistant cryptocurrency node implementation.
-It uses **XMSS (eXtended Merkle Signature Scheme)** for post-quantum digital
-signatures, designed to remain secure against attacks by quantum computers that
-would break ECDSA/RSA used by Bitcoin and Ethereum.
+It uses stateless post-quantum signatures, designed to remain secure against
+attacks by quantum computers that would break ECDSA/RSA used by Bitcoin and
+Ethereum: **SLH-DSA-SHA2-256s** for critical/high-value use, **ML-DSA-44** for
+daily use, and **XMSS / XMSS^MT** as the stateful fallback.
 
 .. note::
 
@@ -18,6 +19,8 @@ Features
 --------
 
 * Full blockchain node with peer-to-peer networking (Twisted)
+* Tiered post-quantum signing (SLH-DSA critical, ML-DSA-44 daily,
+  XMSS/XMSS^MT fallback) with 64-byte stateless addresses
 * Proof-of-Work mining (Qryptonight / QRandomX algorithms)
 * gRPC-based APIs: Public, Admin, Mining, Debug, Wallet
 * Click-based CLI wallet for addresses, transactions, multi-sig, and tokens

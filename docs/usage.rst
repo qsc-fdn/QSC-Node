@@ -50,6 +50,25 @@ Common commands:
 * ``tx-push`` — push a raw transaction
 * ``tx-inspect`` — inspect a transaction blob
 
+Signature schemes
+~~~~~~~~~~~~~~~~~
+
+``wallet_gen`` / ``wallet_add`` accept ``--hash_function`` with any of:
+
+* ``ml_dsa_44`` - daily default (fast, 64-byte address)
+* ``slh_dsa_sha2_256s`` - critical/high-value use (NIST Level 5, 64-byte address)
+* ``ml_dsa_65`` / ``ml_dsa_87`` - larger ML-DSA parameter sets
+* ``xmss_mt`` - stateful XMSS-SHA2_20/2_256 fallback (2^20 signatures)
+* legacy XMSS hash functions (``sha2_256``, ``shake128``, ``shake256``) with
+  ``--height``
+
+Examples::
+
+    qsc-cli wallet_add                                   # ML-DSA-44 (daily)
+    qsc-cli wallet_gen --hash_function slh_dsa_sha2_256s # SLH-DSA (critical)
+    qsc-cli wallet_add --hash_function xmss_mt           # XMSS^MT fallback
+    qsc-cli wallet_add --height 10 --hash_function sha2_256  # legacy XMSS
+
 Wallet daemon
 -------------
 

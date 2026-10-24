@@ -144,6 +144,35 @@ not part of the pinned table).
         m = XMSSMT(bytes(range(48)))     # height 20 -> 2**20 OTS keys
         m.getAddress(); m.sign(b'msg'); m.getRemainingSignatures()
 
+Post-quantum schemes
+--------------------
+
+``SLH-DSA`` and ``ML-DSA`` come from the ``pqcrypto`` package (FIPS 205/204);
+``pycryptodome`` provides the legacy Keccak-512 used by the 64-byte address
+format. The ``oqs`` package on PyPI is an unrelated interpreter, not liboqs -
+do not install it. The scheme is selected by public-key length (SLH-DSA 64 B;
+ML-DSA 1,312/1,952/2,592 B; XMSS/XMSS^MT 67 B), so a transaction carries
+whichever scheme the sender used. SLH-DSA and ML-DSA addresses are ``Q`` + 128
+hex characters (a 64-byte Keccak-512 hash); XMSS/XMSS^MT keep the legacy
+descriptor addresses.
+
+Regenerate the genesis block (SLH-DSA critical tier)::
+
+    PYTHONPATH=src python tools/create_genesis.py --dry-run   # preview
+    PYTHONPATH=src python tools/create_genesis.py --force     # write
+
+The tool rewrites ``src/qsc/core/genesis.yml`` and
+``tests/data/core/genesis.yml``, updates the hardcoded ``base64_string`` in
+``src/qsc/core/config.py``, and writes the premine secret keys to
+``~/.qsc/genesis_keys.json`` (keep that file private and backed up).
+
+Useful PQ test subsets::
+
+    pytest tests/crypto/test_slhdsa.py tests/crypto/test_address.py
+    pytest tests/core/txs/test_SLHDSA_transaction.py
+    pytest tests/core/test_Wallet_SLHDSA.py
+    pytest tests/blockchain/test_SLHDSA_block.py
+
 Running the tests
 -----------------
 
@@ -165,8 +194,8 @@ Useful subsets::
     pytest tests/blockchain/                    # end-to-end block building
     pytest tests/crypto/                        # XMSS and PoW
 
-Two tests are skipped when the optional ``oqs`` (Open Quantum Safe) package is
-not installed; they cover additional post-quantum schemes and are not required.
+SLH-DSA and ML-DSA are provided by ``pqcrypto`` (required). Two tests covering
+the optional ``oqs`` bindings are skipped when ``oqs`` is not installed.
 
 Smoke test (end-to-end)
 -----------------------
