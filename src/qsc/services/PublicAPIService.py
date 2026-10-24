@@ -13,6 +13,7 @@ from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor
 from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
+from qsc.core.state_commitment import address_key
 from qsc.core.AddressState import AddressState
 from qsc.core.misc import logger, ntp
 from qsc.core.qrlnode import QRLNode
@@ -613,6 +614,42 @@ class PublicAPIService(PublicAPIServicer):
         logger.debug("[PublicAPI] GetBalance")
         address_state = self.qrlnode.get_optimized_address_state(request.address)
         response = qsc_pb2.GetBalanceResp(balance=address_state.balance)
+        return response
+
+    @GrpcExceptionWrapper(qsc_pb2.GetAccountProofResp)
+    def GetAccountProof(self, request: qsc_pb2.GetAccountProofReq, context) -> qsc_pb2.GetAccountProofResp:
+        logger.debug("[PublicAPI] GetAccountProof")
+        response = qsc_pb2.GetAccountProofResp()
+        if not request.address:
+            if context is not None:
+                context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+                context.set_details('address is required')
+            return response
+
+        chain_manager = self.qrlnode._chain_manager
+        tip = chain_manager.last_block
+        if request.header_hash and bytes(request.header_hash) != tip.headerhash:
+            if context is not None:
+                context.set_code(grpc.StatusCode.NOT_FOUND)
+                context.set_details('account proofs are available for the current tip only')
+            return response
+
+        tree = chain_manager._state_tree
+        if tree is None:
+            if context is not None:
+                context.set_code(grpc.StatusCode.UNAVAILABLE)
+                context.set_details('state tree is not available')
+            return response
+
+        proof = tree.prove(address_key(bytes(request.address)))
+        response.found = proof['value'] is not None
+        response.address = bytes(request.address)
+        response.header_hash = tip.headerhash
+        response.block_number = tip.block_number
+        response.state_root = tip.blockheader.state_root
+        if proof['value'] is not None:
+            response.value = proof['value']
+        response.siblings.extend(proof['siblings'])
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetTotalBalanceResp)

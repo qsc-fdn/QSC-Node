@@ -20,6 +20,9 @@ Added
 - ``QSC-ACCOUNT-V2`` leaf commits auxiliary state (token balances, slaves,
   lattice keys, multisig, paginated indexes, OTS bitfield) with a read-your-
   writes overlay for block-time changes.
+- ``PublicAPI.GetAccountProof`` returns the canonical value and 256-sibling
+  Merkle proof against the tip state root; ``verify_account_proof`` is the
+  stateless verifier (inclusion and non-inclusion).
 
 Next
 ----

@@ -71,6 +71,12 @@ service PublicAPI
       };
     };
 
+    rpc GetAccountProof(GetAccountProofReq) returns (GetAccountProofResp) {
+      option (google.api.http) = {
+        get: "/account-proof"
+      };
+    };
+
     rpc GetLatestData(GetLatestDataReq) returns (GetLatestDataResp) {
       option (google.api.http) = {
         get: "/latest-data"
@@ -664,6 +670,21 @@ message MultiSigDetail {
 
 message GetMultiSigAddressesByAddressResp {
     repeated MultiSigDetail multi_sig_detail = 1;
+}
+
+message GetAccountProofReq {
+    bytes address = 1;
+    bytes header_hash = 2;
+}
+
+message GetAccountProofResp {
+    bool found = 1;
+    bytes address = 2;
+    bytes header_hash = 3;
+    uint64 block_number = 4;
+    bytes state_root = 5;
+    bytes value = 6;
+    repeated bytes siblings = 7;
 }
 
 message GetBalanceReq {
