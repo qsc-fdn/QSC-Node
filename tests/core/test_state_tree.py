@@ -277,3 +277,35 @@ class TestContentAddressedStateTree(TestCase):
             self.assertIsNone(absent['value'])
             self.assertTrue(SparseMerkleTree.verify_proof(missing, None,
                                                           absent['siblings'], root_two))
+
+
+class TestPruning(TestCase):
+    def test_prune_keeps_retained_root_only(self):
+        from qsc.core.State import State
+        from qsc.core.state_tree import ContentAddressedStateTree
+        from tests.misc.helper import set_qrl_dir
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            address = b'\x66' * 64
+            key = address_key(address)
+            account = OptimizedAddressState.get_default(address)
+            account.pbdata.balance = 1
+            first = sc.account_value(account)
+
+            tree = ContentAddressedStateTree(state._db)
+            tree.update(key, first)
+            old_root = tree.root
+
+            account.pbdata.balance = 2
+            second = sc.account_value(account)
+            tree.update(key, second)
+            new_root = tree.root
+
+            self.assertGreater(tree.prune([new_root]), 0)
+            with self.assertRaises(KeyError):
+                tree.prove_at(old_root, key)
+            proof = tree.prove_at(new_root, key)
+            self.assertEqual(second, proof['value'])
+            self.assertTrue(SparseMerkleTree.verify_proof(key, second,
+                                                          proof['siblings'], new_root))

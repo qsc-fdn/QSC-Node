@@ -12,6 +12,7 @@ block's in-memory writes (a read-your-writes overlay) so the root is computed
 before the batch is persisted.
 """
 from qsc.core.AddressState import AddressState
+from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree, address_key
 from qsc.generated import qsc_pb2
@@ -61,6 +62,32 @@ def _serialize_entries(entries: dict) -> bytes:
         parts.append(len(value).to_bytes(4, 'big'))
         parts.append(value)
     return b''.join(parts)
+
+
+def _parse_account(address: bytes, raw: bytes):
+    if MultiSigAddressState.address_is_valid(address):
+        pbdata = qsc_pb2.MultiSigAddressState()
+        pbdata.ParseFromString(bytes(raw))
+        return MultiSigAddressState(pbdata)
+    pbdata = qsc_pb2.OptimizedAddressState()
+    pbdata.ParseFromString(bytes(raw))
+    return OptimizedAddressState(pbdata)
+
+
+def _load_account(db, address: bytes):
+    return _parse_account(address, db.get_raw(address))
+
+
+def account_raw_entries(db, address: bytes) -> dict:
+    return _db_entries(db, address)
+
+
+def account_value_from_entries(address: bytes, entries: dict) -> bytes:
+    address = bytes(address)
+    entries = {bytes(key): bytes(value) for key, value in entries.items()}
+    account = _parse_account(address, entries[address])
+    entries[address] = _primary_value(account)
+    return _serialize_entries(entries)
 
 
 def _db_entries(db, address: bytes) -> dict:
@@ -146,7 +173,9 @@ def is_committed_address(address: bytes) -> bool:
     """Commits normal accounts and the 32-byte max-supply marker."""
     if not isinstance(address, (bytes, bytearray)):
         return False
-    return bytes(address) == ZERO_ADDRESS or AddressState.address_is_valid(address)
+    return (bytes(address) == ZERO_ADDRESS
+            or AddressState.address_is_valid(address)
+            or MultiSigAddressState.address_is_valid(address))
 
 
 def state_root_from_state(state) -> bytes:
@@ -155,7 +184,7 @@ def state_root_from_state(state) -> bytes:
     for key, _ in list(state._db.db):
         if not is_committed_address(key):
             continue
-        account = OptimizedAddressState.get_optimized_address_state(state, key)
+        account = _load_account(state._db, key)
         tree.update(address_key(key), account_value_db(state._db, key, account))
     return tree.root
 
@@ -165,7 +194,7 @@ def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
     for key, _ in list(state._db.db):
         if not is_committed_address(key):
             continue
-        account = OptimizedAddressState.get_optimized_address_state(state, key)
+        account = _load_account(db, key)
         tree.update(address_key(key), account_value_db(db, key, account))
     return tree
 

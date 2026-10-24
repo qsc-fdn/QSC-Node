@@ -77,3 +77,12 @@ re-signs the premine transfer; the new secret keys are written to
 ``~/.qsc/genesis_keys.json`` (mode ``0600``), **outside** the repository. Back
 that file up: without it the premine funds cannot be spent. Regenerating the
 genesis changes ``genesis_header_hash`` and therefore the chain identity.
+
+
+State retention
+---------------
+
+``state_root_retention_blocks`` (default ``1000``) controls how many recent
+blocks' state roots remain provable. ``ChainManager.prune_state_history``
+retains genesis, signed checkpoints and this window, then removes
+content-addressed SMT nodes outside it.

@@ -22,7 +22,11 @@ Status:
 * **phase 3b (historical proofs): done** - nodes/leaves are content-addressed
   and immutable, so any retained block root can still produce a proof; startup
   loads the tip root instead of rebuilding the tree.
-* **phase 3c (sync): next** - snapshot and headers-first sync.
+* **phase 3c (snapshots/pruning): done** - verified state-snapshot
+  export/import (``qsc.core.state_snapshot``) and mark-and-sweep pruning of
+  content-addressed nodes outside the retention window
+  (``state_root_retention_blocks``).
+* **phase 3d (headers-first sync): next** - P2P header bootstrap/fast sync.
 
 Design
 ------
@@ -82,3 +86,20 @@ Security notes
   verify the header/PoW (and eventually finality).
 * State-root changes are a hard fork: activation height, new genesis hash and a
   state migration are required.
+
+
+Snapshots and retention
+-----------------------
+
+``qsc.core.state_snapshot.export_snapshot(state, block)`` produces a JSON-safe
+snapshot containing every committed account's canonical value and raw DB
+entries, after verifying the aggregate root against the block header.
+``verify_snapshot`` recomputes every value from its raw state and the Merkle
+root; ``import_snapshot`` writes a verified snapshot into a fresh state DB and
+rebuilds the content-addressed tree.
+
+``ContentAddressedStateTree.prune(retained_roots)`` mark-and-sweeps nodes and
+leaves not reachable from the retained roots. ``ChainManager.prune_state_history``
+retains the last ``config.user.state_root_retention_blocks`` blocks (default
+1000), genesis and signed checkpoints; older historical proofs are no longer
+available.
