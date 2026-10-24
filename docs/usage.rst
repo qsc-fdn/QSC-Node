@@ -85,6 +85,18 @@ its secret key)::
 ``wallet_secret`` also prints the public key for stateless addresses, which is
 what makes an ML-DSA backup recoverable.
 
+State snapshots
+---------------
+
+``tools/qsc_snapshot.py`` exports, verifies, downloads or imports a verified
+state snapshot, and prunes content-addressed state history::
+
+    PYTHONPATH=src python tools/qsc_snapshot.py export --qrldir ~/.qsc --out state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py verify --snapshot state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py download --server 127.0.0.1:19009 --out state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py import --qrldir /tmp/qsc-new --snapshot state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py prune --qrldir ~/.qsc --keep 1000
+
 Wallet daemon
 -------------
 

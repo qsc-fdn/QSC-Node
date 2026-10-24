@@ -14,6 +14,7 @@ from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
 from qsc.core.state_commitment import address_key
+from qsc.core.state_snapshot import snapshot_page
 from qsc.core.AddressState import AddressState
 from qsc.core.misc import logger, ntp
 from qsc.core.qrlnode import QRLNode
@@ -659,6 +660,38 @@ class PublicAPIService(PublicAPIServicer):
         if proof['value'] is not None:
             response.value = proof['value']
         response.siblings.extend(proof['siblings'])
+        return response
+
+    @GrpcExceptionWrapper(qsc_pb2.GetStateSnapshotResp)
+    def GetStateSnapshot(self, request: qsc_pb2.GetStateSnapshotReq, context) -> qsc_pb2.GetStateSnapshotResp:
+        logger.debug("[PublicAPI] GetStateSnapshot")
+        chain_manager = self.qrlnode._chain_manager
+        tip = chain_manager.last_block
+        if request.header_hash and bytes(request.header_hash) != tip.headerhash:
+            if context is not None:
+                context.set_code(grpc.StatusCode.NOT_FOUND)
+                context.set_details('snapshots are available for the current tip only')
+            return qsc_pb2.GetStateSnapshotResp()
+
+        limit = request.limit or 100
+        limit = min(max(int(limit), 1), 1000)
+        page = snapshot_page(chain_manager._state, tip, bytes(request.after), limit)
+
+        response = qsc_pb2.GetStateSnapshotResp()
+        response.header_hash = page['header_hash']
+        response.block_number = page['block_number']
+        response.state_root = page['state_root']
+        response.total_coin_supply = page['total_coin_supply']
+        for account in page['accounts']:
+            item = response.accounts.add()
+            item.address = bytes.fromhex(account['address'])
+            item.value = bytes.fromhex(account['value'])
+            for key, value in account['raw']:
+                entry = item.raw.add()
+                entry.key = bytes.fromhex(key)
+                entry.value = bytes.fromhex(value)
+        response.next_after = page['next_after']
+        response.done = page['done']
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetTotalBalanceResp)

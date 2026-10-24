@@ -28,6 +28,9 @@ Added
   rebuild.
 - Verified state-snapshot export/import (``qsc.core.state_snapshot``) and
   mark-and-sweep pruning with ``state_root_retention_blocks`` (default 1000).
+- Paged ``PublicAPI.GetStateSnapshot``, a verified gRPC downloader
+  (``fetch_snapshot``) and the ``tools/qsc_snapshot.py`` CLI
+  (export/verify/import/download/prune).
 
 Next
 ----

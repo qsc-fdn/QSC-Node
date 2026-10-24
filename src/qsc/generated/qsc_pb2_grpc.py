@@ -93,6 +93,11 @@ class PublicAPIStub:
                 request_serializer=qsc__pb2.GetAccountProofReq.SerializeToString,
                 response_deserializer=qsc__pb2.GetAccountProofResp.FromString,
                 _registered_method=True)
+        self.GetStateSnapshot = channel.unary_unary(
+                '/qsc.PublicAPI/GetStateSnapshot',
+                request_serializer=qsc__pb2.GetStateSnapshotReq.SerializeToString,
+                response_deserializer=qsc__pb2.GetStateSnapshotResp.FromString,
+                _registered_method=True)
         self.GetLatestData = channel.unary_unary(
                 '/qsc.PublicAPI/GetLatestData',
                 request_serializer=qsc__pb2.GetLatestDataReq.SerializeToString,
@@ -312,6 +317,12 @@ class PublicAPIServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetAccountProof(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetStateSnapshot(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -549,6 +560,11 @@ def add_PublicAPIServicer_to_server(servicer, server):
                     servicer.GetAccountProof,
                     request_deserializer=qsc__pb2.GetAccountProofReq.FromString,
                     response_serializer=qsc__pb2.GetAccountProofResp.SerializeToString,
+            ),
+            'GetStateSnapshot': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetStateSnapshot,
+                    request_deserializer=qsc__pb2.GetStateSnapshotReq.FromString,
+                    response_serializer=qsc__pb2.GetStateSnapshotResp.SerializeToString,
             ),
             'GetLatestData': grpc.unary_unary_rpc_method_handler(
                     servicer.GetLatestData,
@@ -980,6 +996,33 @@ class PublicAPI:
             '/qsc.PublicAPI/GetAccountProof',
             qsc__pb2.GetAccountProofReq.SerializeToString,
             qsc__pb2.GetAccountProofResp.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetStateSnapshot(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/qsc.PublicAPI/GetStateSnapshot',
+            qsc__pb2.GetStateSnapshotReq.SerializeToString,
+            qsc__pb2.GetStateSnapshotResp.FromString,
             options,
             channel_credentials,
             insecure,

@@ -13,24 +13,47 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
                                        address_key, build_persistent_tree,
                                        is_committed_address)
 from qsc.core.state_tree import SparseMerkleTree
+from qsc.generated import qsc_pb2
 
 SNAPSHOT_VERSION = 1
+
+
+def committed_addresses(state) -> list:
+    return sorted(key for key, _ in list(state._db.db) if is_committed_address(key))
+
+
+def snapshot_account(state, address: bytes) -> dict:
+    raw = account_raw_entries(state._db, address)
+    value = account_value_from_entries(address, raw)
+    return {
+        'address': bytes(address).hex(),
+        'value': value.hex(),
+        'raw': [[k.hex(), v.hex()] for k, v in sorted(raw.items())],
+    }
+
+
+def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
+    addresses = [address for address in committed_addresses(state) if address > bytes(after)]
+    page = addresses[:limit]
+    return {
+        'header_hash': bytes(block.headerhash),
+        'block_number': block.block_number,
+        'state_root': bytes(block.blockheader.state_root),
+        'total_coin_supply': state.total_coin_supply,
+        'accounts': [snapshot_account(state, address) for address in page],
+        'next_after': page[-1] if len(addresses) > limit else b'',
+        'done': len(addresses) <= limit,
+    }
 
 
 def export_snapshot(state, block) -> dict:
     accounts = []
     tree = SparseMerkleTree()
-    for key, _ in list(state._db.db):
-        if not is_committed_address(key):
-            continue
-        raw = account_raw_entries(state._db, key)
-        value = account_value_from_entries(key, raw)
+    for key in committed_addresses(state):
+        account = snapshot_account(state, key)
+        value = bytes.fromhex(account['value'])
         tree.update(address_key(key), value)
-        accounts.append({
-            'address': key.hex(),
-            'value': value.hex(),
-            'raw': [[k.hex(), v.hex()] for k, v in sorted(raw.items())],
-        })
+        accounts.append(account)
 
     root = tree.root
     header_root = bytes(block.blockheader.state_root)
@@ -79,3 +102,42 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     if tree.root != root:
         raise ValueError('imported state root mismatch')
     return root
+
+
+def fetch_snapshot(request_fn, header_hash: bytes = None, page_size: int = 200) -> dict:
+    """Download and verify a snapshot using a function ``request(req) -> resp``."""
+    accounts = []
+    after = b''
+    meta = None
+    while True:
+        request = qsc_pb2.GetStateSnapshotReq(
+            header_hash=bytes(header_hash or b''), after=after, limit=page_size)
+        response = request_fn(request)
+        current = (bytes(response.header_hash), int(response.block_number),
+                   bytes(response.state_root), int(response.total_coin_supply))
+        if meta is None:
+            meta = current
+        elif current != meta:
+            raise ValueError('state changed while downloading the snapshot')
+        for account in response.accounts:
+            accounts.append({
+                'address': bytes(account.address).hex(),
+                'value': bytes(account.value).hex(),
+                'raw': [[bytes(kv.key).hex(), bytes(kv.value).hex()] for kv in account.raw],
+            })
+        if response.done:
+            break
+        if not response.next_after:
+            raise ValueError('incomplete snapshot page')
+        after = bytes(response.next_after)
+
+    snapshot = {
+        'version': SNAPSHOT_VERSION,
+        'header_hash': meta[0].hex(),
+        'block_number': meta[1],
+        'state_root': meta[2].hex(),
+        'total_coin_supply': meta[3],
+        'accounts': accounts,
+    }
+    verify_snapshot(snapshot)
+    return snapshot
