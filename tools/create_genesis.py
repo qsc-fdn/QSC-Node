@@ -17,6 +17,8 @@ Usage:
     PYTHONPATH=src python tools/create_genesis.py                    # mainnet
     PYTHONPATH=src python tools/create_genesis.py --dry-run          # preview
     PYTHONPATH=src python tools/create_genesis.py --network testnet  # testnet
+    PYTHONPATH=src python tools/create_genesis.py \
+        --founders-file founders.txt --treasury-key treasury.json
 """
 import argparse
 import base64
@@ -32,6 +34,8 @@ from google.protobuf.json_format import MessageToJson
 from qsc.core import config
 from qsc.core.Block import Block
 from qsc.core.txs.TransferTransaction import TransferTransaction
+from qsc.core.genesis_allocation import (GenesisAllocationError, load_founders,
+                                         load_treasury_key)
 from qsc.crypto import slhdsa
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -52,19 +56,39 @@ def _key_record(key):
     }
 
 
-def _dump_keys(treasury, founders, amounts, path):
+def _dump_keys(treasury, founders, path, treasury_imported=False, founders_imported=False):
     supplied = int(config.dev.supplied_coins)
+    founders_total = sum(founder['amount'] for founder in founders)
+    if treasury_imported:
+        treasury_record = {'scheme': treasury.hash_function,
+                           'qaddress': treasury.qaddress,
+                           'pk': treasury.pk.hex(),
+                           'imported': True}
+    else:
+        treasury_record = _key_record(treasury)
+
+    founder_records = []
+    for founder in founders:
+        record = {'qaddress': founder['qaddress'], 'amount': founder['amount']}
+        if founder.get('pk') is not None:
+            record['pk'] = founder['pk'].hex()
+        if founders_imported:
+            record['imported'] = True
+        else:
+            record['scheme'] = founder['key'].hash_function
+            record['sk'] = founder['key'].sk.hex()
+        founder_records.append(record)
+
     payload = {
         'scheme': treasury.hash_function,
         'warning': 'GENESIS SECRET KEYS - never commit or share.',
-        'treasury': _key_record(treasury),
-        'founders': [dict(_key_record(k), amount=amount)
-                     for k, amount in zip(founders, amounts)],
+        'treasury': treasury_record,
+        'founders': founder_records,
         'allocation': {
             'max_supply_qrl': str(int(config.dev.max_coin_supply)),
             'genesis_qrl': str(supplied // 10 ** 9),
-            'founders_qrl': str(sum(amounts) // 10 ** 9),
-            'treasury_qrl': str((supplied - sum(amounts)) // 10 ** 9),
+            'founders_qrl': str(founders_total // 10 ** 9),
+            'treasury_qrl': str((supplied - founders_total) // 10 ** 9),
             'emission_qrl': str(int(config.dev.coin_remaining_at_genesis)),
         },
     }
@@ -130,7 +154,17 @@ def _regenerate_testnet(args):
     scheme = getattr(config.user, 'daily_signature_scheme', slhdsa.DAILY_SCHEME)
     if scheme not in slhdsa.SCHEMES:
         raise SystemExit('Testnet genesis requires a stateless daily scheme, got: %s' % scheme)
-    treasury = slhdsa.KeyPair.generate(scheme)
+    if args.founders_file:
+        raise SystemExit('--founders-file is only supported for mainnet')
+    if args.treasury_key:
+        try:
+            treasury = load_treasury_key(args.treasury_key, allowed_schemes=(scheme,))
+        except GenesisAllocationError as exc:
+            raise SystemExit(str(exc))
+        treasury_imported = True
+    else:
+        treasury = slhdsa.KeyPair.generate(scheme)
+        treasury_imported = False
     prev_headerhash = base64.b64decode(existing['header']['hashHeaderPrev'])
     timestamp = int(existing['header']['timestampSeconds'])
 
@@ -139,7 +173,7 @@ def _regenerate_testnet(args):
 
     print('network:     testnet')
     print('scheme:      ', treasury.hash_function)
-    print('treasury:    ', treasury.qaddress)
+    print('treasury:    ', treasury.qaddress, '(imported)' if treasury_imported else '')
     print('genesis hash:', base64.b64encode(block.headerhash).decode())
 
     if args.dry_run:
@@ -147,7 +181,7 @@ def _regenerate_testnet(args):
         return
 
     _write_yaml(TESTNET_GENESIS, block)
-    _dump_keys(treasury, [], [], args.keys_path)
+    _dump_keys(treasury, [], args.keys_path, treasury_imported=treasury_imported)
     print('wrote:       ', TESTNET_GENESIS)
     print('keys:        ', args.keys_path)
 
@@ -155,6 +189,12 @@ def _regenerate_testnet(args):
 def main():
     parser = argparse.ArgumentParser(description='Regenerate a QSC genesis block with SLH-DSA keys.')
     parser.add_argument('--network', choices=['mainnet', 'testnet'], default='mainnet')
+    parser.add_argument('--founders-file', default=None,
+                        help='Founder addresses/public keys (mainnet); one per line or JSON')
+    parser.add_argument('--founders-count', type=int, default=10,
+                        help='Expected number of founders (default: 10)')
+    parser.add_argument('--treasury-key', default=None,
+                        help='Key file for the treasury (it signs the founders transfer)')
     parser.add_argument('--keys-path', default=None,
                         help='where to store the new secret keys (default: ~/.qsc/<network>_genesis_keys.json)')
     parser.add_argument('--force', action='store_true',
@@ -175,19 +215,48 @@ def main():
 
     supplied = int(config.dev.supplied_coins)
     founders_total = supplied * 3 // 4
-    amounts = [founders_total // 10] * 10
-    if sum(amounts) >= supplied:
-        raise SystemExit('Premine must be smaller than the genesis allocation')
+    if args.founders_file:
+        try:
+            founders = load_founders(args.founders_file, founders_total, args.founders_count)
+        except (GenesisAllocationError, OSError, ValueError) as exc:
+            raise SystemExit(str(exc))
+        founders_imported = True
+    else:
+        if args.founders_count <= 0 or founders_total % args.founders_count != 0:
+            raise SystemExit('founder total does not divide evenly over %d founders' %
+                             args.founders_count)
+        founders = []
+        for _ in range(args.founders_count):
+            key = slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME)
+            founders.append({'address': key.address,
+                             'qaddress': key.qaddress,
+                             'pk': key.pk,
+                             'amount': founders_total // args.founders_count,
+                             'key': key})
+        founders_imported = False
 
-    treasury = slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME)
-    founders = [slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME) for _ in amounts]
+    if args.treasury_key:
+        try:
+            treasury = load_treasury_key(args.treasury_key,
+                                         allowed_schemes=(slhdsa.CRITICAL_SCHEME,))
+        except (GenesisAllocationError, OSError, ValueError) as exc:
+            raise SystemExit(str(exc))
+        treasury_imported = True
+    else:
+        treasury = slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME)
+        treasury_imported = False
 
-    transfer_tx = TransferTransaction.create(addrs_to=[k.address for k in founders],
-                                             amounts=amounts,
+    if treasury.address in {founder['address'] for founder in founders}:
+        raise SystemExit('the treasury must not be one of the founder addresses')
+
+    transfer_tx = TransferTransaction.create(addrs_to=[founder['address'] for founder in founders],
+                                             amounts=[founder['amount'] for founder in founders],
                                              message_data=None,
                                              fee=0,
                                              xmss_pk=treasury.pk)
     transfer_tx.sign(treasury)
+    if not transfer_tx.validate(True):
+        raise SystemExit('the genesis transfer failed validation')
 
     block = _build_block(config.user.genesis_prev_headerhash,
                          config.user.genesis_timestamp,
@@ -198,9 +267,12 @@ def main():
     header_hash = block.headerhash
     print('scheme:      ', slhdsa.CRITICAL_SCHEME)
     print('treasury:    ', treasury.qaddress,
-          '(holds %s QRL after the premine transfer)' % ((supplied - sum(amounts)) // 10 ** 9))
-    for key, amount in zip(founders, amounts):
-        print('founder:     ', key.qaddress, amount // 10 ** 9, 'QRL')
+          ('(imported) ' if treasury_imported else '') +
+          '(holds %s QRL after the premine transfer)' %
+          ((supplied - founders_total) // 10 ** 9))
+    for founder in founders:
+        print('founder:     ', founder['qaddress'], founder['amount'] // 10 ** 9, 'QRL',
+              '(imported)' if founders_imported else '')
     print('emission:    ', config.dev.coin_remaining_at_genesis, 'QRL to miners over %s years' %
           config.dev.complete_emission_time_span_in_years)
     print('genesis hash:', base64.b64encode(header_hash).decode())
@@ -212,7 +284,9 @@ def main():
     _write_yaml(MAIN_GENESIS, block)
     _write_yaml(TEST_GENESIS, block)
     new_b64 = _update_config_hash(header_hash)
-    _dump_keys(treasury, founders, amounts, args.keys_path)
+    _dump_keys(treasury, founders, args.keys_path,
+               treasury_imported=treasury_imported,
+               founders_imported=founders_imported)
     print('wrote:       ', MAIN_GENESIS)
     print('wrote:       ', TEST_GENESIS)
     print('updated:     ', CONFIG_PY, '(base64_string = %s)' % new_b64)

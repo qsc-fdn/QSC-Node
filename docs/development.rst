@@ -161,6 +161,8 @@ Regenerate the genesis block (SLH-DSA critical tier)::
     PYTHONPATH=src python tools/create_genesis.py --dry-run   # preview
     PYTHONPATH=src python tools/create_genesis.py --force     # write
     PYTHONPATH=src python tools/create_genesis.py --network testnet  # testnet
+    PYTHONPATH=src python tools/create_genesis.py \
+        --founders-file founders.txt --treasury-key treasury.json     # imported keys
 
 Mainnet genesis/premine use the critical SLH-DSA tier; testnet uses the daily
 default (ML-DSA-44). The genesis allocation is 40M QRL (30M founders/investors

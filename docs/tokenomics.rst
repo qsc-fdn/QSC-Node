@@ -108,6 +108,44 @@ Back this file up: without the treasury key the 10M treasury is unspendable,
 and without the founder keys the 30M premine is unspendable. Regenerating the
 genesis changes the genesis hash and therefore the chain identity.
 
+Using external founder/treasury keys
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For mainnet, founders/investors should generate their own keys and provide only
+an address (or public key); the genesis tool never needs their secret keys.
+The treasury key must be supplied as a full stateless PQ key file because it
+signs the 30M transfer.
+
+.. code-block:: console
+
+    # founders.txt - one address per line, optional amount in QRL
+    Q...
+    pk:<hex> 3000000
+    ...
+
+    # or founders.json
+    {"founders": [{"pk": "<hex>"}, {"address": "Q...", "amount": 3000000}]}
+
+    qsc-config keygen --algorithm slh_dsa_sha2_256s --key-id treasury \
+        --out treasury.json
+    PYTHONPATH=src python tools/create_genesis.py \
+        --founders-file founders.txt --treasury-key treasury.json --force
+
+* Default: **10 founders**, 30M split equally (3M each). ``--founders-count``
+  changes the expected count; the 30M is still split equally.
+* Amounts are in **QRL**. If an amount is given for one entry, give one for
+  every entry and make them total 30M.
+* A 128-hex value is treated as an address; use ``pk:<hex>`` or
+  ``{"pk": "<hex>"}`` for a 64-byte SLH-DSA public key.
+* Imported keys are recorded as ``imported`` and their secret keys are **not**
+  copied into the output file.
+* On mainnet the treasury scheme must be ``slh_dsa_sha2_256s``; testnet accepts
+  its daily scheme (``ml_dsa_44``).
+
+The genesis transfer is signed by one treasury key. If the foundation wants a
+multisig treasury, move the 10M treasury into the multisig immediately after
+genesis (that movement is an ordinary on-chain transaction).
+
 Testnet uses the same 40M/60M split (treasury-only genesis, no founder
 transfer) with the daily ML-DSA-44 scheme; mainnet uses the critical
 SLH-DSA-SHA2-256s tier.
