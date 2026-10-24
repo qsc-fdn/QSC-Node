@@ -77,6 +77,11 @@ class UserConfig(object):
         self.chain_state_broadcast_period = 30
         # must be less than ping_timeout
 
+        # Signature scheme policy: SLH-DSA for critical/high-value use,
+        # ML-DSA-44 for daily use, XMSS^MT ('xmss_mt') as the daily fallback.
+        self.daily_signature_scheme = 'ml_dsa_44'
+        self.critical_signature_scheme = 'slh_dsa_sha2_256s'
+
         self.transaction_minimum_fee = int(0 * dev.shor_per_quanta)
         self.transaction_pool_size = 20000
         self.transaction_pool_size_in_bytes = 200 * 1024 * 1024  # 200 MB

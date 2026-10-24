@@ -44,7 +44,7 @@ class TestWalletAPI(TestCase):
                 return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
             service = WalletAPIService(walletd)
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(), context=None)
+            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
             self.assertEqual(resp.code, 0)
             self.assertEqual(resp.address[0], 'Q')
 
@@ -172,7 +172,7 @@ class TestWalletAPI(TestCase):
 
             service = WalletAPIService(walletd)
 
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(), context=None)
+            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
             qaddress = resp.address
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             slaves = walletd.get_slave_list(qaddress)
@@ -229,7 +229,7 @@ class TestWalletAPI(TestCase):
 
             service = WalletAPIService(walletd)
 
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(), context=None)
+            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
             qaddress = resp.address
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             slaves = walletd.get_slave_list(qaddress)
@@ -293,7 +293,7 @@ class TestWalletAPI(TestCase):
 
             service = WalletAPIService(walletd)
 
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(), context=None)
+            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
             qaddress = resp.address
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             slaves = walletd.get_slave_list(qaddress)
@@ -363,7 +363,7 @@ class TestWalletAPI(TestCase):
 
             service = WalletAPIService(walletd)
 
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(), context=None)
+            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
             qaddress = resp.address
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             slaves = walletd.get_slave_list(qaddress)
@@ -428,7 +428,7 @@ class TestWalletAPI(TestCase):
 
             service = WalletAPIService(walletd)
 
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(), context=None)
+            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
             qaddress = resp.address
             addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
             slaves = walletd.get_slave_list(qaddress)

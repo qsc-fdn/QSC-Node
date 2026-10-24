@@ -29,7 +29,7 @@ from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.crypto.xmss import XMSS
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES, XMSS_MT_SCHEME
 
 CONNECTION_TIMEOUT = 30
 config.create_path(config.user.wallet_dir)
@@ -219,7 +219,7 @@ class WalletD:
         self.authenticate()
 
         if not hash_function:
-            hash_function = 'sha2_256'
+            hash_function = config.user.daily_signature_scheme
 
         if not height:
             height = config.dev.xmss_tree_height
@@ -238,9 +238,9 @@ class WalletD:
         self.authenticate()
 
         if not hash_function:
-            hash_function = 'sha2_256'
+            hash_function = config.user.daily_signature_scheme
 
-        if hash_function in SLHDSA_SCHEMES:
+        if hash_function in SLHDSA_SCHEMES or hash_function == XMSS_MT_SCHEME:
             # Stateless keys need no slave trees; a plain address is enough.
             return self.add_new_address(height, hash_function)
 

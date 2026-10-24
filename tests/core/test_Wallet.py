@@ -184,7 +184,7 @@ class TestWallet(TestCase):
             wallet = Wallet()
             self.assertEqual(0, len(wallet.address_items))
 
-            xmss1 = wallet.add_new_address(4)
+            xmss1 = wallet.add_new_address(4, hash_function="sha2_256")
             self.assertEqual(1, len(wallet.address_items))
 
             xmss2 = wallet.get_xmss_by_index(0)
@@ -195,7 +195,7 @@ class TestWallet(TestCase):
     def test_create_load(self):
         with set_qrl_dir("no_data"):
             wallet = Wallet()
-            wallet.add_new_address(height=4)
+            wallet.add_new_address(height=4, hash_function="sha2_256")
             wallet.save()
 
             wallet_b = Wallet()
@@ -224,13 +224,13 @@ class TestWallet(TestCase):
         with set_qrl_dir("no_data"):
             TEST_KEY = 'mytestkey'
             wallet = Wallet()
-            wallet.add_new_address(4)
-            wallet.add_new_address(4)
+            wallet.add_new_address(4, hash_function="sha2_256")
+            wallet.add_new_address(4, hash_function="sha2_256")
             wallet.encrypt(TEST_KEY)
 
             # An encrypted wallet is not editable.
             with self.assertRaises(WalletEncryptionError):
-                wallet.add_new_address(4)
+                wallet.add_new_address(4, hash_function="sha2_256")
             # You may not re-encrypt it.
             with self.assertRaises(WalletEncryptionError):
                 wallet.encrypt(TEST_KEY)
@@ -240,7 +240,7 @@ class TestWallet(TestCase):
             wallet.decrypt_item(1, TEST_KEY)
             # A partially encrypted wallet is not editable.
             with self.assertRaises(WalletEncryptionError):
-                wallet.add_new_address(4)
+                wallet.add_new_address(4, hash_function="sha2_256")
             # You may not re-encrypt it.
             with self.assertRaises(WalletEncryptionError):
                 wallet.encrypt(TEST_KEY)
@@ -253,7 +253,7 @@ class TestWallet(TestCase):
 
             wallet.decrypt_item(0, TEST_KEY)
             # A fully decrypted wallet is editable.
-            wallet.add_new_address(4)
+            wallet.add_new_address(4, hash_function="sha2_256")
             # You may not re-decrypt it.
             with self.assertRaises(WalletEncryptionError):
                 wallet.decrypt(TEST_KEY)
@@ -265,8 +265,8 @@ class TestWallet(TestCase):
         with set_qrl_dir("no_data"):
             TEST_KEY = 'mytestkey'
             wallet = Wallet()
-            wallet.add_new_address(height=4)
-            wallet.add_new_address(height=4)
+            wallet.add_new_address(height=4, hash_function="sha2_256")
+            wallet.add_new_address(height=4, hash_function="sha2_256")
 
             wallet.encrypt(TEST_KEY)
 
@@ -276,8 +276,8 @@ class TestWallet(TestCase):
     def test_decrypt_wallet(self):
         with set_qrl_dir("no_data"):
             wallet = Wallet()
-            wallet.add_new_address(height=4)
-            wallet.add_new_address(height=4)
+            wallet.add_new_address(height=4, hash_function="sha2_256")
+            wallet.add_new_address(height=4, hash_function="sha2_256")
             addresses = wallet.addresses
 
             TEST_KEY = 'mytestkey'
@@ -291,8 +291,8 @@ class TestWallet(TestCase):
     def test_decrypt_wallet_wrong(self):
         with set_qrl_dir("no_data"):
             wallet = Wallet()
-            wallet.add_new_address(height=4)
-            wallet.add_new_address(height=4)
+            wallet.add_new_address(height=4, hash_function="sha2_256")
+            wallet.add_new_address(height=4, hash_function="sha2_256")
             addresses = wallet.addresses
 
             TEST_KEY = 'mytestkey'
@@ -308,7 +308,7 @@ class TestWallet(TestCase):
     def test_encrypt_save_reload(self):
         with set_qrl_dir("no_data"):
             wallet = Wallet()
-            wallet.add_new_address(height=4)
+            wallet.add_new_address(height=4, hash_function="sha2_256")
             wallet.save()
 
             wallet_b = Wallet()
@@ -368,7 +368,7 @@ class TestAtomicWalletWrite(TestCase):
     def test_save_leaves_no_temp_files_and_round_trips(self):
         with set_qrl_dir("no_data"):
             wallet = Wallet()
-            wallet.add_new_address(height=4)
+            wallet.add_new_address(height=4, hash_function="sha2_256")
             wallet.save()
 
             directory = os.path.dirname(os.path.abspath(wallet.wallet_path))
