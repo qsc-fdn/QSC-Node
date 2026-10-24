@@ -2,9 +2,10 @@ QSC Node
 ========
 
 QSC (Quantum Safe Coin) is a quantum-resistant cryptocurrency node implementation.
-It uses **XMSS (eXtended Merkle Signature Scheme)** for post-quantum digital
-signatures, designed to remain secure against attacks by quantum computers that
-would break ECDSA/RSA used by Bitcoin and Ethereum.
+It uses stateless post-quantum signatures, designed to remain secure against
+attacks by quantum computers that would break ECDSA/RSA used by Bitcoin and
+Ethereum: **SLH-DSA-SHA2-256s** for critical/high-value use, **ML-DSA-44** for
+daily use, and **XMSS / XMSS^MT** as the stateful fallback.
 
 QSC Node is a fork of the `QRL <https://github.com/theQRL/QRL>`_ node. See
 ``docs/upstream.rst`` for the fork point, our deliberate differences, and the
@@ -14,6 +15,8 @@ Features
 --------
 
 * Full blockchain node with peer-to-peer networking (Twisted)
+* Tiered post-quantum signing (SLH-DSA critical, ML-DSA-44 daily,
+  XMSS/XMSS^MT fallback) with 64-byte stateless addresses
 * Proof-of-Work mining (Qryptonight / QRandomX algorithms)
 * gRPC-based APIs: Public, Admin, Mining, Debug, Wallet
 * Click-based CLI wallet for addresses, transactions, multi-sig, and tokens
@@ -50,9 +53,10 @@ Run the test suite with pytest::
     pip install -e ".[testing]"
     pytest tests/
 
-The suite runs with ``unittest``-style tests discovered by pytest. Two tests
-covering optional Open Quantum Safe (``oqs``) schemes are skipped when the
-``oqs`` package is not installed.
+The suite runs with ``unittest``-style tests discovered by pytest. SLH-DSA and
+ML-DSA come from the ``pqcrypto`` package (a required dependency); two tests
+covering the optional Open Quantum Safe (``oqs``) bindings are skipped when
+``oqs`` is not installed.
 
 Running the node
 ----------------

@@ -39,3 +39,37 @@ Wallet daemon
 The wallet daemon connects to the public API server (default
 ``127.0.0.1:19009``). Configure ``public_api_server`` in ``config.yml`` if the
 API runs on a different host or port.
+
+
+Signature schemes
+-----------------
+
+QSC uses a tiered post-quantum signing policy:
+
+* **Daily (default):** ``ml_dsa_44`` - fast, small (2,420 B signatures), NIST
+  Level 2. Used for every new address unless overridden.
+* **Critical/high-value:** ``slh_dsa_sha2_256s`` - conservative hash-based
+  scheme, NIST Level 5 (29,792 B signatures). Selected per address.
+* **Daily fallback:** ``xmss_mt`` - stateful ``XMSS-SHA2_20/2_256`` (2^20
+  one-time keys, ~4,966 B signatures). Use it if ML-DSA-44 is judged
+  insufficient.
+
+Set the defaults in ``config.yml``::
+
+    daily_signature_scheme: ml_dsa_44      # or xmss_mt
+    critical_signature_scheme: slh_dsa_sha2_256s
+
+All supported schemes can also be chosen on the CLI with
+``--hash_function=...`` (see :ref:`usage`). SLH-DSA and ML-DSA are stateless,
+so their addresses are 64-byte hashes and have no one-time-key (OTS) index;
+XMSS / XMSS^MT keep the OTS machinery and its reserved-key sweep.
+
+Genesis and premine keys
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The genesis block and premine addresses use the critical scheme
+(``slh_dsa_sha2_256s``). ``tools/create_genesis.py`` regenerates the block and
+re-signs the premine transfer; the new secret keys are written to
+``~/.qsc/genesis_keys.json`` (mode ``0600``), **outside** the repository. Back
+that file up: without it the premine funds cannot be spent. Regenerating the
+genesis changes ``genesis_header_hash`` and therefore the chain identity.
