@@ -23,6 +23,9 @@ Added
 - ``PublicAPI.GetAccountProof`` returns the canonical value and 256-sibling
   Merkle proof against the tip state root; ``verify_account_proof`` is the
   stateless verifier (inclusion and non-inclusion).
+- SMT nodes/leaves are now content-addressed and immutable, enabling proofs for
+  any retained historical block and loading the tip root without a full state
+  rebuild. Old nodes are retained (pruning is future work).
 
 Next
 ----

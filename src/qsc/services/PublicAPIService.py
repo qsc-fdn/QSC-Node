@@ -627,11 +627,14 @@ class PublicAPIService(PublicAPIServicer):
             return response
 
         chain_manager = self.qrlnode._chain_manager
-        tip = chain_manager.last_block
-        if request.header_hash and bytes(request.header_hash) != tip.headerhash:
+        if request.header_hash:
+            block = chain_manager.get_block(bytes(request.header_hash))
+        else:
+            block = chain_manager.last_block
+        if block is None:
             if context is not None:
                 context.set_code(grpc.StatusCode.NOT_FOUND)
-                context.set_details('account proofs are available for the current tip only')
+                context.set_details('block not found')
             return response
 
         tree = chain_manager._state_tree
@@ -641,12 +644,18 @@ class PublicAPIService(PublicAPIServicer):
                 context.set_details('state tree is not available')
             return response
 
-        proof = tree.prove(address_key(bytes(request.address)))
+        try:
+            proof = tree.prove_at(block.blockheader.state_root, address_key(bytes(request.address)))
+        except (KeyError, ValueError):
+            if context is not None:
+                context.set_code(grpc.StatusCode.NOT_FOUND)
+                context.set_details('state proof is not available for this block')
+            return response
         response.found = proof['value'] is not None
         response.address = bytes(request.address)
-        response.header_hash = tip.headerhash
-        response.block_number = tip.block_number
-        response.state_root = tip.blockheader.state_root
+        response.header_hash = block.headerhash
+        response.block_number = block.block_number
+        response.state_root = block.blockheader.state_root
         if proof['value'] is not None:
             response.value = proof['value']
         response.siblings.extend(proof['siblings'])

@@ -13,7 +13,7 @@ before the batch is persisted.
 """
 from qsc.core.AddressState import AddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
-from qsc.core.state_tree import PersistentStateTree, SparseMerkleTree, address_key
+from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree, address_key
 from qsc.generated import qsc_pb2
 
 ZERO_ADDRESS = b'\x00' * 32
@@ -160,8 +160,8 @@ def state_root_from_state(state) -> bytes:
     return tree.root
 
 
-def build_persistent_tree(state, db, batch=None) -> PersistentStateTree:
-    tree = PersistentStateTree(db, batch=batch)
+def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
+    tree = ContentAddressedStateTree(db, batch=batch)
     for key, _ in list(state._db.db):
         if not is_committed_address(key):
             continue
@@ -170,8 +170,8 @@ def build_persistent_tree(state, db, batch=None) -> PersistentStateTree:
     return tree
 
 
-def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None) -> PersistentStateTree:
-    tree = PersistentStateTree(db, batch=batch)
+def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None) -> ContentAddressedStateTree:
+    tree = ContentAddressedStateTree(db, batch=batch)
     for address, account in accounts.items():
         if is_committed_address(address):
             tree.update(address_key(address), account_value(account))
@@ -187,8 +187,8 @@ def root_for_container(db, state_container) -> bytes:
     return tree.root
 
 
-def build_persistent_tree_from_container(state, state_container, db, batch=None) -> PersistentStateTree:
-    tree = PersistentStateTree(db, batch=batch)
+def build_persistent_tree_from_container(state, state_container, db, batch=None) -> ContentAddressedStateTree:
+    tree = ContentAddressedStateTree(db, batch=batch)
     for address, account in state_container.addresses_state.items():
         if is_committed_address(address):
             tree.update(address_key(address),

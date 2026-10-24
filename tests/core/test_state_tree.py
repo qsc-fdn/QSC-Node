@@ -6,8 +6,8 @@ from unittest import TestCase
 
 from qsc.core import state_commitment as sc
 from qsc.core.OptimizedAddressState import OptimizedAddressState
-from qsc.core.state_tree import (DEPTH, EMPTY, PersistentStateTree, SparseMerkleTree,
-                                 address_key)
+from qsc.core.state_tree import (DEPTH, EMPTY, ContentAddressedStateTree, PersistentStateTree,
+                                 SparseMerkleTree, address_key)
 
 
 class TestSparseMerkleTree(TestCase):
@@ -138,7 +138,7 @@ class TestPersistentStateTree(TestCase):
             state.write_batch(batch)
 
             self.assertEqual(root, sc.state_root_from_state(state))
-            reloaded = PersistentStateTree(state._db)
+            reloaded = ContentAddressedStateTree(state._db, root=root)
             self.assertEqual(root, reloaded.root)
 
             address = next(iter(accounts))
@@ -168,7 +168,7 @@ class TestPersistentStateTree(TestCase):
             updated.pbdata.balance = 99999
 
             batch = state.batch
-            tree = PersistentStateTree(state._db, batch=batch)
+            tree = ContentAddressedStateTree(state._db, root=initial_root, batch=batch)
             tree.begin()
             tree.update(address_key(address), sc.account_value(updated))
             self.assertNotEqual(initial_root, tree.root)
@@ -181,7 +181,7 @@ class TestPersistentStateTree(TestCase):
             new_root = tree.root
             state.write_batch(batch)
             self.assertNotEqual(initial_root, new_root)
-            self.assertEqual(new_root, PersistentStateTree(state._db).root)
+            self.assertEqual(new_root, ContentAddressedStateTree(state._db, root=new_root).root)
 
 
 class TestAuxiliaryStateCommitment(TestCase):
@@ -232,3 +232,48 @@ class TestAuxiliaryStateCommitment(TestCase):
             self.assertIn(b'txhash', overlay)
             self.assertIn(b'token-2', overlay)
             self.assertNotEqual(db_value, overlay)
+
+
+class TestContentAddressedStateTree(TestCase):
+    def test_historical_proofs(self):
+        from qsc.core.State import State
+        from qsc.core.state_tree import ContentAddressedStateTree
+        from tests.misc.helper import set_qrl_dir
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            address = b'\x44' * 64
+            key = address_key(address)
+            account = OptimizedAddressState.get_default(address)
+            account.pbdata.balance = 1
+            first = sc.account_value(account)
+
+            tree = ContentAddressedStateTree(state._db)
+            tree.update(key, first)
+            root_one = tree.root
+
+            account.pbdata.balance = 2
+            second = sc.account_value(account)
+            tree.update(key, second)
+            root_two = tree.root
+            self.assertNotEqual(root_one, root_two)
+
+            old = tree.prove_at(root_one, key)
+            self.assertEqual(first, old['value'])
+            self.assertTrue(SparseMerkleTree.verify_proof(key, old['value'], old['siblings'], root_one))
+
+            new = tree.prove_at(root_two, key)
+            self.assertEqual(second, new['value'])
+            self.assertTrue(SparseMerkleTree.verify_proof(key, new['value'], new['siblings'], root_two))
+
+            reloaded = ContentAddressedStateTree(state._db, root=root_one)
+            persisted = reloaded.prove(key)
+            self.assertEqual(first, persisted['value'])
+            self.assertTrue(SparseMerkleTree.verify_proof(key, persisted['value'],
+                                                          persisted['siblings'], root_one))
+
+            missing = address_key(b'\x55' * 64)
+            absent = tree.prove_at(root_two, missing)
+            self.assertIsNone(absent['value'])
+            self.assertTrue(SparseMerkleTree.verify_proof(missing, None,
+                                                          absent['siblings'], root_two))
