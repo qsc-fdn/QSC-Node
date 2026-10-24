@@ -616,7 +616,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "qPaNbNv1Pj40QEBYmkdAHOUlEmzdIpvLsCnArPELsgs=" # NOTE: needs change if genesis.yml changed!
+base64_string = "MSjGeE8Ko1M27OHXCmRJorkjAzkdVnEu8++Xpez4gdE=" # NOTE: needs change if genesis.yml changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string

@@ -16,7 +16,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.StateContainer import StateContainer
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.state_commitment import state_root
+from qsc.core.state_commitment import root_for_container
 
 
 def apply_genesis_transactions(state, genesis_block):
@@ -84,7 +84,7 @@ def compute_genesis_state_root(genesis_block) -> bytes:
         container = apply_genesis_transactions(state, genesis_block)
         if container is None:
             raise ValueError('genesis transactions failed to apply')
-        root = state_root(container.addresses_state)
+        root = root_for_container(state._db, container)
         state._db.close()
         return root
     finally:

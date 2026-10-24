@@ -81,7 +81,7 @@ class TestStateCommitment(TestCase):
         state.pbdata.balance = 1000
         state.pbdata.nonce = 3
         value = sc.account_value(state)
-        self.assertTrue(value.startswith(b'QSC-ACCOUNT-V1'))
+        self.assertTrue(value.startswith(b'QSC-ACCOUNT-V2'))
 
         tree = SparseMerkleTree()
         tree.update(address_key(address), value)
@@ -182,3 +182,53 @@ class TestPersistentStateTree(TestCase):
             state.write_batch(batch)
             self.assertNotEqual(initial_root, new_root)
             self.assertEqual(new_root, PersistentStateTree(state._db).root)
+
+
+class TestAuxiliaryStateCommitment(TestCase):
+    def test_tokens_slaves_and_paginated_state_are_committed(self):
+        from types import SimpleNamespace
+
+        from qsc.core.Indexer import Indexer
+        from qsc.core.PaginatedBitfield import PaginatedBitfield
+        from qsc.core.PaginatedData import PaginatedData
+        from qsc.core.State import State
+        from qsc.generated import qsc_pb2
+        from tests.misc.helper import set_qrl_dir
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            address = b'\x22' * 64
+            account = OptimizedAddressState.get_default(address)
+            account.pbdata.balance = 1
+
+            state._db.put_raw(b'token_' + address + b'_' + b'token-1',
+                              qsc_pb2.TokenBalance(balance=5).SerializeToString())
+
+            db_value = sc.account_value_db(state._db, address, account)
+            self.assertNotEqual(sc.account_value(account), db_value)
+
+            paginated = PaginatedData(b'p_tx_hash', True, state._db)
+            paginated.key_value[paginated.generate_key(address, 0)] = [b'txhash']
+            token_index = Indexer(b'token', state._db)
+            token_index.data[(address, b'token-2')] = qsc_pb2.TokenBalance(balance=7)
+
+            def paginated_data(name):
+                return PaginatedData(name, True, state._db)
+
+            container = SimpleNamespace(
+                paginated_tx_hash=paginated,
+                paginated_tokens_hash=paginated_data(b'p_tokens'),
+                paginated_slaves_hash=paginated_data(b'p_slaves'),
+                paginated_lattice_pk=paginated_data(b'p_lattice_pk'),
+                paginated_multisig_address=paginated_data(b'p_multisig_address'),
+                paginated_multi_sig_spend=paginated_data(b'p_multi_sig_spend'),
+                paginated_inbox_message=paginated_data(b'p_inbox_message'),
+                paginated_bitfield=PaginatedBitfield(True, state._db),
+                tokens=token_index,
+                slaves=Indexer(b'slave', state._db),
+                lattice_pk=Indexer(b'lattice_pk', state._db),
+            )
+            overlay = sc.account_value_overlay(state._db, address, account, container)
+            self.assertIn(b'txhash', overlay)
+            self.assertIn(b'token-2', overlay)
+            self.assertNotEqual(db_value, overlay)

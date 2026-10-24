@@ -17,6 +17,9 @@ Added
   each candidate block.
 - Genesis state-root computation and verification; mainnet and testnet genesis
   regenerated with the root.
+- ``QSC-ACCOUNT-V2`` leaf commits auxiliary state (token balances, slaves,
+  lattice keys, multisig, paginated indexes, OTS bitfield) with a read-your-
+  writes overlay for block-time changes.
 
 Next
 ----
