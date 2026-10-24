@@ -51,6 +51,13 @@ class TestCoinBase(TestCase):
         txjson = tx.to_json()
         self.assertEqual(json.loads(test_json_CoinBase), json.loads(txjson))
 
+    def test_size_allows_stateless_pq_address(self, m_logger):
+        from qsc.crypto import slhdsa
+        key = slhdsa.KeyPair.generate('ml_dsa_44')
+        tx = CoinBase.create(config.dev, config.dev.supplied_coins, key.address, 0)
+        self.assertEqual(64, len(tx.addr_to))
+        self.assertTrue(tx.validate_size())
+
     def test_from_txdict(self, m_logger):
         amount = self.mock_blockheader.block_reward + self.mock_blockheader.fee_reward
         tx = CoinBase.create(config.dev, amount, self.alice.address, self.mock_blockheader.block_number)
