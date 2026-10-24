@@ -13,8 +13,9 @@ from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
-from qsc.crypto.xmss import XMSS
-from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES
+from qsc.crypto.xmss import XMSS, XMSSMT_TREE_HEIGHT
+from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, \
+    SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES, XMSS_MT_SCHEME
 
 AddressItem = namedtuple('AddressItem',
                          'qaddress pk hexseed mnemonic height hashFunction signatureType index encrypted slaves')
@@ -456,10 +457,16 @@ class Wallet:
             slaves_item.append(item)
         self._address_items[index].slaves.append(slaves_item)
 
-    def add_new_address(self, height, hash_function="sha2_256", force=False):
+    def add_new_address(self, height, hash_function=None, force=False):
         if not force:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
+
+        if not hash_function:
+            hash_function = config.user.daily_signature_scheme
+        if hash_function == XMSS_MT_SCHEME:
+            hash_function = 'sha2_256'
+            height = XMSSMT_TREE_HEIGHT
 
         if hash_function in SLHDSA_SCHEMES:
             tmp_xmss = SLHDSAKey.generate(hash_function)

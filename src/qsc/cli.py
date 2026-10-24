@@ -25,10 +25,17 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.crypto.xmss import XMSS, hash_functions
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES, XMSS_MT_SCHEME
 from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
+
+SIGNATURE_SCHEME_CHOICES = list(hash_functions.keys()) + list(SLHDSA_SCHEMES) + [XMSS_MT_SCHEME]
+
+
+def _daily_signature_scheme():
+    scheme = getattr(config.user, 'daily_signature_scheme', 'ml_dsa_44')
+    return scheme if scheme in SIGNATURE_SCHEME_CHOICES else 'ml_dsa_44'
 
 OutputMessage = namedtuple('OutputMessage', 'error address_items balance_items')
 BalanceItem = namedtuple('BalanceItem', 'address balance')
@@ -287,9 +294,10 @@ def wallet_ls(ctx):
 @qrl.command(name='wallet_gen')
 @click.pass_context
 @click.option('--height', default=config.dev.xmss_tree_height,
-              help='XMSS tree height. The resulting tree will be good for 2^height signatures')
-@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + list(SLHDSA_SCHEMES)), default='sha2_256',
-              help='Hash function used to build the XMSS tree [default=sha2_256]')
+              help='Tree height for XMSS / XMSS^MT (ignored by stateless PQ schemes)')
+@click.option('--hash_function', type=click.Choice(SIGNATURE_SCHEME_CHOICES), default=_daily_signature_scheme(),
+              help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44 '
+                   '(fallback: xmss_mt). Legacy: XMSS hash functions.')
 @click.option('--encrypt', default=False, is_flag=True, help='Encrypts important fields with AES')
 def wallet_gen(ctx, height, hash_function, encrypt):
     """
@@ -313,8 +321,9 @@ def wallet_gen(ctx, height, hash_function, encrypt):
 
 @qrl.command(name='wallet_add')
 @click.option('--height', type=int, default=config.dev.xmss_tree_height, prompt=False)
-@click.option('--hash_function', type=click.Choice(list(hash_functions.keys()) + list(SLHDSA_SCHEMES)), default='sha2_256',
-              help='Hash function used to build the XMSS tree [default=sha2_256]')
+@click.option('--hash_function', type=click.Choice(SIGNATURE_SCHEME_CHOICES), default=_daily_signature_scheme(),
+              help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44 '
+                   '(fallback: xmss_mt). Legacy: XMSS hash functions.')
 @click.pass_context
 def wallet_add(ctx, height, hash_function):
     """

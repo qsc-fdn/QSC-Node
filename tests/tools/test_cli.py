@@ -65,8 +65,23 @@ class TestCLI_Wallet_Gen(TestCase):
         self.assertEqual("slh_dsa_sha2_256s", wallet["addresses"][0]["hashFunction"])
         self.assertEqual(1 + 2 * 64, len(wallet["addresses"][0]["address"]))
 
+    def test_wallet_gen_defaults_to_daily_ml_dsa_44(self):
+        result = self.runner.invoke(qrl_cli, ["wallet_gen"])
+        self.assertEqual(result.exit_code, 0)
+        wallet = open_wallet()
+        self.assertEqual("ml_dsa_44", wallet["addresses"][0]["hashFunction"])
+        self.assertEqual(1 + 2 * 64, len(wallet["addresses"][0]["address"]))
+
+    def test_wallet_gen_xmss_mt_fallback(self):
+        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=xmss_mt"])
+        self.assertEqual(result.exit_code, 0)
+        wallet = open_wallet()
+        self.assertEqual("sha2_256", wallet["addresses"][0]["hashFunction"])
+        self.assertEqual(20, wallet["addresses"][0]["height"])
+        self.assertEqual(1, wallet["addresses"][0]["signatureType"])
+
     def test_wallet_gen_different_height(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4"])
+        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4", "--hash_function=sha2_256"])
         wallet = open_wallet()
         self.assertIn(self.temp_dir, result.output)
         self.assertEqual(wallet["addresses"][0]["height"], 4)
@@ -98,7 +113,7 @@ class TestCLI(TestCase):
         self.prev_dir = os.getcwd()
         self.temp_dir = tempfile.mkdtemp()
         os.chdir(self.temp_dir)
-        self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4"])
+        self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4", "--hash_function=sha2_256"])
 
     def tearDown(self):
         os.chdir(self.prev_dir)
@@ -128,7 +143,7 @@ class TestCLI(TestCase):
         self.assertIn(self.temp_dir, result.output)  # You should know which wallet you've opened.
 
     def test_wallet_add(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_add", "--height=4"])
+        result = self.runner.invoke(qrl_cli, ["wallet_add", "--height=4", "--hash_function=sha2_256"])
         wallet = open_wallet()
         self.assertIn(wallet["addresses"][1]["address"], result.output)
         self.assertEqual(wallet["addresses"][1]["height"], 4)

@@ -3,6 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
+from qsc.core import config
 from qsc.crypto import slhdsa
 from qsc.crypto.address import address_is_well_formed
 from qsc.core.Wallet import Wallet
@@ -76,3 +77,43 @@ class TestWalletMLDSA(TestCase):
             self.assertEqual(key.address, tx.addr_from)
             self.assertIsNone(tx.ots_key)
             self.assertTrue(tx.validate(True))
+
+
+class TestSignatureSchemePolicy(TestCase):
+    def tearDown(self):
+        config.user.daily_signature_scheme = 'ml_dsa_44'
+
+    def test_daily_default_is_ml_dsa_44(self):
+        with set_qrl_dir('no_data'):
+            config.user.daily_signature_scheme = 'ml_dsa_44'
+            wallet = Wallet()
+            key = wallet.add_new_address(4)
+
+            self.assertEqual('ml_dsa_44', key.hash_function)
+            self.assertEqual(64, len(key.address))
+            self.assertEqual(slhdsa.SIGNATURE_TYPES['ml_dsa_44'],
+                             wallet.address_items[0].signatureType)
+
+    def test_critical_address_is_slh_dsa(self):
+        with set_qrl_dir('no_data'):
+            wallet = Wallet()
+            key = wallet.add_new_address(4, slhdsa.CRITICAL_SCHEME)
+
+            self.assertEqual(slhdsa.CRITICAL_SCHEME, key.hash_function)
+            self.assertEqual(slhdsa.SIGNATURE_TYPE, wallet.address_items[0].signatureType)
+
+    def test_config_switch_falls_back_to_xmss_mt(self):
+        with set_qrl_dir('no_data'):
+            config.user.daily_signature_scheme = slhdsa.XMSS_MT_SCHEME
+            wallet = Wallet()
+            key = wallet.add_new_address(4)
+
+            self.assertEqual('sha2_256', key.hash_function)
+            self.assertEqual(20, key.height)
+            self.assertTrue(key._is_xmssmt)
+            self.assertEqual(1, key.signature_type)
+
+            restored = wallet.get_xmss_by_index(0)
+            self.assertTrue(restored._is_xmssmt)
+            self.assertEqual(key.address, restored.address)
+            self.assertEqual(key.height, restored.height)

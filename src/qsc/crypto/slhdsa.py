@@ -17,6 +17,12 @@ from qsc.crypto.address import address_from_pk as _address_from_pk, address_to_s
 SCHEME_NAME = "slh_dsa_sha2_256s"
 SIGNATURE_TYPE = 2
 
+# Tiering policy: SLH-DSA for critical use, ML-DSA-44 for daily use, with
+# XMSS^MT as the daily fallback. 'xmss_mt' maps to XMSS-SHA2_20/2_256.
+CRITICAL_SCHEME = SCHEME_NAME
+DAILY_SCHEME = "ml_dsa_44"
+XMSS_MT_SCHEME = "xmss_mt"
+
 SCHEMES = {
     "slh_dsa_sha2_256s": slh_dsa_sha2_256s,
     "ml_dsa_44": ml_dsa_44,
