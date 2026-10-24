@@ -42,6 +42,8 @@ Contents
    Usage <usage>
    Development <development>
    Tokenomics <tokenomics>
+   Roadmap <roadmap>
+   State commitment <state-commitment>
    Benchmarks <benchmarks>
    Global network config <network-config>
    Upstream sync <upstream>
