@@ -31,6 +31,11 @@ Added
 - Paged ``PublicAPI.GetStateSnapshot``, a verified gRPC downloader
   (``fetch_snapshot``) and the ``tools/qsc_snapshot.py`` CLI
   (export/verify/import/download/prune).
+- Signed checkpoint records may include ``block_difficulty``,
+  ``cumulative_difficulty`` and ``last_headers``;
+  ``ChainManager.bootstrap_from_checkpoint`` and ``tools/qsc_fastsync.py`` start
+  a node from a checkpoint header + verified snapshot and continue with normal
+  block validation.
 
 Next
 ----

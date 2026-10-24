@@ -55,3 +55,35 @@ class TestCheckpoints(TestCase):
         cp.verify_block(self.block(10, HASH_A))
         with self.assertRaises(cp.CheckpointError):
             cp.verify_block(self.block(10, HASH_B))
+
+
+class TestCheckpointMetadata(TestCase):
+    def test_optional_fast_sync_metadata(self):
+        header = 'aa' * 32
+        record = cp.parse_checkpoint_records([{
+            'height': 10,
+            'hash': header,
+            'block_difficulty': '01' * 32,
+            'cumulative_difficulty': '02' * 32,
+            'last_headers': ['bb' * 32, 'cc' * 32],
+        }])[10]
+        self.assertEqual(bytes.fromhex(header), record['hash'])
+        self.assertEqual(bytes.fromhex('01' * 32), record['block_difficulty'])
+        self.assertEqual(bytes.fromhex('02' * 32), record['cumulative_difficulty'])
+        self.assertEqual([bytes.fromhex('bb' * 32), bytes.fromhex('cc' * 32)],
+                         record['last_headers'])
+        self.assertEqual({10: bytes.fromhex(header)}, cp.parse_checkpoints([{
+            'height': 10, 'hash': header}]))
+
+    def test_invalid_fast_sync_metadata(self):
+        bad = [
+            {'height': 1, 'hash': 'aa' * 32, 'block_difficulty': 'zz'},
+            {'height': 1, 'hash': 'aa' * 32, 'cumulative_difficulty': 'aa'},
+            {'height': 1, 'hash': 'aa' * 32, 'last_headers': 'not-a-list'},
+            {'height': 1, 'hash': 'aa' * 32, 'last_headers': ['zz' * 32]},
+            {'height': 1, 'hash': 'aa' * 32,
+             'last_headers': ['bb' * 32] * (config.dev.N_measurement + 1)},
+        ]
+        for entry in bad:
+            with self.assertRaises(cp.CheckpointError):
+                cp.parse_checkpoint_records([entry])

@@ -315,9 +315,9 @@ def _validate_operational_value(key: str, value):
     elif key == 'checkpoints':
         if not isinstance(value, list) or len(value) > MAX_CHECKPOINTS:
             raise ManifestError('checkpoints must be a list of at most %d entries' % MAX_CHECKPOINTS)
-        from qsc.core.checkpoints import CheckpointError, parse_checkpoints
+        from qsc.core.checkpoints import CheckpointError, parse_checkpoint_records
         try:
-            parse_checkpoints(value)
+            parse_checkpoint_records(value)
         except CheckpointError as exc:
             raise ManifestError('invalid checkpoints: %s' % exc)
     elif key == 'update_channel':

@@ -214,7 +214,8 @@ Behaviour:
   API endpoints); a malformed manifest is rejected and the last-known-good is
   kept.
 * Signed ``checkpoints`` (``[{"height": 123, "hash": "<hex>"}]``) are enforced
-  twice: ``ChainManager.add_block`` rejects a block at a checkpoint height whose
+  twice (they may also include ``block_difficulty``, ``cumulative_difficulty``
+  and ``last_headers`` for checkpoint-snapshot fast sync): ``ChainManager.add_block`` rejects a block at a checkpoint height whose
   hash differs, and after sync ``verify_checkpoints`` compares the mainchain.
   A conflict is fail-stop (startup refuses, or a running node stops when a
   refresh reveals the conflict).

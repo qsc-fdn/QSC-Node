@@ -97,6 +97,17 @@ state snapshot, and prunes content-addressed state history::
     PYTHONPATH=src python tools/qsc_snapshot.py import --qrldir /tmp/qsc-new --snapshot state.json
     PYTHONPATH=src python tools/qsc_snapshot.py prune --qrldir ~/.qsc --keep 1000
 
+Checkpoint fast sync
+--------------------
+
+A signed checkpoint plus a verified state snapshot can bootstrap a node; blocks
+after the checkpoint are validated normally::
+
+    PYTHONPATH=src python tools/qsc_fastsync.py --qrldir /tmp/qsc-fast \
+        --server 127.0.0.1:19009 --manifest network.json \
+        --manifest-keyring keys.json --manifest-threshold 2 \
+        --checkpoint-height 100000 --network-id qsc-mainnet
+
 Wallet daemon
 -------------
 

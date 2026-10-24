@@ -910,6 +910,45 @@ class ChainManager:
             self._checkpoints_cache = configured_checkpoints()
         return self._checkpoints_cache
 
+    def bootstrap_from_checkpoint(self, block: Block, snapshot: dict, record: dict,
+                                  prior_blocks: list = None) -> bool:
+        """Start a node from a signed checkpoint header and a verified snapshot."""
+        from qsc.core.state_snapshot import import_snapshot
+        from qsc.core.state_tree import ContentAddressedStateTree
+
+        if bytes(block.headerhash) != bytes(record['hash']):
+            raise ValueError('checkpoint block hash mismatch')
+        if record.get('block_difficulty') is None or record.get('cumulative_difficulty') is None:
+            raise ValueError('checkpoint is missing fast-sync difficulty metadata')
+
+        root = import_snapshot(self._state, snapshot)
+        if root != bytes(block.blockheader.state_root):
+            raise ValueError('snapshot state root does not match the checkpoint header')
+
+        for prior in prior_blocks or []:
+            Block.put_block(self._state, prior, None)
+            mapping = qsc_pb2.BlockNumberMapping(headerhash=prior.headerhash,
+                                                 prev_headerhash=prior.prev_headerhash)
+            Block.put_block_number_mapping(self._state, prior.block_number, mapping, None)
+
+        Block.put_block(self._state, block, None)
+        mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
+                                             prev_headerhash=block.prev_headerhash)
+        Block.put_block_number_mapping(self._state, block.block_number, mapping, None)
+        metadata = BlockMetadata.create(block_difficulty=record['block_difficulty'],
+                                        cumulative_difficulty=record['cumulative_difficulty'])
+        metadata.pbdata.last_N_headerhashes.extend(record['last_headers'])
+        BlockMetadata.put_block_metadata(self._state, block.headerhash, metadata, None)
+
+        self._state.update_mainchain_height(block.block_number, None)
+        self._state.update_re_org_limit(block.block_number, None)
+        self._last_block = block
+        self.current_difficulty = StringToUInt256(UInt256ToString(bytes(metadata.block_difficulty)))
+        self._state_tree = ContentAddressedStateTree(self._state._db, root=root)
+        self._state_tree.check_root(root)
+        self._state._db.put_raw(b'state_root', root)
+        return True
+
     def prune_state_history(self, keep_blocks: int = None, batch=None) -> int:
         """Drop content-addressed state nodes outside the retention window."""
         if self._state_tree is None:
