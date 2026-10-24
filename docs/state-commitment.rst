@@ -29,7 +29,9 @@ Status:
 * **phase 3d (snapshot transfer): done** - paged
   ``PublicAPI.GetStateSnapshot`` and a verified client
   (``qsc.core.state_snapshot.fetch_snapshot`` / ``tools/qsc_snapshot.py``).
-* **phase 3e (headers-first sync): next** - P2P header bootstrap/fast sync.
+* **phase 3e (checkpoint-snapshot sync): done** - signed checkpoint metadata
+  (difficulty/last headers) plus ``ChainManager.bootstrap_from_checkpoint`` and
+  ``tools/qsc_fastsync.py``. Full P2P headers-first streaming is next.
 
 Design
 ------
