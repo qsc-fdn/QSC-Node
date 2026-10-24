@@ -52,8 +52,11 @@ def _validate_artifacts(artifacts):
         name = artifact.get('name')
         digest = artifact.get('sha256')
         size = artifact.get('size')
-        if not isinstance(name, str) or not name:
-            raise ReleaseError('artifact name must be a non-empty string')
+        if not isinstance(name, str) or not name or len(name) > 255:
+            raise ReleaseError('artifact name must be a non-empty string of at most 255 characters')
+        if ('/' in name or '\\' in name or name in ('.', '..')
+                or any(ord(char) < 32 for char in name)):
+            raise ReleaseError('unsafe artifact name: %r' % name)
         if name in names:
             raise ReleaseError('duplicate artifact name: %s' % name)
         if not isinstance(digest, str) or not SHA256_HEX.match(digest):

@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import copy
 from datetime import datetime, timezone
 from unittest import TestCase
 
@@ -131,3 +132,42 @@ class TestNetworkManifest(TestCase):
         with self.assertRaises(nm.ManifestError):
             nm.apply_operational({}, {nm.IMMUTABLE: {'genesis_header_hash': 'x'},
                                       nm.OPERATIONAL: {'genesis_header_hash': 'x'}})
+
+
+class TestManifestHardening(TestCase):
+    def test_operational_values_are_validated(self):
+        bad = [
+            {'seeds': '1.2.3.4'},
+            {'seeds': [123]},
+            {'seeds': ['x'] * (nm.MAX_SEEDS + 1)},
+            {'update_channel': 'http://insecure.example'},
+            {'checkpoints': [{'height': 1, 'hash': 'zz'}]},
+            {'api_endpoints': 'not-a-list'},
+        ]
+        for operational in bad:
+            with self.assertRaises(nm.ManifestError):
+                nm.apply_operational({}, {nm.OPERATIONAL: operational})
+
+    def test_malformed_signature_entries_raise_manifest_error(self):
+        keys = [make_key('ed25519', 'k')]
+        envelope = signed(PAYLOAD, keys)
+        for bad_signatures in ([None],
+                               [{'key_id': 'k'}],
+                               [{'key_id': 'k', 'algorithm': 'ed25519', 'signature': 'zz'}]):
+            broken = copy.deepcopy(envelope)
+            broken['signatures'] = bad_signatures
+            with self.assertRaises(nm.ManifestError):
+                nm.verify_manifest(broken, keyring_of(keys), 1, now=NOW)
+
+    def test_invalid_dates_raise_manifest_error(self):
+        keys = [make_key('ed25519', 'k')]
+        envelope = signed(PAYLOAD, keys)
+        envelope['issued_at'] = 'not-a-date'
+        with self.assertRaises(nm.ManifestError):
+            nm.verify_manifest(envelope, keyring_of(keys), 1, now=NOW)
+
+    def test_threshold_type_is_checked(self):
+        keys = [make_key('ed25519', 'k')]
+        envelope = signed(PAYLOAD, keys)
+        with self.assertRaises(nm.ManifestError):
+            nm.verify_manifest(envelope, keyring_of(keys), True, now=NOW)

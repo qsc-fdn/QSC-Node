@@ -87,3 +87,9 @@ class TestReleaseVerifier(TestCase):
         artifact = rv.artifact_entry(self.artifact_path, 'same')
         with self.assertRaises(rv.ReleaseError):
             rv.make_release(1, PUBLISHED, EXPIRES, [artifact, dict(artifact)])
+
+    def test_unsafe_artifact_names_rejected(self):
+        for name in ('../evil', 'a/b', 'a\\b', '.', '..', 'x' * 256):
+            artifact = rv.artifact_entry(self.artifact_path, name)
+            with self.assertRaises(rv.ReleaseError):
+                rv.make_release(1, PUBLISHED, EXPIRES, [artifact])

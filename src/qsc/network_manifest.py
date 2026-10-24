@@ -44,6 +44,11 @@ OPERATIONAL_KEYS = frozenset({
     'api_endpoints',
 })
 
+MAX_SEEDS = 256
+MAX_CHECKPOINTS = 10000
+MAX_API_ENDPOINTS = 64
+MAX_OPERATIONAL_STRING = 255
+
 DEFAULT_CLOCK_SKEW_SECONDS = 300
 
 
@@ -127,25 +132,43 @@ def generate_signing_key(algorithm: str):
 
 def verify_threshold(message: bytes, signatures: list, keyring: dict, threshold: int) -> set:
     """Verify a threshold of distinct, valid signatures over ``message``."""
-    if not isinstance(threshold, int) or threshold < 1:
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 1:
         raise ManifestError('threshold must be >= 1')
+    if not isinstance(signatures, list):
+        raise ManifestError('signatures must be a list')
+    if not isinstance(keyring, dict):
+        raise ManifestError('keyring must be an object')
+
     signers = set()
     for signature in signatures:
+        if not isinstance(signature, dict):
+            raise ManifestError('signature entry must be an object')
         key_id = signature.get('key_id')
         algorithm = signature.get('algorithm')
+        if not isinstance(key_id, str) or not key_id:
+            raise ManifestError('signature key_id must be a non-empty string')
+        if not isinstance(algorithm, str) or algorithm not in SIGNATURE_ALGORITHMS:
+            raise ManifestError('unsupported signature algorithm: %r' % (algorithm,))
         signing_key = keyring.get(key_id)
-        if signing_key is None:
+        if not isinstance(signing_key, dict):
             raise ManifestError('unknown signing key: %s' % key_id)
-        if algorithm not in SIGNATURE_ALGORITHMS:
-            raise ManifestError('unsupported signature algorithm: %s' % algorithm)
         if signing_key.get('algorithm') != algorithm:
             raise ManifestError('algorithm mismatch for key %s' % key_id)
         if key_id in signers:
             raise ManifestError('duplicate signature from key %s' % key_id)
-        if not _verify_one(algorithm, bytes.fromhex(signing_key['public_key']),
-                           message, bytes.fromhex(signature['signature'])):
+        public_hex = signing_key.get('public_key')
+        signature_hex = signature.get('signature')
+        if not isinstance(public_hex, str) or not isinstance(signature_hex, str):
+            raise ManifestError('public key and signature must be hex strings for key %s' % key_id)
+        try:
+            public_key = bytes.fromhex(public_hex)
+            signature_bytes = bytes.fromhex(signature_hex)
+        except ValueError:
+            raise ManifestError('invalid hex for key %s' % key_id)
+        if not _verify_one(algorithm, public_key, message, signature_bytes):
             raise ManifestError('invalid signature from key %s' % key_id)
         signers.add(key_id)
+
     if len(signers) < threshold:
         raise ManifestError('insufficient signatures: %d < %d' % (len(signers), threshold))
     return signers
@@ -186,8 +209,12 @@ def _validate_structure(envelope: dict):
     for section in SECTIONS:
         if section in payload and not isinstance(payload[section], dict):
             raise ManifestError('%s must be an object' % section)
+    if not isinstance(envelope['payload_hash'], str):
+        raise ManifestError('payload_hash must be a string')
+    if not isinstance(envelope['issued_at'], str) or not isinstance(envelope['expires_at'], str):
+        raise ManifestError('issued_at and expires_at must be strings')
     expected = payload_hash(payload).hex()
-    if str(envelope['payload_hash']).lower() != expected:
+    if envelope['payload_hash'].lower() != expected:
         raise ManifestError('payload_hash does not match payload')
     if not isinstance(envelope.get('signatures'), list) or not envelope['signatures']:
         raise ManifestError('signatures must be a non-empty list')
@@ -228,8 +255,11 @@ def verify_manifest(envelope: dict,
             raise ManifestError('unknown immutable keys: %s' % ', '.join(sorted(unknown)))
 
     now = now or datetime.now(timezone.utc)
-    issued_at = _parse_time(envelope['issued_at'])
-    expires_at = _parse_time(envelope['expires_at'])
+    try:
+        issued_at = _parse_time(envelope['issued_at'])
+        expires_at = _parse_time(envelope['expires_at'])
+    except ValueError:
+        raise ManifestError('invalid issued_at or expires_at')
     skew = timedelta(seconds=clock_skew_seconds)
     if expires_at <= issued_at:
         raise ManifestError('expires_at must be after issued_at')
@@ -273,6 +303,44 @@ def has_protocol_changes(changes: dict) -> bool:
     return bool(changes.get(IMMUTABLE) or changes.get(CONSENSUS))
 
 
+def _validate_operational_value(key: str, value):
+    if key == 'seeds':
+        if not isinstance(value, list) or len(value) > MAX_SEEDS:
+            raise ManifestError('seeds must be a list of at most %d entries' % MAX_SEEDS)
+        for seed in value:
+            if not isinstance(seed, str) or not seed or len(seed) > MAX_OPERATIONAL_STRING:
+                raise ManifestError('invalid seed entry')
+            if any(ch.isspace() for ch in seed):
+                raise ManifestError('seed entries must not contain whitespace')
+    elif key == 'checkpoints':
+        if not isinstance(value, list) or len(value) > MAX_CHECKPOINTS:
+            raise ManifestError('checkpoints must be a list of at most %d entries' % MAX_CHECKPOINTS)
+        from qsc.core.checkpoints import CheckpointError, parse_checkpoints
+        try:
+            parse_checkpoints(value)
+        except CheckpointError as exc:
+            raise ManifestError('invalid checkpoints: %s' % exc)
+    elif key == 'update_channel':
+        if not isinstance(value, str) or not value.startswith('https://') or len(value) > 2048:
+            raise ManifestError('update_channel must be an https:// URL')
+    elif key == 'api_endpoints':
+        if isinstance(value, dict):
+            if len(value) > MAX_API_ENDPOINTS:
+                raise ManifestError('too many api_endpoints')
+            for name, endpoint in value.items():
+                if not isinstance(name, str) or not isinstance(endpoint, str) or not endpoint:
+                    raise ManifestError('invalid api_endpoints entry')
+        elif isinstance(value, list):
+            if len(value) > MAX_API_ENDPOINTS:
+                raise ManifestError('too many api_endpoints')
+            for endpoint in value:
+                if not isinstance(endpoint, str) or not endpoint:
+                    raise ManifestError('invalid api_endpoints entry')
+        else:
+            raise ManifestError('api_endpoints must be an object or list')
+    return value
+
+
 def apply_operational(runtime_config: dict, payload: dict) -> dict:
     """
     Apply only whitelisted operational keys to ``runtime_config``.
@@ -280,14 +348,22 @@ def apply_operational(runtime_config: dict, payload: dict) -> dict:
     A key that appears in the immutable or consensus sections is locked and
     cannot be overridden operationally. Returns the set of changed keys.
     """
+    if not isinstance(payload, dict):
+        raise ManifestError('payload must be an object')
     operational = payload.get(OPERATIONAL, {}) or {}
-    locked = set(payload.get(IMMUTABLE, {}) or {}) | set(payload.get(CONSENSUS, {}) or {})
+    immutable = payload.get(IMMUTABLE, {}) or {}
+    consensus = payload.get(CONSENSUS, {}) or {}
+    if not isinstance(operational, dict) or not isinstance(immutable, dict) \
+            or not isinstance(consensus, dict):
+        raise ManifestError('manifest sections must be objects')
+    locked = set(immutable) | set(consensus)
     changed = {}
     for key, value in operational.items():
         if key not in OPERATIONAL_KEYS:
             raise ManifestError('operational key not allowed: %s' % key)
         if key in locked:
             raise ManifestError('key is locked by a protocol section: %s' % key)
+        value = _validate_operational_value(key, value)
         runtime_config[key] = value
         changed[key] = value
     return changed

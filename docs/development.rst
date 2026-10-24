@@ -163,7 +163,10 @@ Regenerate the genesis block (SLH-DSA critical tier)::
     PYTHONPATH=src python tools/create_genesis.py --network testnet  # testnet
 
 Mainnet genesis/premine use the critical SLH-DSA tier; testnet uses the daily
-default (ML-DSA-44). The tool rewrites ``src/qsc/core/genesis.yml`` and
+default (ML-DSA-44). Development signing tools write key files with mode ``0600`` and refuse to put
+them inside the repository.
+
+The tool rewrites ``src/qsc/core/genesis.yml`` and
 ``tests/data/core/genesis.yml`` (or ``src/qsc/network/testnet/genesis.yml``),
 updates the hardcoded ``base64_string`` in
 ``src/qsc/core/config.py``, and writes the premine secret keys to

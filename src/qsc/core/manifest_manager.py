@@ -15,7 +15,7 @@ import json
 import os
 from datetime import datetime, timezone
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from qsc import network_manifest as nm
 from qsc.core import config
@@ -25,6 +25,13 @@ from qsc.core.misc.fileutils import atomic_write
 CACHE_FILENAME = 'network_manifest.json'
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 FETCH_TIMEOUT_SECONDS = 15
+
+
+class _HttpsOnlyRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlparse(newurl).scheme != 'https':
+            raise nm.ManifestError('refusing non-HTTPS redirect: %s' % newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _utc_now_iso() -> str:
@@ -76,25 +83,40 @@ class ManifestManager:
         try:
             envelope = json.loads(self._fetch())
             result = self._verify(envelope, cached_sequence)
-        except nm.ManifestError as e:
-            return self._fallback(cached, str(e), apply=apply, fatal=True)
-        except (OSError, ValueError) as e:
-            return self._fallback(cached, '%s: %s' % (type(e).__name__, e), apply=apply, fatal=False)
+            # Validate before persisting/applying so a signed-but-malformed
+            # payload cannot take the node down after the sequence advances.
+            values = {}
+            changed = nm.apply_operational(values, envelope.get('payload', {}))
+        except nm.ManifestError as exc:
+            return self._fallback(cached, str(exc), apply=apply, fatal=True)
+        except OSError as exc:
+            return self._fallback(cached, '%s: %s' % (type(exc).__name__, exc), apply=apply, fatal=False)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            return self._fallback(cached, 'malformed manifest: %s: %s' % (type(exc).__name__, exc),
+                                  apply=apply, fatal=True)
 
         changes = None
         if cached_payload is not None:
             changes = nm.classify_changes(cached_payload, envelope.get('payload', {}))
         report = self._report(result, 'applied' if apply else 'verified', 'remote', changes=changes)
         if apply:
-            changed = self._apply(result, envelope)
+            try:
+                self._persist(envelope, result['manifest_hash'])
+            except OSError as exc:
+                return self._fallback(cached, 'could not cache manifest: %s' % exc,
+                                      apply=apply, fatal=False)
+            self._commit(result, values)
             report['operational'] = sorted(changed)
-            self._persist(envelope, result['manifest_hash'])
         return report
 
     def _fetch(self) -> bytes:
-        if urlparse(self.source).scheme in ('http', 'https'):
+        scheme = urlparse(self.source).scheme
+        if scheme == 'http':
+            raise nm.ManifestError('manifest URL must use https')
+        if scheme == 'https':
             request = Request(self.source, headers={'User-Agent': 'qsc-node'})
-            with urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            opener = build_opener(_HttpsOnlyRedirectHandler())
+            with opener.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
                 data = response.read(MAX_MANIFEST_BYTES + 1)
         else:
             with open(self.source, 'rb') as f:
@@ -129,38 +151,42 @@ class ManifestManager:
         }
         atomic_write(self.cache_path, json.dumps(payload, sort_keys=True).encode('utf-8'))
 
-    def _apply(self, result, envelope):
-        runtime = {}
-        changed = nm.apply_operational(runtime, envelope.get('payload', {}))
-
-        if 'seeds' in changed:
+    def _commit(self, result, values):
+        if 'seeds' in values:
             merged = list(config.user.peer_list)
-            for seed in changed['seeds']:
+            for seed in values['seeds']:
                 if seed not in merged:
                     merged.append(seed)
             config.user.peer_list = merged
         for key in ('update_channel', 'checkpoints', 'api_endpoints'):
-            if key in changed:
-                setattr(config.user, 'manifest_' + key, changed[key])
+            if key in values:
+                setattr(config.user, 'manifest_' + key, values[key])
 
         config.user.manifest_sequence = result['envelope']['sequence']
         config.user.manifest_hash = result['manifest_hash'].hex()
         config.user.manifest_signers = sorted(result['signers'])
         config.user.manifest_next_activation = result['consensus'].get('activation_height')
-        return changed
 
     def _fallback(self, cached, error, apply, fatal):
         if cached is None:
             return self._error(error, fatal)
         try:
             result = self._verify(cached['manifest'], None)
+            values = {}
+            changed = nm.apply_operational(values, cached['manifest'].get('payload', {}))
         except Exception as cache_error:
             return self._error('%s; cached manifest is also invalid: %s' % (error, cache_error),
                                fatal=False)
 
         report = self._report(result, 'cached', 'cache', error=error)
         if apply:
-            changed = self._apply(result, cached['manifest'])
+            # The cache is already on disk; failure to rewrite it must not
+            # prevent using it.
+            try:
+                self._persist(cached['manifest'], result['manifest_hash'])
+            except OSError:
+                pass
+            self._commit(result, values)
             report['operational'] = sorted(changed)
         return report
 
@@ -219,5 +245,11 @@ def format_report(report: dict) -> str:
 
 
 def log_report(report: dict):
+    if report['status'] == 'error':
+        level = logger.error
+    elif report['error']:
+        level = logger.warning
+    else:
+        level = logger.info
     for line in format_report(report).splitlines():
-        logger.info(line)
+        level(line)

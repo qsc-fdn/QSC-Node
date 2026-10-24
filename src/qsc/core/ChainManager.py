@@ -58,6 +58,8 @@ class ChainManager:
 
         self.trigger_miner = False
         self.lock = threading.RLock()
+        self._checkpoints_raw = None
+        self._checkpoints_cache = {}
 
     @property
     def re_org_limit(self):
@@ -891,10 +893,18 @@ class ChainManager:
 
         return self._try_branch_add_block(block, dev_config, check_stale)
 
+    def _get_checkpoints(self) -> dict:
+        """Parse the current manifest checkpoints once per manifest version."""
+        raw = getattr(config.user, 'manifest_checkpoints', None)
+        if raw is not self._checkpoints_raw:
+            self._checkpoints_raw = raw
+            self._checkpoints_cache = configured_checkpoints()
+        return self._checkpoints_cache
+
     def verify_checkpoints(self) -> bool:
         """Check the current mainchain against every signed checkpoint we have."""
         try:
-            checkpoints = configured_checkpoints()
+            checkpoints = self._get_checkpoints()
         except CheckpointError as exc:
             logger.error('Invalid signed checkpoints: %s', exc)
             return False
@@ -917,7 +927,8 @@ class ChainManager:
         """
         with self.lock:
             try:
-                verify_block(block)
+                checkpoints = self._get_checkpoints()
+                verify_block(block, checkpoints)
             except CheckpointError as exc:
                 logger.error('Rejecting block #%s: %s', block.block_number, exc)
                 return False
