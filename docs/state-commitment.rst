@@ -16,8 +16,11 @@ Status:
 * **phase 2c (auxiliary state): done** - the ``QSC-ACCOUNT-V2`` leaf commits
   token balances, slaves, lattice keys, multisig records, paginated indexes and
   the OTS bitfield, with a read-your-writes overlay for block-time changes.
-* **phase 3 (light clients): next** - proof API, stateless verification, then
-  snapshot/headers-first sync.
+* **phase 3a (proof API): done** - ``PublicAPI.GetAccountProof`` returns the
+  canonical account value and 256 siblings for the current tip, verified by
+  ``verify_account_proof``.
+* **phase 3b (sync): next** - historical proofs, then snapshot/headers-first
+  sync.
 
 Design
 ------
@@ -60,7 +63,7 @@ Phases
    regenerate the genesis. It is genesis-active (QSC is pre-launch), so no
    activation height/migration is needed. The V2 leaf includes auxiliary state,
    overlaid with the current block's in-memory writes.
-4. **Light clients and sync (next):** expose account proofs via the public API, add a
+4. **Light clients and sync (in progress):** expose account proofs via the public API, add a
    stateless verification path, then snapshot/headers-first sync.
 
 Token metadata (symbol/name/decimals/supply) is immutable and bound to its
