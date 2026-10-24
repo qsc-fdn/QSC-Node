@@ -15,7 +15,8 @@ Tier 1
    snapshot/headers-first sync. *Phases 1-2 done (primitive, persistent tree,
    header/genesis/block validation, miner, reorg, V2 auxiliary leaf,
    GetAccountProof/verifier, content-addressed historical proofs, verified
-   snapshot export/import, retention pruning); headers-first/P2P sync next.*
+   snapshot export/import, paged snapshot transfer, retention pruning);
+   headers-first/P2P sync next.*
 2. **Fee market + sustainable security budget** (EIP-1559, Monero tail
    emission). Base fee + priority tip; burn or treasury; tail emission or
    minimum fee after the 200-year emission.

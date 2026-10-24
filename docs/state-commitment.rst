@@ -26,7 +26,10 @@ Status:
   export/import (``qsc.core.state_snapshot``) and mark-and-sweep pruning of
   content-addressed nodes outside the retention window
   (``state_root_retention_blocks``).
-* **phase 3d (headers-first sync): next** - P2P header bootstrap/fast sync.
+* **phase 3d (snapshot transfer): done** - paged
+  ``PublicAPI.GetStateSnapshot`` and a verified client
+  (``qsc.core.state_snapshot.fetch_snapshot`` / ``tools/qsc_snapshot.py``).
+* **phase 3e (headers-first sync): next** - P2P header bootstrap/fast sync.
 
 Design
 ------
@@ -103,3 +106,21 @@ leaves not reachable from the retained roots. ``ChainManager.prune_state_history
 retains the last ``config.user.state_root_retention_blocks`` blocks (default
 1000), genesis and signed checkpoints; older historical proofs are no longer
 available.
+
+
+Transferring a snapshot
+-----------------------
+
+``PublicAPI.GetStateSnapshot`` pages accounts by address (``after``/``limit``)
+and returns the canonical value plus raw DB entries for each. The client
+``fetch_snapshot`` verifies every page against the same header/root and calls
+``verify_snapshot``. The CLI wraps export/verify/import/download/prune::
+
+    PYTHONPATH=src python tools/qsc_snapshot.py download \
+        --server 127.0.0.1:19009 --out state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py import \
+        --qrldir /tmp/qsc-new --snapshot state.json
+
+Snapshots are served for the current tip; a moving tip across pages is detected
+and the download must be retried. The imported state must still be attached to a
+locally synced header chain (headers-first/P2P sync is the next phase).

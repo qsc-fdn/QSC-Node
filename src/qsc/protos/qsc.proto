@@ -77,6 +77,12 @@ service PublicAPI
       };
     };
 
+    rpc GetStateSnapshot(GetStateSnapshotReq) returns (GetStateSnapshotResp) {
+      option (google.api.http) = {
+        get: "/state-snapshot"
+      };
+    };
+
     rpc GetLatestData(GetLatestDataReq) returns (GetLatestDataResp) {
       option (google.api.http) = {
         get: "/latest-data"
@@ -685,6 +691,33 @@ message GetAccountProofResp {
     bytes state_root = 5;
     bytes value = 6;
     repeated bytes siblings = 7;
+}
+
+message SnapshotKeyValue {
+    bytes key = 1;
+    bytes value = 2;
+}
+
+message SnapshotAccount {
+    bytes address = 1;
+    bytes value = 2;
+    repeated SnapshotKeyValue raw = 3;
+}
+
+message GetStateSnapshotReq {
+    bytes header_hash = 1;
+    bytes after = 2;
+    uint32 limit = 3;
+}
+
+message GetStateSnapshotResp {
+    bytes header_hash = 1;
+    uint64 block_number = 2;
+    bytes state_root = 3;
+    uint64 total_coin_supply = 4;
+    repeated SnapshotAccount accounts = 5;
+    bytes next_after = 6;
+    bool done = 7;
 }
 
 message GetBalanceReq {
