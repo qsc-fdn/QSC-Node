@@ -55,6 +55,8 @@ Signature schemes
 
 ``wallet_gen`` / ``wallet_add`` accept ``--hash_function`` with any of:
 
+* ``daily`` / ``critical`` - resolve to ``config.user.daily_signature_scheme`` /
+  ``config.user.critical_signature_scheme``
 * ``ml_dsa_44`` - daily default (fast, 64-byte address)
 * ``slh_dsa_sha2_256s`` - critical/high-value use (NIST Level 5, 64-byte address)
 * ``ml_dsa_65`` / ``ml_dsa_87`` - larger ML-DSA parameter sets

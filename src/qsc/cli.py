@@ -32,7 +32,8 @@ from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
 
-SIGNATURE_SCHEME_CHOICES = list(hash_functions.keys()) + list(SLHDSA_SCHEMES) + [XMSS_MT_SCHEME]
+SIGNATURE_SCHEME_CHOICES = ['daily', 'critical'] + list(hash_functions.keys()) + \
+                           list(SLHDSA_SCHEMES) + [XMSS_MT_SCHEME]
 
 
 def _daily_signature_scheme():

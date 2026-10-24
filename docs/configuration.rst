@@ -60,7 +60,8 @@ Set the defaults in ``config.yml``::
     critical_signature_scheme: slh_dsa_sha2_256s
 
 All supported schemes can also be chosen on the CLI with
-``--hash_function=...`` (see :ref:`usage`). SLH-DSA and ML-DSA are stateless,
+``--hash_function=...`` (see :ref:`usage`); the aliases ``daily`` and
+``critical`` resolve to the two settings above. SLH-DSA and ML-DSA are stateless,
 so their addresses are 64-byte hashes and have no one-time-key (OTS) index;
 XMSS / XMSS^MT keep the OTS machinery and its reserved-key sweep.
 
