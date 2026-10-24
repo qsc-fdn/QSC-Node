@@ -9,7 +9,11 @@ auxiliary counters) using deterministic protobuf serialization. Token balances,
 slave trees, lattice keys and multisig records are committed in a later phase;
 the leaf format is versioned so that change is explicit.
 """
-from qsc.core.state_tree import SparseMerkleTree, address_key
+from qsc.core.AddressState import AddressState
+from qsc.core.OptimizedAddressState import OptimizedAddressState
+from qsc.core.state_tree import (PersistentStateTree, SparseMerkleTree, address_key)
+
+ZERO_ADDRESS = b'\x00' * 32
 
 ACCOUNT_VALUE_VERSION = b'QSC-ACCOUNT-V1'
 
@@ -34,3 +38,31 @@ def account_proof(tree: SparseMerkleTree, address: bytes) -> dict:
 
 def verify_account_proof(address: bytes, value: bytes, siblings: list, root: bytes) -> bool:
     return SparseMerkleTree.verify_proof(address_key(address), value, siblings, root)
+
+
+def is_committed_address(address: bytes) -> bool:
+    """Phase 1/2a commits normal accounts and the 32-byte max-supply marker."""
+    if not isinstance(address, (bytes, bytearray)):
+        return False
+    return bytes(address) == ZERO_ADDRESS or AddressState.address_is_valid(address)
+
+
+def state_root_from_state(state) -> bytes:
+    """Compute the root over all committed account states in ``state``."""
+    tree = SparseMerkleTree()
+    for key, _ in state._db.db:
+        if not is_committed_address(key):
+            continue
+        account = OptimizedAddressState.get_optimized_address_state(state, key)
+        tree.update(address_key(key), account_value(account))
+    return tree.root
+
+
+def build_persistent_tree(state, db, batch=None) -> PersistentStateTree:
+    tree = PersistentStateTree(db, batch=batch)
+    for key, _ in state._db.db:
+        if not is_committed_address(key):
+            continue
+        account = OptimizedAddressState.get_optimized_address_state(state, key)
+        tree.update(address_key(key), account_value(account))
+    return tree

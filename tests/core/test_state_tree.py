@@ -6,7 +6,8 @@ from unittest import TestCase
 
 from qsc.core import state_commitment as sc
 from qsc.core.OptimizedAddressState import OptimizedAddressState
-from qsc.core.state_tree import EMPTY, DEPTH, SparseMerkleTree, address_key
+from qsc.core.state_tree import (DEPTH, EMPTY, PersistentStateTree, SparseMerkleTree,
+                                 address_key)
 
 
 class TestSparseMerkleTree(TestCase):
@@ -105,3 +106,79 @@ class TestStateCommitment(TestCase):
         address = bytes([0]) * 64
         states[address].pbdata.balance = 1
         self.assertNotEqual(root_a, sc.state_root(states))
+
+
+class TestPersistentStateTree(TestCase):
+    def _accounts(self):
+        accounts = {}
+        for i in range(4):
+            address = bytes([i + 1]) * 64
+            state = OptimizedAddressState.get_default(address)
+            state.pbdata.balance = 100 + i
+            accounts[address] = state
+        zero = OptimizedAddressState.get_default(sc.ZERO_ADDRESS)
+        zero.pbdata.balance = 1000
+        accounts[sc.ZERO_ADDRESS] = zero
+        return accounts
+
+    def test_persistent_root_and_proof(self):
+        from qsc.core.State import State
+        from tests.misc.helper import set_qrl_dir
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            accounts = self._accounts()
+            batch = state.batch
+            OptimizedAddressState.put_optimized_addresses_state(state, accounts, batch)
+            state.write_batch(batch)
+
+            batch = state.batch
+            root_tree = sc.build_persistent_tree(state, state._db, batch)
+            root = root_tree.root
+            state.write_batch(batch)
+
+            self.assertEqual(root, sc.state_root_from_state(state))
+            reloaded = PersistentStateTree(state._db)
+            self.assertEqual(root, reloaded.root)
+
+            address = next(iter(accounts))
+            proof = reloaded.prove(address_key(address))
+            self.assertTrue(SparseMerkleTree.verify_proof(proof['key'], proof['value'],
+                                                          proof['siblings'], reloaded.root))
+            self.assertEqual(sc.account_value(accounts[address]), proof['value'])
+
+    def test_rollback_and_commit(self):
+        from qsc.core.State import State
+        from tests.misc.helper import set_qrl_dir
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            accounts = self._accounts()
+            batch = state.batch
+            OptimizedAddressState.put_optimized_addresses_state(state, accounts, batch)
+            state.write_batch(batch)
+
+            batch = state.batch
+            initial_tree = sc.build_persistent_tree(state, state._db, batch)
+            initial_root = initial_tree.root
+            state.write_batch(batch)
+
+            address = next(iter(accounts))
+            updated = OptimizedAddressState.get_default(address)
+            updated.pbdata.balance = 99999
+
+            batch = state.batch
+            tree = PersistentStateTree(state._db, batch=batch)
+            tree.begin()
+            tree.update(address_key(address), sc.account_value(updated))
+            self.assertNotEqual(initial_root, tree.root)
+            tree.rollback()
+            self.assertEqual(initial_root, tree.root)
+
+            tree.begin()
+            tree.update(address_key(address), sc.account_value(updated))
+            tree.commit()
+            new_root = tree.root
+            state.write_batch(batch)
+            self.assertNotEqual(initial_root, new_root)
+            self.assertEqual(new_root, PersistentStateTree(state._db).root)
