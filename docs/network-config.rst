@@ -186,6 +186,39 @@ nodes → observe → (for consensus changes) activation height → full enforce
 Keep a halt switch for non-consensus features; it must never be able to rewrite
 history or bypass verification.
 
+Node integration
+----------------
+
+``qsc-node`` fetches and verifies the manifest before the P2P layer starts::
+
+    qsc-node --manifest https://config.example/qsc/network.json \
+             --manifest-keyring ~/.qsc/manifest_keys.json \
+             --manifest-threshold 2 \
+             --manifest-refresh 3600
+
+    # Verify only; print the report, apply nothing, exit 0/1.
+    qsc-node --check-config --manifest ... --manifest-keyring ... --manifest-threshold 2
+
+Behaviour:
+
+* Whitelisted ``operational`` values are applied before ``start_listening``:
+  ``seeds`` are *merged* into ``config.user.peer_list``; ``update_channel``,
+  ``checkpoints`` and ``api_endpoints`` are exposed as
+  ``config.user.manifest_*``. Local overrides still win.
+* The last-known-good manifest and its sequence are cached atomically in
+  ``~/.qsc/network_manifest.json``. A restart cannot replay an older manifest.
+* A fetched manifest with a bad signature, a mismatched ``immutable`` value,
+  the wrong ``network_id`` or an expired window is **fatal** unless a valid
+  cached manifest exists. Network/IO failures fall back to the cache and never
+  stop block validation.
+* The ``consensus`` section is only logged (including ``activation_height``);
+  it is never applied on fetch.
+* ``--manifest-refresh N`` re-runs verification every ``N`` seconds; ``0``
+  disables it. Refreshes never crash the node.
+* Trust roots live in ``--manifest-keyring``. Ship that file with software
+  releases (or provision it out of band); never fetch it from the config
+  server.
+
 Failure modes
 -------------
 
