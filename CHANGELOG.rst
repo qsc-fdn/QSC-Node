@@ -25,7 +25,9 @@ Added
   stateless verifier (inclusion and non-inclusion).
 - SMT nodes/leaves are now content-addressed and immutable, enabling proofs for
   any retained historical block and loading the tip root without a full state
-  rebuild. Old nodes are retained (pruning is future work).
+  rebuild.
+- Verified state-snapshot export/import (``qsc.core.state_snapshot``) and
+  mark-and-sweep pruning with ``state_root_retention_blocks`` (default 1000).
 
 Next
 ----

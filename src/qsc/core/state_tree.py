@@ -403,3 +403,35 @@ class ContentAddressedStateTree:
 
     def prove(self, key: bytes) -> dict:
         return self.prove_at(self._root, key)
+
+    def prune(self, retained_roots, batch=None) -> int:
+        """Delete nodes/leaves not reachable from any retained root."""
+        marked_nodes = set()
+        marked_leaves = set()
+        stack = [(bytes(root), DEPTH) for root in retained_roots]
+        while stack:
+            node, height = stack.pop()
+            if node == EMPTY[height]:
+                continue
+            if height == 0:
+                marked_leaves.add(node)
+                continue
+            if node in marked_nodes:
+                continue
+            marked_nodes.add(node)
+            left, right = self._read_node(node)
+            stack.append((left, height - 1))
+            stack.append((right, height - 1))
+
+        deleted = 0
+        for key, _ in list(self._db.db.iterator(prefix=NODE_TABLE)):
+            if bytes(key[len(NODE_TABLE):]) not in marked_nodes:
+                self._db.delete(key, batch)
+                deleted += 1
+        for key, _ in list(self._db.db.iterator(prefix=LEAF_TABLE)):
+            if bytes(key[len(LEAF_TABLE):]) not in marked_leaves:
+                self._db.delete(key, batch)
+                deleted += 1
+        self._nodes.clear()
+        self._leaves.clear()
+        return deleted

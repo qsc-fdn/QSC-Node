@@ -910,6 +910,33 @@ class ChainManager:
             self._checkpoints_cache = configured_checkpoints()
         return self._checkpoints_cache
 
+    def prune_state_history(self, keep_blocks: int = None, batch=None) -> int:
+        """Drop content-addressed state nodes outside the retention window."""
+        if self._state_tree is None:
+            return 0
+        keep = keep_blocks or getattr(config.user, 'state_root_retention_blocks', 1000)
+        roots = set()
+        genesis_block = self.get_block_by_number(0)
+        if genesis_block is not None:
+            roots.add(bytes(genesis_block.blockheader.state_root))
+        roots.add(bytes(self._last_block.blockheader.state_root))
+        start = max(0, self._last_block.block_number - keep + 1)
+        for number in range(start, self._last_block.block_number + 1):
+            block = self.get_block_by_number(number)
+            if block is not None:
+                roots.add(bytes(block.blockheader.state_root))
+        try:
+            for height in configured_checkpoints():
+                block = self.get_block_by_number(height)
+                if block is not None:
+                    roots.add(bytes(block.blockheader.state_root))
+        except CheckpointError:
+            pass
+        deleted = self._state_tree.prune(roots, batch)
+        if batch is not None:
+            self._state.write_batch(batch)
+        return deleted
+
     def verify_checkpoints(self) -> bool:
         """Check the current mainchain against every signed checkpoint we have."""
         try:
