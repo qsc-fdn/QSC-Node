@@ -13,7 +13,7 @@ from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
-from qsc.crypto.xmss import XMSS, XMSSMT_TREE_HEIGHT
+from qsc.crypto.xmss import XMSS, XMSSMT_TREE_HEIGHT, hash_functions
 from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, \
     SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES, XMSS_MT_SCHEME
 
@@ -376,16 +376,20 @@ class Wallet:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
 
-        if not hash_function:
+        if not hash_function or hash_function == 'daily':
             hash_function = config.user.daily_signature_scheme
+        elif hash_function == 'critical':
+            hash_function = config.user.critical_signature_scheme
         if hash_function == XMSS_MT_SCHEME:
             hash_function = 'sha2_256'
             height = XMSSMT_TREE_HEIGHT
 
         if hash_function in SLHDSA_SCHEMES:
             tmp_xmss = SLHDSAKey.generate(hash_function)
-        else:
+        elif hash_function in hash_functions:
             tmp_xmss = XMSS.from_height(height, hash_function)
+        else:
+            raise ValueError("Unsupported signature scheme: %s" % hash_function)
 
         self.append_xmss(tmp_xmss)
         return tmp_xmss

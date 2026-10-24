@@ -82,6 +82,7 @@ class TestWalletMLDSA(TestCase):
 class TestSignatureSchemePolicy(TestCase):
     def tearDown(self):
         config.user.daily_signature_scheme = 'ml_dsa_44'
+        config.user.critical_signature_scheme = 'slh_dsa_sha2_256s'
 
     def test_daily_default_is_ml_dsa_44(self):
         with set_qrl_dir('no_data'):
@@ -93,6 +94,18 @@ class TestSignatureSchemePolicy(TestCase):
             self.assertEqual(64, len(key.address))
             self.assertEqual(slhdsa.SIGNATURE_TYPES['ml_dsa_44'],
                              wallet.address_items[0].signatureType)
+
+    def test_daily_and_critical_aliases(self):
+        with set_qrl_dir('no_data'):
+            config.user.daily_signature_scheme = 'ml_dsa_44'
+            config.user.critical_signature_scheme = 'ml_dsa_87'
+            wallet = Wallet()
+
+            daily = wallet.add_new_address(4, 'daily')
+            self.assertEqual('ml_dsa_44', daily.hash_function)
+
+            critical = wallet.add_new_address(4, 'critical')
+            self.assertEqual('ml_dsa_87', critical.hash_function)
 
     def test_critical_address_is_slh_dsa(self):
         with set_qrl_dir('no_data'):

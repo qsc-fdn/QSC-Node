@@ -117,6 +117,16 @@ class TestCLI_Wallet_Gen(TestCase):
                                     input=hexseed + '\n')
         self.assertIn('requires --public_key', result.output)
 
+    def test_wallet_gen_daily_and_critical_aliases(self):
+        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=daily"])
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual("ml_dsa_44", open_wallet()["addresses"][0]["hashFunction"])
+
+        os.remove("wallet.json")
+        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=critical"])
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual("slh_dsa_sha2_256s", open_wallet()["addresses"][0]["hashFunction"])
+
     def test_wallet_gen_different_height(self):
         result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4", "--hash_function=sha2_256"])
         wallet = open_wallet()

@@ -237,8 +237,10 @@ class WalletD:
                                     hash_function='sha2_256') -> str:
         self.authenticate()
 
-        if not hash_function:
+        if not hash_function or hash_function == 'daily':
             hash_function = config.user.daily_signature_scheme
+        elif hash_function == 'critical':
+            hash_function = config.user.critical_signature_scheme
 
         if hash_function in SLHDSA_SCHEMES or hash_function == XMSS_MT_SCHEME:
             # Stateless keys need no slave trees; a plain address is enough.
