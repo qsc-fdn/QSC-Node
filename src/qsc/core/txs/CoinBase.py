@@ -19,7 +19,9 @@ class CoinBase(Transaction):
 
     @property
     def max_size_limit(self):
-        return 133
+        # CoinBase carries no public key; widen the limit for the larger
+        # address formats (39-byte XMSS, 71-byte XMSS^MT, 64-byte stateless PQ).
+        return 133 + max(0, len(self.addr_to) - 39)
 
     @property
     def addr_to(self):

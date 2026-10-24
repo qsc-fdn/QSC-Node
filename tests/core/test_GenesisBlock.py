@@ -6,6 +6,7 @@ from unittest import TestCase
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.GenesisBlock import GenesisBlock
+from qsc.core.txs.Transaction import Transaction
 from tests.misc.helper import clean_genesis
 
 logger.initialize_default()
