@@ -13,6 +13,9 @@ Status:
 * **phase 2b (consensus): done** - ``state_root`` in headers/PoW hash, genesis
   state-root computation and verification, block import validation, miner root
   calculation, reorg/revert handling, and a regenerated genesis.
+* **phase 2c (auxiliary state): done** - the ``QSC-ACCOUNT-V2`` leaf commits
+  token balances, slaves, lattice keys, multisig records, paginated indexes and
+  the OTS bitfield, with a read-your-writes overlay for block-time changes.
 * **phase 3 (light clients): next** - proof API, stateless verification, then
   snapshot/headers-first sync.
 
@@ -22,8 +25,10 @@ Design
 QSC uses a depth-256 **sparse Merkle tree**:
 
 * **Key:** ``SHA-256("QSC-STATE-KEY" || address)``.
-* **Value:** ``b"QSC-ACCOUNT-V1" || address || deterministic account protobuf``
-  (initially the optimized account record: balance, nonce and counters).
+* **Value:** ``b"QSC-ACCOUNT-V2"`` followed by the sorted
+  ``(length, key, length, value)`` entries for the primary account record and
+  the address's auxiliary state (tokens/slaves/lattice/multisig, paginated
+  transaction hashes and the OTS bitfield).
 * **Leaf:** ``SHA-256("QSC-SMT-LEAF" || key || value)``; absence is the empty
   leaf.
 * **Node:** ``SHA-256("QSC-SMT-NODE" || left || right)``.
@@ -53,13 +58,15 @@ Phases
    add ``state_root`` to ``BlockHeader``, include it in the header/PoW hash,
    validate it during block import and reorg, compute it for mined blocks, and
    regenerate the genesis. It is genesis-active (QSC is pre-launch), so no
-   activation height/migration is needed.
+   activation height/migration is needed. The V2 leaf includes auxiliary state,
+   overlaid with the current block's in-memory writes.
 4. **Light clients and sync (next):** expose account proofs via the public API, add a
    stateless verification path, then snapshot/headers-first sync.
 
-Extension: auxiliary state (token balances, slaves, lattice keys, multisig
-records) is committed in phase 2 via a versioned leaf payload; the current
-``QSC-ACCOUNT-V1`` value is explicit so that change is unambiguous.
+Token metadata (symbol/name/decimals/supply) is immutable and bound to its
+creation transaction; the per-address token balances are committed in the V2
+leaf. Global chain metadata (blocks/transactions) is covered by the header and
+transaction Merkle roots.
 
 Security notes
 --------------

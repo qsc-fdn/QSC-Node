@@ -36,9 +36,9 @@ from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.DifficultyTracker import DifficultyTracker
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.genesis_state import apply_genesis_transactions
-from qsc.core.state_commitment import (account_value, address_key, build_persistent_tree,
-                                       build_persistent_tree_from_accounts, is_committed_address,
-                                       state_root)
+from qsc.core.state_commitment import (account_value_overlay, address_key, build_persistent_tree,
+                                       build_persistent_tree_from_container, is_committed_address,
+                                       root_for_container)
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.PoWValidator import PoWValidator
 from qsc.core.txs.Transaction import Transaction
@@ -519,7 +519,7 @@ class ChainManager:
                 return False
 
             expected_supply = int(config.dev.supplied_coins)
-            root = state_root(state_container.addresses_state)
+            root = root_for_container(self._state._db, state_container)
             if bytes(genesis_block.blockheader.state_root) != root:
                 raise Exception('Genesis state root mismatch: header %s, computed %s' %
                                 (bin2hstr(genesis_block.blockheader.state_root), bin2hstr(root)))
@@ -531,8 +531,8 @@ class ChainManager:
             if self._state.total_coin_supply != expected_supply:
                 raise Exception('Genesis supply mismatch: tracked %s, expected %s' %
                                 (self._state.total_coin_supply, expected_supply))
-            self._state_tree = build_persistent_tree_from_accounts(
-                self._state, state_container.addresses_state, self._state._db, None)
+            self._state_tree = build_persistent_tree_from_container(
+                self._state, state_container, self._state._db, None)
             self._state._db.put_raw(b'state_root', root)
             self._state.update_mainchain_height(0, None)
         else:
@@ -1154,6 +1154,22 @@ class ChainManager:
         # to be added
         VoteStats.put_all(self._state, state_container)
 
+        if self._state_tree is None:
+            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
+        self._state_tree.set_batch(batch)
+        self._state_tree.begin()
+        for address, account in state_container.addresses_state.items():
+            if is_committed_address(address):
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+        computed_root = self._state_tree.root
+        if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
+            self._state_tree.rollback()
+            logger.warning('State root mismatch for block #%s: expected %s got %s',
+                           block.block_number, bin2hstr(block.blockheader.state_root),
+                           bin2hstr(computed_root))
+            return False
+        self._state_tree.commit()
+        self._state._db.put_raw(b'state_root', computed_root, batch)
         state_container.paginated_tx_hash.put_paginated_data(batch)
 
         state_container.paginated_lattice_pk.put_paginated_data(batch)
@@ -1178,22 +1194,6 @@ class ChainManager:
 
         state_container.paginated_bitfield.put_addresses_bitfield(batch)
 
-        if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
-        self._state_tree.set_batch(batch)
-        self._state_tree.begin()
-        for address, account in state_container.addresses_state.items():
-            if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value(account))
-        computed_root = self._state_tree.root
-        if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
-            self._state_tree.rollback()
-            logger.warning('State root mismatch for block #%s: expected %s got %s',
-                           block.block_number, bin2hstr(block.blockheader.state_root),
-                           bin2hstr(computed_root))
-            return False
-        self._state_tree.commit()
-        self._state._db.put_raw(b'state_root', computed_root, batch)
 
         AddressState.put_addresses_state(self._state, state_container.addresses_state, batch)
 
@@ -1217,7 +1217,7 @@ class ChainManager:
         self._state_tree.begin()
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value(account))
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         root = self._state_tree.root
         self._state_tree.rollback()
         return root
@@ -1282,6 +1282,23 @@ class ChainManager:
             logger.warning("Failed to Revert Vote Stats")
             return False
 
+        if self._state_tree is None:
+            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
+        self._state_tree.set_batch(batch)
+        self._state_tree.begin()
+        for address, account in state_container.addresses_state.items():
+            if is_committed_address(address):
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+        computed_root = self._state_tree.root
+        parent = Block.get_block(self._state, block.prev_headerhash)
+        parent_root = bytes(parent.blockheader.state_root) if parent else None
+        if self.validate_state_root and parent_root and parent_root != computed_root:
+            self._state_tree.rollback()
+            logger.warning('State root mismatch after reverting block #%s: parent %s got %s',
+                           block.block_number, bin2hstr(parent_root), bin2hstr(computed_root))
+            return False
+        self._state_tree.commit()
+        self._state._db.put_raw(b'state_root', computed_root, batch)
         if not state_container.paginated_tx_hash.put_paginated_data(batch):
             logger.warning("Failed Revert Addresses Transaction Hashes")
             return False
@@ -1319,23 +1336,6 @@ class ChainManager:
 
         state_container.paginated_bitfield.put_addresses_bitfield(batch)
 
-        if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
-        self._state_tree.set_batch(batch)
-        self._state_tree.begin()
-        for address, account in state_container.addresses_state.items():
-            if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value(account))
-        computed_root = self._state_tree.root
-        parent = Block.get_block(self._state, block.prev_headerhash)
-        parent_root = bytes(parent.blockheader.state_root) if parent else None
-        if self.validate_state_root and parent_root and parent_root != computed_root:
-            self._state_tree.rollback()
-            logger.warning('State root mismatch after reverting block #%s: parent %s got %s',
-                           block.block_number, bin2hstr(parent_root), bin2hstr(computed_root))
-            return False
-        self._state_tree.commit()
-        self._state._db.put_raw(b'state_root', computed_root, batch)
 
         # All state which records page numbers, must be saved at last
         AddressState.put_addresses_state(self._state, state_container.addresses_state, batch)

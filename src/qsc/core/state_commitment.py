@@ -4,28 +4,129 @@
 """
 Canonical account values for the state commitment.
 
-Phase 1 commits the optimized account record (address, balance, nonce and the
-auxiliary counters) using deterministic protobuf serialization. Token balances,
-slave trees, lattice keys and multisig records are committed in a later phase;
-the leaf format is versioned so that change is explicit.
+The ``QSC-ACCOUNT-V2`` leaf commits the account record (balance, nonce and
+counters) plus the address's auxiliary state: token balances, slaves, lattice
+keys, multisig records, paginated transaction hashes and the OTS bitfield.
+Auxiliary values are read from the state DB and overlaid with the current
+block's in-memory writes (a read-your-writes overlay) so the root is computed
+before the batch is persisted.
 """
 from qsc.core.AddressState import AddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
-from qsc.core.state_tree import (PersistentStateTree, SparseMerkleTree, address_key)
+from qsc.core.state_tree import PersistentStateTree, SparseMerkleTree, address_key
+from qsc.generated import qsc_pb2
 
 ZERO_ADDRESS = b'\x00' * 32
 
-ACCOUNT_VALUE_VERSION = b'QSC-ACCOUNT-V1'
+ACCOUNT_VALUE_VERSION = b'QSC-ACCOUNT-V2'
+
+AUX_PREFIXES = (
+    b'p_tx_hash_',
+    b'p_tokens_',
+    b'p_slaves_',
+    b'p_lattice_pk_',
+    b'p_multisig_address_',
+    b'p_multi_sig_spend_',
+    b'p_inbox_message_',
+    b'bitfield_',
+    b'token_',
+    b'slave_',
+    b'lattice_pk_',
+)
+
+PAGINATED_FIELDS = (
+    'paginated_tx_hash',
+    'paginated_tokens_hash',
+    'paginated_slaves_hash',
+    'paginated_lattice_pk',
+    'paginated_multisig_address',
+    'paginated_multi_sig_spend',
+    'paginated_inbox_message',
+    'paginated_bitfield',
+)
+
+INDEXER_FIELDS = ('tokens', 'slaves', 'lattice_pk')
+
+
+def _primary_value(address_state) -> bytes:
+    return bytes(address_state.pbdata.SerializeToString(deterministic=True))
+
+
+def _serialize_entries(entries: dict) -> bytes:
+    parts = [ACCOUNT_VALUE_VERSION]
+    for key in sorted(entries):
+        value = entries[key]
+        parts.append(len(key).to_bytes(4, 'big'))
+        parts.append(key)
+        parts.append(len(value).to_bytes(4, 'big'))
+        parts.append(value)
+    return b''.join(parts)
+
+
+def _db_entries(db, address: bytes) -> dict:
+    address = bytes(address)
+    entries = {}
+    try:
+        entries[address] = db.get_raw(address)
+    except KeyError:
+        pass
+    for prefix in AUX_PREFIXES:
+        storage_prefix = prefix + address + b'_'
+        for key, value in db.db.iterator(prefix=storage_prefix):
+            entries[bytes(key)] = bytes(value)
+    return entries
 
 
 def account_value(address_state) -> bytes:
+    """Primary account record only (genesis/temporary states)."""
     address = bytes(address_state.pbdata.address)
-    data = address_state.pbdata.SerializeToString(deterministic=True)
-    return ACCOUNT_VALUE_VERSION + address + data
+    return _serialize_entries({address: _primary_value(address_state)})
+
+
+def account_value_db(db, address: bytes, address_state) -> bytes:
+    """Primary record plus the auxiliary state currently stored in the DB."""
+    address = bytes(address)
+    entries = _db_entries(db, address)
+    entries[address] = _primary_value(address_state)
+    return _serialize_entries(entries)
+
+
+def account_value_overlay(db, address: bytes, address_state, state_container) -> bytes:
+    """Primary record plus DB auxiliary state overlaid with this block's writes."""
+    address = bytes(address)
+    entries = _db_entries(db, address)
+    entries[address] = _primary_value(address_state)
+    if state_container is not None:
+        for field in PAGINATED_FIELDS:
+            paginated = getattr(state_container, field, None)
+            if paginated is None:
+                continue
+            prefix = paginated.name + b'_' + address + b'_'
+            for key, values in paginated.key_value.items():
+                key = bytes(key)
+                if not key.startswith(prefix):
+                    continue
+                if values:
+                    entries[key] = qsc_pb2.DataList(values=values).SerializeToString()
+                else:
+                    entries.pop(key, None)
+        for field in INDEXER_FIELDS:
+            indexer = getattr(state_container, field, None)
+            if indexer is None:
+                continue
+            for key_tuple, metadata in indexer.data.items():
+                if not key_tuple or bytes(key_tuple[0]) != address:
+                    continue
+                storage_key = indexer.generate_key(key_tuple)
+                if metadata.delete:
+                    entries.pop(storage_key, None)
+                else:
+                    entries[storage_key] = metadata.SerializeToString()
+    return _serialize_entries(entries)
 
 
 def state_root(address_states: dict) -> bytes:
-    """Compute the root for ``{address: OptimizedAddressState}``."""
+    """Compute the root for ``{address: account_state}`` (no auxiliary DB state)."""
     tree = SparseMerkleTree()
     for address, address_state in address_states.items():
         if is_committed_address(address):
@@ -42,20 +143,20 @@ def verify_account_proof(address: bytes, value: bytes, siblings: list, root: byt
 
 
 def is_committed_address(address: bytes) -> bool:
-    """Phase 1/2a commits normal accounts and the 32-byte max-supply marker."""
+    """Commits normal accounts and the 32-byte max-supply marker."""
     if not isinstance(address, (bytes, bytearray)):
         return False
     return bytes(address) == ZERO_ADDRESS or AddressState.address_is_valid(address)
 
 
 def state_root_from_state(state) -> bytes:
-    """Compute the root over all committed account states in ``state``."""
+    """Compute the root over all committed accounts (including auxiliary state)."""
     tree = SparseMerkleTree()
     for key, _ in list(state._db.db):
         if not is_committed_address(key):
             continue
         account = OptimizedAddressState.get_optimized_address_state(state, key)
-        tree.update(address_key(key), account_value(account))
+        tree.update(address_key(key), account_value_db(state._db, key, account))
     return tree.root
 
 
@@ -65,7 +166,7 @@ def build_persistent_tree(state, db, batch=None) -> PersistentStateTree:
         if not is_committed_address(key):
             continue
         account = OptimizedAddressState.get_optimized_address_state(state, key)
-        tree.update(address_key(key), account_value(account))
+        tree.update(address_key(key), account_value_db(db, key, account))
     return tree
 
 
@@ -74,4 +175,22 @@ def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None) -
     for address, account in accounts.items():
         if is_committed_address(address):
             tree.update(address_key(address), account_value(account))
+    return tree
+
+
+def root_for_container(db, state_container) -> bytes:
+    tree = SparseMerkleTree()
+    for address, account in state_container.addresses_state.items():
+        if is_committed_address(address):
+            tree.update(address_key(address),
+                        account_value_overlay(db, address, account, state_container))
+    return tree.root
+
+
+def build_persistent_tree_from_container(state, state_container, db, batch=None) -> PersistentStateTree:
+    tree = PersistentStateTree(db, batch=batch)
+    for address, account in state_container.addresses_state.items():
+        if is_committed_address(address):
+            tree.update(address_key(address),
+                        account_value_overlay(db, address, account, state_container))
     return tree
