@@ -28,7 +28,8 @@ def state_root(address_states: dict) -> bytes:
     """Compute the root for ``{address: OptimizedAddressState}``."""
     tree = SparseMerkleTree()
     for address, address_state in address_states.items():
-        tree.update(address_key(address), account_value(address_state))
+        if is_committed_address(address):
+            tree.update(address_key(address), account_value(address_state))
     return tree.root
 
 
@@ -50,7 +51,7 @@ def is_committed_address(address: bytes) -> bool:
 def state_root_from_state(state) -> bytes:
     """Compute the root over all committed account states in ``state``."""
     tree = SparseMerkleTree()
-    for key, _ in state._db.db:
+    for key, _ in list(state._db.db):
         if not is_committed_address(key):
             continue
         account = OptimizedAddressState.get_optimized_address_state(state, key)
@@ -60,9 +61,17 @@ def state_root_from_state(state) -> bytes:
 
 def build_persistent_tree(state, db, batch=None) -> PersistentStateTree:
     tree = PersistentStateTree(db, batch=batch)
-    for key, _ in state._db.db:
+    for key, _ in list(state._db.db):
         if not is_committed_address(key):
             continue
         account = OptimizedAddressState.get_optimized_address_state(state, key)
         tree.update(address_key(key), account_value(account))
+    return tree
+
+
+def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None) -> PersistentStateTree:
+    tree = PersistentStateTree(db, batch=batch)
+    for address, account in accounts.items():
+        if is_committed_address(address):
+            tree.update(address_key(address), account_value(account))
     return tree

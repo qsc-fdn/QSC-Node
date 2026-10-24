@@ -76,7 +76,7 @@ class TestSparseMerkleTree(TestCase):
 
 class TestStateCommitment(TestCase):
     def test_account_value_and_root(self):
-        address = b'\x11' * 64
+        address = b'\x22' * 64
         state = OptimizedAddressState.get_default(address)
         state.pbdata.balance = 1000
         state.pbdata.nonce = 3

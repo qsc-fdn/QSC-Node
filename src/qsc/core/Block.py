@@ -127,7 +127,8 @@ class Block(object):
                transactions: list,
                miner_address: bytes,
                seed_height: Optional[int],
-               seed_hash: Optional[bytes]):
+               seed_hash: Optional[bytes],
+               state_root: Optional[bytes] = None):
         """Assemble a new block.
 
         Prepend the coinbase (block reward + summed transaction fees) to the given
@@ -162,7 +163,8 @@ class Block(object):
                                              hashedtransactions=txs_hash,
                                              fee_reward=fee_reward,
                                              seed_height=seed_height,
-                                             seed_hash=seed_hash)
+                                             seed_hash=seed_hash,
+                                             state_root=state_root)
 
         block.blockheader = tmp_blockheader
 
@@ -171,6 +173,18 @@ class Block(object):
         block.set_nonces(dev_config, 0, 0)
 
         return block
+
+    def set_state_root(self, dev_config: DevConfig, state_root: bytes):
+        """Set the state root and recompute the header hash."""
+        seed_height = self.blockheader._seed_height
+        seed_hash = self.blockheader._seed_hash
+        self._data.header.state_root = bytes(state_root)
+        self.blockheader = BlockHeader(self._data.header)
+        self.blockheader._seed_height = seed_height
+        self.blockheader._seed_hash = seed_hash
+        self.blockheader.set_nonces(dev_config, self.blockheader.mining_nonce,
+                                    self.blockheader.extra_nonce)
+        self._data.header.MergeFrom(self.blockheader.pbdata)
 
     def update_mining_address(self, dev_config: DevConfig, mining_address: bytes):
         """
@@ -368,4 +382,4 @@ class Block(object):
     @staticmethod
     def last_block(state: State):
         block_number = state.get_mainchain_height()
-        return Block.get_block_by_number(state, block_number)
+        return Block.get_block_by_number(state, block_number)

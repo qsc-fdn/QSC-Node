@@ -36,6 +36,7 @@ from qsc.core.Block import Block
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.genesis_allocation import (GenesisAllocationError, load_founders,
                                          load_treasury_key)
+from qsc.core.genesis_state import compute_genesis_state_root
 from qsc.crypto import slhdsa
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -170,6 +171,7 @@ def _regenerate_testnet(args):
 
     block = _build_block(prev_headerhash, timestamp, [], treasury.address)
     _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
+    block.set_state_root(config.dev, compute_genesis_state_root(block))
 
     print('network:     testnet')
     print('scheme:      ', treasury.hash_function)
@@ -263,6 +265,7 @@ def main():
                          [transfer_tx],
                          treasury.address)
     _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
+    block.set_state_root(config.dev, compute_genesis_state_root(block))
 
     header_hash = block.headerhash
     print('scheme:      ', slhdsa.CRITICAL_SCHEME)

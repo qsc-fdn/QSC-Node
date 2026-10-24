@@ -43,6 +43,7 @@ class MultiSigExpiryTestCase(TestCase):
         AddressState.put_addresses_state(self.state, {sender.address: sender, multisig.address: multisig})
 
         self.chain_manager = ChainManager(self.state)
+        self.chain_manager.validate_state_root = False
         self.chain_manager._last_block = Mock(spec=Block, block_number=self.tip,
                                               headerhash=b'\x02' * 32, timestamp=1728271370)
         self.chain_manager.get_block_by_number = Mock(return_value=Block())

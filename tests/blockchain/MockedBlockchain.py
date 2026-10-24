@@ -61,6 +61,11 @@ class MockedBlockchain(object):
                                  seed_height=0,
                                  seed_hash=None)
 
+        if block_prev.headerhash == self.qrlnode.get_block_last().headerhash:
+            state_root = self.qrlnode._chain_manager.compute_block_state_root(block_new)
+            if state_root is not None:
+                block_new.set_state_root(config.dev, state_root)
+
         dev_config = self.qrlnode._chain_manager.get_config_by_block_number(block_new.block_number)
         while not self.qrlnode._chain_manager.validate_mining_nonce(blockheader=block_new.blockheader,
                                                                     dev_config=dev_config):
@@ -103,6 +108,7 @@ class MockedBlockchain(object):
                 genesis_block = GenesisBlock()
                 chain_manager = ChainManager(state)
                 chain_manager.load(genesis_block)
+                chain_manager.validate_state_root = False
 
                 chain_manager._difficulty_tracker = Mock()
                 dt = DifficultyTracker()

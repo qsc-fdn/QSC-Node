@@ -185,6 +185,12 @@ class Miner:
                              seed_height=seed_block.block_number,
                              seed_hash=seed_block.headerhash)
 
+        state_root = self._chain_manager.compute_block_state_root(block)
+        if state_root is None:
+            logger.error("[create_block] Failed to compute the state root")
+            return None
+        block.set_state_root(dev_config, state_root)
+
         return block
 
     def get_block_to_mine(self,

@@ -12,8 +12,9 @@ Tier 1
 
 1. **State root + Merkle proofs + light clients + snap sync** (Ethereum,
    Bitcoin). Add a `state_root` to headers, serve account proofs, support
-   snapshot/headers-first sync. *In progress: primitive + persistent tree
-   landed; header/consensus integration next.*
+   snapshot/headers-first sync. *Phases 1-2 done (primitive, persistent tree,
+   header/genesis/block validation, miner, reorg); proof API/light client and
+   snap sync next.*
 2. **Fee market + sustainable security budget** (EIP-1559, Monero tail
    emission). Base fee + priority tip; burn or treasury; tail emission or
    minimum fee after the 200-year emission.
