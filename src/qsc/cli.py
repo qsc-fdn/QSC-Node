@@ -25,7 +25,9 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.crypto.xmss import XMSS, hash_functions
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES, XMSS_MT_SCHEME
+from qsc.crypto.slhdsa import (is_slhdsa_key, scheme_from_public_key, SCHEMES as SLHDSA_SCHEMES,
+                               SECRET_KEY_SIZE as SLHDSA_SECRET_KEY_SIZE, KeyPair as SLHDSAKey,
+                               XMSS_MT_SCHEME)
 from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
@@ -348,14 +350,18 @@ def wallet_add(ctx, height, hash_function):
 
 @qrl.command(name='wallet_recover')
 @click.option('--seed-type', type=click.Choice(['hexseed', 'mnemonic']), default='hexseed')
+@click.option('--public_key', default=None,
+              help='Public key (hex). Required to recover an ML-DSA key, whose public key is not derivable from the secret key.')
 @click.pass_context
-def wallet_recover(ctx, seed_type):
+def wallet_recover(ctx, seed_type, public_key):
     """
-    Recovers a wallet from a hexseed or mnemonic (32 words)
+    Recovers a wallet from an XMSS hexseed/mnemonic, an SLH-DSA hexseed, or an
+    ML-DSA hexseed together with its public key.
     """
     seed = click.prompt('Please enter your %s' % (seed_type,))
     seed = seed.lower().strip()
 
+    recovered_stateless = None
     if seed_type == 'mnemonic':
         words = seed.split()
         if len(words) != 34:
@@ -363,16 +369,45 @@ def wallet_recover(ctx, seed_type):
             print('Mnemonic seed must contain only 34 words')
             return
         bin_seed = mnemonic2bin(seed)
-    else:
-        if len(seed) != 102:
-            print('You have entered hexseed of %s characters' % (len(seed),))
-            print('Hexseed must be of only 102 characters.')
-            return
+    elif len(seed) == 102:
+        # XMSS / XMSS^MT extended seed (51 bytes)
         bin_seed = hstr2bin(seed)
+    elif len(seed) == 2 * SLHDSA_SECRET_KEY_SIZE:
+        try:
+            recovered_stateless = SLHDSAKey.from_secret_key(bytes.fromhex(seed), 'slh_dsa_sha2_256s')
+        except ValueError as e:
+            print('Invalid SLH-DSA hexseed: %s' % e)
+            return
+        bin_seed = None
+    elif public_key:
+        try:
+            pk = bytes.fromhex(public_key.lower().strip())
+        except ValueError:
+            print('Public key must be a hex string')
+            return
+        scheme = scheme_from_public_key(pk)
+        if scheme is None:
+            print('Public key does not match a supported stateless scheme')
+            return
+        try:
+            sk = bytes.fromhex(seed)
+        except ValueError:
+            print('Hexseed must be a hex string')
+            return
+        recovered_stateless = SLHDSAKey.from_keys(pk, sk, scheme)
+        bin_seed = None
+    elif len(seed) in (2 * 2560, 2 * 4032, 2 * 4896):
+        print('ML-DSA recovery also requires --public_key <hex>')
+        print('(an ML-DSA public key cannot be derived from its secret key)')
+        return
+    else:
+        print('You have entered hexseed of %s characters' % (len(seed),))
+        print('Hexseed must be 102 (XMSS), 256 (SLH-DSA) or an ML-DSA length with --public_key.')
+        return
 
     wallet = Wallet(wallet_path=ctx.obj.wallet_path)
 
-    recovered_xmss = XMSS.from_extended_seed(bin_seed)
+    recovered_xmss = recovered_stateless if recovered_stateless is not None else XMSS.from_extended_seed(bin_seed)
     print('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_xmss.address),))
     for addr in wallet.address_items:
         if recovered_xmss.qaddress == addr.qaddress:
@@ -402,8 +437,10 @@ def wallet_secret(ctx, wallet_idx):
     address_item = get_item_from_wallet(wallet, wallet_idx)
     if address_item:
         click.echo('Wallet Address  : {}'.format(address_item.qaddress))
-        click.echo('Mnemonic        : {}'.format(address_item.mnemonic))
+        click.echo('Mnemonic        : {}'.format(address_item.mnemonic or '(not available; use hexseed)'))
         click.echo('Hexseed         : {}'.format(address_item.hexseed))
+        if address_item.pk:
+            click.echo('Public Key      : {}'.format(address_item.pk))
 
 
 @qrl.command(name='wallet_rm')
