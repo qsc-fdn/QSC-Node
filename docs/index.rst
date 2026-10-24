@@ -41,6 +41,7 @@ Contents
    Configuration <configuration>
    Usage <usage>
    Development <development>
+   Benchmarks <benchmarks>
    Upstream sync <upstream>
    API Reference <api/modules>
    Contributions & Help <contributing>
