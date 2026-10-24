@@ -24,7 +24,7 @@ def calc_coeff(dev_config: DevConfig) -> Decimal:
 
     >>> from qsc.core import config
     >>> calc_coeff(config.dev)
-    Decimal('1.664087503734056374552843909E-7')
+    Decimal('1.702633800927926271171240670E-7')
     """
     return dev_config.coin_remaining_at_genesis.ln() / get_total_blocks(dev_config)
 
@@ -39,13 +39,13 @@ def remaining_emission(block_n, dev_config: DevConfig) -> Decimal:
 
     >>> from qsc.core import config
     >>> remaining_emission(0, config.dev)
-    Decimal('40000000000000000')
+    Decimal('60000000000000000')
     >>> remaining_emission(1, config.dev)
-    Decimal('39999993343650538')
+    Decimal('59999989784198064')
     >>> remaining_emission(2, config.dev)
-    Decimal('39999986687302185')
+    Decimal('59999979568397867')
     >>> remaining_emission(100, config.dev)
-    Decimal('39999334370536850')
+    Decimal('59998978428416279')
     """
 
     coeff = calc_coeff(dev_config)
@@ -57,22 +57,22 @@ def block_reward(block_number: int, dev_config: DevConfig) -> Decimal:
     """
     :return: Block reward in shors for block number
 
+    The full remaining-emission decay is paid to the miner; the genesis coinbase
+    (block 0) is ``supplied_coins`` instead. The emission pool therefore adds
+    exactly ``coin_remaining_at_genesis`` over the complete emission period.
+
     >>> from qsc.core import config
     >>> block_reward(1, config.dev)
-    Decimal('6656349462')
+    Decimal('10215801936')
     >>> block_reward(2, config.dev)
-    Decimal('6656348353')
+    Decimal('10215800197')
     >>> block_reward(3, config.dev)
-    Decimal('6656347246')
+    Decimal('10215798457')
     >>> N = 40
     >>> tmp_sum = sum(block_reward(b, config.dev) for b in range(1, N))
     >>> tmp_est = remaining_emission(0, config.dev) - remaining_emission(N-1, config.dev)
     >>> tmp_est - tmp_sum
     Decimal('0')
     """
-    factor = Decimal('0.4')
-    if block_number < dev_config.hard_fork_heights[1]:
-        factor = Decimal('1')
-
-    reward = factor * (remaining_emission(block_number - 1, dev_config) - remaining_emission(block_number, dev_config))
+    reward = remaining_emission(block_number - 1, dev_config) - remaining_emission(block_number, dev_config)
     return reward.quantize(Decimal('1.'), rounding=decimal.ROUND_DOWN)

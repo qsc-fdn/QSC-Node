@@ -4,11 +4,14 @@
 """
 Regenerate the genesis block with stateless SLH-DSA keys (critical tier).
 
-The genesis transfer is re-signed by a fresh SLH-DSA master key, the premine
-recipients and the coinbase address are fresh SLH-DSA keys, and the block
-header hash is recomputed. The new secret keys are written OUTSIDE the
-repository (default ~/.qsc/genesis_keys.json, mode 0600) - it is the
-operator's responsibility to back them up.
+Mainnet: a fresh treasury key receives the 40M genesis coinbase and sends 30M
+to 10 founder keys (3M each); the treasury keeps 10M. The remaining 60M is the
+miner emission pool, represented by the 100M max-supply account. Testnet uses
+the daily ML-DSA-44 treasury key and no founder transfer.
+
+The secret keys are written OUTSIDE the repository (default
+~/.qsc/genesis_keys.json, mode 0600) - it is the operator's responsibility to
+back them up.
 
 Usage:
     PYTHONPATH=src python tools/create_genesis.py                    # mainnet
@@ -40,11 +43,6 @@ DEFAULT_KEYS_PATH = os.path.expanduser(os.path.join('~', '.qsc', 'genesis_keys.j
 DEFAULT_TESTNET_KEYS_PATH = os.path.expanduser(os.path.join('~', '.qsc', 'testnet_genesis_keys.json'))
 
 
-def _load_existing_genesis():
-    with open(MAIN_GENESIS) as f:
-        return yaml.safe_load(f)
-
-
 def _key_record(key):
     return {
         'scheme': key.hash_function,
@@ -54,14 +52,21 @@ def _key_record(key):
     }
 
 
-def _dump_keys(master, coinbase, recipients, amounts, path):
+def _dump_keys(treasury, founders, amounts, path):
+    supplied = int(config.dev.supplied_coins)
     payload = {
-        'scheme': coinbase.hash_function,
+        'scheme': treasury.hash_function,
         'warning': 'GENESIS SECRET KEYS - never commit or share.',
-        'master': _key_record(master) if master is not None else None,
-        'coinbase': _key_record(coinbase),
-        'premine': [dict(_key_record(k), amount=amount)
-                    for k, amount in zip(recipients, amounts)],
+        'treasury': _key_record(treasury),
+        'founders': [dict(_key_record(k), amount=amount)
+                     for k, amount in zip(founders, amounts)],
+        'allocation': {
+            'max_supply_qrl': str(int(config.dev.max_coin_supply)),
+            'genesis_qrl': str(supplied // 10 ** 9),
+            'founders_qrl': str(sum(amounts) // 10 ** 9),
+            'treasury_qrl': str((supplied - sum(amounts)) // 10 ** 9),
+            'emission_qrl': str(int(config.dev.coin_remaining_at_genesis)),
+        },
     }
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp_path = path + '.tmp'
@@ -94,12 +99,12 @@ def _build_block(prev_headerhash, timestamp, transactions, coinbase_address, sup
         config.dev.supplied_coins = previous
 
 
-def _set_genesis_balance(block, genesis_balances):
+def _set_max_supply_account(block, total_shor):
+    """The 32-byte zero account holds max supply; the genesis coinbase debits it."""
     block._data.ClearField('genesis_balance')
-    for balance in genesis_balances:
-        entry = block._data.genesis_balance.add()
-        entry.address = base64.b64decode(balance['address'])
-        entry.balance = int(balance['balance'])
+    entry = block._data.genesis_balance.add()
+    entry.address = b'\x00' * 32
+    entry.balance = int(total_shor)
 
 
 def _update_config_hash(header_hash: bytes):
@@ -125,17 +130,16 @@ def _regenerate_testnet(args):
     scheme = getattr(config.user, 'daily_signature_scheme', slhdsa.DAILY_SCHEME)
     if scheme not in slhdsa.SCHEMES:
         raise SystemExit('Testnet genesis requires a stateless daily scheme, got: %s' % scheme)
-    coinbase = slhdsa.KeyPair.generate(scheme)
-    amount = int(existing['transactions'][0]['coinbase']['amount'])
+    treasury = slhdsa.KeyPair.generate(scheme)
     prev_headerhash = base64.b64decode(existing['header']['hashHeaderPrev'])
     timestamp = int(existing['header']['timestampSeconds'])
 
-    block = _build_block(prev_headerhash, timestamp, [], coinbase.address, supplied_coins=amount)
-    _set_genesis_balance(block, existing['genesisBalance'])
+    block = _build_block(prev_headerhash, timestamp, [], treasury.address)
+    _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
 
     print('network:     testnet')
-    print('scheme:      ', coinbase.hash_function)
-    print('coinbase:    ', coinbase.qaddress)
+    print('scheme:      ', treasury.hash_function)
+    print('treasury:    ', treasury.qaddress)
     print('genesis hash:', base64.b64encode(block.headerhash).decode())
 
     if args.dry_run:
@@ -143,7 +147,7 @@ def _regenerate_testnet(args):
         return
 
     _write_yaml(TESTNET_GENESIS, block)
-    _dump_keys(None, coinbase, [], [], args.keys_path)
+    _dump_keys(treasury, [], [], args.keys_path)
     print('wrote:       ', TESTNET_GENESIS)
     print('keys:        ', args.keys_path)
 
@@ -169,35 +173,36 @@ def main():
         _regenerate_testnet(args)
         return
 
-    existing = _load_existing_genesis()
-    amounts = [int(a) for a in existing['transactions'][1]['transfer']['amounts']]
-    genesis_balances = existing['genesisBalance']
-    if len(genesis_balances) != 1:
-        raise SystemExit('Unexpected genesisBalance layout: %d entries' % len(genesis_balances))
+    supplied = int(config.dev.supplied_coins)
+    founders_total = supplied * 3 // 4
+    amounts = [founders_total // 10] * 10
+    if sum(amounts) >= supplied:
+        raise SystemExit('Premine must be smaller than the genesis allocation')
 
-    master = slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME)
-    coinbase = slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME)
-    recipients = [slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME) for _ in amounts]
+    treasury = slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME)
+    founders = [slhdsa.KeyPair.generate(slhdsa.CRITICAL_SCHEME) for _ in amounts]
 
-    transfer_tx = TransferTransaction.create(addrs_to=[k.address for k in recipients],
+    transfer_tx = TransferTransaction.create(addrs_to=[k.address for k in founders],
                                              amounts=amounts,
                                              message_data=None,
                                              fee=0,
-                                             xmss_pk=master.pk)
-    transfer_tx.sign(master)
+                                             xmss_pk=treasury.pk)
+    transfer_tx.sign(treasury)
 
     block = _build_block(config.user.genesis_prev_headerhash,
                          config.user.genesis_timestamp,
                          [transfer_tx],
-                         coinbase.address)
-    _set_genesis_balance(block, genesis_balances)
+                         treasury.address)
+    _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
 
     header_hash = block.headerhash
     print('scheme:      ', slhdsa.CRITICAL_SCHEME)
-    print('master:      ', master.qaddress)
-    print('coinbase:    ', coinbase.qaddress)
-    for key, amount in zip(recipients, amounts):
-        print('premine:     ', key.qaddress, amount)
+    print('treasury:    ', treasury.qaddress,
+          '(holds %s QRL after the premine transfer)' % ((supplied - sum(amounts)) // 10 ** 9))
+    for key, amount in zip(founders, amounts):
+        print('founder:     ', key.qaddress, amount // 10 ** 9, 'QRL')
+    print('emission:    ', config.dev.coin_remaining_at_genesis, 'QRL to miners over %s years' %
+          config.dev.complete_emission_time_span_in_years)
     print('genesis hash:', base64.b64encode(header_hash).decode())
 
     if args.dry_run:
@@ -207,7 +212,7 @@ def main():
     _write_yaml(MAIN_GENESIS, block)
     _write_yaml(TEST_GENESIS, block)
     new_b64 = _update_config_hash(header_hash)
-    _dump_keys(master, coinbase, recipients, amounts, args.keys_path)
+    _dump_keys(treasury, founders, amounts, args.keys_path)
     print('wrote:       ', MAIN_GENESIS)
     print('wrote:       ', TEST_GENESIS)
     print('updated:     ', CONFIG_PY, '(base64_string = %s)' % new_b64)

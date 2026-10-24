@@ -538,16 +538,23 @@ class ChainManager:
 
             for tx_idx in range(1, len(genesis_block.transactions)):
                 tx = Transaction.from_pbdata(genesis_block.transactions[tx_idx])
+                for addr in tx.addrs_to:
+                    if addr not in state_container.addresses_state:
+                        state_container.addresses_state[addr] = OptimizedAddressState.get_default(addr)
                 if tx.addr_from not in state_container.addresses_state:
                     state_container.addresses_state[tx.addr_from] = OptimizedAddressState.get_default(tx.addr_from)
-                state_container.addresses_state[tx.addr_from]._data.balance = GenesisBlock().genesis_balance[0].balance
                 tx.apply(self._state, state_container)
+
+            expected_supply = int(config.dev.supplied_coins)
 
             state_container.paginated_tx_hash.put_paginated_data(None)
 
             AddressState.put_addresses_state(self._state, state_container.addresses_state)
             state_container.paginated_bitfield.put_addresses_bitfield(None)
             TransactionMetadata.update_tx_metadata(self._state, genesis_block, None)
+            if self._state.total_coin_supply != expected_supply:
+                raise Exception('Genesis supply mismatch: tracked %s, expected %s' %
+                                (self._state.total_coin_supply, expected_supply))
             self._state.update_mainchain_height(0, None)
         else:
             self._last_block = self.get_block_by_number(height)
@@ -628,6 +635,7 @@ class ChainManager:
                 a = OptimizedAddressState.get_optimized_address_state(self._state, config.dev.coinbase_address)
                 if a.balance != coinbase_balance:
                     raise Exception('Unexpected Coinbase balance')
+
                 self._state.put_state_version()
             if state_version < 3:
                 # Adding extra block reward lost in block #2078158
@@ -637,6 +645,8 @@ class ChainManager:
                 coinbase_addr.put_optimized_addresses_state(self._state, addresses_state)
 
                 self._state.put_state_version()
+
+        return True
 
     def _update_chainstate(self, block: Block, batch):
         """
@@ -667,6 +677,16 @@ class ChainManager:
         :return: [Added successfully, fork_flag]
         """
         batch = self._state.batch
+
+        max_supply = int(dev_config.max_coin_supply * dev_config.shor_per_quanta)
+        block_reward_amount = int(block_reward(block.block_number, dev_config))
+        current_supply = self._state.total_coin_supply
+        if isinstance(current_supply, int) and current_supply + block_reward_amount > max_supply:
+            logger.error('Block #%s would exceed the maximum coin supply (%s > %s)',
+                         block.block_number,
+                         current_supply + block_reward_amount,
+                         max_supply)
+            return False
 
         if self._last_block.headerhash == block.prev_headerhash:
             if not self._apply_state_changes(block, batch):

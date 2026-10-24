@@ -306,7 +306,7 @@ class DevConfig(object):
         self.trust_min_msgcount = 10
         self.trust_min_conntime = 10
 
-        self.supplied_coins = 60000000 * (10 ** 9) # original: 65000000
+        self.supplied_coins = 40000000 * (10 ** 9) # 30M founders + 10M treasury
 
         # ======================================
         #      STATE VERSION
@@ -416,7 +416,7 @@ class DevConfig(object):
 
     @property
     def coin_remaining_at_genesis(self):
-        return decimal.Decimal(self.pbdata.chain.max_coin_supply - 60000000) # original: 65000000
+        return decimal.Decimal(self.pbdata.chain.max_coin_supply - 40000000) # 60M miner emission
 
     @property
     def mining_nonce_offset(self):
@@ -616,7 +616,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "inHaR2yojAf8i3uUcUJz6Gq0mxBwQncXJ+7iuXFaLi0=" # NOTE: needs change if genesis.yml changed!
+base64_string = "u/hBW/30H3E1Ce1D1BFpXaa6Jz6F6Y3zGULrUqPqD5o=" # NOTE: needs change if genesis.yml changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string
