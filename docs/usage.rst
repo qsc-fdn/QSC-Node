@@ -69,6 +69,20 @@ Examples::
     qsc-cli wallet_add --hash_function xmss_mt           # XMSS^MT fallback
     qsc-cli wallet_add --height 10 --hash_function sha2_256  # legacy XMSS
 
+Recovery
+~~~~~~~~
+
+``wallet_recover`` restores XMSS / XMSS^MT from a 102-character hexseed (or the
+34-word mnemonic), SLH-DSA from a 256-character hexseed, and ML-DSA from its
+hexseed **plus** ``--public_key`` (an ML-DSA public key cannot be derived from
+its secret key)::
+
+    qsc-cli wallet_recover --seed-type hexseed
+    qsc-cli wallet_recover --seed-type hexseed --public_key <pk-hex>
+
+``wallet_secret`` also prints the public key for stateless addresses, which is
+what makes an ML-DSA backup recoverable.
+
 Wallet daemon
 -------------
 

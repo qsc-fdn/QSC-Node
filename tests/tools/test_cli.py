@@ -80,6 +80,43 @@ class TestCLI_Wallet_Gen(TestCase):
         self.assertEqual(20, wallet["addresses"][0]["height"])
         self.assertEqual(1, wallet["addresses"][0]["signatureType"])
 
+    def test_wallet_recover_slhdsa_hexseed(self):
+        self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=slh_dsa_sha2_256s"])
+        original = open_wallet()["addresses"][0]
+        os.remove("wallet.json")
+
+        result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
+                                    input='\n'.join([original["hexseed"], 'y']))
+        self.assertEqual(result.exit_code, 0)
+        recovered = open_wallet()["addresses"][0]
+        self.assertEqual(original["address"], recovered["address"])
+        self.assertEqual(original["hexseed"], recovered["hexseed"])
+        self.assertTrue(recovered["pk"])
+
+    def test_wallet_recover_mldsa_hexseed_with_public_key(self):
+        self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=ml_dsa_44"])
+        original = open_wallet()["addresses"][0]
+        os.remove("wallet.json")
+
+        result = self.runner.invoke(qrl_cli,
+                                    ["wallet_recover", "--seed-type=hexseed",
+                                     "--public_key", original["pk"]],
+                                    input='\n'.join([original["hexseed"], 'y']))
+        self.assertEqual(result.exit_code, 0)
+        recovered = open_wallet()["addresses"][0]
+        self.assertEqual(original["address"], recovered["address"])
+        self.assertEqual(original["hexseed"], recovered["hexseed"])
+        self.assertEqual(original["pk"], recovered["pk"])
+
+    def test_wallet_recover_mldsa_requires_public_key(self):
+        self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=ml_dsa_44"])
+        hexseed = open_wallet()["addresses"][0]["hexseed"]
+        os.remove("wallet.json")
+
+        result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
+                                    input=hexseed + '\n')
+        self.assertIn('requires --public_key', result.output)
+
     def test_wallet_gen_different_height(self):
         result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4", "--hash_function=sha2_256"])
         wallet = open_wallet()
@@ -173,7 +210,7 @@ class TestCLI(TestCase):
         wallet_orig = open_wallet("wallet_orig.json")
         result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
                                     input='\n'.join([wallet_orig["addresses"][0]["hexseed"] + "deadbeef", 'y']))
-        self.assertIn('Hexseed must be of only', result.output)
+        self.assertIn('Hexseed must be', result.output)
         self.assertFalse(os.path.exists("wallet.json"))
 
         # If the recovered address is already in the wallet, it should react in this way.
