@@ -17,10 +17,12 @@ Status:
   token balances, slaves, lattice keys, multisig records, paginated indexes and
   the OTS bitfield, with a read-your-writes overlay for block-time changes.
 * **phase 3a (proof API): done** - ``PublicAPI.GetAccountProof`` returns the
-  canonical account value and 256 siblings for the current tip, verified by
+  canonical account value and 256 siblings, verified by
   ``verify_account_proof``.
-* **phase 3b (sync): next** - historical proofs, then snapshot/headers-first
-  sync.
+* **phase 3b (historical proofs): done** - nodes/leaves are content-addressed
+  and immutable, so any retained block root can still produce a proof; startup
+  loads the tip root instead of rebuilding the tree.
+* **phase 3c (sync): next** - snapshot and headers-first sync.
 
 Design
 ------

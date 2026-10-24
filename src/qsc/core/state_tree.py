@@ -254,3 +254,152 @@ class PersistentStateTree:
             child_prefix = key_int >> (DEPTH - 1 - level)
             siblings.append(self._read_node(level + 1, child_prefix ^ 1))
         return {'key': key, 'value': self.get_value(key), 'siblings': siblings}
+
+
+NODE_TABLE = b'SMTN'
+LEAF_TABLE = b'SMTL'
+
+
+class ContentAddressedStateTree:
+    """Immutable, content-addressed SMT nodes; enables historical proofs.
+
+    Nodes are stored as ``node_hash -> left || right`` and leaves as
+    ``leaf_hash -> value``. Old nodes are never deleted, so any retained root can
+    still produce inclusion/non-inclusion proofs. A block's writes go to the
+    supplied LevelDB batch; a rejected block discards the batch and rolls the
+    in-memory root/caches back.
+    """
+
+    def __init__(self, db, batch=None, root: bytes = None):
+        self._db = db
+        self._batch = batch
+        self._root = bytes(root) if root is not None else EMPTY[DEPTH]
+        self._start_root = self._root
+        self._nodes = {}
+        self._leaves = {}
+
+    def set_batch(self, batch):
+        self._batch = batch
+
+    def begin(self):
+        self._start_root = self._root
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        self._root = self._start_root
+        self._nodes.clear()
+        self._leaves.clear()
+
+    @property
+    def root(self) -> bytes:
+        return self._root
+
+    def check_root(self, root: bytes = None):
+        root = bytes(root if root is not None else self._root)
+        if root != EMPTY[DEPTH]:
+            self._read_node(root)
+        return True
+
+    def _read_node(self, node_hash: bytes):
+        cached = self._nodes.get(node_hash)
+        if cached is not None:
+            return cached
+        data = self._db.get_raw(NODE_TABLE + node_hash)
+        if len(data) != 64:
+            raise ValueError('Invalid SMT node')
+        children = (bytes(data[:32]), bytes(data[32:]))
+        self._nodes[node_hash] = children
+        return children
+
+    def _read_leaf(self, leaf: bytes):
+        if leaf in self._leaves:
+            return self._leaves[leaf]
+        try:
+            value = bytes(self._db.get_raw(LEAF_TABLE + leaf))
+        except KeyError:
+            value = None
+        self._leaves[leaf] = value
+        return value
+
+    def _write_node(self, node_hash: bytes, left: bytes, right: bytes):
+        if node_hash in self._nodes:
+            return
+        self._nodes[node_hash] = (left, right)
+        self._db.put_raw(NODE_TABLE + node_hash, left + right, self._batch)
+
+    def _write_leaf(self, leaf: bytes, value: bytes):
+        if value is None or leaf in self._leaves:
+            return
+        self._leaves[leaf] = value
+        self._db.put_raw(LEAF_TABLE + leaf, value, self._batch)
+
+    def update(self, key: bytes, value: bytes = None):
+        if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
+            raise ValueError('SMT key must be 32 bytes')
+        key = bytes(key)
+        key_int = int.from_bytes(key, 'big')
+
+        siblings = []
+        node = self._root
+        for level in range(DEPTH):
+            height = DEPTH - level
+            if node == EMPTY[height]:
+                left = right = EMPTY[height - 1]
+            else:
+                left, right = self._read_node(node)
+            bit = (key_int >> (DEPTH - 1 - level)) & 1
+            if bit == 0:
+                sibling, child = right, left
+            else:
+                sibling, child = left, right
+            siblings.append(sibling)
+            node = child
+
+        leaf = leaf_hash(key, value)
+        self._write_leaf(leaf, value)
+        child = leaf
+        for level in range(DEPTH - 1, -1, -1):
+            bit = (key_int >> (DEPTH - 1 - level)) & 1
+            sibling = siblings[level]
+            if bit == 0:
+                left, right = child, sibling
+            else:
+                left, right = sibling, child
+            node = node_hash(left, right)
+            height = DEPTH - level
+            if node != EMPTY[height]:
+                self._write_node(node, left, right)
+            child = node
+        self._root = child
+
+    def update_many(self, items):
+        for key, value in items:
+            self.update(key, value)
+
+    def prove_at(self, root: bytes, key: bytes) -> dict:
+        key = bytes(key)
+        if len(key) != 32:
+            raise ValueError('SMT key must be 32 bytes')
+        key_int = int.from_bytes(key, 'big')
+        siblings = []
+        node = bytes(root)
+        for level in range(DEPTH):
+            height = DEPTH - level
+            if node == EMPTY[height]:
+                left = right = EMPTY[height - 1]
+            else:
+                left, right = self._read_node(node)
+            bit = (key_int >> (DEPTH - 1 - level)) & 1
+            if bit == 0:
+                sibling, child = right, left
+            else:
+                sibling, child = left, right
+            siblings.append(sibling)
+            node = child
+        value = self._read_leaf(node) if node != EMPTY[0] else None
+        return {'key': key, 'value': value, 'siblings': list(reversed(siblings))}
+
+    def prove(self, key: bytes) -> dict:
+        return self.prove_at(self._root, key)

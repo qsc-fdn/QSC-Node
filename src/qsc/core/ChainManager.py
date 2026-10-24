@@ -39,6 +39,7 @@ from qsc.core.genesis_state import apply_genesis_transactions
 from qsc.core.state_commitment import (account_value_overlay, address_key, build_persistent_tree,
                                        build_persistent_tree_from_container, is_committed_address,
                                        root_for_container)
+from qsc.core.state_tree import ContentAddressedStateTree
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.PoWValidator import PoWValidator
 from qsc.core.txs.Transaction import Transaction
@@ -539,20 +540,15 @@ class ChainManager:
             self._last_block = self.get_block_by_number(height)
             self.current_difficulty = BlockMetadata.get_block_metadata(self._state,
                                                                        self._last_block.headerhash).block_difficulty
-            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
-            computed_root = self._state_tree.root
-            try:
-                stored_root = self._state._db.get_raw(b'state_root')
-            except KeyError:
-                stored_root = None
-            if stored_root is not None and stored_root != computed_root:
-                raise Exception('State root mismatch on load: stored %s, computed %s' %
-                                (bin2hstr(stored_root), bin2hstr(computed_root)))
-            if self._last_block.blockheader.state_root and \
-                    bytes(self._last_block.blockheader.state_root) != computed_root:
-                raise Exception('Tip state root mismatch: header %s, computed %s' %
-                                (bin2hstr(self._last_block.blockheader.state_root), bin2hstr(computed_root)))
-            self._state._db.put_raw(b'state_root', computed_root)
+            tip_root = bytes(self._last_block.blockheader.state_root)
+            if tip_root:
+                self._state_tree = ContentAddressedStateTree(self._state._db, root=tip_root)
+                self._state_tree.check_root(tip_root)
+            else:
+                # Legacy chain without a committed state root: rebuild once.
+                self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+                tip_root = self._state_tree.root
+            self._state._db.put_raw(b'state_root', tip_root)
             fork_state = self._state.get_fork_state()
             if fork_state:
                 block = Block.get_block(self._state, fork_state.initiator_headerhash)
@@ -1155,7 +1151,7 @@ class ChainManager:
         VoteStats.put_all(self._state, state_container)
 
         if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
+            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         for address, account in state_container.addresses_state.items():
@@ -1212,7 +1208,7 @@ class ChainManager:
             tx.apply(self._state, state_container)
 
         if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
+            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         for address, account in state_container.addresses_state.items():
@@ -1283,7 +1279,7 @@ class ChainManager:
             return False
 
         if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, batch)
+            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         for address, account in state_container.addresses_state.items():
