@@ -42,6 +42,7 @@ Contents
    Usage <usage>
    Development <development>
    Benchmarks <benchmarks>
+   Global network config <network-config>
    Upstream sync <upstream>
    API Reference <api/modules>
    Contributions & Help <contributing>

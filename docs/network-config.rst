@@ -1,0 +1,221 @@
+.. _network-config:
+
+Global network configuration
+============================
+
+QSC nodes need a small amount of shared, updatable information (seeds,
+checkpoints, the update channel, and announcements about protocol changes).
+That information may be hosted on an untrusted cloud server. This page
+describes a safe design and, more importantly, how to keep it manageable.
+
+The reference implementation lives in ``qsc.network_manifest`` and
+``tools/qsc_config.py``.
+
+Core rule
+---------
+
+**Consensus-critical values are never mutated by a remote fetch.** A cloud
+config can distribute *hints and operational policy*; a change to the genesis
+hash, the signature rules or the block rules is a protocol upgrade that the
+software must already support and that takes effect at a block height.
+
+Three classes of settings
+-------------------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Class
+     - Examples
+     - How it changes
+   * - **immutable**
+     - genesis hash, address format, network id
+     - Only by a new network/genesis and a new software line. A mismatch is
+       fatal: the node refuses to start or refuses the manifest. Never merged.
+   * - **consensus**
+     - supported signature schemes, activation heights, block limits, OTS
+       reserve
+     - Announced by the manifest, enforced at an activation height by
+       software that already implements the rule. Never applied on fetch.
+   * - **operational**
+     - seeds, signed checkpoints, update channel URL, API endpoints
+     - Applied live from a signed manifest, from a fixed whitelist, and
+       always overridable locally.
+
+If a key appears in more than one class, update is refused.
+
+Manifest
+--------
+
+A manifest is a JSON document with a canonical encoding, a monotonic sequence,
+a validity window, and threshold signatures. Signatures cover a
+domain-separated canonical encoding of the envelope (``QSC-NETWORK-MANIFEST-V1``
+plus the payload hash), so the payload cannot be swapped after signing.
+
+.. code-block:: json
+
+    {
+      "manifest_version": 1,
+      "network_id": "qsc-mainnet",
+      "sequence": 42,
+      "issued_at": "2026-10-24T00:00:00Z",
+      "expires_at": "2027-01-22T00:00:00Z",
+      "min_client_version": "1.2.0",
+      "payload": {
+        "immutable": {
+          "genesis_header_hash": "<hex>",
+          "address_format": "qrl2-64"
+        },
+        "consensus": {
+          "activation_height": 123456,
+          "signature_schemes": ["ml_dsa_44", "slh_dsa_sha2_256s"]
+        },
+        "operational": {
+          "seeds": ["1.2.3.4", "5.6.7.8"],
+          "update_channel": "https://updates.example/qsc"
+        }
+      },
+      "payload_hash": "<sha256 of canonical payload>",
+      "signatures": [
+        {"key_id": "classical-1", "algorithm": "ed25519", "signature": "<hex>"},
+        {"key_id": "pq-1", "algorithm": "ml_dsa_44", "signature": "<hex>"}
+      ]
+    }
+
+Verification performed by every node, on every fetch
+----------------------------------------------------
+
+1. Structural checks and ``manifest_version``.
+2. ``payload_hash`` matches the canonical payload.
+3. At least ``threshold`` distinct, cryptographically valid signatures from
+   keys in the compiled keyring (fail-closed on any invalid signature).
+4. The manifest is fresh (``issued_at``/``expires_at`` with a small clock-skew
+   tolerance) and its ``sequence`` is greater than the persisted high-water
+   mark (rollback/freeze protection).
+5. ``network_id`` and every ``immutable`` value match the compiled constants.
+6. Only then: keep it as last-known-good, apply whitelisted ``operational``
+   keys, and return the ``consensus`` section for scheduled activation.
+
+Any failure keeps the previous last-known-good manifest until it expires, then
+the node logs loudly and stops trusting remote data. It never fails open, and
+it never needs the config server to start or to validate blocks.
+
+Activation of consensus changes
+-------------------------------
+
+* The manifest announces ``activation_height``; it does not switch behaviour.
+* The software ships support **before** the height. Nodes below
+  ``min_client_version`` must refuse to follow past the activation height
+  (fail-stop) instead of diverging.
+* Run **dual verification** (old and new rules) during the transition; switch
+  acceptance at the height. This is an ordinary hard fork, validated by
+  consensus.
+* Never replace a signature scheme immediately on fetch: on-chain transactions
+  must stay valid under the rules that were active when they were included.
+
+.. warning::
+
+   A remote change to the genesis hash is a **new chain**. A node that adopts
+   it silently partitions from the network. Keep the genesis hash compiled in
+   (``config.genesis_header_hash``) and treat a manifest disagreement as fatal.
+
+Managing the complexity
+-----------------------
+
+Keep the global surface tiny and move the complexity into tooling and CI.
+
+**1. Minimise what is global.** Only a handful of keys belong in the manifest.
+Everything else (ports, wallet policy, mining settings, API toggles) stays in
+``~/.qsc/config.yml`` with compiled defaults. If a setting does not need
+network-wide agreement, it does not belong in the manifest.
+
+**2. Edit one source of truth, generate the rest.** Keep a commented
+``network.yaml`` per network in the repo. CI renders the canonical payload,
+validates the schema and immutability, and produces the manifest. Humans never
+hand-edit signed JSON. Use profiles (``mainnet`` / ``testnet`` / ``devnet``)
+that share a base and override only what differs.
+
+**3. Make review risk-aware.** The reference tool groups changes by class:
+
+.. code-block:: console
+
+    $ qsc-config diff old.json new.json
+    [consensus]
+      activation_height: 1000 -> 2000
+    [operational]
+      seeds: [...] -> [...]
+    NOTE: consensus changes take effect at their activation height only.
+
+``immutable`` changes exit non-zero (CI fails), so a typo cannot fork the
+chain. Add the diff to every config PR.
+
+**4. Threshold signing without heroics.** Generate/keep root keys offline or in
+HSMs; require M-of-N signatures and a **hybrid** classical + post-quantum set
+(``ed25519`` + ``ml_dsa_44``). Use established tooling (HSM/Cloud KMS, an
+offline signing ceremony, or a small signing service that only ever returns a
+signature over an already-reviewed payload hash). Rotate keys in two phases:
+the old threshold signs the new key set, then the new set takes over. Distribute
+the new trust roots with software releases, not with the config server.
+
+**5. Publish append-only and mirror it.** Write each manifest to a transparency
+log and mirror it on several hosts/CDNs. Nodes and monitoring gossip the
+manifest hash and sequence; two different manifests with the same sequence are
+an alarm (equivocation), even if each is correctly signed.
+
+**6. Give operators one screen.** The node should print the effective sequence,
+signers, hash, next activation height and the source of every value at startup
+and on refresh, and support a no-write check::
+
+    qsc-config verify manifest.json --keyring keyring.json --threshold 2 \
+        --expected-immutable immutable.json --last-sequence 41
+    qsc-config show manifest.json
+
+Local overrides are allowed for operational keys only; locked keys cannot be
+overridden. ``--check-config`` renders the diff without applying it.
+
+**7. Separate software delivery.** The manifest may advertise
+``min_client_version`` and ``update_channel``; it must never deliver code.
+Release metadata is protected separately with a TUF-style scheme: threshold
+role keys, expirations, monotonic versions, hash-pinned artifacts and
+reproducible builds. Nodes download to a staging directory and verify; install
+is operator-approved, or automatic only behind that full verification plus a
+staged canary rollout with rollback.
+
+**8. Roll out in stages.** sequence bump → transparency log + mirrors → canary
+nodes → observe → (for consensus changes) activation height → full enforcement.
+Keep a halt switch for non-consensus features; it must never be able to rewrite
+history or bypass verification.
+
+Failure modes
+-------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Failure
+     - Mitigation
+   * - Config host compromised
+     - Untrusted transport; threshold signatures; transparency log; mirrors.
+   * - Signing key compromised
+     - Threshold, HSM, overlap rotation, revocation via software release.
+   * - Replay / rollback / freeze
+     - Monotonic sequence, persisted high-water mark, expiry.
+   * - Split view / partition
+     - Log sequence and hash; gossip; consensus unchanged until activation.
+   * - Clock skew
+     - Height-based activation; wall clock only for validity windows.
+   * - Malicious peer set
+     - Merge hints, cap the share from one source, keep local scoring and
+       overrides (eclipse defence).
+   * - Supply-chain attack on updates
+     - TUF metadata, reproducible builds, staged rollout, separate keys.
+
+What never to do
+----------------
+
+* Mutate the genesis hash or signature rules from a fetched config.
+* Sign with a single key on a single host, or auto-execute binaries served by
+  the config server.
+* Replace the peer set wholesale from remote config.
+* Apply consensus changes on fetch instead of at an activation height.
+* Fail open when verification, freshness or sequence checks fail.
