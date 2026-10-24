@@ -68,8 +68,9 @@ XMSS / XMSS^MT keep the OTS machinery and its reserved-key sweep.
 Genesis and premine keys
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-The genesis block and premine addresses use the critical scheme
-(``slh_dsa_sha2_256s``). ``tools/create_genesis.py`` regenerates the block and
+The mainnet genesis block and premine addresses use the critical scheme
+(``slh_dsa_sha2_256s``); the testnet genesis uses the daily default
+(``ml_dsa_44``). ``tools/create_genesis.py`` regenerates the block and
 re-signs the premine transfer; the new secret keys are written to
 ``~/.qsc/genesis_keys.json`` (mode ``0600``), **outside** the repository. Back
 that file up: without it the premine funds cannot be spent. Regenerating the

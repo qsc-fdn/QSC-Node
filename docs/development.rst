@@ -160,9 +160,12 @@ Regenerate the genesis block (SLH-DSA critical tier)::
 
     PYTHONPATH=src python tools/create_genesis.py --dry-run   # preview
     PYTHONPATH=src python tools/create_genesis.py --force     # write
+    PYTHONPATH=src python tools/create_genesis.py --network testnet  # testnet
 
-The tool rewrites ``src/qsc/core/genesis.yml`` and
-``tests/data/core/genesis.yml``, updates the hardcoded ``base64_string`` in
+Mainnet genesis/premine use the critical SLH-DSA tier; testnet uses the daily
+default (ML-DSA-44). The tool rewrites ``src/qsc/core/genesis.yml`` and
+``tests/data/core/genesis.yml`` (or ``src/qsc/network/testnet/genesis.yml``),
+updates the hardcoded ``base64_string`` in
 ``src/qsc/core/config.py``, and writes the premine secret keys to
 ``~/.qsc/genesis_keys.json`` (keep that file private and backed up).
 

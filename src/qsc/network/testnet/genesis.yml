@@ -1,16 +1,16 @@
+header:
+  hashHeader: MRd3sgTOHr6KzKV+Y2m+Pos5odFtGoktGemnNjB+pGk=
+  timestampSeconds: '1668696491'
+  hashHeaderPrev: RmluYWwgVGVzdG5ldA==
+  rewardBlock: '65000000000000000'
+  merkleRoot: ryl4j8ttrvUBBgGCQ0cEwfc4MmwXdCDJ3O/0eH/WeZ8=
+transactions:
+- masterAddr: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  nonce: '1'
+  transactionHash: ryl4j8ttrvUBBgGCQ0cEwfc4MmwXdCDJ3O/0eH/WeZ8=
+  coinbase:
+    addrTo: m4B+FkVq9Kkt8bQ82iSUI7m5EeJY71uHp4Te97dYYMTcMbMph//g5GUOQWop5X2l06LhhgqFmNy/xYv08gJKZQ==
+    amount: '65000000000000000'
 genesisBalance:
 - address: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   balance: '105000000000000000'
-header:
-  hashHeader: 1nZdbgr36LJbrFhyeZmeFruwvTA4RFk04tnzskqJBB4=
-  hashHeaderPrev: RmluYWwgVGVzdG5ldA==
-  merkleRoot: wquld1GTaqfKWRhAdWpOeREWVdCmlTYIAUrY9eWGwTQ=
-  rewardBlock: '65000000000000000'
-  timestampSeconds: '1668696491'
-transactions:
-- coinbase:
-    addrTo: AQYA3oDYKOMv8cfAHpT2zewSkuiz/0gYQy5+atQfOsdD57loCQog
-    amount: '65000000000000000'
-  masterAddr: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-  nonce: '1'
-  transactionHash: wquld1GTaqfKWRhAdWpOeREWVdCmlTYIAUrY9eWGwTQ=
