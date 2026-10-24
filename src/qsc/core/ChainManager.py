@@ -31,6 +31,7 @@ from qsc.core.PaginatedData import PaginatedData
 from qsc.core.PaginatedBitfield import PaginatedBitfield
 from qsc.core.Indexer import Indexer
 from qsc.core.Block import Block
+from qsc.core.checkpoints import CheckpointError, configured_checkpoints, verify_block
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.DifficultyTracker import DifficultyTracker
 from qsc.core.GenesisBlock import GenesisBlock
@@ -890,6 +891,23 @@ class ChainManager:
 
         return self._try_branch_add_block(block, dev_config, check_stale)
 
+    def verify_checkpoints(self) -> bool:
+        """Check the current mainchain against every signed checkpoint we have."""
+        try:
+            checkpoints = configured_checkpoints()
+        except CheckpointError as exc:
+            logger.error('Invalid signed checkpoints: %s', exc)
+            return False
+        for height in sorted(checkpoints):
+            block = self.get_block_by_number(height)
+            if block is None:
+                continue
+            if bytes(block.headerhash) != checkpoints[height]:
+                logger.error('Mainchain block #%d %s conflicts with the signed checkpoint %s',
+                             height, bin2hstr(block.headerhash), bin2hstr(checkpoints[height]))
+                return False
+        return True
+
     def add_block(self, block: Block, check_stale=True) -> bool:
         """
         Add a block to the chain (thread-safe entry point).
@@ -898,6 +916,12 @@ class ChainManager:
         _add_block. Returns True only if the block was added.
         """
         with self.lock:
+            try:
+                verify_block(block)
+            except CheckpointError as exc:
+                logger.error('Rejecting block #%s: %s', block.block_number, exc)
+                return False
+
             if block.block_number <= self.re_org_limit:
                 logger.debug('Skipping block #%s as beyond re-org limit', block.block_number)
                 return False

@@ -205,6 +205,11 @@ Behaviour:
   ``seeds`` are *merged* into ``config.user.peer_list``; ``update_channel``,
   ``checkpoints`` and ``api_endpoints`` are exposed as
   ``config.user.manifest_*``. Local overrides still win.
+* Signed ``checkpoints`` (``[{"height": 123, "hash": "<hex>"}]``) are enforced
+  twice: ``ChainManager.add_block`` rejects a block at a checkpoint height whose
+  hash differs, and after sync ``verify_checkpoints`` compares the mainchain.
+  A conflict is fail-stop (startup refuses, or a running node stops when a
+  refresh reveals the conflict).
 * The last-known-good manifest and its sequence are cached atomically in
   ``~/.qsc/network_manifest.json``. A restart cannot replay an older manifest.
 * A fetched manifest with a bad signature, a mismatched ``immutable`` value,
@@ -218,6 +223,30 @@ Behaviour:
 * Trust roots live in ``--manifest-keyring``. Ship that file with software
   releases (or provision it out of band); never fetch it from the config
   server.
+
+Software updates
+----------------
+
+Binaries are delivered separately. ``tools/qsc_release.py`` verifies TUF-style
+release metadata: threshold signatures over a domain-separated canonical
+document, an expiry window, a monotonic sequence, and per-artifact size and
+SHA-256. The config server never serves binaries or trust roots, and release
+keys are a separate offline keyring from the manifest keys.
+
+.. code-block:: console
+
+    qsc-release verify release.json --keyring release_keys.json --threshold 2 \
+        --last-sequence 4
+
+    qsc-release check-artifact release.json --keyring release_keys.json \
+        --threshold 2 --name qsc-node-1.3.0.tar.gz \
+        --file ./staging/qsc-node-1.3.0.tar.gz
+
+Workflow: download the metadata and artifact to a staging directory, verify the
+metadata and then the artifact hash, and only then install. Installation is
+operator-approved, or automatic behind the same verification plus a staged
+canary rollout and rollback. Use a TUF-style release process (separate
+root/targets roles, expirations, rotation) for the keyring itself.
 
 Failure modes
 -------------

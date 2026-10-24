@@ -183,6 +183,9 @@ def main():
         if report['status'] == 'error' and report['fatal']:
             logger.error('Refusing to start: network manifest verification failed')
             return False
+        if not chain_manager.verify_checkpoints():
+            logger.error('Refusing to start: mainchain conflicts with a signed checkpoint')
+            return False
 
     #######
     # NOTE: Keep assigned to a variable or might get collected
@@ -203,6 +206,10 @@ def main():
         def _refresh_manifest():
             try:
                 log_report(manifest_manager.refresh())
+                if not chain_manager.verify_checkpoints():
+                    logger.error('Mainchain conflicts with a signed checkpoint; stopping')
+                    reactor.stop()
+                    return
             except Exception as exc:  # never let a refresh kill the node
                 logger.warning('Network manifest refresh failed: %s', exc)
             reactor.callLater(args.manifest_refresh, _refresh_manifest)
