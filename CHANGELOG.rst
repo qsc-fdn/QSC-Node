@@ -22,6 +22,10 @@ Changed
 - Mainnet and testnet genesis blocks were regenerated with the treasury/founder
   layout. ``tools/create_genesis.py`` now writes ``treasury`` and ``founders``
   keys plus an ``allocation`` summary.
+- ``create_genesis.py`` accepts ``--founders-file`` (externally supplied
+  addresses/public keys; amounts in QRL) and ``--treasury-key`` so founders'
+  secret keys never leave their custody and the treasury can use an HSM/offline
+  key. Imported secrets are not copied into the output.
 
 Version 1.2.0
 =============
