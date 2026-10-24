@@ -58,6 +58,11 @@ class TestCoinBase(TestCase):
         self.assertEqual(64, len(tx.addr_to))
         self.assertTrue(tx.validate_size())
 
+    def test_size_limit_caps_large_address(self, m_logger):
+        tx = CoinBase()
+        tx._data.coinbase.addr_to = b'x' * 1000
+        self.assertEqual(133 + 32, tx.max_size_limit)
+
     def test_from_txdict(self, m_logger):
         amount = self.mock_blockheader.block_reward + self.mock_blockheader.fee_reward
         tx = CoinBase.create(config.dev, amount, self.alice.address, self.mock_blockheader.block_number)

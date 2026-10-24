@@ -4,16 +4,19 @@
 import argparse
 import faulthandler
 import os
+import shutil
 import sys
 
 from unittest.mock import MagicMock
-from twisted.internet import reactor
+from twisted.internet import reactor, threads
 from pyqrllib.pyqrllib import hstr2bin, bin2hstr
 
 from qsc.core.AddressState import AddressState
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.manifest_manager import ManifestManager, format_report, log_report
+from qsc.crypto.slhdsa import SCHEMES as PQ_SIGNATURE_SCHEMES, XMSS_MT_SCHEME
+from qsc.crypto.xmss import hash_functions
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.misc import ntp, logger, set_logger
 from qsc.core.qrlnode import QRLNode
@@ -48,8 +51,10 @@ def parse_arguments():
                         help="Signed network manifest (file path or https URL)")
     parser.add_argument('--manifest-keyring', dest='manifest_keyring', default=None,
                         help="JSON keyring of trusted manifest signing keys")
-    parser.add_argument('--manifest-threshold', dest='manifest_threshold', type=int, default=1,
-                        help="Number of valid manifest signatures required")
+    parser.add_argument('--manifest-threshold', dest='manifest_threshold', type=int, default=2,
+                        help="Number of valid manifest signatures required (>= 2)")
+    parser.add_argument('--allow-single-signer', dest='allow_single_signer', action='store_true',
+                        default=False, help="Development only: allow a single manifest signer")
     parser.add_argument('--manifest-refresh', dest='manifest_refresh', type=int, default=0,
                         help="Manifest refresh interval in seconds (0 disables)")
     parser.add_argument('--check-config', dest='check_config', action='store_true', default=False,
@@ -94,7 +99,20 @@ def main():
     logger.info("QSC Path: %s", args.qsc_dir)
     config.user.qsc_dir = os.path.expanduser(os.path.normpath(args.qsc_dir) + qsc_dir_post_fix)
     config.create_path(config.user.qsc_dir, copy_files)
+    # create_path only copies into a fresh directory; make sure an existing
+    # testnet directory still gets the (network-specific) genesis/config.
+    for src in copy_files:
+        dst = os.path.join(config.user.qsc_dir, os.path.basename(src))
+        if not os.path.exists(dst):
+            shutil.copy(src, dst)
     config.user.load_yaml(config.user.config_path)
+
+    valid_schemes = set(PQ_SIGNATURE_SCHEMES) | set(hash_functions) | {XMSS_MT_SCHEME}
+    for setting in ('daily_signature_scheme', 'critical_signature_scheme'):
+        value = getattr(config.user, setting)
+        if value not in valid_schemes:
+            logger.error('Unsupported %s: %r', setting, value)
+            return False
 
     manifest_manager = None
     if args.check_config and not args.manifest:
@@ -104,6 +122,12 @@ def main():
         if not args.manifest_keyring:
             logger.error('--manifest requires --manifest-keyring')
             return False
+        if args.manifest_threshold < 2 and not args.allow_single_signer:
+            logger.error('--manifest-threshold must be >= 2 '
+                         '(use --allow-single-signer for development)')
+            return False
+        if args.allow_single_signer:
+            args.manifest_threshold = 1
         network_id = 'qsc-testnet' if args.network_type == 'testnet' else 'qsc-mainnet'
         expected_immutable = {
             'genesis_header_hash': GenesisBlock().headerhash.hex(),
@@ -204,15 +228,20 @@ def main():
 
     if manifest_manager is not None and args.manifest_refresh > 0:
         def _refresh_manifest():
-            try:
-                log_report(manifest_manager.refresh())
+            def _done(report):
+                log_report(report)
                 if not chain_manager.verify_checkpoints():
                     logger.error('Mainchain conflicts with a signed checkpoint; stopping')
                     reactor.stop()
                     return
-            except Exception as exc:  # never let a refresh kill the node
-                logger.warning('Network manifest refresh failed: %s', exc)
-            reactor.callLater(args.manifest_refresh, _refresh_manifest)
+                reactor.callLater(args.manifest_refresh, _refresh_manifest)
+
+            def _failed(failure):
+                logger.warning('Network manifest refresh failed: %s', failure.getErrorMessage())
+                reactor.callLater(args.manifest_refresh, _refresh_manifest)
+
+            deferred = threads.deferToThread(manifest_manager.refresh)
+            deferred.addCallbacks(_done, _failed)
 
         reactor.callLater(args.manifest_refresh, _refresh_manifest)
 

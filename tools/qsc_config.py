@@ -24,29 +24,36 @@ import sys
 
 from qsc import network_manifest as nm
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 def _load_json(path):
     with open(path) as f:
         return json.load(f)
 
 
-def _write_json(path, value, force=False):
+def _write_json(path, value, force=False, mode=None):
     if os.path.exists(path) and not force:
         raise SystemExit('refusing to overwrite %s (use --force)' % path)
     with open(path, 'w') as f:
         json.dump(value, f, indent=2, sort_keys=True)
         f.write('\n')
+    if mode is not None:
+        os.chmod(path, mode)
 
 
 def _cmd_keygen(args):
+    if os.path.abspath(args.out).startswith(REPO_ROOT + os.sep):
+        raise SystemExit('refusing to write a secret key inside the repository')
     public_key, secret_key = nm.generate_signing_key(args.algorithm)
     _write_json(args.out, {
         'key_id': args.key_id,
         'algorithm': args.algorithm,
         'public_key': public_key.hex(),
         'secret_key': secret_key.hex(),
-    }, args.force)
-    print('wrote %s (%s). Dev key only - never use for production.' % (args.out, args.algorithm))
+    }, args.force, mode=0o600)
+    print('wrote %s (%s, mode 0600). Dev key only - never use for production.' %
+          (args.out, args.algorithm))
 
 
 def _cmd_build(args):

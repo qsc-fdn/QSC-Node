@@ -229,7 +229,6 @@ def core_sign_open(XmssParams params, pk, signature):
 
     # Call the C function
     result = xmssmt.xmssmt_core_sign_open(&params.params, message, &message_len, signature_c, signature_len, pk_c)
-    print(f'-> verification result: {result}')
     if result != 0:
         free(message)
         raise ValueError("Invalid signature or verification failed")

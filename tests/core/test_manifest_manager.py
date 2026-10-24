@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 from unittest import TestCase
+from unittest.mock import patch
 
 from qsc import network_manifest as nm
 from qsc.core import config
@@ -160,3 +161,38 @@ class TestManifestManager(TestCase):
         text = format_report(self._manager(keyring).check())
         self.assertIn('network manifest: verified', text)
         self.assertIn('sequence: 1', text)
+
+
+    def test_malformed_manifest_is_a_clean_error(self):
+        envelope, keyring = make_signed(PAYLOAD)
+        envelope['signatures'] = [None]
+        self._write(envelope)
+        report = self._manager(keyring).refresh()
+        self.assertEqual('error', report['status'])
+        self.assertTrue(report['fatal'])
+        self.assertIn('signature', report['error'].lower())
+
+    def test_http_source_is_rejected(self):
+        report = self._manager({}, source='http://example.invalid/manifest.json').refresh()
+        self.assertEqual('error', report['status'])
+        self.assertTrue(report['fatal'])
+        self.assertIn('https', report['error'])
+
+    def test_cache_write_failure_does_not_apply(self):
+        envelope, keyring = make_signed(PAYLOAD)
+        self._write(envelope)
+        with patch('qsc.core.manifest_manager.atomic_write', side_effect=OSError('disk full')):
+            report = self._manager(keyring).refresh()
+        self.assertEqual('error', report['status'])
+        self.assertFalse(report['fatal'])
+        self.assertEqual([], config.user.peer_list)
+
+    def test_invalid_checkpoints_are_rejected(self):
+        payload = copy.deepcopy(PAYLOAD)
+        payload[nm.OPERATIONAL] = {'checkpoints': [{'height': 1, 'hash': 'zz'}]}
+        envelope, keyring = make_signed(payload)
+        self._write(envelope)
+        report = self._manager(keyring).refresh()
+        self.assertEqual('error', report['status'])
+        self.assertTrue(report['fatal'])
+        self.assertFalse(hasattr(config.user, 'manifest_checkpoints'))

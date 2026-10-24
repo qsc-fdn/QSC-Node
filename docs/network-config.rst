@@ -201,10 +201,18 @@ Node integration
 
 Behaviour:
 
+* ``--manifest-threshold`` defaults to **2**. A single signer is rejected unless
+  the explicit development flag ``--allow-single-signer`` is passed.
+* Remote manifests must use ``https://``; redirects to any other scheme are
+  refused. Fetches use a short timeout and are not performed on the reactor
+  thread.
 * Whitelisted ``operational`` values are applied before ``start_listening``:
   ``seeds`` are *merged* into ``config.user.peer_list``; ``update_channel``,
   ``checkpoints`` and ``api_endpoints`` are exposed as
-  ``config.user.manifest_*``. Local overrides still win.
+  ``config.user.manifest_*``. Local overrides still win. Values are schema
+  validated and capped (256 seeds, 10k checkpoints, HTTPS update channel, 64
+  API endpoints); a malformed manifest is rejected and the last-known-good is
+  kept.
 * Signed ``checkpoints`` (``[{"height": 123, "hash": "<hex>"}]``) are enforced
   twice: ``ChainManager.add_block`` rejects a block at a checkpoint height whose
   hash differs, and after sync ``verify_checkpoints`` compares the mainchain.
@@ -212,10 +220,11 @@ Behaviour:
   refresh reveals the conflict).
 * The last-known-good manifest and its sequence are cached atomically in
   ``~/.qsc/network_manifest.json``. A restart cannot replay an older manifest.
-* A fetched manifest with a bad signature, a mismatched ``immutable`` value,
-  the wrong ``network_id`` or an expired window is **fatal** unless a valid
-  cached manifest exists. Network/IO failures fall back to the cache and never
-  stop block validation.
+* A fetched manifest with a bad signature, malformed fields, invalid
+  checkpoints, a mismatched ``immutable`` value, the wrong ``network_id`` or an
+  expired window is **fatal** unless a valid cached manifest exists. The manifest
+  is validated *before* it is cached or applied. Network/IO failures fall back to
+  the cache and never stop block validation.
 * The ``consensus`` section is only logged (including ``activation_height``);
   it is never applied on fetch.
 * ``--manifest-refresh N`` re-runs verification every ``N`` seconds; ``0``
@@ -241,6 +250,9 @@ keys are a separate offline keyring from the manifest keys.
     qsc-release check-artifact release.json --keyring release_keys.json \
         --threshold 2 --name qsc-node-1.3.0.tar.gz \
         --file ./staging/qsc-node-1.3.0.tar.gz
+
+Artifact names are validated (no path separators, ``..`` or control
+characters) so a metadata file cannot escape the staging directory.
 
 Workflow: download the metadata and artifact to a staging directory, verify the
 metadata and then the artifact hash, and only then install. Installation is
