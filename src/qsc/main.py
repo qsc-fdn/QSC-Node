@@ -14,6 +14,7 @@ from pyqrllib.pyqrllib import hstr2bin, bin2hstr
 from qsc.core.AddressState import AddressState
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
+from qsc.core.finality import FinalityError, load_finality_key
 from qsc.core.manifest_manager import ManifestManager, format_report, log_report
 from qsc.crypto.slhdsa import SCHEMES as PQ_SIGNATURE_SCHEMES, XMSS_MT_SCHEME
 from qsc.crypto.xmss import hash_functions
@@ -55,6 +56,8 @@ def parse_arguments():
                         help="Number of valid manifest signatures required (>= 2)")
     parser.add_argument('--allow-single-signer', dest='allow_single_signer', action='store_true',
                         default=False, help="Development only: allow a single manifest signer")
+    parser.add_argument('--finality-key', dest='finality_key', default=None,
+                        help="JSON finality signing key (key_id, algorithm, secret_key)")
     parser.add_argument('--manifest-refresh', dest='manifest_refresh', type=int, default=0,
                         help="Manifest refresh interval in seconds (0 disables)")
     parser.add_argument('--check-config', dest='check_config', action='store_true', default=False,
@@ -198,6 +201,18 @@ def main():
 
     qrlnode = QRLNode(mining_address=mining_address)
     qrlnode.set_chain_manager(chain_manager)
+    if manifest_manager is not None:
+        qrlnode.set_finality_keyring(manifest_manager.keyring)
+    if args.finality_key:
+        if manifest_manager is None:
+            logger.error('--finality-key requires --manifest/--manifest-keyring')
+            return False
+        try:
+            qrlnode.set_finality_key(load_finality_key(args.finality_key,
+                                                       manifest_manager.keyring))
+        except (OSError, ValueError, FinalityError) as exc:
+            logger.error('Failed to load the finality key: %s', exc)
+            return False
 
     logger.info('-> Node info: %s', qrlnode.get_node_info())
 

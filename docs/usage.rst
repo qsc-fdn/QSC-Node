@@ -102,7 +102,11 @@ Checkpoint fast sync
 --------------------
 
 A signed checkpoint plus a verified state snapshot can bootstrap a node; blocks
-after the checkpoint are validated normally. Nodes archive a verified snapshot
+after the checkpoint are validated normally. Validator nodes that hold a manifest keyring key can add
+``--finality-key finality.json`` to sign per-block finality votes; the key file
+must be mode ``0600`` and match the manifest keyring.
+
+Nodes archive a verified snapshot
 at signed checkpoint heights, so the provider may be past the checkpoint (an
 unarchived checkpoint returns NOT_FOUND)::
 

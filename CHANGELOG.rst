@@ -35,6 +35,9 @@ Changed
 - State history pruning on load (``prune_state_history_on_load``) keeps
   content-addressed history bounded while retaining genesis/checkpoint/tip and
   the last ``state_root_retention_blocks`` roots.
+- Finality phase 1: manifest-keyring validators sign ``(height, headerhash)``
+  votes, finalize a mainchain block at a 2/3 quorum and persist the certificate
+  in ``finality.json``; ``--finality-key`` loads a mode-0600 signing key.
 - Compact-block relay: capable peers receive header + coinbase + short tx ids,
   rebuild from the mempool and fall back to full blocks when a transaction is
   missing or ambiguous. Peer misbehavior scoring bans repeat offenders at

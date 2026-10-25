@@ -15,6 +15,7 @@ from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
+from qsc.core.finality import FinalityManager
 from qsc.core.misc import ntp
 from qsc.core.misc.logger import logger
 from qsc.core.node import POW, SyncState
@@ -53,6 +54,10 @@ class QRLNode:
         self._pow = None
 
         self.mining_address = mining_address
+
+        self.finality_manager = None
+        self._finality_keyring = {}
+        self._finality_key = None
 
         reactor.callLater(10, self.monitor_chain_state)
 
@@ -168,6 +173,12 @@ class QRLNode:
                                                   version=config.dev.version,
                                                   timestamp=ntp.getTime())
 
+        if self.finality_manager is not None and self.sync_state.state == ESyncState.synced:
+            try:
+                self.finality_manager.vote_tip(last_block)
+            except Exception as exc:
+                logger.warning('Could not broadcast finality vote: %s', exc)
+
         self.peer_manager.broadcast_chain_state(node_chain_state=node_chain_state)
         channel = self.peer_manager.get_better_difficulty(block_metadata.cumulative_difficulty)
         logger.debug('Got better difficulty %s', channel)
@@ -179,6 +190,30 @@ class QRLNode:
     # FIXME: REMOVE. This is temporary
     def set_chain_manager(self, chain_manager: ChainManager):
         self._chain_manager = chain_manager
+        self._init_finality_manager()
+
+    def set_finality_keyring(self, keyring: dict):
+        self._finality_keyring = dict(keyring or {})
+        self._init_finality_manager()
+
+    def set_finality_key(self, key: dict):
+        self._finality_key = key
+        if self.finality_manager is not None:
+            self.finality_manager.set_key(key)
+        else:
+            self._init_finality_manager()
+
+    def _init_finality_manager(self):
+        if self._chain_manager is None or not self._finality_keyring:
+            return
+        self.finality_manager = FinalityManager(self._chain_manager,
+                                                self._finality_keyring,
+                                                self._finality_key)
+        self.finality_manager.set_broadcast(self.broadcast_finality_vote)
+
+    def broadcast_finality_vote(self, vote):
+        if self._p2pfactory is not None:
+            self._p2pfactory.broadcast_finality_vote(vote)
 
     ####################################################
     ####################################################

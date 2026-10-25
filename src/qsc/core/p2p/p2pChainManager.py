@@ -22,6 +22,7 @@ class P2PChainManager(P2PBaseObserver):
         channel.register(qsclegacy_pb2.LegacyMessage.PB, self.handle_push_block)
         channel.register(qsclegacy_pb2.LegacyMessage.BH, self.handle_block_height)
         channel.register(qsclegacy_pb2.LegacyMessage.HEADERHASHES, self.handle_node_headerhash)
+        channel.register(qsclegacy_pb2.LegacyMessage.FV, self.handle_finality_vote)
 
     def handle_fetch_block(self, source, message: qsclegacy_pb2.LegacyMessage):  # Fetch Request for block
         """
@@ -146,6 +147,13 @@ class P2PChainManager(P2PBaseObserver):
         except Exception as exc:
             logger.warning('Could not request full block from %s: %s', source.peer, exc)
             source.peer_manager.record_misbehavior(source, 50, 'compact fallback failed')
+
+
+    def handle_finality_vote(self, source, message: qsclegacy_pb2.LegacyMessage):
+        P2PBaseObserver._validate_message(message, qsclegacy_pb2.LegacyMessage.FV)
+        manager = getattr(source.factory._qsc_node, 'finality_manager', None)
+        if manager is not None and not manager.on_vote(message.fvData):
+            logger.debug('Ignored finality vote from %s', source.peer.full_address)
 
     def handle_block_height(self, source, message: qsclegacy_pb2.LegacyMessage):
         """

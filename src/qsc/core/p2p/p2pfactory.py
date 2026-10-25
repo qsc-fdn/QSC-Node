@@ -263,6 +263,9 @@ class P2PFactory(ServerFactory):
                 return
 
             if self._chain_manager.add_block(ready_block, check_stale=False):
+                finality_manager = getattr(self._qsc_node, 'finality_manager', None)
+                if finality_manager is not None:
+                    finality_manager.note_block(ready_block)
                 if self._chain_manager.last_block.headerhash == ready_block.headerhash:
                     self.pow.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
             else:
@@ -544,6 +547,12 @@ class P2PFactory(ServerFactory):
         for peer in self._peer_connections:
             if peer not in ignore_peers:
                 peer.send(data)
+
+    def broadcast_finality_vote(self, vote):
+        message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.FV,
+                                              fvData=vote)
+        for peer in self._peer_connections:
+            peer.send(message)
 
     def broadcast_get_synced_state(self):
         # Request all peers to update their synced status

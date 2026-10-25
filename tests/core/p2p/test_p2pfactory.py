@@ -516,6 +516,15 @@ class TestP2PFactory(TestCase):
         self.assertFalse(result)
 
 
+
+    def test_broadcast_finality_vote(self, m_reactor, m_logger):
+        vote = qsclegacy_pb2.FinalityVote(height=1, headerhash=b'\x33' * 32,
+                                          key_id='v0', algorithm='ed25519',
+                                          signature=b'sig')
+        self.factory.broadcast_finality_vote(vote)
+        for channel in (self.channel_1, self.channel_2, self.channel_3):
+            channel.send.assert_called_once()
+
     def test_broadcast_block_uses_compact_for_capable_peers(self, m_reactor, m_logger):
         alice = get_alice_xmss(4)
         block = Block.create(config.dev, 1, b'\x55' * 32, 0, [], alice.address, None, None, base_fee=0)
