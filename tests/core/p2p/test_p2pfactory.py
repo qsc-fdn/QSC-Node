@@ -29,7 +29,7 @@ from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.generated import qsc_pb2, qsclegacy_pb2
-from tests.misc.helper import replacement_getTime
+from tests.misc.helper import get_alice_xmss, replacement_getTime
 
 logger.initialize_default()
 
@@ -514,6 +514,23 @@ class TestP2PFactory(TestCase):
 
         result = self.factory.add_unprocessed_txn(m_tx, '1.1.1.1')
         self.assertFalse(result)
+
+
+    def test_broadcast_block_uses_compact_for_capable_peers(self, m_reactor, m_logger):
+        alice = get_alice_xmss(4)
+        block = Block.create(config.dev, 1, b'\x55' * 32, 0, [], alice.address, None, None, base_fee=0)
+        self.channel_1.supports_compact_blocks = True
+        self.channel_2.supports_compact_blocks = False
+        self.channel_3.supports_compact_blocks = True
+
+        self.factory.broadcast_block(block)
+
+        self.assertEqual(qsclegacy_pb2.LegacyMessage.CB,
+                         self.channel_1.send.call_args[0][0].mrData.type)
+        self.assertEqual(qsclegacy_pb2.LegacyMessage.BK,
+                         self.channel_2.send.call_args[0][0].mrData.type)
+        self.assertEqual(qsclegacy_pb2.LegacyMessage.CB,
+                         self.channel_3.send.call_args[0][0].mrData.type)
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)

@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import math
 import os
 from collections import OrderedDict
 from enum import Enum
@@ -390,7 +391,14 @@ class P2PPeerManager(P2PBaseObserver):
         channel.loseConnection()
 
     def record_misbehavior(self, channel: P2PProtocol, weight: int, reason: str):
-        channel.misbehavior_score = getattr(channel, 'misbehavior_score', 0) + weight
+        now = ntp.getTime()
+        score = float(getattr(channel, 'misbehavior_score', 0))
+        last = getattr(channel, 'last_misbehavior_time', 0)
+        decay = config.user.peer_misbehavior_decay_seconds
+        if last and decay > 0 and now > last:
+            score *= math.pow(0.5, (now - last) / decay)
+        channel.misbehavior_score = int(score) + weight
+        channel.last_misbehavior_time = now
         logger.warning('Peer %s misbehavior (%s, score %d/%d)',
                        channel.peer.ip, reason, channel.misbehavior_score,
                        config.user.peer_misbehavior_limit)

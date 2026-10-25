@@ -30,7 +30,9 @@ Tier 1
    headers-first sync, peer scoring). *In progress:* header-hash inventory sync
    now pipelines block downloads through a 16-block window with in-order
    application and requests the next header-hash chunk immediately when the
-   peer is still ahead; discovery/gossip/peer scoring remain.
+   peer is still ahead; compact-block relay with mempool reconstruction and
+   fallback, checkpoint snapshot archives, and per-peer misbehavior scoring
+   are in place. libp2p/discv5 and gossipsub remain.
 6. **PQ key management** (ERC-4337, Cosmos vesting). Native rotation/recovery,
    on-chain vesting for founders/treasury, multisig treasury.
 

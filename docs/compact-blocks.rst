@@ -33,6 +33,8 @@ Peer scoring
 ------------
 Malformed blocks and compact blocks add to a per-connection misbehavior score.
 At ``config.user.peer_misbehavior_limit`` (default 100) the peer is banned for
-``ban_minutes``. Hard consensus failures during sync (wrong header hash, invalid
-block, out-of-window duplicate) still ban immediately. Scores are per new
-connection and are not persisted.
+``ban_minutes``. Scores decay by half every
+``config.user.peer_misbehavior_decay_seconds`` (default 600), so a transient
+bad message does not accumulate forever. Hard consensus failures during sync
+(wrong header hash, invalid block, out-of-window duplicate) still ban
+immediately. Scores are per new connection and are not persisted.
