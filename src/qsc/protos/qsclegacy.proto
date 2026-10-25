@@ -35,6 +35,7 @@ message LegacyMessage {
         MC = 20;            // Multi Sig Create Transaction
         MS = 21;            // Multi Sig Spend Transaction
         MV = 22;            // Multi Sig Vote Transaction
+        CB = 23;            // Compact Block
     }
 
     FuncName func_name = 1;
@@ -63,6 +64,7 @@ message LegacyMessage {
         Transaction mcData = 22;
         Transaction msData = 23;
         Transaction mvData = 24;
+        CBData cbData = 25;
     }
 }
 
@@ -73,6 +75,7 @@ message VEData
     string version = 1;
     bytes genesis_prev_hash = 2;
     uint64 rate_limit = 3;
+    bool compact_blocks = 4;
 }
 
 message PLData
@@ -105,6 +108,13 @@ message FBData {
 
 message PBData {
     Block block = 1;
+}
+
+message CBData {
+    bytes hash = 1;                 // hash-key of the registered compact message
+    BlockHeader header = 2;         // full header (small)
+    Transaction coinbase = 3;       // prefilled coinbase transaction
+    repeated bytes short_txids = 4; // first 6 bytes of each non-coinbase tx hash
 }
 
 message SYNCData

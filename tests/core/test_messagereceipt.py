@@ -30,7 +30,8 @@ class TestMessageReceipt(TestCase):
                                             LegacyMessage.SL,
                                             LegacyMessage.MC,
                                             LegacyMessage.MS,
-                                            LegacyMessage.MV])
+                                            LegacyMessage.MV,
+                                            LegacyMessage.CB])
 
     def test_register(self):
         mr = MessageReceipt()

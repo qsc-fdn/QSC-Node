@@ -1,0 +1,38 @@
+=====================
+Compact block relay
+=====================
+Tip blocks are announced as **compact blocks** to peers that advertise support.
+The compact payload contains the full header, the coinbase transaction, and the
+first 6 bytes of every other transaction hash. The receiver rebuilds the block
+from its transaction pool, so transaction signatures (the bulk of a post-quantum
+block) are not retransmitted to peers that already have them.
+
+Capability negotiation
+----------------------
+``VEData.compact_blocks`` is set when a node replies to the version handshake;
+both sides learn the other's capability. Peers that do not advertise it keep
+receiving the existing full-block announcement, so older nodes remain
+compatible.
+
+Reconstruction and fallback
+---------------------------
+The receiver looks up each short transaction id in the merged validated/pending
+pool:
+
+* one match: the transaction is used;
+* no match or an ambiguous (colliding) short id: the receiver requests the full
+  block over the existing ``SFM``/``BK`` path.
+
+The reconstructed block must reproduce the announced header hash and is then
+validated and applied exactly like a full block (PoW, state transition, fees,
+signatures). Compact blocks are a bandwidth optimisation, never a trust
+shortcut. Syncing old blocks still uses the full-block download window because
+historical transactions are not in the mempool.
+
+Peer scoring
+------------
+Malformed blocks and compact blocks add to a per-connection misbehavior score.
+At ``config.user.peer_misbehavior_limit`` (default 100) the peer is banned for
+``ban_minutes``. Hard consensus failures during sync (wrong header hash, invalid
+block, out-of-window duplicate) still ban immediately. Scores are per new
+connection and are not persisted.

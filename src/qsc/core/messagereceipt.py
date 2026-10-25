@@ -57,7 +57,8 @@ class MessageReceipt(object):
                      LegacyMessage.SL,
                      LegacyMessage.MC,
                      LegacyMessage.MS,
-                     LegacyMessage.MV]
+                     LegacyMessage.MV,
+                     LegacyMessage.CB]
 
     services_arg = {
         ######################
@@ -88,6 +89,7 @@ class MessageReceipt(object):
         qsclegacy_pb2.LegacyMessage.MC: 'mcData',
         qsclegacy_pb2.LegacyMessage.MS: 'msData',
         qsclegacy_pb2.LegacyMessage.MV: 'mvData',
+        qsclegacy_pb2.LegacyMessage.CB: 'cbData',
     }
 
     def __init__(self):
@@ -166,7 +168,7 @@ class MessageReceipt(object):
         if block.prev_headerhash != params.prev_headerhash:
             return False
 
-        if block.reveal_hash != params.reveal_hash:
+        if getattr(block, 'reveal_hash', b'') != params.reveal_hash:
             return False
 
         return True
@@ -203,4 +205,4 @@ class MessageReceipt(object):
             if message_request.callLater:
                 return True
 
-        return False
+        return False

@@ -4,7 +4,10 @@ from pyqryptonight.pyqryptonight import UInt256ToString
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.Block import Block
+from qsc.core.BlockHeader import BlockHeader
+from qsc.core.p2p.compact_block import CompactBlockIncomplete, reconstruct_compact
 from qsc.core.p2p.p2pObserver import P2PBaseObserver
+from qsc.core.txs.CoinBase import CoinBase
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 
@@ -14,6 +17,7 @@ class P2PChainManager(P2PBaseObserver):
 
     def new_channel(self, channel):
         channel.register(qsclegacy_pb2.LegacyMessage.BK, self.handle_block)
+        channel.register(qsclegacy_pb2.LegacyMessage.CB, self.handle_compact_block)
         channel.register(qsclegacy_pb2.LegacyMessage.FB, self.handle_fetch_block)
         channel.register(qsclegacy_pb2.LegacyMessage.PB, self.handle_push_block)
         channel.register(qsclegacy_pb2.LegacyMessage.BH, self.handle_block_height)
@@ -57,6 +61,7 @@ class P2PChainManager(P2PBaseObserver):
         except Exception as e:
             logger.error('block rejected - unable to decode serialised data %s', source.peer)
             logger.exception(e)
+            source.peer_manager.record_misbehavior(source, 50, 'invalid pushed block')
 
     def handle_block(self, source, message: qsclegacy_pb2.LegacyMessage):  # block received
         """
@@ -70,6 +75,7 @@ class P2PChainManager(P2PBaseObserver):
         except Exception as e:
             logger.error('block rejected - unable to decode serialised data %s', source.peer)
             logger.exception(e)
+            source.peer_manager.record_misbehavior(source, 50, 'invalid block')
             return
 
         logger.info('>>>Received block from %s %s %s',
@@ -82,6 +88,64 @@ class P2PChainManager(P2PBaseObserver):
 
         source.factory.pow.pre_block_logic(block)  # FIXME: Ignores return value
         source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, message.block)
+
+
+    def handle_compact_block(self, source, message: qsclegacy_pb2.LegacyMessage):
+        """Rebuild a compact block from the mempool, falling back to a full request."""
+        P2PBaseObserver._validate_message(message, qsclegacy_pb2.LegacyMessage.CB)
+        compact = message.cbData
+        if not source.factory.master_mr.isRequested(compact.hash, source):
+            return
+
+        try:
+            block = reconstruct_compact(compact, source.factory._chain_manager.tx_pool)
+        except CompactBlockIncomplete as exc:
+            logger.debug('Compact block incomplete from %s: %s', source.peer, exc)
+            self._request_full_block(source, compact)
+            return
+        except Exception as exc:
+            logger.warning('Invalid compact block from %s: %s', source.peer, exc)
+            source.peer_manager.record_misbehavior(source, 50, 'invalid compact block')
+            return
+
+        logger.info('>>>Rebuilt compact block from %s %s %s',
+                    source.peer.full_address, block.block_number, bin2hstr(block.headerhash))
+
+        try:
+            coinbase = CoinBase.from_pbdata(compact.coinbase)
+            mr_data = qsclegacy_pb2.MRData(hash=block.headerhash,
+                                           type=qsclegacy_pb2.LegacyMessage.BK,
+                                           stake_selector=coinbase.addr_from,
+                                           block_number=block.block_number,
+                                           prev_headerhash=block.prev_headerhash,
+                                           reveal_hash=getattr(block, 'reveal_hash', b''))
+            source.factory.master_mr.add_peer(block.headerhash, qsclegacy_pb2.LegacyMessage.BK, source, mr_data)
+            if not source.factory.master_mr.isRequested(block.headerhash, source, block):
+                self._request_full_block(source, compact)
+                return
+            source.factory.pow.pre_block_logic(block)
+            source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata)
+        except Exception as exc:
+            logger.warning('Could not apply compact block from %s: %s', source.peer, exc)
+            source.peer_manager.record_misbehavior(source, 50, 'compact block apply failed')
+
+    def _request_full_block(self, source, compact: qsclegacy_pb2.CBData):
+        """Request the full block after a compact reconstruction miss."""
+        try:
+            header = BlockHeader(compact.header)
+            coinbase = CoinBase.from_pbdata(compact.coinbase)
+            mr_data = qsclegacy_pb2.MRData(hash=header.headerhash,
+                                           type=qsclegacy_pb2.LegacyMessage.BK,
+                                           stake_selector=coinbase.addr_from,
+                                           block_number=header.block_number,
+                                           prev_headerhash=header.prev_headerhash,
+                                           reveal_hash=b'')
+            source.factory.master_mr.add_peer(header.headerhash, qsclegacy_pb2.LegacyMessage.BK,
+                                              source, mr_data)
+            source.factory.request_full_message(mr_data)
+        except Exception as exc:
+            logger.warning('Could not request full block from %s: %s', source.peer, exc)
+            source.peer_manager.record_misbehavior(source, 50, 'compact fallback failed')
 
     def handle_block_height(self, source, message: qsclegacy_pb2.LegacyMessage):
         """
