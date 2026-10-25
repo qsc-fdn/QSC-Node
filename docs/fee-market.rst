@@ -41,10 +41,11 @@ Transaction validity
 Wallet behaviour
 ----------------
 
-The CLI accepts an explicit ``--fee``. With a non-zero base fee the wallet must
-set at least ``base_fee * tx_size``; query the tip header (``GetBlockByNumber``)
-or the node's current base fee before building a transaction. Base fee 0 keeps
-the current zero-fee workflow valid.
+The wallet daemon queries ``GetNodeState`` and raises the fee to
+``base_fee * tx.size`` before signing, so online transfers keep working when
+the base fee rises. Clients using the daemon do not need to track it. Fully
+offline signing with a bare key still needs an explicit ``--fee``. Base fee 0
+keeps the current zero-fee workflow valid.
 
 Activation
 ----------

@@ -338,6 +338,18 @@ class WalletD:
         resp = self._public_stub.GetAddressState(request=request)
         return AddressState(resp.state)
 
+    def _base_fee(self) -> int:
+        try:
+            info = self._public_stub.GetNodeState(qsc_pb2.GetNodeStateReq()).info
+            return int(info.base_fee)
+        except Exception:
+            return 0
+
+    def ensure_base_fee(self, tx):
+        required = self._base_fee() * tx.size
+        if tx.fee < required:
+            tx._data.fee = required
+
     @ots_locked
     def sign_and_push_transaction(self,
                                   tx,
@@ -360,6 +372,7 @@ class WalletD:
             else:
                 self._wallet.set_slave_ots_index(index, group_index, slave_index, reserved_index)
 
+        self.ensure_base_fee(tx)
         tx.sign(xmss)
         if not tx.validate(True):
             raise Exception("Invalid Transaction")

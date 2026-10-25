@@ -21,6 +21,8 @@ Changed
 - Signed-checkpoint finality: ``ChainManager.finalized_height``/``is_finalized``,
   rejection of blocks at/below a finalized height on a conflicting branch, and
   ``NodeInfo.finalized_height`` in the public API.
+- ``NodeInfo.base_fee``; the wallet daemon raises fees to
+  ``base_fee * tx.size`` before signing, and exposes it to clients.
 
 Version 1.4.0
 =============
