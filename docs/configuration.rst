@@ -86,7 +86,9 @@ State retention
 ``state_root_retention_blocks`` (default ``1000``) controls how many recent
 blocks' state roots remain provable. ``ChainManager.prune_state_history``
 retains genesis, signed checkpoints and this window, then removes
-content-addressed SMT nodes outside it.
+content-addressed SMT nodes outside it. Verified snapshots are archived under
+``<qsc_dir>/state_snapshots/<height>.json`` when a signed checkpoint height is
+reached.
 
 
 Fees

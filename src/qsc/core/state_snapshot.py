@@ -46,6 +46,21 @@ def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
     }
 
 
+def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100) -> dict:
+    accounts = [account for account in snapshot['accounts']
+                if bytes.fromhex(account['address']) > bytes(after)]
+    page = accounts[:limit]
+    return {
+        'header_hash': bytes.fromhex(snapshot['header_hash']),
+        'block_number': int(snapshot['block_number']),
+        'state_root': bytes.fromhex(snapshot['state_root']),
+        'total_coin_supply': int(snapshot['total_coin_supply']),
+        'accounts': page,
+        'next_after': bytes.fromhex(page[-1]['address']) if len(accounts) > limit else b'',
+        'done': len(accounts) <= limit,
+    }
+
+
 def export_snapshot(state, block) -> dict:
     accounts = []
     tree = SparseMerkleTree()

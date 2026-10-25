@@ -114,7 +114,11 @@ Transferring a snapshot
 -----------------------
 
 ``PublicAPI.GetStateSnapshot`` pages accounts by address (``after``/``limit``)
-and returns the canonical value plus raw DB entries for each. The client
+and returns the canonical value plus raw DB entries for each. At signed
+checkpoint heights the node automatically archives a verified snapshot under
+``<qsc_dir>/state_snapshots/<height>.json`` (synchronous, checkpoint cadence);
+``GetStateSnapshot(header_hash=...)`` serves those archived snapshots after the
+node has moved past the checkpoint. The client
 ``fetch_snapshot`` verifies every page against the same header/root and calls
 ``verify_snapshot``. The CLI wraps export/verify/import/download/prune::
 
@@ -123,6 +127,6 @@ and returns the canonical value plus raw DB entries for each. The client
     PYTHONPATH=src python tools/qsc_snapshot.py import \
         --qrldir /tmp/qsc-new --snapshot state.json
 
-Snapshots are served for the current tip; a moving tip across pages is detected
-and the download must be retried. The imported state must still be attached to a
+Snapshots are served for the current tip or an archived checkpoint; a moving
+tip across pages is detected and the download must be retried. The imported state must still be attached to a
 locally synced header chain (headers-first/P2P sync is the next phase).
