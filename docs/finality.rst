@@ -3,7 +3,24 @@
 Finality
 ========
 
-QSC derives finality from the threshold-signed network manifest checkpoints.
+QSC has two finality paths: threshold-signed network-manifest checkpoints
+(operator cadence) and, as a phase-1 step toward bonded finality, signed
+attestation votes from the manifest keyring.
+
+Attestation votes (phase 1)
+---------------------------
+* The validator set is the manifest keyring (``--manifest-keyring``); the quorum
+  is ``ceil(2N/3)`` distinct valid keys.
+* A validator node runs with ``--finality-key key.json`` (``key_id``,
+  ``algorithm``, ``secret_key``, and ``public_key`` for ML-DSA); the key must
+  match the keyring and the file must be mode ``0600``.
+* Each vote signs ``QSC-FINALITY-VOTE-V1 || height || headerhash``. Nodes
+  without a signing key still collect votes.
+* A height becomes final only when the matching mainchain block has quorum; the
+  certificate is persisted in ``<qsc_dir>/finality.json`` and
+  ``ChainManager.set_finalized`` refuses conflicting or unknown blocks.
+* Votes for heights more than 100 ahead of the local tip are ignored, and votes
+  at/below the current finalized height are dropped.
 
 Signed-checkpoint finality
 --------------------------
@@ -20,14 +37,14 @@ Signed-checkpoint finality
 Limitations
 -----------
 
-* Finality cadence is the checkpoint cadence (operator/signers), not per-block.
-* It is a fail-stop safety rule, not a bonded consensus protocol: there is no
-  slashing or validator set yet.
-* A node that never obtains a signed checkpoint has finalized height 0.
+* Attestation finality uses a static, permissioned keyring and has no bonds or
+  slashing; a compromised quorum can finalize a conflicting chain. Checkpoint
+  finality remains the fail-stop rule.
+* A node with no checkpoint and no quorum votes has finalized height 0.
 
 Next
 ----
 
-Bonded stakeholder/validator attestations over checkpoints (Decred-style
-PoW+PoS or Casper-FFG-like) for per-epoch finality, slashing and fast
-confirmations.
+Bonded stakeholder/validator attestations (Decred-style PoW+PoS or
+Casper-FFG-like) with stake locking, unbonding, 2/3 stake-weighted quorum and
+slashing, replacing the static manifest keyring.

@@ -69,6 +69,8 @@ class ChainManager:
         self._checkpoints_cache = {}
         self._state_tree = None
         self.validate_state_root = True
+        self._finality_height = 0
+        self._finality_hash = None
 
     @property
     def re_org_limit(self):
@@ -666,6 +668,8 @@ class ChainManager:
 
                 self._state.put_state_version()
 
+        self._load_finality()
+
         if getattr(config.user, 'prune_state_history_on_load', True):
             try:
                 deleted = self.prune_state_history()
@@ -1032,26 +1036,79 @@ class ChainManager:
                     roots.add(bytes(block.blockheader.state_root))
         except CheckpointError:
             pass
+        if self._finality_height:
+            block = self.get_block_by_number(self._finality_height)
+            if block is not None:
+                roots.add(bytes(block.blockheader.state_root))
         deleted = self._state_tree.prune(roots, batch)
         if batch is not None:
             self._state.write_batch(batch)
         return deleted
 
     def finalized_height(self) -> int:
-        """Highest signed checkpoint height present on the mainchain."""
+        """Highest signed checkpoint or quorum-attested height on the mainchain."""
         try:
             checkpoints = configured_checkpoints()
         except CheckpointError:
-            return 0
+            checkpoints = {}
         finalized = 0
         for height, expected in sorted(checkpoints.items()):
             block = self.get_block_by_number(height)
             if block is not None and bytes(block.headerhash) == expected:
                 finalized = height
+        if self._finality_height > finalized:
+            block = self.get_block_by_number(self._finality_height)
+            if block is not None and (
+                    self._finality_hash is None or
+                    bytes(block.headerhash) == self._finality_hash):
+                finalized = self._finality_height
         return finalized
 
     def is_finalized(self, height: int) -> bool:
         return height <= self.finalized_height()
+
+    def set_finalized(self, height: int, headerhash: bytes) -> bool:
+        """Record a quorum-attested mainchain block and persist the certificate."""
+        with self.lock:
+            height = int(height)
+            headerhash = bytes(headerhash)
+            if height <= self._finality_height:
+                if height == self._finality_height and self._finality_hash != headerhash:
+                    logger.error('Conflicting finality certificate at #%d', height)
+                    return False
+                return height == self._finality_height
+            block = self.get_block_by_number(height)
+            if block is None or bytes(block.headerhash) != headerhash:
+                logger.warning('Refusing to finalize unknown/fork block #%d', height)
+                return False
+            self._finality_height = height
+            self._finality_hash = headerhash
+            try:
+                from qsc.core.misc.fileutils import atomic_write
+                os.makedirs(config.user.qsc_dir, exist_ok=True)
+                path = os.path.join(config.user.qsc_dir, 'finality.json')
+                atomic_write(path, json.dumps({'height': height,
+                                               'hash': headerhash.hex()},
+                                              sort_keys=True).encode('utf-8'))
+            except OSError as exc:
+                logger.warning('Could not persist finality certificate: %s', exc)
+            return True
+
+    def _load_finality(self):
+        path = os.path.join(config.user.qsc_dir, 'finality.json')
+        try:
+            with open(path) as finality_file:
+                data = json.load(finality_file)
+            height = int(data['height'])
+            headerhash = bytes.fromhex(data['hash'])
+        except (OSError, ValueError, TypeError, KeyError):
+            return
+        block = self.get_block_by_number(height)
+        if block is None or bytes(block.headerhash) != headerhash:
+            logger.warning('Ignoring finality certificate that does not match the mainchain')
+            return
+        self._finality_height = height
+        self._finality_hash = headerhash
 
     def verify_checkpoints(self) -> bool:
         """Check the current mainchain against every signed checkpoint we have."""

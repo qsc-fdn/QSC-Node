@@ -243,6 +243,11 @@ class POW(ConsensusMechanism):
                 logger.debug('Block Rejected %s %s', block.block_number, bin2hstr(block.headerhash))
                 return False
 
+            node = getattr(self.p2p_factory, '_qsc_node', None)
+            finality_manager = getattr(node, 'finality_manager', None)
+            if finality_manager is not None:
+                finality_manager.note_block(block)
+
             reactor.callLater(0, self.broadcast_block, block)
         logger.debug('LOCK - RELEASE - pre_block_logic')
 

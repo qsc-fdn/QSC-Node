@@ -24,8 +24,10 @@ Tier 1
    Python threads (~0.8x) and process pools (~0.1x) regress ML-DSA verification
    (0.13 ms); native/Rust or parallel state execution is required.
 4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). *In progress:*
-   signed-checkpoint finality (`finalized_height`, reorg rejection, API);
-   bonded validator/stakeholder attestations remain.
+   signed-checkpoint finality (`finalized_height`, reorg rejection, API) and
+   phase-1 keyring attestation votes (2/3 quorum, persisted finality
+   certificate, `--finality-key`); bonded stake-weighted attestations and
+   slashing remain.
 5. **P2P modernization** (libp2p/discv5, gossipsub, compact blocks,
    headers-first sync, peer scoring). *In progress:* header-hash inventory sync
    now pipelines block downloads through a 16-block window with in-order

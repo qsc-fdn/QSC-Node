@@ -36,6 +36,7 @@ message LegacyMessage {
         MS = 21;            // Multi Sig Spend Transaction
         MV = 22;            // Multi Sig Vote Transaction
         CB = 23;            // Compact Block
+        FV = 24;            // Finality Vote
     }
 
     FuncName func_name = 1;
@@ -65,6 +66,7 @@ message LegacyMessage {
         Transaction msData = 23;
         Transaction mvData = 24;
         CBData cbData = 25;
+        FinalityVote fvData = 26;
     }
 }
 
@@ -115,6 +117,15 @@ message CBData {
     BlockHeader header = 2;         // full header (small)
     Transaction coinbase = 3;       // prefilled coinbase transaction
     repeated bytes short_txids = 4; // first 6 bytes of each non-coinbase tx hash
+}
+
+message FinalityVote {
+    uint64 height = 1;
+    bytes headerhash = 2;
+    string key_id = 3;
+    string algorithm = 4;
+    bytes signature = 5;
+    uint64 timestamp = 6;
 }
 
 message SYNCData
