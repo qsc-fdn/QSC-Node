@@ -124,3 +124,11 @@ class TestFinalityVotes(TestCase):
         self.assertTrue(manager.on_vote(self._vote(1, height=2,
                                                   headerhash=self.block_two.headerhash)))
         self.assertEqual(2, self.chain_manager.finalized_height())
+
+
+    def test_equivocating_validator_is_excluded(self):
+        manager = FinalityManager(self.chain_manager, self.keyring)
+        self.assertFalse(manager.on_vote(self._vote(0)))
+        self.assertFalse(manager.on_vote(self._vote(0, headerhash=self.block_two.headerhash)))
+        self.assertFalse(manager.on_vote(self._vote(1)))
+        self.assertEqual(0, self.chain_manager.finalized_height())

@@ -38,6 +38,8 @@ Changed
 - Finality phase 1: manifest-keyring validators sign ``(height, headerhash)``
   votes, finalize a mainchain block at a 2/3 quorum and persist the certificate
   in ``finality.json``; ``--finality-key`` loads a mode-0600 signing key.
+  A validator that signs conflicting hashes at one height is excluded from
+  quorum (equivocation detection; slashing is not implemented yet).
 - Compact-block relay: capable peers receive header + coinbase + short tx ids,
   rebuild from the mempool and fall back to full blocks when a transaction is
   missing or ambiguous. Peer misbehavior scoring bans repeat offenders at

@@ -134,6 +134,8 @@ class FinalityManager:
         self._keyring = dict(keyring or {})
         self._threshold = quorum_threshold(self._keyring)
         self._votes = {}
+        self._first_vote = {}
+        self._equivocated = set()
         self._key = key
         self._broadcast = None
         self._last_voted = None
@@ -160,6 +162,16 @@ class FinalityManager:
         if height > self._chain_manager.height + FINALITY_VOTE_WINDOW:
             return False
         if height <= self._chain_manager.finalized_height():
+            return False
+        if vote.key_id in self._equivocated:
+            return False
+        first = self._first_vote.setdefault((height, vote.key_id), headerhash)
+        if first != headerhash:
+            self._equivocated.add(vote.key_id)
+            for signers in self._votes.values():
+                signers.discard(vote.key_id)
+            logger.error('Validator %s equivocated at #%d; ignoring its votes',
+                         vote.key_id, height)
             return False
         self._votes.setdefault((height, headerhash), set()).add(vote.key_id)
         return self._try_finalize(height, headerhash)
