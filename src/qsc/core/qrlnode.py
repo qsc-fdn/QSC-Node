@@ -987,6 +987,9 @@ class QRLNode:
             finalized = self._chain_manager.finalized_height()
             if isinstance(finalized, int):
                 info.finalized_height = finalized
+            base_fee = self._chain_manager.last_block.blockheader.base_fee
+            if isinstance(base_fee, int):
+                info.base_fee = base_fee
         return info
 
     def get_block_timeseries(self, block_count) -> Iterator[qsc_pb2.BlockDataPoint]:
