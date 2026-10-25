@@ -245,7 +245,8 @@ class P2PPeerManager(P2PBaseObserver):
                 func_name=qsclegacy_pb2.LegacyMessage.VE,
                 veData=qsclegacy_pb2.VEData(version=config.dev.version,
                                             genesis_prev_hash=config.user.genesis_prev_headerhash,
-                                            rate_limit=config.user.peer_rate_limit))
+                                            rate_limit=config.user.peer_rate_limit,
+                                            compact_blocks=True))
 
             source.send(msg)
             return
@@ -264,6 +265,7 @@ class P2PPeerManager(P2PBaseObserver):
             return
 
         source.rate_limit = min(config.user.peer_rate_limit, message.veData.rate_limit)
+        source.supports_compact_blocks = bool(message.veData.compact_blocks)
 
         if message.veData.genesis_prev_hash != config.user.genesis_prev_headerhash:
             logger.warning('%s genesis_prev_headerhash mismatch', source.peer)
@@ -386,6 +388,14 @@ class P2PPeerManager(P2PBaseObserver):
         self._banned_peer_ips.add(channel.peer.ip)
         logger.warning('Banned %s', channel.peer.ip)
         channel.loseConnection()
+
+    def record_misbehavior(self, channel: P2PProtocol, weight: int, reason: str):
+        channel.misbehavior_score = getattr(channel, 'misbehavior_score', 0) + weight
+        logger.warning('Peer %s misbehavior (%s, score %d/%d)',
+                       channel.peer.ip, reason, channel.misbehavior_score,
+                       config.user.peer_misbehavior_limit)
+        if channel.misbehavior_score >= config.user.peer_misbehavior_limit:
+            self.ban_channel(channel)
 
     def add_channel_to_ignore_incoming_tx(self, channel: P2PProtocol):
         self._ignore_tx_from_ips[channel.peer.ip] = ntp.getTime() + config.user.ignore_tx_duration_seconds

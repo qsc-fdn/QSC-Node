@@ -17,6 +17,7 @@ from qsc.core.messagereceipt import MessageReceipt
 from qsc.core.misc import ntp, logger
 from qsc.core.node import SyncState
 from qsc.core.p2p.block_download import BlockDownloadWindow
+from qsc.core.p2p.compact_block import build_compact
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
@@ -485,13 +486,37 @@ class P2PFactory(ServerFactory):
         self.register_and_broadcast(legacy_type, tx.get_message_hash(), tx.pbdata)
 
     def broadcast_block(self, block: Block):
-        # logger.info('<<<Transmitting block: ', block.headerhash)
+        """Announce a compact block to capable peers, full block otherwise."""
         data = qsclegacy_pb2.MRData()
         data.stake_selector = block.transactions[0].public_key
         data.block_number = block.block_number
         data.prev_headerhash = bytes(block.prev_headerhash)
 
-        self.register_and_broadcast(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata, data)
+        self.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata)
+        try:
+            compact = build_compact(block)
+            self.master_mr.register(qsclegacy_pb2.LegacyMessage.CB, compact.hash, compact)
+        except Exception as exc:
+            logger.warning('Could not build compact block for #%s: %s', block.block_number, exc)
+            compact = None
+
+        for peer in self._peer_connections:
+            if compact is not None and getattr(peer, 'supports_compact_blocks', False):
+                mr_data = qsclegacy_pb2.MRData(hash=compact.hash,
+                                               type=qsclegacy_pb2.LegacyMessage.CB,
+                                               stake_selector=data.stake_selector,
+                                               block_number=data.block_number,
+                                               prev_headerhash=data.prev_headerhash,
+                                               reveal_hash=b'')
+            else:
+                mr_data = qsclegacy_pb2.MRData(hash=block.headerhash,
+                                               type=qsclegacy_pb2.LegacyMessage.BK,
+                                               stake_selector=data.stake_selector,
+                                               block_number=data.block_number,
+                                               prev_headerhash=data.prev_headerhash,
+                                               reveal_hash=b'')
+            peer.send(qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.MR,
+                                                  mrData=mr_data))
 
     def register_and_broadcast(self, msg_type, msg_hash: bytes, pbdata, data=None):
         self.master_mr.register(msg_type, msg_hash, pbdata)

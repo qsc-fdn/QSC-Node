@@ -42,6 +42,8 @@ class P2PProtocol(Protocol):
         self._public_port = 0
 
         self._peer_list_already_handled = False
+        self.supports_compact_blocks = False
+        self.misbehavior_score = 0
 
     @property
     def peer(self):

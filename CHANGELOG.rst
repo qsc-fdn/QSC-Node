@@ -35,6 +35,10 @@ Changed
 - State history pruning on load (``prune_state_history_on_load``) keeps
   content-addressed history bounded while retaining genesis/checkpoint/tip and
   the last ``state_root_retention_blocks`` roots.
+- Compact-block relay: capable peers receive header + coinbase + short tx ids,
+  rebuild from the mempool and fall back to full blocks when a transaction is
+  missing or ambiguous. Peer misbehavior scoring bans repeat offenders at
+  ``config.user.peer_misbehavior_limit``.
 
 Version 1.4.0
 =============
