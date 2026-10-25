@@ -666,6 +666,14 @@ class ChainManager:
 
                 self._state.put_state_version()
 
+        if getattr(config.user, 'prune_state_history_on_load', True):
+            try:
+                deleted = self.prune_state_history()
+                if deleted:
+                    logger.info('Pruned %d stale state-tree entries', deleted)
+            except Exception as exc:
+                logger.warning('State history pruning failed on load: %s', exc)
+
         return True
 
     def _update_chainstate(self, block: Block, batch):

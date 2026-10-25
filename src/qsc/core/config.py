@@ -81,6 +81,7 @@ class UserConfig(object):
         # Signature scheme policy: SLH-DSA for critical/high-value use,
         # ML-DSA-44 for daily use, XMSS^MT ('xmss_mt') as the daily fallback.
         self.state_root_retention_blocks = 1000
+        self.prune_state_history_on_load = True
         self.daily_signature_scheme = 'ml_dsa_44'
         self.critical_signature_scheme = 'slh_dsa_sha2_256s'
 
