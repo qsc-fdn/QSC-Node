@@ -30,6 +30,7 @@ from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
 from qsc.core.txs.LatticeTransaction import LatticeTransaction
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
@@ -210,10 +211,37 @@ class QRLNode:
                                                 self._finality_keyring,
                                                 self._finality_key)
         self.finality_manager.set_broadcast(self.broadcast_finality_vote)
+        self.finality_manager.set_on_equivocation(self._submit_slash_evidence)
 
     def broadcast_finality_vote(self, vote):
         if self._p2pfactory is not None:
             self._p2pfactory.broadcast_finality_vote(vote)
+
+    def _submit_slash_evidence(self, first_vote, conflicting_vote):
+        entry = self._finality_keyring.get(first_vote.key_id)
+        if not isinstance(entry, dict):
+            return
+        from qsc.crypto.misc import address_from_pk
+        stake_address = address_from_pk(bytes.fromhex(entry['public_key']))
+        staked = self._chain_manager.get_staked_balance(stake_address)
+        unbonding = self._chain_manager.get_unbonding_balance(stake_address)
+        if staked + unbonding == 0:
+            return
+        unbonding_height = self._chain_manager.get_unbonding_height(stake_address)
+        tx = SlashTransaction.create(bytes.fromhex(entry['public_key']),
+                                     first_vote.algorithm,
+                                     first_vote.height,
+                                     first_vote.headerhash, first_vote.signature,
+                                     conflicting_vote.headerhash,
+                                     conflicting_vote.signature,
+                                     staked, unbonding, unbonding_height, fee=0)
+        base_fee = self._chain_manager.next_base_fee(self._chain_manager.last_block)
+        required_fee = int(base_fee) * tx.size
+        if required_fee <= staked + unbonding:
+            tx._data.fee = required_fee
+            tx._data.transaction_hash = tx.generate_txhash()
+        if self._p2pfactory is not None:
+            self._p2pfactory.add_unprocessed_txn(tx, '127.0.0.1')
 
     ####################################################
     ####################################################

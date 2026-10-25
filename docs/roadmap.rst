@@ -26,8 +26,9 @@ Tier 1
 4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). *In progress:*
    signed-checkpoint finality (`finalized_height`, reorg rejection, API) and
    phase-1 keyring attestation votes (2/3 quorum, persisted finality
-   certificate, `--finality-key`); bonded stake-weighted attestations and
-   slashing remain.
+   certificate, `--finality-key`) plus bonded staking (10,000 QRL minimum,
+   14-day unbonding, 2/3 stake-weighted quorum) and 100% equivocation
+   slashing; governance of the parameters and validator operations remain.
 5. **P2P modernization** (libp2p/discv5, gossipsub, compact blocks,
    headers-first sync, peer scoring). *In progress:* header-hash inventory sync
    now pipelines block downloads through a 16-block window with in-order

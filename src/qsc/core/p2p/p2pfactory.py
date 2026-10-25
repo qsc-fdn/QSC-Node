@@ -23,6 +23,10 @@ from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
+from qsc.core.txs.StakeTransaction import StakeTransaction
+from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
+from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.LatticeTransaction import LatticeTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
@@ -484,6 +488,8 @@ class P2PFactory(ServerFactory):
             legacy_type = qsclegacy_pb2.LegacyMessage.MS
         elif isinstance(tx, MultiSigVote):
             legacy_type = qsclegacy_pb2.LegacyMessage.MV
+        elif isinstance(tx, (StakeTransaction, UnstakeTransaction, WithdrawStakeTransaction, SlashTransaction)):
+            legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
         else:
             raise ValueError('Invalid Transaction Type')
         self.register_and_broadcast(legacy_type, tx.get_message_hash(), tx.pbdata)

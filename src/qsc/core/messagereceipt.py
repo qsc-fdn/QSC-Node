@@ -58,7 +58,8 @@ class MessageReceipt(object):
                      LegacyMessage.MC,
                      LegacyMessage.MS,
                      LegacyMessage.MV,
-                     LegacyMessage.CB]
+                     LegacyMessage.CB,
+                     LegacyMessage.FINALITY]
 
     services_arg = {
         ######################
@@ -90,6 +91,7 @@ class MessageReceipt(object):
         qsclegacy_pb2.LegacyMessage.MS: 'msData',
         qsclegacy_pb2.LegacyMessage.MV: 'mvData',
         qsclegacy_pb2.LegacyMessage.CB: 'cbData',
+        qsclegacy_pb2.LegacyMessage.FINALITY: 'finalityData',
     }
 
     def __init__(self):

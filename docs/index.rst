@@ -44,6 +44,7 @@ Contents
    Tokenomics <tokenomics>
    Fee market <fee-market>
    Finality <finality>
+   Bonded staking <staking>
    Compact blocks <compact-blocks>
    Roadmap <roadmap>
    State commitment <state-commitment>

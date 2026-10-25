@@ -45,9 +45,10 @@ Limitations
   finality remains the fail-stop rule.
 * A node with no checkpoint and no quorum votes has finalized height 0.
 
-Next
-----
-
-Bonded stakeholder/validator attestations (Decred-style PoW+PoS or
-Casper-FFG-like) with stake locking, unbonding, 2/3 stake-weighted quorum and
-slashing, replacing the static manifest keyring.
+Bonded phase 2
+--------------
+``StakeTransaction``/``UnstakeTransaction``/``WithdrawStakeTransaction`` and
+100% equivocation ``SlashTransaction`` add bonded stake, a 14-day unbonding
+period and a 10,000 QRL minimum. When eligible bonded stake exists, the finality
+quorum is two thirds of that stake; otherwise the phase-1 keyring count quorum
+is used. See :ref:`staking`.

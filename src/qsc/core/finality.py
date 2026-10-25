@@ -15,8 +15,10 @@ import os
 import struct
 import time
 
+from qsc.core import config
 from qsc.core.misc import logger
 from qsc.crypto import slhdsa
+from qsc.crypto.misc import address_from_pk
 from qsc.generated import qsclegacy_pb2
 
 DOMAIN = b'QSC-FINALITY-VOTE-V1'
@@ -45,10 +47,17 @@ def _verify_one(algorithm: str, public_key: bytes, message: bytes, signature: by
             Ed25519PublicKey.from_public_bytes(public_key).verify(signature, message)
             return True
         if algorithm in slhdsa.SCHEMES:
-            return bool(slhdsa.SCHEMES[algorithm].verify(public_key, message, signature))
+            slhdsa.SCHEMES[algorithm].verify(public_key, message, signature)
+            return True
     except Exception:
         return False
     return False
+
+
+def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
+                          headerhash: bytes, signature: bytes) -> bool:
+    return _verify_one(algorithm, bytes(public_key),
+                       vote_bytes(height, headerhash), bytes(signature))
 
 
 def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict) -> bool:
@@ -134,8 +143,12 @@ class FinalityManager:
         self._keyring = dict(keyring or {})
         self._threshold = quorum_threshold(self._keyring)
         self._votes = {}
+        self._stake_weights_cache = None
+        self._stake_cache_height = None
         self._first_vote = {}
+        self._first_vote_obj = {}
         self._equivocated = set()
+        self._on_equivocation = None
         self._key = key
         self._broadcast = None
         self._last_voted = None
@@ -150,6 +163,9 @@ class FinalityManager:
 
     def set_broadcast(self, func):
         self._broadcast = func
+
+    def set_on_equivocation(self, func):
+        self._on_equivocation = func
 
     def on_vote(self, vote: qsclegacy_pb2.FinalityVote) -> bool:
         if not self._keyring or self._threshold == 0:
@@ -172,7 +188,15 @@ class FinalityManager:
                 signers.discard(vote.key_id)
             logger.error('Validator %s equivocated at #%d; ignoring its votes',
                          vote.key_id, height)
+            if self._on_equivocation is not None:
+                first_vote = self._first_vote_obj.get((height, vote.key_id))
+                if first_vote is not None:
+                    try:
+                        self._on_equivocation(first_vote, vote)
+                    except Exception as exc:
+                        logger.warning('Could not submit slashing evidence: %s', exc)
             return False
+        self._first_vote_obj.setdefault((height, vote.key_id), vote)
         self._votes.setdefault((height, headerhash), set()).add(vote.key_id)
         return self._try_finalize(height, headerhash)
 
@@ -195,9 +219,32 @@ class FinalityManager:
             self._broadcast(vote)
         return vote
 
+    def _stake_weights(self):
+        height = self._chain_manager.height
+        if self._stake_weights_cache is not None and self._stake_cache_height == height:
+            return self._stake_weights_cache
+        weights = {}
+        for key_id, entry in self._keyring.items():
+            try:
+                address = address_from_pk(bytes.fromhex(entry.get('public_key', '')))
+                staked = self._chain_manager.get_staked_balance(address)
+            except Exception:
+                continue
+            if staked >= int(config.dev.finality_min_stake):
+                weights[key_id] = staked
+        self._stake_weights_cache = weights
+        self._stake_cache_height = height
+        return weights
+
     def _try_finalize(self, height: int, headerhash: bytes) -> bool:
         signers = self._votes.get((height, headerhash), set())
-        if len(signers) < self._threshold:
+        weights = self._stake_weights()
+        total_stake = sum(weights.values())
+        if total_stake > 0:
+            signed_stake = sum(weights.get(signer, 0) for signer in signers)
+            if signed_stake < (2 * total_stake + 2) // 3:
+                return False
+        elif len(signers) < self._threshold:
             return False
         block = self._chain_manager.get_block_by_number(height)
         if block is None or bytes(block.headerhash) != headerhash:

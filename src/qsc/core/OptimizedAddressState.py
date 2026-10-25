@@ -78,6 +78,33 @@ class OptimizedAddressState(object):
         return self._data.balance
 
     @property
+    def staked_balance(self):
+        return self._data.staked_balance
+
+    @property
+    def unbonding_balance(self):
+        return self._data.unbonding_balance
+
+    @property
+    def unbonding_height(self):
+        return self._data.unbonding_height
+
+    def update_staked_balance(self, value, subtract=False):
+        if subtract:
+            self._data.staked_balance -= value
+        else:
+            self._data.staked_balance += value
+
+    def update_unbonding_balance(self, value, subtract=False):
+        if subtract:
+            self._data.unbonding_balance -= value
+        else:
+            self._data.unbonding_balance += value
+
+    def set_unbonding_height(self, height):
+        self._data.unbonding_height = int(height)
+
+    @property
     def ots_bitfield_used_page(self):
         return self._data.ots_bitfield_used_page
 

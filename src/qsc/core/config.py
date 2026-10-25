@@ -346,6 +346,13 @@ class DevConfig(object):
         self.shor_per_quanta = decimal.Decimal(10 ** 9)
 
         # ======================================
+        # FINALITY / STAKING
+        # ======================================
+        self.stake_activation_height = 0
+        self.stake_unbonding_blocks = 14 * 24 * 60  # 14 days at a 60s target
+        self.finality_min_stake = int(10000 * self.shor_per_quanta)
+
+        # ======================================
         # # FOUNDATION MULTI-SIG ADDRESSES
         # # ======================================
         # self.percentage = 100  # multiplier for foundation_address_threshold_percentage to keep it an integer
