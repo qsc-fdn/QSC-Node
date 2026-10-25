@@ -102,7 +102,9 @@ Checkpoint fast sync
 --------------------
 
 A signed checkpoint plus a verified state snapshot can bootstrap a node; blocks
-after the checkpoint are validated normally::
+after the checkpoint are validated normally. Nodes archive a verified snapshot
+at signed checkpoint heights, so the provider may be past the checkpoint (an
+unarchived checkpoint returns NOT_FOUND)::
 
     PYTHONPATH=src python tools/qsc_fastsync.py --qrldir /tmp/qsc-fast \
         --server 127.0.0.1:19009 --manifest network.json \

@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import json
 import traceback
 from collections import OrderedDict
 import os
@@ -14,7 +15,7 @@ from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
 from qsc.core.state_commitment import address_key
-from qsc.core.state_snapshot import snapshot_page
+from qsc.core.state_snapshot import snapshot_page, snapshot_page_from_dict
 from qsc.core.AddressState import AddressState
 from qsc.core.misc import logger, ntp
 from qsc.core.qrlnode import QRLNode
@@ -667,15 +668,27 @@ class PublicAPIService(PublicAPIServicer):
         logger.debug("[PublicAPI] GetStateSnapshot")
         chain_manager = self.qrlnode._chain_manager
         tip = chain_manager.last_block
-        if request.header_hash and bytes(request.header_hash) != tip.headerhash:
-            if context is not None:
-                context.set_code(grpc.StatusCode.NOT_FOUND)
-                context.set_details('snapshots are available for the current tip only')
-            return qsc_pb2.GetStateSnapshotResp()
-
         limit = request.limit or 100
         limit = min(max(int(limit), 1), 1000)
-        page = snapshot_page(chain_manager._state, tip, bytes(request.after), limit)
+        if request.header_hash and bytes(request.header_hash) != tip.headerhash:
+            block = chain_manager.get_block(bytes(request.header_hash))
+            archived = None
+            if block is not None:
+                path = os.path.join(config.user.qsc_dir, 'state_snapshots',
+                                    '%d.json' % block.block_number)
+                try:
+                    with open(path) as snapshot_file:
+                        archived = json.load(snapshot_file)
+                except (OSError, ValueError):
+                    archived = None
+            if archived is None or archived.get('header_hash') != bytes(request.header_hash).hex():
+                if context is not None:
+                    context.set_code(grpc.StatusCode.NOT_FOUND)
+                    context.set_details('snapshot is not available for this block')
+                return qsc_pb2.GetStateSnapshotResp()
+            page = snapshot_page_from_dict(archived, bytes(request.after), limit)
+        else:
+            page = snapshot_page(chain_manager._state, tip, bytes(request.after), limit)
 
         response = qsc_pb2.GetStateSnapshotResp()
         response.header_hash = page['header_hash']

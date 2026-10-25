@@ -6,6 +6,8 @@
 Adding and validating blocks, fork detection and recovery, and applying/reverting
 transaction state changes against the state DB.
 """
+import json
+import os
 import sys
 import threading
 from collections import OrderedDict
@@ -738,7 +740,29 @@ class ChainManager:
 
         self._state.write_batch(batch)
 
+        if self._last_block.headerhash == block.headerhash:
+            self._archive_checkpoint_snapshot(block)
+
         return True
+
+    def _archive_checkpoint_snapshot(self, block: Block):
+        """Persist a verified state snapshot when a signed checkpoint is reached."""
+        try:
+            if block.block_number == 0 or block.block_number not in configured_checkpoints():
+                return
+            if configured_checkpoints()[block.block_number] != block.headerhash:
+                return
+            from qsc.core.state_snapshot import export_snapshot
+            import json
+            snapshot = export_snapshot(self._state, block)
+            directory = os.path.join(config.user.qsc_dir, 'state_snapshots')
+            os.makedirs(directory, exist_ok=True)
+            filename = os.path.join(directory, '%d.json' % block.block_number)
+            from qsc.core.misc.fileutils import atomic_write
+            atomic_write(filename, json.dumps(snapshot, sort_keys=True).encode('utf-8'))
+        except Exception as exc:
+            logger.warning('Could not archive checkpoint snapshot #%s: %s',
+                           block.block_number, exc)
 
     def _remove_block_from_mainchain(self, block: Block, latest_block_number: int, batch) -> bool:
         # Reverting Dev Config to older state, if any new config

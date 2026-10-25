@@ -29,6 +29,9 @@ Changed
 - Continuous header-hash streaming: when a sync chunk ends and the peer is still
   ahead, the node immediately requests the next chunk instead of waiting for the
   30s chain-state monitor.
+- Checkpoint snapshot archive: a verified snapshot is written at each signed
+  checkpoint height and ``GetStateSnapshot`` serves archived historical
+  checkpoints, so fast-sync providers can be past the checkpoint.
 
 Version 1.4.0
 =============
