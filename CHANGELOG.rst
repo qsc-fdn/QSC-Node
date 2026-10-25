@@ -23,6 +23,9 @@ Changed
   ``NodeInfo.finalized_height`` in the public API.
 - ``NodeInfo.base_fee``; the wallet daemon raises fees to
   ``base_fee * tx.size`` before signing, and exposes it to clients.
+- Pipelined P2P block download: a 16-block request window
+  (``config.user.block_download_window``) with out-of-order buffering and
+  in-order validation/application during header-hash inventory sync.
 
 Version 1.4.0
 =============

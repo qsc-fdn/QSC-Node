@@ -27,7 +27,9 @@ Tier 1
    signed-checkpoint finality (`finalized_height`, reorg rejection, API);
    bonded validator/stakeholder attestations remain.
 5. **P2P modernization** (libp2p/discv5, gossipsub, compact blocks,
-   headers-first sync, peer scoring).
+   headers-first sync, peer scoring). *In progress:* header-hash inventory sync
+   now pipelines block downloads through a 16-block window with in-order
+   application; discovery/gossip/peer scoring remain.
 6. **PQ key management** (ERC-4337, Cosmos vesting). Native rotation/recovery,
    on-chain vesting for founders/treasury, multisig treasury.
 

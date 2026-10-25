@@ -19,6 +19,7 @@ from qsc.core.misc import logger
 from qsc.core.node import POW
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
+from qsc.core.p2p.block_download import BlockDownloadWindow
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.qrlnode import QRLNode
@@ -620,18 +621,20 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
             block_number=1,
             headerhashes=[bhstr2bin('123456'), bhstr2bin('deadbeef'), bhstr2bin('abcdef')]
         )
-        self.factory._last_requested_block_number = 1
+        self.factory._syncing_enabled = True
+        self.factory._block_download = BlockDownloadWindow(1, 3, 16)
 
     def test_peer_fetch_block_we_dont_already_have_the_block(self, m_reactor, m_logger):
         """
         Given a peer's NodeHeaderHash (inventory), peer_fetch_block() tries to find a corresponding block in the node's
         chain. If it can't find it then it sends a fetch_block Message (P2PProtocol.send_fetch_block())
         """
-        self.factory._chain_manager._state.get_block.return_value = None
+        self.factory._chain_manager.get_block = Mock(return_value=None)
 
         self.factory.peer_fetch_block()
 
-        self.channel_1.send_fetch_block.assert_called_once_with(1)
+        sent = [call.args[0] for call in self.channel_1.send_fetch_block.call_args_list]
+        self.assertEqual([1, 2, 3], sent)
 
     def test_peer_fetch_block_we_already_have_the_block(self, m_reactor, m_logger):
         """
@@ -641,22 +644,20 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
         2. we've reached the end of the peer's NodeHeaderHash.
         Then it will ask the peer for the next block after that.
         """
-        with patch.object(Block, 'get_block', return_value=Block()):
-            self.factory.peer_fetch_block()
+        self.factory._chain_manager.get_block = Mock(return_value=Block())
+        self.factory.peer_fetch_block()
 
-            self.assertEqual(Block.get_block.call_count, 3)
-            self.channel_1.send_fetch_block.assert_called_once_with(3)
+        self.channel_1.send_fetch_block.assert_not_called()
 
     def test_peer_fetch_block_we_are_synced(self, m_reactor, m_logger):
         """
         If is_syncing_finished() is True, then let's not ask for more blocks.
         """
-        with patch.object(Block, 'get_block', return_value=Block()):
-            self.factory.is_syncing_finished.return_value = True
+        self.factory._syncing_enabled = False
 
-            self.factory.peer_fetch_block()
+        self.factory.peer_fetch_block()
 
-            self.channel_1.send_fetch_block.assert_not_called()
+        self.channel_1.send_fetch_block.assert_not_called()
 
     def test_peer_fetch_block_block_not_found_and_retry(self, m_reactor, m_logger):
         """
@@ -700,7 +701,9 @@ class TestP2PFactoryBlockReceived(TestCase):
 
         # This mocking ensures that the Block gets added to the Chain, and that the next block is requested.
         self.factory._target_peer = self.channel_1
-        self.factory._last_requested_block_number = 1
+        self.factory._target_channel = self.channel_1
+        self.factory._syncing_enabled = True
+        self.factory._block_download = BlockDownloadWindow(1, 2, 16)
         self.factory._chain_manager.add_block.return_value = True
         self.factory.peer_fetch_block = Mock(autospec=P2PFactory.peer_fetch_block)
 

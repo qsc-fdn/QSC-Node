@@ -16,6 +16,7 @@ from qsc.core.ESyncState import ESyncState
 from qsc.core.messagereceipt import MessageReceipt
 from qsc.core.misc import ntp, logger
 from qsc.core.node import SyncState
+from qsc.core.p2p.block_download import BlockDownloadWindow
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
@@ -84,7 +85,7 @@ class P2PFactory(ServerFactory):
         self._syncing_enabled = False
         self._target_channel = None
         self._target_node_header_hash = None
-        self._last_requested_block_number = None
+        self._block_download = None
 
         self._genesis_processed = False
         self._peer_connections = []
@@ -233,13 +234,15 @@ class P2PFactory(ServerFactory):
                 logger.warning('Found peer: %s', source.peer)
             return
 
-        if block.block_number != self._last_requested_block_number:
-            logger.warning('Did not match %s', self._last_requested_block_number)
+        window = self._block_download
+        if window is None or not (window.next_apply <= block.block_number <= window.end_block):
+            logger.warning('Did not match the download window')
             self._qsc_node.peer_manager.ban_channel(source)
             return
 
         target_start_blocknumber = self._target_node_header_hash.block_number
-        expected_headerhash = self._target_node_header_hash.headerhashes[block.block_number - target_start_blocknumber]
+        expected_headerhash = self._target_node_header_hash.headerhashes[
+            block.block_number - target_start_blocknumber]
         if block.headerhash != expected_headerhash:
             logger.warning('Did not match headerhash')
             logger.warning('Expected headerhash %s', expected_headerhash)
@@ -247,28 +250,35 @@ class P2PFactory(ServerFactory):
             self._qsc_node.peer_manager.ban_channel(source)
             return
 
-        if not block.validate(self._chain_manager, self.pow.future_blocks):
-            logger.warning('Syncing Failed: Block Validation Failed')
+        if not window.receive(block.block_number, block):
+            logger.warning('Duplicate or out-of-window block #%s', block.block_number)
             self._qsc_node.peer_manager.ban_channel(source)
             return
 
-        if self._chain_manager.add_block(block, check_stale=False):
-            if self._chain_manager.last_block.headerhash == block.headerhash:
-                self.pow.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
-        else:
-            logger.warning('Failed to Add Block')
-            self._qsc_node.peer_manager.ban_channel(source)
-            return
+        for ready_block in window.ready():
+            if not ready_block.validate(self._chain_manager, self.pow.future_blocks):
+                logger.warning('Syncing Failed: Block Validation Failed')
+                self._qsc_node.peer_manager.ban_channel(source)
+                return
+
+            if self._chain_manager.add_block(ready_block, check_stale=False):
+                if self._chain_manager.last_block.headerhash == ready_block.headerhash:
+                    self.pow.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
+            else:
+                logger.warning('Failed to Add Block')
+                self._qsc_node.peer_manager.ban_channel(source)
+                return
 
         try:
             reactor.download_monitor.cancel()
         except Exception as e:
             logger.warning("PB: %s", e)
 
+        if window.finished:
+            self.is_syncing_finished()
+            return
         if self.is_syncing_finished():
             return
-
-        self._last_requested_block_number += 1
 
         self.peer_fetch_block()
 
@@ -276,9 +286,8 @@ class P2PFactory(ServerFactory):
         return self._syncing_enabled
 
     def is_syncing_finished(self, force_finish=False):
-        curr_index = self._last_requested_block_number - self._target_node_header_hash.block_number + 1
-        if curr_index == len(self._target_node_header_hash.headerhashes) or force_finish:
-            self._last_requested_block_number = None
+        if force_finish or (self._block_download is not None and self._block_download.finished):
+            self._block_download = None
             self._target_node_header_hash = None
             self._target_channel = None
             self._syncing_enabled = False
@@ -287,28 +296,36 @@ class P2PFactory(ServerFactory):
         return False
 
     def peer_fetch_block(self, retry=0):
-        node_header_hash = self._target_node_header_hash
-        curr_index = self._last_requested_block_number - node_header_hash.block_number
-
-        block_headerhash = node_header_hash.headerhashes[curr_index]
-        block = self._chain_manager.get_block(block_headerhash)
-
-        if retry >= 1:
+        if not self._syncing_enabled or self._block_download is None:
+            return
+        if retry >= 5:
             logger.debug('Retry Limit Hit')
             self._qsc_node.peer_manager.ban_channel(self._target_channel)
             self.is_syncing_finished(force_finish=True)
             return
 
-        while block and curr_index + 1 < len(node_header_hash.headerhashes):
-            self._last_requested_block_number += 1
-            curr_index = self._last_requested_block_number - node_header_hash.block_number
-            block_headerhash = node_header_hash.headerhashes[curr_index]
-            block = self._chain_manager.get_block(block_headerhash)
+        window = self._block_download
+        node_header_hash = self._target_node_header_hash
+        start = node_header_hash.block_number
+        numbers = sorted(window.outstanding) if retry else window.requests()
+        for number in numbers:
+            expected = node_header_hash.headerhashes[number - start]
+            if self._chain_manager.get_block(expected) is not None:
+                window.skip(number)
+            else:
+                self._target_channel.send_fetch_block(number)
 
-        if block and self.is_syncing_finished():
+        window.ready()
+        if window.finished:
+            self.is_syncing_finished()
+            return
+        if self.is_syncing_finished():
             return
 
-        self._target_channel.send_fetch_block(self._last_requested_block_number)
+        try:
+            reactor.download_monitor.cancel()
+        except Exception as e:
+            logger.warning("PB: %s", e)
         reactor.download_monitor = reactor.callLater(100, self.peer_fetch_block, retry + 1)
 
     def compare_and_sync(self, source_peer, node_header_hash: qsc_pb2.NodeHeaderHash):
@@ -333,7 +350,8 @@ class P2PFactory(ServerFactory):
         if fork_found or (last_block.block_number < node_last_block_number):
             self._target_channel = source_peer
             self._target_node_header_hash = node_header_hash
-            self._last_requested_block_number = fork_block_number
+            self._block_download = BlockDownloadWindow(
+                fork_block_number, node_last_block_number, config.user.block_download_window)
             self._syncing_enabled = True
             self.peer_fetch_block()
 
