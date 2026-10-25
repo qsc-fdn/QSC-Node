@@ -88,3 +88,19 @@ throughput: ML-DSA-44 signs in ~7 ms; SLH-DSA-SHA2-256s in ~0.5-3 s; XMSS-MT
    The testnet genesis uses ML-DSA-44 (daily tier); the mainnet
    genesis/premine use SLH-DSA (critical tier). To raise throughput, increase
    the block-size limits rather than reducing signature security.
+
+
+Parallel signature verification (measured)
+------------------------------------------
+
+PQ verification is already fast, so Python-level parallel pools regress:
+
+* ML-DSA-44 verification is ~0.13 ms. 512 verifies take ~68 ms serially.
+* ``ThreadPoolExecutor`` (4/8 workers): ~0.81-0.84x serial (GIL/native call).
+* ``ProcessPoolExecutor`` (2/4/8 workers): ~0.10-0.13x serial (spawn/pickle
+  overhead dominates).
+
+Conclusion: keep verification serial in Python; parallel execution by threads or
+processes does not help at these verify times. Native (Rust) verification or
+conflict-aware parallel *state* execution is the path if more throughput is
+needed.

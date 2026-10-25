@@ -20,10 +20,12 @@ Tier 1
 2. **Fee market + sustainable security budget** (EIP-1559-lite). *Done:* per-byte
    base fee in the header, adjusted by parent fullness, paid to miners; no burn
    or tail emission.
-3. **Parallel transaction/signature verification** (Solana, Aptos). Thread/
-   process pool for ML-DSA/SLH-DSA, conflict-aware execution, Rust hot paths.
-4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). Bonded
-   attestations over checkpoints for fast finality and 51% reorg resistance.
+3. **Parallel transaction/signature verification.** *Measured and deferred:*
+   Python threads (~0.8x) and process pools (~0.1x) regress ML-DSA verification
+   (0.13 ms); native/Rust or parallel state execution is required.
+4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). *In progress:*
+   signed-checkpoint finality (`finalized_height`, reorg rejection, API);
+   bonded validator/stakeholder attestations remain.
 5. **P2P modernization** (libp2p/discv5, gossipsub, compact blocks,
    headers-first sync, peer scoring).
 6. **PQ key management** (ERC-4337, Cosmos vesting). Native rotation/recovery,

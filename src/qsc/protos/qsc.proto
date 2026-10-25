@@ -816,6 +816,7 @@ message NodeInfo
     uint64 block_height = 6;
     bytes  block_last_hash = 7;
     string network_id = 8;
+    uint64 finalized_height = 9;
 }
 
 message AddressDescriptor {                 // 3 byte scheme, 0-3 bits = hf, 4-7 = sig scheme, 8-11 = params (inc h), 12-15 addr fmt, 16-23 params2
