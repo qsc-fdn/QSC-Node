@@ -983,6 +983,10 @@ class QRLNode:
         info.block_height = self.block_height
         info.block_last_hash = self._chain_manager.last_block.headerhash
         info.network_id = config.user.genesis_prev_headerhash
+        if self._chain_manager is not None:
+            finalized = self._chain_manager.finalized_height()
+            if isinstance(finalized, int):
+                info.finalized_height = finalized
         return info
 
     def get_block_timeseries(self, block_count) -> Iterator[qsc_pb2.BlockDataPoint]:

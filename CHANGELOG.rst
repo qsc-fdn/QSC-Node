@@ -18,6 +18,9 @@ Changed
   burn, no tail emission; the 100M cap is preserved).
 - Mainnet/testnet genesis regenerated with ``base_fee = 0``; header/miner
   fixtures updated.
+- Signed-checkpoint finality: ``ChainManager.finalized_height``/``is_finalized``,
+  rejection of blocks at/below a finalized height on a conflicting branch, and
+  ``NodeInfo.finalized_height`` in the public API.
 
 Version 1.4.0
 =============

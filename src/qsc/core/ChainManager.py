@@ -1005,6 +1005,22 @@ class ChainManager:
             self._state.write_batch(batch)
         return deleted
 
+    def finalized_height(self) -> int:
+        """Highest signed checkpoint height present on the mainchain."""
+        try:
+            checkpoints = configured_checkpoints()
+        except CheckpointError:
+            return 0
+        finalized = 0
+        for height, expected in sorted(checkpoints.items()):
+            block = self.get_block_by_number(height)
+            if block is not None and bytes(block.headerhash) == expected:
+                finalized = height
+        return finalized
+
+    def is_finalized(self, height: int) -> bool:
+        return height <= self.finalized_height()
+
     def verify_checkpoints(self) -> bool:
         """Check the current mainchain against every signed checkpoint we have."""
         try:
@@ -1036,6 +1052,14 @@ class ChainManager:
             except CheckpointError as exc:
                 logger.error('Rejecting block #%s: %s', block.block_number, exc)
                 return False
+
+            finalized = self.finalized_height()
+            if block.block_number <= finalized:
+                existing = self.get_block_by_number(block.block_number)
+                if existing is None or existing.headerhash != block.headerhash:
+                    logger.error('Rejecting block #%s below finalized height %s',
+                                 block.block_number, finalized)
+                    return False
 
             if block.block_number <= self.re_org_limit:
                 logger.debug('Skipping block #%s as beyond re-org limit', block.block_number)

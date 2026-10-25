@@ -43,6 +43,7 @@ Contents
    Development <development>
    Tokenomics <tokenomics>
    Fee market <fee-market>
+   Finality <finality>
    Roadmap <roadmap>
    State commitment <state-commitment>
    Benchmarks <benchmarks>
