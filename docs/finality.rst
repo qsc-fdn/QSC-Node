@@ -21,6 +21,9 @@ Attestation votes (phase 1)
   ``ChainManager.set_finalized`` refuses conflicting or unknown blocks.
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
+* A validator that signs two different hashes at the same height is treated as
+  equivocating: its votes are excluded from that point on. There is no slashing
+  in phase 1; the exclusion is in-memory and resets on restart.
 
 Signed-checkpoint finality
 --------------------------
