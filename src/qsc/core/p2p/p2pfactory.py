@@ -275,7 +275,14 @@ class P2PFactory(ServerFactory):
             logger.warning("PB: %s", e)
 
         if window.finished:
+            channel = self._target_channel
             self.is_syncing_finished()
+            height = self._chain_manager.height
+            if (channel is not None and isinstance(height, int)
+                    and self._peer_height(channel) > height):
+                # Continue streaming the next header-hash inventory chunk
+                # immediately instead of waiting for the 30s chain-state monitor.
+                channel.send_get_headerhash_list(height)
             return
         if self.is_syncing_finished():
             return
@@ -284,6 +291,10 @@ class P2PFactory(ServerFactory):
 
     def is_syncing(self) -> bool:
         return self._syncing_enabled
+
+    def _peer_height(self, channel) -> int:
+        info = self.peer_blockheight.get(channel.peer.full_address)
+        return int(info[0]) if info else 0
 
     def is_syncing_finished(self, force_finish=False):
         if force_finish or (self._block_download is not None and self._block_download.finished):

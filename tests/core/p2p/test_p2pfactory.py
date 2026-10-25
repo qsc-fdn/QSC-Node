@@ -746,6 +746,21 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.assertIsNone(self.factory._target_channel)
         self.factory.peer_fetch_block.assert_not_called()
 
+    def test_block_received_requests_next_header_chunk(self, m_reactor, m_logger):
+        m_reactor.download_monitor = Mock()
+        self.factory._chain_manager.height = 2
+        self.factory.peer_blockheight[self.channel_1.peer.full_address] = [5, b'\x00' * 32, 0]
+
+        block = Mock(autospec=Block, block_number=1, headerhash=bhstr2bin('123456'))
+        block.validate.return_value = True
+        self.factory.block_received(self.channel_1, block)
+        self.channel_1.send_get_headerhash_list.assert_not_called()
+
+        block_2 = Mock(autospec=Block, block_number=2, headerhash=bhstr2bin('deadbeef'))
+        block_2.validate.return_value = True
+        self.factory.block_received(self.channel_1, block_2)
+        self.channel_1.send_get_headerhash_list.assert_called_once_with(2)
+
     def test_block_received_suspend_mining_when_we_just_updated_chain(self, m_reactor, m_logger):
         """
         If we've just updated the chain with a new block, start mining a bit later, not now.
