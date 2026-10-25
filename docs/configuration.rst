@@ -11,7 +11,8 @@ Network
 -------
 
 The default peer list is empty. Add known peers to ``config.yml`` under
-``peer_list``::
+``peer_list``. ``block_download_window`` (default 16) controls how many blocks a
+syncing node requests ahead while applying them in order::
 
     peer_list:
       - 1.2.3.4

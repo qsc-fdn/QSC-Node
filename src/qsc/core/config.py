@@ -56,6 +56,7 @@ class UserConfig(object):
         self.peer_list = []
 
         self.peer_q_size = 10000
+        self.block_download_window = 16
         self.p2p_local_port = 19001  # Locally binded port at which node will listen for connection, changed from 19000
         self.p2p_public_port = 19001  # Public port forwarding connections to server, changed from 19000
 
