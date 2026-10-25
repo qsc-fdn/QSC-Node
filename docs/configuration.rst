@@ -86,7 +86,10 @@ State retention
 ``state_root_retention_blocks`` (default ``1000``) controls how many recent
 blocks' state roots remain provable. ``ChainManager.prune_state_history``
 retains genesis, signed checkpoints and this window, then removes
-content-addressed SMT nodes outside it. ``prune_state_history_on_load`` (default
+Bonded staking uses ``stake_activation_height``, ``stake_unbonding_blocks``
+(default 20,160) and ``finality_min_stake`` (default 10,000 QRL). The state
+commitment includes ``staked_balance``, ``unbonding_balance`` and
+``unbonding_height`` per account. ``prune_state_history_on_load`` (default
 true) prunes stale tree nodes at startup, retaining the last
 ``state_root_retention_blocks`` roots plus genesis/checkpoints/tip. Verified
 snapshots are archived under

@@ -35,6 +35,10 @@ Changed
 - State history pruning on load (``prune_state_history_on_load``) keeps
   content-addressed history bounded while retaining genesis/checkpoint/tip and
   the last ``state_root_retention_blocks`` roots.
+- Bonded finality phase 2: Stake/Unstake/WithdrawStake transactions, 10,000 QRL
+  minimum, 14-day unbonding, 2/3 stake-weighted finality with keyring fallback,
+  and SlashTransaction burns 100% of bonded plus unbonding stake on verified
+  equivocation. Slash evidence is submitted automatically by a validator node.
 - Finality phase 1: manifest-keyring validators sign ``(height, headerhash)``
   votes, finalize a mainchain block at a 2/3 quorum and persist the certificate
   in ``finality.json``; ``--finality-key`` loads a mode-0600 signing key.

@@ -8,6 +8,10 @@ TYPENAME_MAP = {
     'token': 'TokenTransaction',
     'transfer_token': 'TransferTokenTransaction',
     'slave': 'SlaveTransaction',
+    'stake': 'StakeTransaction',
+    'unstake': 'UnstakeTransaction',
+    'withdraw_stake': 'WithdrawStakeTransaction',
+    'slash': 'SlashTransaction',
 
     'multi_sig_create': 'MultiSigCreate',
     'multi_sig_spend': 'MultiSigSpend',
@@ -22,6 +26,10 @@ TYPENAME_PACKAGE = {
     'token': 'qsc.core.txs',
     'transfer_token': 'qsc.core.txs',
     'slave': 'qsc.core.txs',
+    'stake': 'qsc.core.txs',
+    'unstake': 'qsc.core.txs',
+    'withdraw_stake': 'qsc.core.txs',
+    'slash': 'qsc.core.txs',
 
     'multi_sig_create': 'qsc.core.txs.multisig',
     'multi_sig_spend': 'qsc.core.txs.multisig',

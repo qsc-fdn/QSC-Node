@@ -104,6 +104,39 @@ class ChainManager:
         with self.lock:
             return Block.get_block_by_number(self._state, block_number)
 
+    def get_staked_balance(self, address: bytes) -> int:
+        with self.lock:
+            try:
+                raw = self._state._db.get_raw(bytes(address))
+            except KeyError:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            pbdata.ParseFromString(bytes(raw))
+            return int(pbdata.staked_balance)
+
+    def get_unbonding_height(self, address: bytes) -> int:
+        with self.lock:
+            try:
+                raw = self._state._db.get_raw(bytes(address))
+            except KeyError:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            pbdata.ParseFromString(bytes(raw))
+            return int(pbdata.unbonding_height)
+
+    def get_unbonding_balance(self, address: bytes) -> int:
+        with self.lock:
+            try:
+                raw = self._state._db.get_raw(bytes(address))
+            except KeyError:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            pbdata.ParseFromString(bytes(raw))
+            return int(pbdata.unbonding_balance)
+
     def get_block_header_hash_by_number(self, block_number) -> Optional[bytes]:
         with self.lock:
             return Block.get_block_header_hash_by_number(self._state,
@@ -1426,6 +1459,8 @@ class ChainManager:
             tx = Transaction.from_pbdata(proto_tx)
             if not self.update_state_container(tx, state_container):
                 return None
+            if not tx.validate_all(state_container):
+                return None
             tx.apply(self._state, state_container)
 
         if self._state_tree is None:
@@ -1464,7 +1499,7 @@ class ChainManager:
             if addr_from_pk:
                 addr_from_pk_state = state_container.addresses_state[addr_from_pk]
 
-            if tx.nonce != addr_from_pk_state.nonce:
+            if tx.type != 'slash' and tx.nonce != addr_from_pk_state.nonce:
                 logger.warning('nonce incorrect while reverting state')
                 logger.warning('subtype: %s', tx.type)
                 logger.warning('%s actual: %s expected: %s', tx.addr_from, tx.nonce, addr_from_pk_state.nonce)

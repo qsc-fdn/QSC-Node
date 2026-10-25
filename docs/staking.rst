@@ -1,0 +1,55 @@
+.. _staking:
+
+Bonded staking and slashing
+===========================
+
+Phase 2 adds bonded finality on top of the keyring vote path. The defaults are
+conservative and configurable:
+
+* minimum finality stake: **10,000 QRL** (``config.dev.finality_min_stake``)
+* unbonding: **14 days** at the 60-second target (``stake_unbonding_blocks``,
+  default 20,160 blocks)
+* equivocation slashing: **100%** of bonded and unbonding stake
+* activation: ``config.dev.stake_activation_height`` (set a future height for a
+  coordinated hard fork; it is 0 in this development tree)
+
+Bonding
+-------
+``StakeTransaction`` moves coins from an address's balance into its
+``staked_balance``. Keyring validators should stake from the address derived
+from their finality public key, because that is the address used to weight
+votes. ``UnstakeTransaction`` moves stake into ``unbonding_balance`` and records
+an unlock height; ``WithdrawStakeTransaction`` can move the unbonded amount back
+to spendable balance only after that height. One unbonding batch is allowed per
+address at a time.
+
+Finality weight
+---------------
+The finality quorum is two thirds of the sum of validator ``staked_balance`` at
+the local tip, counting only keyring validators whose stake is at least the
+minimum. A keyring with no eligible stake falls back to the phase-1 key-count
+quorum, so existing keyring-only deployments keep working. Unbonding balances
+do not count toward finality weight.
+
+Slashing
+--------
+A validator that signs two different header hashes at one height produces
+equivocation evidence. ``SlashTransaction`` carries the two signed votes and the
+exact bonded/unbonding amounts; validation verifies both signatures, the
+conflicting hashes and the amounts, then burns the stake. A running validator
+node submits the evidence automatically when it detects equivocation; observers
+can also submit it. Slashing is deterministic and reverts with the block.
+
+Because phase 2 uses bonded stake rather than the phase-1 trusted key set, a
+validator's finality key must be a PQ key supported by the address encoding
+(SLH-DSA or ML-DSA); ed25519 keyring entries remain usable for phase-1
+key-count finality but have no stake weight.
+
+Operational notes
+-----------------
+Activation, minimum stake and unbonding length are consensus parameters; agree
+on them before a hard fork. Stake/unstake/withdraw/slash transactions travel
+over P2P as ``FINALITY`` transaction messages and are accepted through the
+normal push-transaction API. There is no burn of the max-supply counter:
+burned stake is removed from the account, while the coinbase fee portion of a
+slash still goes to the miner.

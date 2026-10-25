@@ -37,6 +37,7 @@ message LegacyMessage {
         MV = 22;            // Multi Sig Vote Transaction
         CB = 23;            // Compact Block
         FV = 24;            // Finality Vote
+        FINALITY = 25;      // Stake/unstake/withdraw transaction
     }
 
     FuncName func_name = 1;
@@ -67,6 +68,7 @@ message LegacyMessage {
         Transaction mvData = 24;
         CBData cbData = 25;
         FinalityVote fvData = 26;
+        Transaction finalityData = 27;
     }
 }
 

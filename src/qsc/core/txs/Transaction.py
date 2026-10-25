@@ -31,6 +31,10 @@ CODEMAP = {
     'multi_sig_create': 8,
     'multi_sig_spend': 9,
     'multi_sig_vote': 10,
+    'stake': 11,
+    'unstake': 12,
+    'withdraw_stake': 13,
+    'slash': 14,
 }
 
 

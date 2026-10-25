@@ -30,6 +30,7 @@ class P2PTxManagement(P2PBaseObserver):
         channel.register(qsclegacy_pb2.LegacyMessage.MC, self.handle_multi_sig_create)
         channel.register(qsclegacy_pb2.LegacyMessage.MS, self.handle_multi_sig_spend)
         channel.register(qsclegacy_pb2.LegacyMessage.MV, self.handle_multi_sig_vote)
+        channel.register(qsclegacy_pb2.LegacyMessage.FINALITY, self.handle_finality_transaction)
 
     @staticmethod
     def handle_message_received(source, message: qsclegacy_pb2.LegacyMessage):
@@ -238,6 +239,14 @@ class P2PTxManagement(P2PBaseObserver):
             source.factory.add_unprocessed_txn(tx, source.peer.ip)
 
         return True
+
+    @staticmethod
+    def handle_finality_transaction(source, message: qsclegacy_pb2.LegacyMessage):
+        P2PTxManagement._process_incoming_tx_message(source=source,
+                                                     msg_type=qsclegacy_pb2.LegacyMessage.FINALITY,
+                                                     message=message,
+                                                     sub_message=message.finalityData,
+                                                     tx_type_str="finality_tx")
 
     @staticmethod
     def _process_incoming_tx_message(source, msg_type, message, sub_message, tx_type_str: str):

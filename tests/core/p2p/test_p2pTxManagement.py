@@ -139,13 +139,13 @@ class TestP2PTxManagement(TestCase):
         self.tx_manager.new_channel(channel)
         channel.register.assert_called()
 
-        self.assertEqual(11, channel.register.call_count)
+        self.assertEqual(12, channel.register.call_count)
 
     def test_observable(self):
         channel = Observable(None)
         self.tx_manager = P2PTxManagement()
         self.tx_manager.new_channel(channel)
-        self.assertEqual(11, channel.observers_count)
+        self.assertEqual(12, channel.observers_count)
 
     def test_notification_no_observer(self):
         source = Mock()
