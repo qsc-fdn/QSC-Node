@@ -72,6 +72,7 @@ class UserConfig(object):
         self.ntp_request_timeout = 10  # 10 seconds ntp timeout
         self.ban_minutes = 20  # Allows to ban a peer's IP who is breaking protocol
         self.peer_misbehavior_limit = 100
+        self.peer_misbehavior_decay_seconds = 600
 
         self.monitor_connections_interval = 30  # Monitor connection every 30 seconds
         self.max_peers_limit = 50  # Number of allowed peers

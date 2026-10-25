@@ -9,6 +9,7 @@ from qsc.core.Block import Block
 from qsc.core.p2p.compact_block import (CompactBlockIncomplete, build_compact,
                                         compact_msg_hash, reconstruct_compact)
 from qsc.core.p2p.p2pChainManager import P2PChainManager
+from qsc.core.misc import ntp
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.generated import qsclegacy_pb2
 from tests.misc.helper import get_alice_xmss, set_qrl_dir
@@ -48,6 +49,7 @@ class TestPeerScoring(TestCase):
             channel = Mock()
             channel.peer.ip = '192.0.2.10'
             channel.misbehavior_score = 0
+            channel.last_misbehavior_time = 0
             manager.record_misbehavior(channel, 60, 'bad message')
             channel.loseConnection.assert_not_called()
             manager.record_misbehavior(channel, 50, 'bad message')
@@ -92,3 +94,15 @@ class TestPeerScoring(TestCase):
 
         source.factory.pow.pre_block_logic.assert_not_called()
         source.factory.request_full_message.assert_called_once()
+
+
+    def test_misbehavior_score_decays(self):
+        with set_qrl_dir('no_data'):
+            manager = P2PPeerManager()
+            channel = Mock()
+            channel.peer.ip = '192.0.2.11'
+            channel.misbehavior_score = 50
+            channel.last_misbehavior_time = ntp.getTime() - config.user.peer_misbehavior_decay_seconds
+            manager.record_misbehavior(channel, 10, 'bad message')
+            self.assertEqual(35, channel.misbehavior_score)
+            channel.loseConnection.assert_not_called()
