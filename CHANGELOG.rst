@@ -26,6 +26,9 @@ Changed
 - Pipelined P2P block download: a 16-block request window
   (``config.user.block_download_window``) with out-of-order buffering and
   in-order validation/application during header-hash inventory sync.
+- Continuous header-hash streaming: when a sync chunk ends and the peer is still
+  ahead, the node immediately requests the next chunk instead of waiting for the
+  30s chain-state monitor.
 
 Version 1.4.0
 =============
