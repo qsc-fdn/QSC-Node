@@ -128,7 +128,8 @@ class Block(object):
                miner_address: bytes,
                seed_height: Optional[int],
                seed_hash: Optional[bytes],
-               state_root: Optional[bytes] = None):
+               state_root: Optional[bytes] = None,
+               base_fee: int = 0):
         """Assemble a new block.
 
         Prepend the coinbase (block reward + summed transaction fees) to the given
@@ -164,7 +165,8 @@ class Block(object):
                                              fee_reward=fee_reward,
                                              seed_height=seed_height,
                                              seed_hash=seed_hash,
-                                             state_root=state_root)
+                                             state_root=state_root,
+                                             base_fee=base_fee)
 
         block.blockheader = tmp_blockheader
 

@@ -324,6 +324,35 @@ class ChainManager:
                                                last_block,
                                                last_block_metadata.block_difficulty)
 
+    @staticmethod
+    def transaction_meets_base_fee(block, tx) -> bool:
+        if isinstance(tx, CoinBase):
+            return True
+        return tx.fee >= int(block.blockheader.base_fee) * tx.size
+
+    def next_base_fee(self, parent_block) -> int:
+        """EIP-1559-lite per-byte base fee for the child of ``parent_block``."""
+        if parent_block is None:
+            return 0
+        blockheader = getattr(parent_block, 'blockheader', None)
+        if blockheader is None:
+            return 0
+        parent_fee = int(blockheader.base_fee)
+        size_limit = self.get_block_size_limit(parent_block, config.dev)
+        if not size_limit:
+            size_limit = config.dev.block_min_size_limit_in_bytes
+        target = max(1, int(size_limit) // 2)
+        parent_size = int(parent_block.size)
+        if parent_size > target:
+            delta = max(1, parent_fee * (parent_size - target) // target // 8)
+            return min(int(config.dev.base_fee_max), parent_fee + delta)
+        if parent_size < target:
+            if parent_fee == 0:
+                return 0
+            delta = max(1, parent_fee * (target - parent_size) // target // 8)
+            return max(0, parent_fee - delta)
+        return parent_fee
+
     def get_block_size_limit(self, block: Block, dev_config: DevConfig):
         with self.lock:
             return Block.get_block_size_limit(self._state, block, dev_config)
@@ -1195,6 +1224,14 @@ class ChainManager:
         if state_container is None:
             return False
 
+        if self.validate_state_root and block.block_number > 0:
+            expected_base_fee = self.next_base_fee(self._last_block)
+            if int(block.blockheader.base_fee) != expected_base_fee:
+                logger.warning('Invalid base fee for block #%s: expected %s got %s',
+                               block.block_number, expected_base_fee,
+                               block.blockheader.base_fee)
+                return False
+
         # Processing Rest of the Transaction
         for index, proto_tx in enumerate(block.transactions):
             if index > 0 and block.block_number != 2078158:
@@ -1207,6 +1244,11 @@ class ChainManager:
                 return False
 
             if not tx.validate_all(state_container):
+                return False
+            if not self.transaction_meets_base_fee(block, tx):
+                logger.warning('Base fee not met for tx %s: fee %s size %s base_fee %s',
+                               bin2hstr(tx.txhash), tx.fee, tx.size,
+                               block.blockheader.base_fee)
                 return False
 
             tx.apply(self._state, state_container)

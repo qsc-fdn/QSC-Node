@@ -124,6 +124,7 @@ class Miner:
                      miner_address) -> Optional[Block]:
         seed_block = self._chain_manager.get_block_by_number(self._qn.get_seed_height(last_block.block_number + 1))
         dev_config = self._chain_manager.get_config_by_block_number(block_number=last_block.block_number + 1)
+        base_fee = self._chain_manager.next_base_fee(last_block)
 
         dummy_block = Block.create(dev_config=dev_config,
                                    block_number=last_block.block_number + 1,
@@ -132,7 +133,8 @@ class Miner:
                                    transactions=[],
                                    miner_address=miner_address,
                                    seed_height=seed_block.block_number,
-                                   seed_hash=seed_block.headerhash)
+                                   seed_hash=seed_block.headerhash,
+                                   base_fee=base_fee)
         dummy_block.set_nonces(dev_config, mining_nonce, 0)
 
         t_pool2 = tx_pool.transactions
@@ -150,6 +152,8 @@ class Miner:
 
             # Skip Transactions for later, which doesn't fit into block
             if block_size + tx.size + dev_config.tx_extra_overhead > block_size_limit:
+                continue
+            if tx.fee < base_fee * tx.size:
                 continue
 
             if not self._chain_manager.update_state_container(tx, state_container):
@@ -183,7 +187,8 @@ class Miner:
                              transactions=transactions,
                              miner_address=miner_address,
                              seed_height=seed_block.block_number,
-                             seed_hash=seed_block.headerhash)
+                             seed_hash=seed_block.headerhash,
+                             base_fee=base_fee)
 
         state_root = self._chain_manager.compute_block_state_root(block)
         if state_root is None:

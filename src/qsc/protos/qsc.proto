@@ -927,6 +927,7 @@ message BlockHeader {
     uint32 mining_nonce = 8;
     uint64 extra_nonce = 9;
     bytes state_root = 10;
+    uint64 base_fee = 11;
 }
 
 message BlockHeaderExtended {

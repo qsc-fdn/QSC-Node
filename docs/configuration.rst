@@ -86,3 +86,12 @@ State retention
 blocks' state roots remain provable. ``ChainManager.prune_state_history``
 retains genesis, signed checkpoints and this window, then removes
 content-addressed SMT nodes outside it.
+
+
+Fees
+----
+
+The protocol base fee is per transaction byte and is committed in each block
+header. ``config.dev.base_fee_max`` (10^9 shor/byte) is the ceiling; there is no
+local minimum-fee setting because the base fee is consensus. See
+:ref:`fee-market`.
