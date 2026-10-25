@@ -51,3 +51,42 @@ class TestStateRoot(TestCase):
                 self.assertEqual(root, state._db.get_raw(b'state_root'))
         finally:
             GenesisBlock.instance = None
+
+
+class TestStatePruning(TestCase):
+    def test_prune_retains_only_recent_roots(self):
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                state = State()
+                chain_manager = ChainManager(state)
+                genesis = GenesisBlock()
+                self.assertTrue(chain_manager.load(genesis))
+                alice = get_alice_xmss(4)
+
+                block_one = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
+                                         [], alice.address, None, None)
+                root_one = chain_manager.compute_block_state_root(block_one)
+                block_one.set_state_root(config.dev, root_one)
+                self.assertTrue(chain_manager.add_block(block_one))
+
+                block_two = Block.create(config.dev, 2, block_one.headerhash, block_one.timestamp,
+                                         [], alice.address, None, None)
+                root_two = chain_manager.compute_block_state_root(block_two)
+                block_two.set_state_root(config.dev, root_two)
+                self.assertTrue(chain_manager.add_block(block_two))
+
+                config.user.state_root_retention_blocks = 1
+                deleted = chain_manager.prune_state_history()
+                self.assertGreater(deleted, 0)
+                with self.assertRaises(KeyError):
+                    chain_manager._state_tree.prove_at(root_one,
+                                                       __import__('qsc.core.state_tree',
+                                                                  fromlist=['address_key']).address_key(alice.address))
+                proof = chain_manager._state_tree.prove_at(
+                    root_two,
+                    __import__('qsc.core.state_tree', fromlist=['address_key']).address_key(alice.address))
+                self.assertIsNotNone(proof['value'])
+        finally:
+            config.user.state_root_retention_blocks = 1000
+            GenesisBlock.instance = None

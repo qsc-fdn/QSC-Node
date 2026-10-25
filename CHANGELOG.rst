@@ -32,6 +32,9 @@ Changed
 - Checkpoint snapshot archive: a verified snapshot is written at each signed
   checkpoint height and ``GetStateSnapshot`` serves archived historical
   checkpoints, so fast-sync providers can be past the checkpoint.
+- State history pruning on load (``prune_state_history_on_load``) keeps
+  content-addressed history bounded while retaining genesis/checkpoint/tip and
+  the last ``state_root_retention_blocks`` roots.
 
 Version 1.4.0
 =============
