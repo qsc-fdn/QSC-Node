@@ -41,6 +41,7 @@ class TestMiner(TestCase):
                                                                    block_number=0,
                                                                    headerhash=bytes(32))
         self.chain_manager.compute_block_state_root.return_value = bytes(32)
+        self.chain_manager.next_base_fee.return_value = 0
 
         self.parent_block = Block()
         self.parent_difficulty = StringToUInt256('0')  # tuple (0,0,0,0,0...) length 32
@@ -136,7 +137,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '00a39e2651682d02ad82bdd4aed4ce75b74f9f8caeb21b12e18519aca79be54247a28be28cb3dc0000000000000000000000000000000000cf92bfcf783e9c8c6e9853d467c1ca92d9b106b4')  # noqa
+                         '00df6e94c7e016ba45e12e52dfc69e00f7667fb80734accce26643e21f167d0c92b59ee02b64df0000000000000000000000000000000000d7c025c0d33869bc85b017c0b0a0b0f2ae4396a5')  # noqa
 
     def test_get_block_to_mine_not_mining_upon_last_block(self, m_getTime, m_logger):
         """
@@ -155,7 +156,7 @@ class TestMiner(TestCase):
 
         self.assertEqual(difficulty, 1)  # because self.miner._current_difficulty was set above
         self.assertEqual(blob,
-                         '00a39e2651682d02ad82bdd4aed4ce75b74f9f8caeb21b12e18519aca79be54247a28be28cb3dc0000000000000000000000000000000000cf92bfcf783e9c8c6e9853d467c1ca92d9b106b4')  # noqa
+                         '00df6e94c7e016ba45e12e52dfc69e00f7667fb80734accce26643e21f167d0c92b59ee02b64df0000000000000000000000000000000000d7c025c0d33869bc85b017c0b0a0b0f2ae4396a5')  # noqa
 
     def test_get_block_to_mine_perfect_block_no_changes(self, m_getTime, m_logger):
         """
@@ -273,6 +274,7 @@ class TestMinerWithRealTransactionPool(TestCase):
         self.chain_manager.get_block_size_limit.return_value = 500
         self.chain_manager.get_address_state.return_value = self.alice_address_state
         self.chain_manager.get_config_by_block_number.return_value = config.dev
+        self.chain_manager.next_base_fee.return_value = 0
 
         self.parent_block = Block()
         self.parent_difficulty = StringToUInt256('0')  # tuple (0,0,0,0,0...) length 32
@@ -334,7 +336,8 @@ class TestMinerWithRealTransactionPool(TestCase):
             self.miner._qn.get_seed_height(self.parent_block.block_number + 1))
         m_create.assert_called_with(dev_config=config.dev, block_number=1, prev_headerhash=b'', prev_timestamp=0,
                                     transactions=[m_tx], miner_address=alice.address,
-                                    seed_height=seed_block.block_number, seed_hash=seed_block.headerhash)
+                                    seed_height=seed_block.block_number, seed_hash=seed_block.headerhash,
+                                    base_fee=0)
 
     @patch('qsc.core.Miner.Block.create')
     def test_create_block_does_not_include_invalid_txs_from_txpool(self, m_create, m_logger):
@@ -354,4 +357,5 @@ class TestMinerWithRealTransactionPool(TestCase):
             self.miner._qn.get_seed_height(self.parent_block.block_number + 1))
         m_create.assert_called_with(dev_config=config.dev, block_number=1, prev_headerhash=b'', prev_timestamp=0,
                                     transactions=[], miner_address=alice.address,
-                                    seed_height=seed_block.block_number, seed_hash=seed_block.headerhash)
+                                    seed_height=seed_block.block_number, seed_hash=seed_block.headerhash,
+                                    base_fee=0)

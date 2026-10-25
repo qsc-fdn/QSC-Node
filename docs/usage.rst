@@ -40,7 +40,8 @@ Common commands:
 * ``wallet-add`` — add an address from a seed
 * ``wallet-recover`` — recover a wallet from a mnemonic
 * ``wallet-encrypt`` / ``wallet-decrypt`` — encrypt/decrypt the wallet
-* ``tx-transfer`` — send a transfer transaction
+* ``tx-transfer`` — send a transfer transaction (``--fee`` must cover the
+  per-byte base fee when it is non-zero)
 * ``tx-message`` — send a message transaction
 * ``tx-token`` — create a token
 * ``tx-transfertoken`` — transfer tokens

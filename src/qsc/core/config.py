@@ -308,6 +308,8 @@ class DevConfig(object):
         self.trust_min_conntime = 10
 
         self.supplied_coins = 40000000 * (10 ** 9) # 30M founders + 10M treasury
+        # Dynamic per-byte base fee ceiling (EIP-1559-lite).
+        self.base_fee_max = 10 ** 9
 
         # ======================================
         #      STATE VERSION
@@ -617,7 +619,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "MSjGeE8Ko1M27OHXCmRJorkjAzkdVnEu8++Xpez4gdE=" # NOTE: needs change if genesis.yml changed!
+base64_string = "PS8BfLIA+xNOolJ5EIj69YPwYkSL8spiw1acYKkhpQc=" # NOTE: needs change if genesis.yml changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string

@@ -42,6 +42,7 @@ Contents
    Usage <usage>
    Development <development>
    Tokenomics <tokenomics>
+   Fee market <fee-market>
    Roadmap <roadmap>
    State commitment <state-commitment>
    Benchmarks <benchmarks>

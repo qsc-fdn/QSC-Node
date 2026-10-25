@@ -2,6 +2,23 @@
 Changelog
 =========
 
+Version 1.5.0
+=============
+
+Dynamic fee market.
+
+Changed
+-------
+
+- ``base_fee`` (shor per byte) in ``BlockHeader``, committed by the header/PoW
+  hash. It starts at 0 and adjusts by 1/8 of the distance from half the block
+  size limit (floor 0, ceiling ``config.dev.base_fee_max``).
+- Non-coinbase transactions must pay at least ``base_fee * tx.size``; miners
+  skip underpaying transactions. Fees continue to go entirely to the miner (no
+  burn, no tail emission; the 100M cap is preserved).
+- Mainnet/testnet genesis regenerated with ``base_fee = 0``; header/miner
+  fixtures updated.
+
 Version 1.4.0
 =============
 

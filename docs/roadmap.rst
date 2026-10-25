@@ -17,9 +17,9 @@ Tier 1
    GetAccountProof/verifier, content-addressed historical proofs, verified
    snapshot export/import, paged snapshot transfer, retention pruning,
    checkpoint-snapshot bootstrap); P2P headers-first streaming next.*
-2. **Fee market + sustainable security budget** (EIP-1559, Monero tail
-   emission). Base fee + priority tip; burn or treasury; tail emission or
-   minimum fee after the 200-year emission.
+2. **Fee market + sustainable security budget** (EIP-1559-lite). *Done:* per-byte
+   base fee in the header, adjusted by parent fullness, paid to miners; no burn
+   or tail emission.
 3. **Parallel transaction/signature verification** (Solana, Aptos). Thread/
    process pool for ML-DSA/SLH-DSA, conflict-aware execution, Rust hot paths.
 4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). Bonded
