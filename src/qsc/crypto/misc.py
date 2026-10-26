@@ -6,6 +6,7 @@ from math import ceil, log
 
 import hashlib
 import itertools
+from functools import lru_cache
 
 from pyqrllib.pyqrllib import sha2_256, bin2hstr, hstr2bin, sha2_256_n, QRLHelper  # noqa
 from qsc.crypto.address import address_from_pk as _slhdsa_address_from_pk
@@ -21,6 +22,7 @@ ADDRESS_SIZE_SHA512 = ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512 + ADDRE
 
 
 
+@lru_cache(maxsize=8192)
 def address_from_pk(pk: bytes) -> bytes:
     """
     Derive a QRL address from an extended public key.

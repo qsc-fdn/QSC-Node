@@ -86,6 +86,9 @@ State retention
 ``state_root_retention_blocks`` (default ``1000``) controls how many recent
 blocks' state roots remain provable. ``ChainManager.prune_state_history``
 retains genesis, signed checkpoints and this window, then removes
+LevelDB uses ``db_cache_size`` (default 64 MiB), ``db_write_buffer_size``
+(default 32 MiB) and ``db_max_open_files`` (default 1000).
+
 ``--metrics-port`` (default 0, disabled) and ``--metrics-bind`` (default
 127.0.0.1) expose a Prometheus-format text endpoint.
 

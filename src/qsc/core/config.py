@@ -346,6 +346,13 @@ class DevConfig(object):
         self.shor_per_quanta = decimal.Decimal(10 ** 9)
 
         # ======================================
+        # DATABASE
+        # ======================================
+        self.db_cache_size = 64 * 1024 * 1024
+        self.db_write_buffer_size = 32 * 1024 * 1024
+        self.db_max_open_files = 1000
+
+        # ======================================
         # FINALITY / STAKING
         # ======================================
         self.stake_activation_height = 0

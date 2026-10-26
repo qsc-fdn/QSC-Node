@@ -21,14 +21,15 @@ class DB:
 
         os.makedirs(self.db_dir, exist_ok=True)
 
+        options = dict(max_open_files=getattr(config.user, 'db_max_open_files', 4096),
+                       lru_cache_size=getattr(config.user, 'db_cache_size', 64 * 1024 * 1024),
+                       write_buffer_size=getattr(config.user, 'db_write_buffer_size',
+                                                  32 * 1024 * 1024),
+                       compression='snappy')
         try:
-            self.db = plyvel.DB(self.db_dir, max_open_files=1000, lru_cache_size=5 * 1024)
+            self.db = plyvel.DB(self.db_dir, **options)
         except Exception:
-            self.db = plyvel.DB(self.db_dir,
-                                max_open_files=1000,
-                                lru_cache_size=5 * 1024,
-                                create_if_missing=True,
-                                compression='snappy')
+            self.db = plyvel.DB(self.db_dir, create_if_missing=True, **options)
             self.db.put(b'state_version', str(config.dev.state_version).encode())
 
     def close(self):
@@ -37,7 +38,13 @@ class DB:
     def open(self, db_dir=None):
         if db_dir:
             self.db_dir = db_dir
-        self.db = plyvel.DB(self.db_dir, max_open_files=1000, lru_cache_size=5 * 1024)
+        self.db = plyvel.DB(self.db_dir,
+                            max_open_files=getattr(config.user, 'db_max_open_files', 4096),
+                            lru_cache_size=getattr(config.user, 'db_cache_size',
+                                                   64 * 1024 * 1024),
+                            write_buffer_size=getattr(config.user, 'db_write_buffer_size',
+                                                      32 * 1024 * 1024),
+                            compression='snappy')
 
     def RangeIter(self, key_obj_start, key_obj_end):
         if not isinstance(key_obj_start, bytes):
