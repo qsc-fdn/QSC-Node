@@ -56,6 +56,10 @@ def parse_arguments():
                         help="Number of valid manifest signatures required (>= 2)")
     parser.add_argument('--allow-single-signer', dest='allow_single_signer', action='store_true',
                         default=False, help="Development only: allow a single manifest signer")
+    parser.add_argument('--metrics-port', dest='metrics_port', type=int, default=0,
+                        help="Prometheus metrics HTTP port (0 disables)")
+    parser.add_argument('--metrics-bind', dest='metrics_bind', default='127.0.0.1',
+                        help="Metrics bind address (default 127.0.0.1)")
     parser.add_argument('--finality-key', dest='finality_key', default=None,
                         help="JSON finality signing key (key_id, algorithm, secret_key)")
     parser.add_argument('--manifest-refresh', dest='manifest_refresh', type=int, default=0,
@@ -233,6 +237,13 @@ def main():
     admin_service, grpc_service, mining_service, debug_service = start_services(qrlnode)
 
     qrlnode.start_listening()
+
+    if args.metrics_port:
+        from twisted.web.server import Site
+        from qsc.core.metrics import MetricsResource
+        reactor.listenTCP(args.metrics_port, Site(MetricsResource(qrlnode)),
+                          interface=args.metrics_bind)
+        logger.info('Metrics endpoint on %s:%d', args.metrics_bind, args.metrics_port)
 
     qrlnode.start_pow(args.mining_thread_count)
 

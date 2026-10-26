@@ -101,6 +101,13 @@ state snapshot, and prunes content-addressed state history::
 Checkpoint fast sync
 --------------------
 
+Operational metrics can be exposed in Prometheus text format on a local port::
+
+    qsc_node --metrics-port 9101 --metrics-bind 127.0.0.1 ...
+
+The endpoint reports height, finalized height, peers, transaction-pool size,
+base fee, uptime and finality equivocations.
+
 A signed checkpoint plus a verified state snapshot can bootstrap a node; blocks
 after the checkpoint are validated normally. Validator nodes that hold a manifest keyring key can add
 ``--finality-key finality.json`` to sign per-block finality votes; the key file
