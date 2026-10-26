@@ -45,6 +45,12 @@ validator's finality key must be a PQ key supported by the address encoding
 (SLH-DSA or ML-DSA); ed25519 keyring entries remain usable for phase-1
 key-count finality but have no stake weight.
 
+API
+---
+``PublicAPI.GetStakingInfo`` returns the staking parameters, finalized height
+and, when an address is supplied, its bonded/unbonding balances and unbonding
+height. ``GetAddressState`` also carries the three staking fields.
+
 CLI
 ---
 The local wallet CLI creates and pushes the transactions; it reads the account

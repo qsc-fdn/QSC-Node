@@ -216,7 +216,10 @@ class ChainManager:
                                          ots_bitfield=ots_bitfield,
                                          tokens=tokens,
                                          slave_pks_access_type=slave_pks_access_type,
-                                         ots_counter=0)
+                                         ots_counter=0,
+                                         staked_balance=optimized_address_state.staked_balance,
+                                         unbonding_balance=optimized_address_state.unbonding_balance,
+                                         unbonding_height=optimized_address_state.unbonding_height)
         addr_state.transaction_hashes.extend(transaction_hashes)
 
         return addr_state
