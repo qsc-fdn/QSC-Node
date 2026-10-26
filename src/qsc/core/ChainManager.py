@@ -71,6 +71,7 @@ class ChainManager:
         self.validate_state_root = True
         self._finality_height = 0
         self._finality_hash = None
+        self._trusted_state_roots = OrderedDict()
 
     @property
     def re_org_limit(self):
@@ -1407,22 +1408,34 @@ class ChainManager:
         # to be added
         VoteStats.put_all(self._state, state_container)
 
-        if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
-        self._state_tree.set_batch(batch)
-        self._state_tree.begin()
-        for address, account in state_container.addresses_state.items():
-            if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
-        computed_root = self._state_tree.root
-        if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
-            self._state_tree.rollback()
-            logger.warning('State root mismatch for block #%s: expected %s got %s',
-                           block.block_number, bin2hstr(block.blockheader.state_root),
-                           bin2hstr(computed_root))
-            return False
-        self._state_tree.commit()
-        self._state._db.put_raw(b'state_root', computed_root, batch)
+        trusted = self._trusted_state_roots.pop(bytes(block.headerhash), None)
+        if (trusted is not None and trusted[1] is not None and
+                bytes(block.blockheader.state_root) == trusted[0]):
+            # The miner already computed the tree in its own batch; commit that
+            # batch here and skip rebuilding the tree a second time.
+            if trusted[1] is not None:
+                self._state.write_batch(trusted[1])
+            if self._state_tree is None:
+                self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+            self._state_tree.set_current_root(trusted[0])
+            self._state._db.put_raw(b'state_root', trusted[0], batch)
+        else:
+            if self._state_tree is None:
+                self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+            self._state_tree.set_batch(batch)
+            self._state_tree.begin()
+            for address, account in state_container.addresses_state.items():
+                if is_committed_address(address):
+                    self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+            computed_root = self._state_tree.root
+            if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
+                self._state_tree.rollback()
+                logger.warning('State root mismatch for block #%s: expected %s got %s',
+                               block.block_number, bin2hstr(block.blockheader.state_root),
+                               bin2hstr(computed_root))
+                return False
+            self._state_tree.commit()
+            self._state._db.put_raw(b'state_root', computed_root, batch)
         state_container.paginated_tx_hash.put_paginated_data(batch)
 
         state_container.paginated_lattice_pk.put_paginated_data(batch)
@@ -1468,10 +1481,20 @@ class ChainManager:
 
         return self.compute_state_root_from_container(block, state_container)
 
-    def compute_state_root_from_container(self, block: Block, state_container) -> bytes:
+    def new_state_batch(self):
+        return self._state.batch
+
+    def trust_state_root(self, block: Block, root: bytes, tree_batch=None):
+        self._trusted_state_roots[bytes(block.headerhash)] = (bytes(root), tree_batch)
+        while len(self._trusted_state_roots) > 4:
+            self._trusted_state_roots.popitem(last=False)
+
+    def compute_state_root_from_container(self, block: Block, state_container,
+                                          batch=None) -> bytes:
         if self._state_tree is None:
             self._state_tree = build_persistent_tree(self._state, self._state._db, None)
-        batch = self._state.batch
+        if batch is None:
+            batch = self._state.batch
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         for address, account in state_container.addresses_state.items():

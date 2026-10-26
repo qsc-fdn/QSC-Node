@@ -90,3 +90,31 @@ class TestStatePruning(TestCase):
         finally:
             config.user.state_root_retention_blocks = 1000
             GenesisBlock.instance = None
+
+
+class TestTrustedLocalStateRoot(TestCase):
+    def test_trusted_root_skips_tree_rebuild_and_next_block_works(self):
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                state = State()
+                chain_manager = ChainManager(state)
+                genesis = GenesisBlock()
+                self.assertTrue(chain_manager.load(genesis))
+                alice = get_alice_xmss(4)
+                block_one = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
+                                         [], alice.address, None, None, base_fee=0)
+                root_one = chain_manager.compute_block_state_root(block_one)
+                block_one.set_state_root(config.dev, root_one)
+                chain_manager.trust_state_root(block_one, root_one)
+                self.assertTrue(chain_manager.add_block(block_one))
+                self.assertEqual(root_one, chain_manager._state_tree.root)
+
+                block_two = Block.create(config.dev, 2, block_one.headerhash, block_one.timestamp,
+                                         [], alice.address, None, None, base_fee=0)
+                root_two = chain_manager.compute_block_state_root(block_two)
+                block_two.set_state_root(config.dev, root_two)
+                self.assertTrue(chain_manager.add_block(block_two))
+                self.assertEqual(root_two, chain_manager._state_tree.root)
+        finally:
+            GenesisBlock.instance = None
