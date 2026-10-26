@@ -90,6 +90,25 @@ throughput: ML-DSA-44 signs in ~7 ms; SLH-DSA-SHA2-256s in ~0.5-3 s; XMSS-MT
    the block-size limits rather than reducing signature security.
 
 
+Node-side hotspots and fixes
+----------------------------
+
+Profiling a 200-transfer block (Apple silicon, ML-DSA-44, unique recipients):
+
+* Repeated public-key -> address derivation was ~44% of block apply; the
+  address is deterministic, so it is now memoized (bounded cache).
+* Transaction data/tx hashes are memoized per transaction instance.
+* The miner already applies the selected transactions while assembling a block;
+  it now computes the state root from that prepared container instead of
+  re-applying the block a second time.
+* LevelDB was configured with a 5 KB block cache. It is now configurable
+  (``db_cache_size``, default 64 MiB) with a 32 MiB write buffer and a larger
+  file limit, which matters for sync, state-root reads and API queries.
+
+On the local benchmark, the 200-transfer block apply dropped from ~129 ms to
+~69 ms for a repeated sender; unique-recipient blocks remain dominated by the
+depth-256 SMT updates and signature verification.
+
 Parallel signature verification (measured)
 ------------------------------------------
 

@@ -47,6 +47,10 @@ class Transaction(object, metaclass=ABCMeta):
         self._data = protobuf_transaction  # This object cointains persistable data
         if protobuf_transaction is None:
             self._data = qsc_pb2.Transaction()
+        self._data_hash_key = None
+        self._data_hash_value = None
+        self._txhash_key = None
+        self._txhash_value = None
 
     def __lt__(self, tx):
         if self.fee < tx.fee:
@@ -172,11 +176,11 @@ class Transaction(object, metaclass=ABCMeta):
         self._data.transaction_hash = self.generate_txhash()
 
     def generate_txhash(self):
-        return sha256(
-            self.get_data_hash() +
-            self.signature +
-            self.PK
-        )
+        key = (self.get_data_hash(), bytes(self.signature), bytes(self.PK))
+        if key != self._txhash_key:
+            self._txhash_key = key
+            self._txhash_value = sha256(key[0] + key[1] + key[2])
+        return self._txhash_value
 
     def get_data_bytes(self) -> bytes:
         """
@@ -190,7 +194,11 @@ class Transaction(object, metaclass=ABCMeta):
         This method returns the hashes of the transaction data.
         :return:
         """
-        return sha256(self.get_data_bytes())
+        data = self.get_data_bytes()
+        if data != self._data_hash_key:
+            self._data_hash_key = data
+            self._data_hash_value = sha256(data)
+        return self._data_hash_value
 
     def sign(self, object_with_sign_method):
         self._data.signature = object_with_sign_method.sign(self.get_data_hash())

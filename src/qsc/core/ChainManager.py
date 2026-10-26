@@ -1466,8 +1466,12 @@ class ChainManager:
                 return None
             tx.apply(self._state, state_container)
 
+        return self.compute_state_root_from_container(block, state_container)
+
+    def compute_state_root_from_container(self, block: Block, state_container) -> bytes:
         if self._state_tree is None:
             self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+        batch = self._state.batch
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         for address, account in state_container.addresses_state.items():
