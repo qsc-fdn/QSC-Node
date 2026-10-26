@@ -118,6 +118,23 @@ class PublicAPIService(PublicAPIServicer):
     def GetNodeState(self, request: qsc_pb2.GetNodeStateReq, context) -> qsc_pb2.GetNodeStateResp:
         return qsc_pb2.GetNodeStateResp(info=self.qrlnode.get_node_info())
 
+
+    def GetFinalityCertificate(self, request: qsc_pb2.GetFinalityCertificateReq,
+                               context) -> qsc_pb2.GetFinalityCertificateResp:
+        chain_manager = self.qrlnode._chain_manager
+        finalized = chain_manager.finalized_height()
+        height = int(request.height) if request.height else finalized
+        response = qsc_pb2.GetFinalityCertificateResp(finalized_height=finalized)
+        if height <= 0 or height > finalized:
+            return response
+        block = chain_manager.get_block_by_number(height)
+        if block is None:
+            return response
+        response.block_number = height
+        response.header_hash = bytes(block.headerhash)
+        response.state_root = bytes(block.blockheader.state_root)
+        return response
+
     @GrpcExceptionWrapper(qsc_pb2.GetKnownPeersResp)
     def GetKnownPeers(self, request: qsc_pb2.GetKnownPeersReq, context) -> qsc_pb2.GetKnownPeersResp:
         response = qsc_pb2.GetKnownPeersResp()

@@ -23,6 +23,12 @@ service PublicAPI
       };
     };
 
+    rpc GetFinalityCertificate (GetFinalityCertificateReq) returns (GetFinalityCertificateResp) {
+      option (google.api.http) = {
+        get: "/finality-certificate"
+      };
+    };
+
     rpc GetKnownPeers (GetKnownPeersReq) returns (GetKnownPeersResp) {
       option (google.api.http) = {
         get: "/known-peers"
@@ -797,6 +803,19 @@ message GetLocalAddressesResp {
 ////////////////////////////
 ////////////////////////////
 ////////////////////////////
+
+message GetFinalityCertificateReq
+{
+    uint64 height = 1;               // 0 = current finalized height
+}
+
+message GetFinalityCertificateResp
+{
+    uint64 finalized_height = 1;
+    bytes header_hash = 2;
+    bytes state_root = 3;
+    uint64 block_number = 4;
+}
 
 message NodeInfo
 {

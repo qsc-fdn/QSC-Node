@@ -36,6 +36,8 @@ Signed-checkpoint finality
   conflicts with the finalized block; ``verify_checkpoints`` rejects a
   mainchain that disagrees with a checkpoint.
 * ``NodeInfo.finalized_height`` exposes it through ``GetNodeState``.
+* ``PublicAPI.GetFinalityCertificate`` returns the finalized height, header
+  hash and state root, optionally for a historical finalized height.
 
 Limitations
 -----------
