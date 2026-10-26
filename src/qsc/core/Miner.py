@@ -201,8 +201,11 @@ class Miner:
             if not self._chain_manager.apply_txn(coinbase_tx, state_container):
                 logger.error("[create_block] Failed to apply coinbase")
                 return None
-            state_root = self._chain_manager.compute_state_root_from_container(block, state_container)
+            tree_batch = self._chain_manager.new_state_batch()
+            state_root = self._chain_manager.compute_state_root_from_container(
+                block, state_container, tree_batch)
         else:
+            tree_batch = None
             state_root = self._chain_manager.compute_block_state_root(block)
         if not isinstance(state_root, (bytes, bytearray)):
             state_root = self._chain_manager.compute_block_state_root(block)
@@ -210,6 +213,7 @@ class Miner:
             logger.error("[create_block] Failed to compute the state root")
             return None
         block.set_state_root(dev_config, state_root)
+        self._chain_manager.trust_state_root(block, state_root, tree_batch)
 
         return block
 

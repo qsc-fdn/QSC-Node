@@ -43,9 +43,10 @@ Changed
   and push the transactions.
 - Prometheus-format metrics endpoint (``--metrics-port``) with height, finalized
   height, peers, pool size, base fee, uptime and finality equivocations.
-- Node speed: memoized public-key address derivation and transaction hashes,
-  miner state-root reuse (one fewer block application), and LevelDB caching
-  raised from 5 KiB to a configurable 64 MiB with a 32 MiB write buffer.
+- Node speed: memoized public-key/address-key derivation and transaction
+  hashes, faster SMT node hashing, miner state-root reuse plus committing the
+  prepared SMT batch on local block add, and LevelDB caching raised from 5 KiB
+  to a configurable 64 MiB with a 32 MiB write buffer.
 - ``PublicAPI.GetFinalityCertificate`` returns the finalized height, header hash
   and state root for clients/light wallets.
 - ``PublicAPI.GetStakingInfo`` reports staking parameters and an address's

@@ -104,10 +104,17 @@ Profiling a 200-transfer block (Apple silicon, ML-DSA-44, unique recipients):
 * LevelDB was configured with a 5 KB block cache. It is now configurable
   (``db_cache_size``, default 64 MiB) with a 32 MiB write buffer and a larger
   file limit, which matters for sync, state-root reads and API queries.
+* The SMT memoizes address keys and uses a direct SHA-256 fast path for node
+  hashes; the miner commits its prepared tree batch when its own block is
+  added, avoiding a redundant tree rebuild.
+* Auxiliary account-state prefix scans are intentionally still exhaustive:
+  state roots must commit orphaned auxiliary entries for consensus
+  compatibility, even when account counters are zero.
 
 On the local benchmark, the 200-transfer block apply dropped from ~129 ms to
-~69 ms for a repeated sender; unique-recipient blocks remain dominated by the
-depth-256 SMT updates and signature verification.
+~69 ms for a repeated sender. A unique-recipient block (200 SMT leaf updates)
+dropped from ~0.47 s to ~0.36 s; it remains dominated by the depth-256 SMT
+updates and signature verification.
 
 Parallel signature verification (measured)
 ------------------------------------------

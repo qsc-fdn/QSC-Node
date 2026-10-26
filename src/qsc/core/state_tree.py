@@ -13,6 +13,7 @@ The first implementation is in-memory; a persistent backend can store the same
 ``(level, prefix) -> hash`` nodes in LevelDB without changing the proof format.
 """
 import hashlib
+from functools import lru_cache
 
 DEPTH = 256
 ZERO = b'\x00' * 32
@@ -33,10 +34,11 @@ for _ in range(DEPTH):
     EMPTY.append(_hash(NODE_DOMAIN, EMPTY[-1], EMPTY[-1]))
 
 
+@lru_cache(maxsize=131072)
 def address_key(address: bytes) -> bytes:
     if not isinstance(address, (bytes, bytearray)) or not address:
         raise ValueError('address must be non-empty bytes')
-    return _hash(KEY_DOMAIN, bytes(address))
+    return hashlib.sha256(KEY_DOMAIN + bytes(address)).digest()
 
 
 def leaf_hash(key: bytes, value: bytes = None) -> bytes:
@@ -46,7 +48,7 @@ def leaf_hash(key: bytes, value: bytes = None) -> bytes:
 
 
 def node_hash(left: bytes, right: bytes) -> bytes:
-    return _hash(NODE_DOMAIN, left, right)
+    return hashlib.sha256(NODE_DOMAIN + left + right).digest()
 
 
 class SparseMerkleTree:
@@ -295,6 +297,11 @@ class ContentAddressedStateTree:
     @property
     def root(self) -> bytes:
         return self._root
+
+    def set_current_root(self, root: bytes):
+        self._root = bytes(root)
+        self._nodes.clear()
+        self._leaves.clear()
 
     def check_root(self, root: bytes = None):
         root = bytes(root if root is not None else self._root)
