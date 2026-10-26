@@ -18,6 +18,9 @@ from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
+from qsc.core.txs.StakeTransaction import StakeTransaction
+from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
+from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
@@ -1165,6 +1168,89 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
     except Exception as e:
         click.echo("Unhandled error: {}".format(str(e)))
         quit(1)
+
+
+def _push_stake_transaction(ctx, tx, src_xmss):
+    tx.sign(src_xmss)
+    _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+    if not tx.validate():
+        click.echo("It was not possible to validate the signature")
+        quit(1)
+    stub = ctx.obj.get_stub_public_api()
+    request = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
+    response = stub.PushTransaction(request, timeout=CONNECTION_TIMEOUT)
+    print(response)
+    return response
+
+
+def _create_stake_transaction(ctx, src, amount, fee, ots_key_index, tx_class):
+    selected_wallet = _select_wallet(ctx, src)
+    if selected_wallet is None or len(selected_wallet) != 2:
+        click.echo("A wallet was not found")
+        quit(1)
+    _, src_xmss = selected_wallet
+    if not src_xmss:
+        click.echo("A local wallet is required to sign the transaction")
+        quit(1)
+    amount_shor = _quanta_to_shor(amount)
+    fee_shor = _quanta_to_shor(fee)
+    if amount_shor <= 0:
+        click.echo("Amount must be positive")
+        quit(1)
+    _resolve_ots_index(ots_key_index, src_xmss)
+    address_state = _public_get_address_state(ctx, src_xmss.qaddress)
+    tx = tx_class.create(src_xmss.pk, amount_shor, fee_shor)
+    tx._data.nonce = address_state.nonce + 1
+    return tx, src_xmss
+
+
+@qrl.command(name='tx_stake')
+@click.option('--src', type=str, default='', prompt=True, help='validator QRL address')
+@click.option('--amount', type=Decimal, prompt=True, help='amount to bond in Quanta')
+@click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key index (default: wallet next unused index)')
+@click.pass_context
+def tx_stake(ctx, src, amount, fee, ots_key_index):
+    """Bond QRL for finality stake."""
+    try:
+        tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
+                                                 StakeTransaction)
+        _push_stake_transaction(ctx, tx, src_xmss)
+    except Exception as exc:
+        click.echo("Error {}".format(exc))
+
+
+@qrl.command(name='tx_unstake')
+@click.option('--src', type=str, default='', prompt=True, help='validator QRL address')
+@click.option('--amount', type=Decimal, prompt=True, help='amount to unbond in Quanta')
+@click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key index (default: wallet next unused index)')
+@click.pass_context
+def tx_unstake(ctx, src, amount, fee, ots_key_index):
+    """Start the unbonding period for bonded QRL."""
+    try:
+        tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
+                                                 UnstakeTransaction)
+        _push_stake_transaction(ctx, tx, src_xmss)
+    except Exception as exc:
+        click.echo("Error {}".format(exc))
+
+
+@qrl.command(name='tx_withdraw_stake')
+@click.option('--src', type=str, default='', prompt=True, help='validator QRL address')
+@click.option('--amount', type=Decimal, prompt=True, help='unbonded amount to withdraw in Quanta')
+@click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
+@click.option('--ots_key_index', type=int, default=None, help='OTS key index (default: wallet next unused index)')
+@click.pass_context
+def tx_withdraw_stake(ctx, src, amount, fee, ots_key_index):
+    """Withdraw unbonded QRL after the unbonding height."""
+    try:
+        tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
+                                                 WithdrawStakeTransaction)
+        _push_stake_transaction(ctx, tx, src_xmss)
+    except Exception as exc:
+        click.echo("Error {}".format(exc))
+
 
 
 @qrl.command(name='token_list')

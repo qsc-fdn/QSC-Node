@@ -45,6 +45,20 @@ validator's finality key must be a PQ key supported by the address encoding
 (SLH-DSA or ML-DSA); ed25519 keyring entries remain usable for phase-1
 key-count finality but have no stake weight.
 
+CLI
+---
+The local wallet CLI creates and pushes the transactions; it reads the account
+nonce from the node and uses the normal OTS-index handling::
+
+    qsc_cli tx_stake --src q... --amount 10000 --fee 0.000001
+    qsc_cli tx_unstake --src q... --amount 10000 --fee 0.000001
+    qsc_cli tx_withdraw_stake --src q... --amount 10000 --fee 0.000001
+
+The unbonding height is printed by the node and must elapse before the withdraw
+command can succeed. Slash evidence is normally submitted automatically by the
+equivocating validator's peers; ``SlashTransaction`` can also be pushed through
+the normal transaction API.
+
 Operational notes
 -----------------
 Activation, minimum stake and unbonding length are consensus parameters; agree
