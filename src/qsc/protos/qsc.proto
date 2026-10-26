@@ -29,6 +29,12 @@ service PublicAPI
       };
     };
 
+    rpc GetStakingInfo (GetStakingInfoReq) returns (GetStakingInfoResp) {
+      option (google.api.http) = {
+        get: "/staking-info"
+      };
+    };
+
     rpc GetKnownPeers (GetKnownPeersReq) returns (GetKnownPeersResp) {
       option (google.api.http) = {
         get: "/known-peers"
@@ -815,6 +821,24 @@ message GetFinalityCertificateResp
     bytes header_hash = 2;
     bytes state_root = 3;
     uint64 block_number = 4;
+}
+
+message GetStakingInfoReq
+{
+    bytes address = 1;
+}
+
+message GetStakingInfoResp
+{
+    bytes address = 1;
+    uint64 staked_balance = 2;
+    uint64 unbonding_balance = 3;
+    uint64 unbonding_height = 4;
+    uint64 min_stake = 5;
+    uint64 unbonding_blocks = 6;
+    uint64 activation_height = 7;
+    uint64 finalized_height = 8;
+    bool activated = 9;
 }
 
 message NodeInfo

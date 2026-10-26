@@ -51,6 +51,18 @@ class AddressState(object):
         self._data.balance = new_balance
 
     @property
+    def staked_balance(self):
+        return self._data.staked_balance
+
+    @property
+    def unbonding_balance(self):
+        return self._data.unbonding_balance
+
+    @property
+    def unbonding_height(self):
+        return self._data.unbonding_height
+
+    @property
     def ots_bitfield(self):
         return self._data.ots_bitfield
 
@@ -77,7 +89,10 @@ class AddressState(object):
                ots_bitfield: list,
                tokens: dict,
                slave_pks_access_type: dict,
-               ots_counter: int):
+               ots_counter: int,
+               staked_balance: int = 0,
+               unbonding_balance: int = 0,
+               unbonding_height: int = 0):
         address_state = AddressState()
 
         address_state._data.address = address
@@ -85,6 +100,9 @@ class AddressState(object):
         address_state._data.balance = balance
         address_state._data.ots_bitfield.extend(ots_bitfield)
         address_state._data.ots_counter = ots_counter
+        address_state._data.staked_balance = staked_balance
+        address_state._data.unbonding_balance = unbonding_balance
+        address_state._data.unbonding_height = unbonding_height
 
         for token_txhash in tokens:
             address_state.update_token_balance(token_txhash, tokens[token_txhash])

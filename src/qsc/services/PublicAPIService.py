@@ -135,6 +135,25 @@ class PublicAPIService(PublicAPIServicer):
         response.state_root = bytes(block.blockheader.state_root)
         return response
 
+
+    @GrpcExceptionWrapper(qsc_pb2.GetStakingInfoResp)
+    def GetStakingInfo(self, request: qsc_pb2.GetStakingInfoReq,
+                       context) -> qsc_pb2.GetStakingInfoResp:
+        chain_manager = self.qrlnode._chain_manager
+        response = qsc_pb2.GetStakingInfoResp(
+            address=bytes(request.address),
+            min_stake=int(config.dev.finality_min_stake),
+            unbonding_blocks=int(config.dev.stake_unbonding_blocks),
+            activation_height=int(config.dev.stake_activation_height),
+            finalized_height=chain_manager.finalized_height(),
+            activated=chain_manager.height >= config.dev.stake_activation_height)
+        if request.address:
+            address_state = chain_manager.get_optimized_address_state(bytes(request.address))
+            response.staked_balance = int(address_state.staked_balance)
+            response.unbonding_balance = int(address_state.unbonding_balance)
+            response.unbonding_height = int(address_state.unbonding_height)
+        return response
+
     @GrpcExceptionWrapper(qsc_pb2.GetKnownPeersResp)
     def GetKnownPeers(self, request: qsc_pb2.GetKnownPeersReq, context) -> qsc_pb2.GetKnownPeersResp:
         response = qsc_pb2.GetKnownPeersResp()

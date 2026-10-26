@@ -45,6 +45,8 @@ Changed
   height, peers, pool size, base fee, uptime and finality equivocations.
 - ``PublicAPI.GetFinalityCertificate`` returns the finalized height, header hash
   and state root for clients/light wallets.
+- ``PublicAPI.GetStakingInfo`` reports staking parameters and an address's
+  bonded/unbonding balances; legacy address-state responses include the fields.
 - Finality phase 1: manifest-keyring validators sign ``(height, headerhash)``
   votes, finalize a mainchain block at a 2/3 quorum and persist the certificate
   in ``finality.json``; ``--finality-key`` loads a mode-0600 signing key.

@@ -53,6 +53,11 @@ class PublicAPIStub:
                 request_serializer=qsc__pb2.GetFinalityCertificateReq.SerializeToString,
                 response_deserializer=qsc__pb2.GetFinalityCertificateResp.FromString,
                 _registered_method=True)
+        self.GetStakingInfo = channel.unary_unary(
+                '/qsc.PublicAPI/GetStakingInfo',
+                request_serializer=qsc__pb2.GetStakingInfoReq.SerializeToString,
+                response_deserializer=qsc__pb2.GetStakingInfoResp.FromString,
+                _registered_method=True)
         self.GetKnownPeers = channel.unary_unary(
                 '/qsc.PublicAPI/GetKnownPeers',
                 request_serializer=qsc__pb2.GetKnownPeersReq.SerializeToString,
@@ -274,6 +279,12 @@ class PublicAPIServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetFinalityCertificate(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetStakingInfo(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -531,6 +542,11 @@ def add_PublicAPIServicer_to_server(servicer, server):
                     servicer.GetFinalityCertificate,
                     request_deserializer=qsc__pb2.GetFinalityCertificateReq.FromString,
                     response_serializer=qsc__pb2.GetFinalityCertificateResp.SerializeToString,
+            ),
+            'GetStakingInfo': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetStakingInfo,
+                    request_deserializer=qsc__pb2.GetStakingInfoReq.FromString,
+                    response_serializer=qsc__pb2.GetStakingInfoResp.SerializeToString,
             ),
             'GetKnownPeers': grpc.unary_unary_rpc_method_handler(
                     servicer.GetKnownPeers,
@@ -796,6 +812,33 @@ class PublicAPI:
             '/qsc.PublicAPI/GetFinalityCertificate',
             qsc__pb2.GetFinalityCertificateReq.SerializeToString,
             qsc__pb2.GetFinalityCertificateResp.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetStakingInfo(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/qsc.PublicAPI/GetStakingInfo',
+            qsc__pb2.GetStakingInfoReq.SerializeToString,
+            qsc__pb2.GetStakingInfoResp.FromString,
             options,
             channel_credentials,
             insecure,
