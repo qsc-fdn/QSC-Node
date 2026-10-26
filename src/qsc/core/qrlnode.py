@@ -248,6 +248,44 @@ class QRLNode:
     ####################################################
     ####################################################
 
+
+    def get_metrics(self) -> str:
+        height = 0
+        finalized = 0
+        base_fee = 0
+        tx_pool = 0
+        try:
+            last_block = self._chain_manager.last_block
+            height = last_block.block_number
+            base_fee = int(last_block.blockheader.base_fee)
+            finalized = self._chain_manager.finalized_height()
+            tx_pool = len(self._chain_manager.tx_pool.get_pending_transactions())
+        except Exception:
+            pass
+        sync_state = getattr(getattr(self._sync_state, 'state', None), 'name', 'unknown').lower()
+        equivocations = 0
+        if self.finality_manager is not None:
+            equivocations = len(self.finality_manager._equivocated)
+        values = (
+            ('qsc_block_height', 'Current mainchain height', height),
+            ('qsc_finalized_height', 'Highest finalized height', finalized),
+            ('qsc_peer_count', 'Connected peers', self.num_connections),
+            ('qsc_known_peers', 'Known peer addresses', self.num_known_peers),
+            ('qsc_tx_pool', 'Transactions in the merged pool', tx_pool),
+            ('qsc_base_fee_shor', 'Current per-byte base fee in shor', base_fee),
+            ('qsc_uptime_seconds', 'Node uptime in seconds', int(self.uptime)),
+            ('qsc_finality_equivocations', 'Validators excluded for equivocation', equivocations),
+            ('qsc_synced', '1 when the node reports synced', 1 if sync_state == 'synced' else 0),
+        )
+        lines = ['# HELP qsc_sync_state Current sync state',
+                 '# TYPE qsc_sync_state gauge',
+                 'qsc_sync_state{sync="%s"} 1' % sync_state]
+        for name, help_text, value in values:
+            lines.append('# HELP %s %s' % (name, help_text))
+            lines.append('# TYPE %s gauge' % name)
+            lines.append('%s %s' % (name, value))
+        return '\n'.join(lines)
+
     def start_pow(self, mining_thread_count):
         self._pow = POW(chain_manager=self._chain_manager,
                         p2p_factory=self._p2pfactory,

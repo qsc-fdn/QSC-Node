@@ -86,6 +86,9 @@ State retention
 ``state_root_retention_blocks`` (default ``1000``) controls how many recent
 blocks' state roots remain provable. ``ChainManager.prune_state_history``
 retains genesis, signed checkpoints and this window, then removes
+``--metrics-port`` (default 0, disabled) and ``--metrics-bind`` (default
+127.0.0.1) expose a Prometheus-format text endpoint.
+
 Bonded staking uses ``stake_activation_height``, ``stake_unbonding_blocks``
 (default 20,160) and ``finality_min_stake`` (default 10,000 QRL). The state
 commitment includes ``staked_balance``, ``unbonding_balance`` and

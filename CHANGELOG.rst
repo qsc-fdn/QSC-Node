@@ -41,8 +41,8 @@ Changed
   equivocation. Slash evidence is submitted automatically by a validator node.
   CLI ``tx_stake``/``tx_unstake``/``tx_withdraw_stake`` read the account nonce
   and push the transactions.
-  CLI ``tx_stake``/``tx_unstake``/``tx_withdraw_stake`` read the account nonce
-  and push the transactions.
+- Prometheus-format metrics endpoint (``--metrics-port``) with height, finalized
+  height, peers, pool size, base fee, uptime and finality equivocations.
 - Finality phase 1: manifest-keyring validators sign ``(height, headerhash)``
   votes, finalize a mainchain block at a 2/3 quorum and persist the certificate
   in ``finality.json``; ``--finality-key`` loads a mode-0600 signing key.
