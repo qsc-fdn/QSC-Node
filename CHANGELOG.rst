@@ -39,6 +39,10 @@ Changed
   minimum, 14-day unbonding, 2/3 stake-weighted finality with keyring fallback,
   and SlashTransaction burns 100% of bonded plus unbonding stake on verified
   equivocation. Slash evidence is submitted automatically by a validator node.
+  CLI ``tx_stake``/``tx_unstake``/``tx_withdraw_stake`` read the account nonce
+  and push the transactions.
+  CLI ``tx_stake``/``tx_unstake``/``tx_withdraw_stake`` read the account nonce
+  and push the transactions.
 - Finality phase 1: manifest-keyring validators sign ``(height, headerhash)``
   votes, finalize a mainchain block at a 2/3 quorum and persist the certificate
   in ``finality.json``; ``--finality-key`` loads a mode-0600 signing key.
