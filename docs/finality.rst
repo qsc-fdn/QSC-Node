@@ -30,7 +30,8 @@ Attestation votes (phase 1)
   window) is pruned.
 * Signed equivocation evidence is persisted with the finality state and
   resubmitted automatically after a restart if the stake has not been slashed
-  yet.
+  yet. Repeated votes are deduplicated before signature verification, and
+  malformed vote messages add peer misbehavior points.
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
 * A validator that signs two different hashes at the same height is treated as

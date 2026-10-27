@@ -86,6 +86,12 @@ class TestFinalityVotes(TestCase):
         self.assertFalse(manager.on_vote(forged))
         self.assertEqual(0, self.chain_manager.finalized_height())
 
+    def test_duplicate_vote_is_not_reverified(self):
+        manager = FinalityManager(self.chain_manager, self.keyring)
+        self.assertFalse(manager.on_vote(self._vote(0)))
+        self.assertFalse(manager.on_vote(self._vote(0)))
+        self.assertEqual(1, len(manager._seen_votes))
+
     def test_malformed_vote_hash_is_rejected(self):
         manager = FinalityManager(self.chain_manager, self.keyring)
         vote = self._vote(0)

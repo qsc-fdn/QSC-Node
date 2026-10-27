@@ -151,8 +151,12 @@ class P2PChainManager(P2PBaseObserver):
 
     def handle_finality_vote(self, source, message: qsclegacy_pb2.LegacyMessage):
         P2PBaseObserver._validate_message(message, qsclegacy_pb2.LegacyMessage.FV)
+        vote = message.fvData
+        if len(bytes(vote.headerhash)) != 32 or not vote.signature:
+            source.peer_manager.record_misbehavior(source, 10, 'malformed finality vote')
+            return
         manager = getattr(source.factory._qsc_node, 'finality_manager', None)
-        if manager is not None and not manager.on_vote(message.fvData):
+        if manager is not None and not manager.on_vote(vote):
             logger.debug('Ignored finality vote from %s', source.peer.full_address)
 
     def handle_block_height(self, source, message: qsclegacy_pb2.LegacyMessage):
