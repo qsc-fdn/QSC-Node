@@ -86,6 +86,16 @@ class TestFinalityVotes(TestCase):
         self.assertFalse(manager.on_vote(forged))
         self.assertEqual(0, self.chain_manager.finalized_height())
 
+    def test_votes_are_bound_to_the_chain(self):
+        vote = self._vote(0)
+        manager = FinalityManager(self.chain_manager, self.keyring)
+        old_genesis = config.genesis_header_hash
+        try:
+            config.genesis_header_hash = b'\x99' * 32
+            self.assertFalse(manager.on_vote(vote))
+        finally:
+            config.genesis_header_hash = old_genesis
+
     def test_finality_key_must_match_manifest_keyring(self):
         public, secret = self.keys[0]
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as key_file:

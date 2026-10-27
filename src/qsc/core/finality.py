@@ -30,7 +30,8 @@ class FinalityError(Exception):
 
 
 def vote_bytes(height: int, headerhash: bytes) -> bytes:
-    return DOMAIN + struct.pack('>Q', int(height)) + bytes(headerhash)
+    return (DOMAIN + bytes(config.genesis_header_hash) +
+            struct.pack('>Q', int(height)) + bytes(headerhash))
 
 
 def quorum_threshold(keyring: dict) -> int:

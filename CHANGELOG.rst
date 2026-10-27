@@ -43,6 +43,9 @@ Changed
   and push the transactions.
 - Prometheus-format metrics endpoint (``--metrics-port``) with height, finalized
   height, peers, pool size, base fee, uptime and finality equivocations.
+- Security: finality votes and stake/unstake/withdraw signatures are bound to
+  the genesis header hash to prevent cross-chain replay; compact blocks with
+  more than 20,000 short ids fall back to a full block request.
 - Node speed: memoized public-key/address-key derivation and transaction
   hashes, faster SMT node hashing, miner state-root reuse plus committing the
   prepared SMT batch on local block add, and LevelDB caching raised from 5 KiB

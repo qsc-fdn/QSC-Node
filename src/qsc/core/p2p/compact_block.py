@@ -15,6 +15,7 @@ from qsc.core.BlockHeader import BlockHeader
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 SHORT_TXID_LEN = 6
+MAX_COMPACT_TXS = 20000
 COMPACT_HASH_TAG = b'QSC-COMPACT-BLOCK'
 
 
@@ -43,6 +44,8 @@ def reconstruct_compact(compact: qsclegacy_pb2.CBData, tx_pool) -> Block:
         raise CompactBlockIncomplete('missing header hash')
     if not compact.coinbase.transaction_hash:
         raise CompactBlockIncomplete('missing coinbase')
+    if len(compact.short_txids) > MAX_COMPACT_TXS:
+        raise CompactBlockIncomplete('too many compact transactions')
 
     pool_by_prefix = {}
     for transaction in tx_pool.get_pending_transactions():

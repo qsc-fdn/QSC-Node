@@ -16,7 +16,8 @@ conservative and configurable:
 Bonding
 -------
 ``StakeTransaction`` moves coins from an address's balance into its
-``staked_balance``. Keyring validators should stake from the address derived
+``staked_balance``. Stake, unstake and withdraw signatures include the genesis
+header hash so they cannot be replayed on another chain. Keyring validators should stake from the address derived
 from their finality public key, because that is the address used to weight
 votes. ``UnstakeTransaction`` moves stake into ``unbonding_balance`` and records
 an unlock height; ``WithdrawStakeTransaction`` can move the unbonded amount back

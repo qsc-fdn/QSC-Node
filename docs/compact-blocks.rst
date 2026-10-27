@@ -16,6 +16,8 @@ compatible.
 
 Reconstruction and fallback
 ---------------------------
+A compact block with more than 20,000 short transaction ids is treated as
+incomplete and falls back to a full-block request, bounding reconstruction work.
 The receiver looks up each short transaction id in the merged validated/pending
 pool:
 
