@@ -14,7 +14,9 @@ Attestation votes (phase 1)
 * A validator node runs with ``--finality-key key.json`` (``key_id``,
   ``algorithm``, ``secret_key``, and ``public_key`` for ML-DSA); the key must
   match the keyring and the file must be mode ``0600``.
-* Each vote signs ``QSC-FINALITY-VOTE-V1 || height || headerhash``. Nodes
+* Each vote signs
+  ``QSC-FINALITY-VOTE-V1 || genesis_header_hash || height || headerhash``.
+  Binding the genesis hash prevents replaying votes on another chain. Nodes
   without a signing key still collect votes.
 * A height becomes final only when the matching mainchain block has quorum; the
   certificate is persisted in ``<qsc_dir>/finality.json`` and

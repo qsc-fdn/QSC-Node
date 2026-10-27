@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 
@@ -20,7 +21,7 @@ class UnstakeTransaction(Transaction):
         return self._data.unstake.amount
 
     def get_data_bytes(self):
-        return (UNSTAKE_DOMAIN + self.master_addr +
+        return (UNSTAKE_DOMAIN + config.genesis_header_hash + self.master_addr +
                 self.amount.to_bytes(8, 'big') + self.fee.to_bytes(8, 'big'))
 
     @staticmethod

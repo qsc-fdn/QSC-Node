@@ -42,6 +42,16 @@ class TestCompactBlock(TestCase):
             reconstruct_compact(compact, _EmptyPool())
 
 
+class TestCompactLimit(TestCase):
+    def test_oversized_short_id_list_falls_back(self):
+        alice = get_alice_xmss(4)
+        block = Block.create(config.dev, 1, b'\x77' * 32, 0, [], alice.address, None, None, base_fee=0)
+        compact = build_compact(block)
+        compact.short_txids.extend([b'\x00' * 6] * 20001)
+        with self.assertRaises(CompactBlockIncomplete):
+            reconstruct_compact(compact, _EmptyPool())
+
+
 class TestPeerScoring(TestCase):
     def test_misbehavior_bans_at_threshold(self):
         with set_qrl_dir('no_data'):

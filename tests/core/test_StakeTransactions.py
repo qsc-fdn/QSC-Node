@@ -100,6 +100,17 @@ class TestStakeTransactions(TestCase):
         block.set_state_root(config.dev, root if root is not None else b'\x00' * 32)
         self.assertFalse(self.chain_manager.add_block(block))
 
+    def test_stake_signature_is_bound_to_the_chain(self):
+        stake = StakeTransaction.create(self.key.pk, self.amount, 0)
+        stake._data.nonce = 1
+        stake.sign(self.key)
+        old_genesis = config.genesis_header_hash
+        try:
+            config.genesis_header_hash = b'\x99' * 32
+            self.assertFalse(stake.validate(True))
+        finally:
+            config.genesis_header_hash = old_genesis
+
     def test_staked_finality_weight(self):
         stake = StakeTransaction.create(self.key.pk, self.amount, 0)
         stake._data.nonce = 1

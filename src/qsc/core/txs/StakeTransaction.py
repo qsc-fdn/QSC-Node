@@ -21,7 +21,7 @@ class StakeTransaction(Transaction):
         return self._data.stake.amount
 
     def get_data_bytes(self):
-        return (STAKE_DOMAIN + self.master_addr +
+        return (STAKE_DOMAIN + config.genesis_header_hash + self.master_addr +
                 self.amount.to_bytes(8, 'big') + self.fee.to_bytes(8, 'big'))
 
     @staticmethod
