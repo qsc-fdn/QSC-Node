@@ -25,6 +25,7 @@ from qsc.generated import qsclegacy_pb2
 DOMAIN = b'QSC-FINALITY-VOTE-V1'
 FINALITY_VOTE_WINDOW = 100
 MAX_PENDING_VOTES = 8192
+MAX_SEEN_VOTES = 8192
 MAX_STAKE_CACHE = 256
 
 
@@ -152,6 +153,7 @@ class FinalityManager:
         self._stake_weights_cache = OrderedDict()
         self._first_vote = {}
         self._first_vote_obj = {}
+        self._seen_votes = OrderedDict()
         self._equivocated = set(getattr(chain_manager, 'get_equivocated_keys', lambda: set())())
         self._on_equivocation = None
         self._key = key
@@ -175,6 +177,13 @@ class FinalityManager:
     def on_vote(self, vote: qsclegacy_pb2.FinalityVote) -> bool:
         if not self._keyring or self._threshold == 0:
             return False
+        identity = (int(vote.height), vote.key_id,
+                    bytes(vote.headerhash), bytes(vote.signature))
+        if identity in self._seen_votes:
+            return False
+        self._seen_votes[identity] = True
+        while len(self._seen_votes) > MAX_SEEN_VOTES:
+            self._seen_votes.popitem(last=False)
         if not verify_vote(vote, self._keyring):
             logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
             return False
@@ -243,6 +252,9 @@ class FinalityManager:
         for key in list(self._votes):
             if key[0] <= cutoff:
                 self._votes.pop(key, None)
+        for key in list(self._seen_votes):
+            if key[0] <= cutoff:
+                self._seen_votes.pop(key, None)
 
     def _stake_weights(self, height: int, state_root: bytes = b''):
         cache_key = (height, bytes(state_root))
