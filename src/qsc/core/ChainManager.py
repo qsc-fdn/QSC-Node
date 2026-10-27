@@ -72,6 +72,7 @@ class ChainManager:
         self._finality_height = 0
         self._finality_hash = None
         self._equivocated_keys = set()
+        self._slash_evidence = []
         self._trusted_state_roots = OrderedDict()
 
     @property
@@ -1158,6 +1159,8 @@ class ChainManager:
                        'hash': self._finality_hash.hex() if self._finality_hash else ''}
             if self._equivocated_keys:
                 payload['equivocated'] = sorted(self._equivocated_keys)
+            if self._slash_evidence:
+                payload['slash_evidence'] = list(self._slash_evidence)
             atomic_write(path, json.dumps(payload, sort_keys=True).encode('utf-8'))
         except OSError as exc:
             logger.warning('Could not persist finality state: %s', exc)
@@ -1170,12 +1173,37 @@ class ChainManager:
     def get_equivocated_keys(self):
         return set(self._equivocated_keys)
 
+    def record_slash_evidence(self, first_vote, second_vote):
+        if first_vote.key_id != second_vote.key_id:
+            return
+        record = {
+            'key_id': first_vote.key_id,
+            'algorithm': first_vote.algorithm,
+            'height': int(first_vote.height),
+            'hash_a': bytes(first_vote.headerhash).hex(),
+            'signature_a': bytes(first_vote.signature).hex(),
+            'hash_b': bytes(second_vote.headerhash).hex(),
+            'signature_b': bytes(second_vote.signature).hex(),
+        }
+        if record in self._slash_evidence:
+            return
+        self._slash_evidence.append(record)
+        while len(self._slash_evidence) > 100:
+            self._slash_evidence.pop(0)
+        self._persist_finality()
+
+    def get_slash_evidence(self):
+        return list(self._slash_evidence)
+
     def _load_finality(self):
         path = os.path.join(config.user.qsc_dir, 'finality.json')
         try:
             with open(path) as finality_file:
                 data = json.load(finality_file)
             self._equivocated_keys = {str(key) for key in data.get('equivocated', [])}
+            evidence = data.get('slash_evidence', [])
+            self._slash_evidence = [entry for entry in evidence
+                                    if isinstance(entry, dict)][:100]
             height = int(data.get('height', 0))
             hash_hex = data.get('hash', '')
             headerhash = bytes.fromhex(hash_hex) if hash_hex else None

@@ -48,7 +48,10 @@ Changed
   more than 20,000 short ids fall back to a full block request. Stake weights
   are snapshotted at the voted block's state root, and equivocation exclusions
   persist across restarts. Finality vote/cache state is bounded and old vote
-  history is pruned.
+  history is pruned. Signed slash evidence is persisted and resubmitted after a
+  restart until the stake is burned. Fixed 64-byte stateless addresses that
+  begin with ``0x11`` being misclassified as multisig and rejected (a
+  one-in-256 address-generation bug).
 - Node speed: memoized public-key/address-key derivation and transaction
   hashes, faster SMT node hashing, miner state-root reuse plus committing the
   prepared SMT batch on local block add, and LevelDB caching raised from 5 KiB

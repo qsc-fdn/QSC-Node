@@ -134,7 +134,7 @@ class MultiSigAddressState(object):
 
     @staticmethod
     def address_is_valid(address: bytes) -> bool:
-        if address[0:1] != b'\x11':
+        if len(address) != 39 or address[0:1] != b'\x11':
             return False
 
         # Warning: Never pass this validation True for Coinbase Address
