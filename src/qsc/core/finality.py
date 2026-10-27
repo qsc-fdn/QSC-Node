@@ -14,6 +14,7 @@ import json
 import os
 import struct
 import time
+from collections import OrderedDict
 
 from qsc.core import config
 from qsc.core.misc import logger
@@ -23,6 +24,8 @@ from qsc.generated import qsclegacy_pb2
 
 DOMAIN = b'QSC-FINALITY-VOTE-V1'
 FINALITY_VOTE_WINDOW = 100
+MAX_PENDING_VOTES = 8192
+MAX_STAKE_CACHE = 256
 
 
 class FinalityError(Exception):
@@ -62,6 +65,8 @@ def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
 
 
 def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict) -> bool:
+    if len(bytes(vote.headerhash)) != 32 or not vote.signature:
+        return False
     entry = (keyring or {}).get(vote.key_id)
     if not isinstance(entry, dict):
         return False
@@ -143,8 +148,8 @@ class FinalityManager:
         self._chain_manager = chain_manager
         self._keyring = dict(keyring or {})
         self._threshold = quorum_threshold(self._keyring)
-        self._votes = {}
-        self._stake_weights_cache = {}
+        self._votes = OrderedDict()
+        self._stake_weights_cache = OrderedDict()
         self._first_vote = {}
         self._first_vote_obj = {}
         self._equivocated = set(getattr(chain_manager, 'get_equivocated_keys', lambda: set())())
@@ -181,6 +186,7 @@ class FinalityManager:
             return False
         if vote.key_id in self._equivocated:
             return False
+        self._prune_vote_history()
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
         if first != headerhash:
             self._equivocated.add(vote.key_id)
@@ -199,7 +205,12 @@ class FinalityManager:
                         logger.warning('Could not submit slashing evidence: %s', exc)
             return False
         self._first_vote_obj.setdefault((height, vote.key_id), vote)
-        self._votes.setdefault((height, headerhash), set()).add(vote.key_id)
+        vote_key = (height, headerhash)
+        if vote_key not in self._votes:
+            while len(self._votes) >= MAX_PENDING_VOTES:
+                self._votes.popitem(last=False)
+            self._votes[vote_key] = set()
+        self._votes[vote_key].add(vote.key_id)
         return self._try_finalize(height, headerhash)
 
     def note_block(self, block):
@@ -221,6 +232,17 @@ class FinalityManager:
             self._broadcast(vote)
         return vote
 
+    def _prune_vote_history(self):
+        cutoff = max(self._chain_manager.finalized_height(),
+                     self._chain_manager.height - FINALITY_VOTE_WINDOW)
+        for key in list(self._first_vote):
+            if key[0] <= cutoff:
+                self._first_vote.pop(key, None)
+                self._first_vote_obj.pop(key, None)
+        for key in list(self._votes):
+            if key[0] <= cutoff:
+                self._votes.pop(key, None)
+
     def _stake_weights(self, height: int, state_root: bytes = b''):
         cache_key = (height, bytes(state_root))
         if cache_key in self._stake_weights_cache:
@@ -235,6 +257,8 @@ class FinalityManager:
             if staked >= int(config.dev.finality_min_stake):
                 weights[key_id] = staked
         self._stake_weights_cache[cache_key] = weights
+        while len(self._stake_weights_cache) > MAX_STAKE_CACHE:
+            self._stake_weights_cache.popitem(last=False)
         return weights
 
     def _try_finalize(self, height: int, headerhash: bytes) -> bool:

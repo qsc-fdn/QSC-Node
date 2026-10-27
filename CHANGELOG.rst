@@ -47,7 +47,8 @@ Changed
   the genesis header hash to prevent cross-chain replay; compact blocks with
   more than 20,000 short ids fall back to a full block request. Stake weights
   are snapshotted at the voted block's state root, and equivocation exclusions
-  persist across restarts.
+  persist across restarts. Finality vote/cache state is bounded and old vote
+  history is pruned.
 - Node speed: memoized public-key/address-key derivation and transaction
   hashes, faster SMT node hashing, miner state-root reuse plus committing the
   prepared SMT batch on local block add, and LevelDB caching raised from 5 KiB
