@@ -145,3 +145,8 @@ class TestFinalityVotes(TestCase):
         callback.assert_called_once()
         self.assertFalse(manager.on_vote(self._vote(1)))
         self.assertEqual(0, self.chain_manager.finalized_height())
+
+        reloaded = ChainManager(self.state)
+        reloaded._load_finality()
+        self.assertIn('v0', reloaded.get_equivocated_keys())
+        self.assertFalse(FinalityManager(reloaded, self.keyring).on_vote(self._vote(0)))

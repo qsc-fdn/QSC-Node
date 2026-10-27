@@ -71,6 +71,7 @@ class ChainManager:
         self.validate_state_root = True
         self._finality_height = 0
         self._finality_hash = None
+        self._equivocated_keys = set()
         self._trusted_state_roots = OrderedDict()
 
     @property
@@ -104,6 +105,31 @@ class ChainManager:
     def get_block_by_number(self, block_number) -> Optional[Block]:
         with self.lock:
             return Block.get_block_by_number(self._state, block_number)
+
+    def get_staked_balance_at(self, height: int, address: bytes) -> int:
+        with self.lock:
+            block = self.get_block_by_number(int(height))
+            if block is None or self._state_tree is None:
+                return 0
+            try:
+                proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                                  address_key(bytes(address)))
+            except (KeyError, ValueError):
+                return 0
+            value = proof.get('value')
+            if value is None:
+                return 0
+            from qsc.core.state_commitment import account_primary_from_value
+            entry = account_primary_from_value(value, bytes(address))
+            if entry is None:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            try:
+                pbdata.ParseFromString(entry)
+            except Exception:
+                return 0
+            return int(pbdata.staked_balance)
 
     def get_staked_balance(self, address: bytes) -> int:
         with self.lock:
@@ -1120,25 +1146,42 @@ class ChainManager:
                 return False
             self._finality_height = height
             self._finality_hash = headerhash
-            try:
-                from qsc.core.misc.fileutils import atomic_write
-                os.makedirs(config.user.qsc_dir, exist_ok=True)
-                path = os.path.join(config.user.qsc_dir, 'finality.json')
-                atomic_write(path, json.dumps({'height': height,
-                                               'hash': headerhash.hex()},
-                                              sort_keys=True).encode('utf-8'))
-            except OSError as exc:
-                logger.warning('Could not persist finality certificate: %s', exc)
+            self._persist_finality()
             return True
+
+    def _persist_finality(self):
+        try:
+            from qsc.core.misc.fileutils import atomic_write
+            os.makedirs(config.user.qsc_dir, exist_ok=True)
+            path = os.path.join(config.user.qsc_dir, 'finality.json')
+            payload = {'height': self._finality_height,
+                       'hash': self._finality_hash.hex() if self._finality_hash else ''}
+            if self._equivocated_keys:
+                payload['equivocated'] = sorted(self._equivocated_keys)
+            atomic_write(path, json.dumps(payload, sort_keys=True).encode('utf-8'))
+        except OSError as exc:
+            logger.warning('Could not persist finality state: %s', exc)
+
+    def record_equivocation(self, key_id: str):
+        if key_id not in self._equivocated_keys:
+            self._equivocated_keys.add(key_id)
+            self._persist_finality()
+
+    def get_equivocated_keys(self):
+        return set(self._equivocated_keys)
 
     def _load_finality(self):
         path = os.path.join(config.user.qsc_dir, 'finality.json')
         try:
             with open(path) as finality_file:
                 data = json.load(finality_file)
-            height = int(data['height'])
-            headerhash = bytes.fromhex(data['hash'])
+            self._equivocated_keys = {str(key) for key in data.get('equivocated', [])}
+            height = int(data.get('height', 0))
+            hash_hex = data.get('hash', '')
+            headerhash = bytes.fromhex(hash_hex) if hash_hex else None
         except (OSError, ValueError, TypeError, KeyError):
+            return
+        if height <= 0 or headerhash is None:
             return
         block = self.get_block_by_number(height)
         if block is None or bytes(block.headerhash) != headerhash:
