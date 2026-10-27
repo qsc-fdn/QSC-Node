@@ -25,6 +25,9 @@ Attestation votes (phase 1)
   current tip, so later unstaking cannot change an earlier block's quorum.
 * Equivocating keys are excluded immediately and persisted in the finality
   file; a restart cannot put them back into the quorum.
+* Pending-vote and stake-weight caches are bounded, malformed hashes are
+  rejected, and vote history older than the finalized height (or the 100-block
+  window) is pruned.
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
 * A validator that signs two different hashes at the same height is treated as

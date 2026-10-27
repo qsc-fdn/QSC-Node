@@ -86,6 +86,12 @@ class TestFinalityVotes(TestCase):
         self.assertFalse(manager.on_vote(forged))
         self.assertEqual(0, self.chain_manager.finalized_height())
 
+    def test_malformed_vote_hash_is_rejected(self):
+        manager = FinalityManager(self.chain_manager, self.keyring)
+        vote = self._vote(0)
+        vote.headerhash = b'\x11'
+        self.assertFalse(manager.on_vote(vote))
+
     def test_votes_are_bound_to_the_chain(self):
         vote = self._vote(0)
         manager = FinalityManager(self.chain_manager, self.keyring)
