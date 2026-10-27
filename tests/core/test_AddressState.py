@@ -275,3 +275,14 @@ class TestAddressState(TestCase):
                 self.assertEqual(alice_state.serialize(), alice_state2.serialize())
                 test_state = OptimizedAddressState.get_optimized_address_state(state, b'test1')
                 self.assertEqual(test_state.serialize(), OptimizedAddressState.get_default(b'test1').serialize())
+
+class TestStatelessAddressPrefix(TestCase):
+    def test_64_byte_address_starting_with_multisig_prefix_is_valid(self):
+        from qsc.core.AddressState import AddressState as LegacyAddressState
+        from qsc.core.MultiSigAddressState import MultiSigAddressState
+        from qsc.core.OptimizedAddressState import OptimizedAddressState
+
+        address = b'\x11' + b'\x22' * 63
+        self.assertTrue(OptimizedAddressState.address_is_valid(address))
+        self.assertTrue(LegacyAddressState.address_is_valid(address))
+        self.assertFalse(MultiSigAddressState.address_is_valid(address))

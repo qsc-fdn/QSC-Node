@@ -155,4 +155,5 @@ class TestFinalityVotes(TestCase):
         reloaded = ChainManager(self.state)
         reloaded._load_finality()
         self.assertIn('v0', reloaded.get_equivocated_keys())
+        self.assertEqual(1, len(reloaded.get_slash_evidence()))
         self.assertFalse(FinalityManager(reloaded, self.keyring).on_vote(self._vote(0)))

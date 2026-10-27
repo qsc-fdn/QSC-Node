@@ -281,10 +281,10 @@ class AddressState(object):
         # Warning: Never pass this validation True for Coinbase Address
         if not address_is_well_formed(address):
             return False
-
+        if len(address) == 64:
+            return True
         if address[0:1] == b'\x11':
             return False
-
         return True
 
     def serialize(self):

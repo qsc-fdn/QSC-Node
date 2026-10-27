@@ -196,13 +196,14 @@ class FinalityManager:
                 signers.discard(vote.key_id)
             logger.error('Validator %s equivocated at #%d; ignoring its votes',
                          vote.key_id, height)
-            if self._on_equivocation is not None:
-                first_vote = self._first_vote_obj.get((height, vote.key_id))
-                if first_vote is not None:
-                    try:
-                        self._on_equivocation(first_vote, vote)
-                    except Exception as exc:
-                        logger.warning('Could not submit slashing evidence: %s', exc)
+            first_vote = self._first_vote_obj.get((height, vote.key_id))
+            if first_vote is not None and hasattr(self._chain_manager, 'record_slash_evidence'):
+                self._chain_manager.record_slash_evidence(first_vote, vote)
+            if self._on_equivocation is not None and first_vote is not None:
+                try:
+                    self._on_equivocation(first_vote, vote)
+                except Exception as exc:
+                    logger.warning('Could not submit slashing evidence: %s', exc)
             return False
         self._first_vote_obj.setdefault((height, vote.key_id), vote)
         vote_key = (height, headerhash)

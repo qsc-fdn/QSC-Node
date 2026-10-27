@@ -28,6 +28,9 @@ Attestation votes (phase 1)
 * Pending-vote and stake-weight caches are bounded, malformed hashes are
   rejected, and vote history older than the finalized height (or the 100-block
   window) is pruned.
+* Signed equivocation evidence is persisted with the finality state and
+  resubmitted automatically after a restart if the stake has not been slashed
+  yet.
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
 * A validator that signs two different hashes at the same height is treated as
