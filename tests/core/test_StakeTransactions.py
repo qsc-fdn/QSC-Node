@@ -144,3 +144,28 @@ class TestStakeTransactions(TestCase):
         account.ParseFromString(bytes(self.chain_manager._state._db.get_raw(self.key.address)))
         self.assertEqual(0, account.staked_balance)
         self.assertEqual(0, account.unbonding_balance)
+
+
+    def test_finality_uses_stake_at_voted_height(self):
+        stake = StakeTransaction.create(self.key.pk, self.amount, 0)
+        stake._data.nonce = 1
+        stake.sign(self.key)
+        block_one = self._add_block(1, self.genesis, [stake])
+
+        unstake = UnstakeTransaction.create(self.key.pk, self.amount, 0)
+        unstake._data.nonce = 2
+        unstake.sign(self.key)
+        self._add_block(2, block_one, [unstake])
+        self.assertEqual(0, self.chain_manager.get_staked_balance(self.key.address))
+        self.assertEqual(self.amount,
+                         self.chain_manager.get_staked_balance_at(1, self.key.address))
+
+        other = slhdsa.KeyPair.generate('ml_dsa_44')
+        keyring = {
+            'v0': {'algorithm': 'ml_dsa_44', 'public_key': self.key.pk.hex()},
+            'v1': {'algorithm': 'ml_dsa_44', 'public_key': other.pk.hex()},
+        }
+        manager = FinalityManager(self.chain_manager, keyring)
+        vote = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, block_one.headerhash)
+        self.assertTrue(manager.on_vote(vote))
+        self.assertEqual(1, self.chain_manager.finalized_height())

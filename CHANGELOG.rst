@@ -45,7 +45,9 @@ Changed
   height, peers, pool size, base fee, uptime and finality equivocations.
 - Security: finality votes and stake/unstake/withdraw signatures are bound to
   the genesis header hash to prevent cross-chain replay; compact blocks with
-  more than 20,000 short ids fall back to a full block request.
+  more than 20,000 short ids fall back to a full block request. Stake weights
+  are snapshotted at the voted block's state root, and equivocation exclusions
+  persist across restarts.
 - Node speed: memoized public-key/address-key derivation and transaction
   hashes, faster SMT node hashing, miner state-root reuse plus committing the
   prepared SMT batch on local block add, and LevelDB caching raised from 5 KiB

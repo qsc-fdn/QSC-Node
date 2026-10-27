@@ -26,9 +26,10 @@ address at a time.
 
 Finality weight
 ---------------
-The finality quorum is two thirds of the sum of validator ``staked_balance`` at
-the local tip, counting only keyring validators whose stake is at least the
-minimum. A keyring with no eligible stake falls back to the phase-1 key-count
+The finality quorum is two thirds of the sum of validator ``staked_balance`` in
+the voted block's state root, counting only keyring validators whose stake is at
+least the minimum. Using the historical root means later unstaking cannot change
+an earlier block's quorum. A keyring with no eligible stake falls back to the phase-1 key-count
 quorum, so existing keyring-only deployments keep working. Unbonding balances
 do not count toward finality weight.
 

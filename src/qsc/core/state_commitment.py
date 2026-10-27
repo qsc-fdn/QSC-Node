@@ -49,6 +49,28 @@ PAGINATED_FIELDS = (
 INDEXER_FIELDS = ('tokens', 'slaves', 'lattice_pk')
 
 
+def account_primary_from_value(value: bytes, address: bytes):
+    """Extract the primary account record from a committed QSC-ACCOUNT-V2 value."""
+    value = bytes(value)
+    if not value.startswith(ACCOUNT_VALUE_VERSION):
+        return None
+    pos = len(ACCOUNT_VALUE_VERSION)
+    while pos + 4 <= len(value):
+        key_len = int.from_bytes(value[pos:pos + 4], 'big')
+        pos += 4
+        key = value[pos:pos + key_len]
+        pos += key_len
+        if pos + 4 > len(value):
+            return None
+        value_len = int.from_bytes(value[pos:pos + 4], 'big')
+        pos += 4
+        entry = value[pos:pos + value_len]
+        pos += value_len
+        if key == bytes(address):
+            return entry
+    return None
+
+
 def _primary_value(address_state) -> bytes:
     return bytes(address_state.pbdata.SerializeToString(deterministic=True))
 

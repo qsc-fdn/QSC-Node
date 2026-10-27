@@ -144,11 +144,10 @@ class FinalityManager:
         self._keyring = dict(keyring or {})
         self._threshold = quorum_threshold(self._keyring)
         self._votes = {}
-        self._stake_weights_cache = None
-        self._stake_cache_height = None
+        self._stake_weights_cache = {}
         self._first_vote = {}
         self._first_vote_obj = {}
-        self._equivocated = set()
+        self._equivocated = set(getattr(chain_manager, 'get_equivocated_keys', lambda: set())())
         self._on_equivocation = None
         self._key = key
         self._broadcast = None
@@ -185,6 +184,8 @@ class FinalityManager:
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
         if first != headerhash:
             self._equivocated.add(vote.key_id)
+            if hasattr(self._chain_manager, 'record_equivocation'):
+                self._chain_manager.record_equivocation(vote.key_id)
             for signers in self._votes.values():
                 signers.discard(vote.key_id)
             logger.error('Validator %s equivocated at #%d; ignoring its votes',
@@ -220,35 +221,34 @@ class FinalityManager:
             self._broadcast(vote)
         return vote
 
-    def _stake_weights(self):
-        height = self._chain_manager.height
-        if self._stake_weights_cache is not None and self._stake_cache_height == height:
-            return self._stake_weights_cache
+    def _stake_weights(self, height: int, state_root: bytes = b''):
+        cache_key = (height, bytes(state_root))
+        if cache_key in self._stake_weights_cache:
+            return self._stake_weights_cache[cache_key]
         weights = {}
         for key_id, entry in self._keyring.items():
             try:
                 address = address_from_pk(bytes.fromhex(entry.get('public_key', '')))
-                staked = self._chain_manager.get_staked_balance(address)
+                staked = self._chain_manager.get_staked_balance_at(height, address)
             except Exception:
                 continue
             if staked >= int(config.dev.finality_min_stake):
                 weights[key_id] = staked
-        self._stake_weights_cache = weights
-        self._stake_cache_height = height
+        self._stake_weights_cache[cache_key] = weights
         return weights
 
     def _try_finalize(self, height: int, headerhash: bytes) -> bool:
         signers = self._votes.get((height, headerhash), set())
-        weights = self._stake_weights()
+        block = self._chain_manager.get_block_by_number(height)
+        if block is None or bytes(block.headerhash) != headerhash:
+            return False
+        weights = self._stake_weights(height, block.blockheader.state_root)
         total_stake = sum(weights.values())
         if total_stake > 0:
             signed_stake = sum(weights.get(signer, 0) for signer in signers)
             if signed_stake < (2 * total_stake + 2) // 3:
                 return False
         elif len(signers) < self._threshold:
-            return False
-        block = self._chain_manager.get_block_by_number(height)
-        if block is None or bytes(block.headerhash) != headerhash:
             return False
         if not self._chain_manager.set_finalized(height, headerhash):
             return False

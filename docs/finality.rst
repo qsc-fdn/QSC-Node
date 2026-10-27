@@ -21,6 +21,10 @@ Attestation votes (phase 1)
 * A height becomes final only when the matching mainchain block has quorum; the
   certificate is persisted in ``<qsc_dir>/finality.json`` and
   ``ChainManager.set_finalized`` refuses conflicting or unknown blocks.
+* Stake weights are read from the **state root of the voted block**, not the
+  current tip, so later unstaking cannot change an earlier block's quorum.
+* Equivocating keys are excluded immediately and persisted in the finality
+  file; a restart cannot put them back into the quorum.
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
 * A validator that signs two different hashes at the same height is treated as
