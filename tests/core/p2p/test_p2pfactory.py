@@ -20,7 +20,7 @@ from qsc.core.node import POW
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.core.p2p.block_download import BlockDownloadWindow
-from qsc.core.p2p.p2pfactory import P2PFactory
+from qsc.core.p2p.p2pfactory import P2PFactory, p2p_msg_priority
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.qrlnode import QRLNode
 from qsc.core.txs.MessageTransaction import MessageTransaction
@@ -44,6 +44,14 @@ def make_message(**kwargs):
 
 def make_address(ip, port=config.user.p2p_public_port):
     return '{}:{}'.format(ip, port)
+
+
+class TestP2PMessagePriority(TestCase):
+    def test_new_message_types_have_priorities(self):
+        for message_type in (qsclegacy_pb2.LegacyMessage.CB,
+                             qsclegacy_pb2.LegacyMessage.FV,
+                             qsclegacy_pb2.LegacyMessage.FINALITY):
+            self.assertIn(message_type, p2p_msg_priority)
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)

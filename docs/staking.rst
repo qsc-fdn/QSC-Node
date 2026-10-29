@@ -37,10 +37,13 @@ Slashing
 --------
 A validator that signs two different header hashes at one height produces
 equivocation evidence. ``SlashTransaction`` carries the two signed votes and the
-exact bonded/unbonding amounts; validation verifies both signatures, the
-conflicting hashes and the amounts, then burns the stake. A running validator
-node submits the evidence automatically when it detects equivocation; observers
-can also submit it. Slashing is deterministic and reverts with the block.
+exact bonded/unbonded amounts; validation verifies both signatures, the
+conflicting hashes and the amounts, then burns the stake. Slash transactions
+carry zero fee and are exempt from the base-fee floor, so evidence cannot be
+priced out of a block. A running validator node submits the evidence
+automatically when it detects equivocation and retries after restarts;
+observers can also submit it. Slashing is deterministic and reverts with the
+block.
 
 Because phase 2 uses bonded stake rather than the phase-1 trusted key set, a
 validator's finality key must be a PQ key supported by the address encoding
@@ -73,5 +76,5 @@ Activation, minimum stake and unbonding length are consensus parameters; agree
 on them before a hard fork. Stake/unstake/withdraw/slash transactions travel
 over P2P as ``FINALITY`` transaction messages and are accepted through the
 normal push-transaction API. There is no burn of the max-supply counter:
-burned stake is removed from the account, while the coinbase fee portion of a
-slash still goes to the miner.
+burned stake is removed from the account. Slash transactions pay no fee, so the
+full bonded and unbonded amount is destroyed.

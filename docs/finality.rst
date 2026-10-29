@@ -35,8 +35,11 @@ Attestation votes (phase 1)
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
 * A validator that signs two different hashes at the same height is treated as
-  equivocating: its votes are excluded from that point on. There is no slashing
-  in phase 1; the exclusion is in-memory and resets on restart.
+  equivocating: its votes are excluded from that point on. A node only signs a
+  new height, so an ordinary same-height reorg does not cause it to sign two
+  conflicting hashes.
+* Fork recovery refuses to roll back through a finalized height, so a difficulty
+  reversal cannot undo an attested checkpoint or quorum vote.
 
 Signed-checkpoint finality
 --------------------------

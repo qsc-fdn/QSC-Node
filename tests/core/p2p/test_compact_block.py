@@ -33,6 +33,14 @@ class TestCompactBlock(TestCase):
         self.assertEqual(block.transactions[0].transaction_hash,
                          rebuilt.transactions[0].transaction_hash)
 
+    def test_merkle_root_mismatch_is_incomplete(self):
+        alice = get_alice_xmss(4)
+        block = Block.create(config.dev, 1, b'\x33' * 32, 0, [], alice.address, None, None, base_fee=0)
+        compact = build_compact(block)
+        compact.header.merkle_root = b'\x00' * 32
+        with self.assertRaises(CompactBlockIncomplete):
+            reconstruct_compact(compact, _EmptyPool())
+
     def test_missing_transaction_is_incomplete(self):
         alice = get_alice_xmss(4)
         block = Block.create(config.dev, 1, b'\x22' * 32, 0, [], alice.address, None, None, base_fee=0)
@@ -74,6 +82,7 @@ class TestPeerScoring(TestCase):
 
         source = Mock()
         source.factory.master_mr.isRequested.return_value = True
+        source.factory.chain_height = 1
         source.factory._chain_manager.tx_pool = _EmptyPool()
         source.factory.pow.future_blocks = {}
         message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CB,
@@ -95,6 +104,7 @@ class TestPeerScoring(TestCase):
 
         source = Mock()
         source.factory.master_mr.isRequested.return_value = True
+        source.factory.chain_height = 1
         source.factory._chain_manager.tx_pool = _EmptyPool()
         source.factory.pow.future_blocks = {}
         message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CB,

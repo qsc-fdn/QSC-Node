@@ -10,6 +10,7 @@ and slashing are intentionally out of scope for this phase: the signer set is
 the already-trusted manifest keyring, and votes are advisory attestations that
 are checked against the local chain before finalization.
 """
+import hashlib
 import json
 import os
 import struct
@@ -159,6 +160,7 @@ class FinalityManager:
         self._key = key
         self._broadcast = None
         self._last_voted = None
+        self._last_voted_height = 0
 
     @property
     def threshold(self):
@@ -177,23 +179,25 @@ class FinalityManager:
     def on_vote(self, vote: qsclegacy_pb2.FinalityVote) -> bool:
         if not self._keyring or self._threshold == 0:
             return False
-        identity = (int(vote.height), vote.key_id,
-                    bytes(vote.headerhash), bytes(vote.signature))
+        height = int(vote.height)
+        headerhash = bytes(vote.headerhash)
+        identity_digest = hashlib.sha256(
+            struct.pack('>Q', height) + vote.key_id.encode() +
+            headerhash + bytes(vote.signature)).digest()
+        identity = (height, identity_digest)
         if identity in self._seen_votes:
             return False
         self._seen_votes[identity] = True
         while len(self._seen_votes) > MAX_SEEN_VOTES:
             self._seen_votes.popitem(last=False)
-        if not verify_vote(vote, self._keyring):
-            logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
-            return False
-        height = int(vote.height)
-        headerhash = bytes(vote.headerhash)
         if height > self._chain_manager.height + FINALITY_VOTE_WINDOW:
             return False
         if height <= self._chain_manager.finalized_height():
             return False
         if vote.key_id in self._equivocated:
+            return False
+        if not verify_vote(vote, self._keyring):
+            logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
             return False
         self._prune_vote_history()
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
@@ -231,12 +235,12 @@ class FinalityManager:
     def vote_tip(self, block):
         if self._key is None or block is None:
             return None
-        identity = (block.block_number, bytes(block.headerhash))
-        if identity == self._last_voted:
+        if block.block_number <= self._last_voted_height:
             return None
         vote = make_vote(self._key['key_id'], self._key['algorithm'],
                          self._key['secret_key'], block.block_number, block.headerhash)
-        self._last_voted = identity
+        self._last_voted = (block.block_number, bytes(block.headerhash))
+        self._last_voted_height = block.block_number
         self.on_vote(vote)
         if self._broadcast is not None:
             self._broadcast(vote)

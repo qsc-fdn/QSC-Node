@@ -37,6 +37,8 @@ class P2PChainManager(P2PBaseObserver):
         logger.info(' Request for %s by %s', block_number, source.peer)
         if 0 < block_number <= source.factory.chain_height:
             block = source.factory.get_block_by_number(block_number)
+            if block is None:
+                return
             msg = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.PB,
                                               pbData=qsclegacy_pb2.PBData(block=block.pbdata))
             source.send(msg)
@@ -87,7 +89,9 @@ class P2PChainManager(P2PBaseObserver):
         if not source.factory.master_mr.isRequested(block.headerhash, source, block):
             return
 
-        source.factory.pow.pre_block_logic(block)  # FIXME: Ignores return value
+        if not source.factory.pow.pre_block_logic(block):
+            source.peer_manager.record_misbehavior(source, 50, 'invalid block')
+            return
         source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, message.block)
 
 
@@ -124,7 +128,9 @@ class P2PChainManager(P2PBaseObserver):
             if not source.factory.master_mr.isRequested(block.headerhash, source, block):
                 self._request_full_block(source, compact)
                 return
-            source.factory.pow.pre_block_logic(block)
+            if not source.factory.pow.pre_block_logic(block):
+                source.peer_manager.record_misbehavior(source, 50, 'invalid compact block')
+                return
             source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata)
         except Exception as exc:
             logger.warning('Could not apply compact block from %s: %s', source.peer, exc)
@@ -134,6 +140,12 @@ class P2PChainManager(P2PBaseObserver):
         """Request the full block after a compact reconstruction miss."""
         try:
             header = BlockHeader(compact.header)
+            if header.block_number > source.factory.chain_height + config.dev.max_margin_block_number:
+                return
+            if header.block_number < source.factory.chain_height - config.dev.min_margin_block_number:
+                return
+            if not source.factory.is_block_present(header.prev_headerhash):
+                return
             coinbase = CoinBase.from_pbdata(compact.coinbase)
             mr_data = qsclegacy_pb2.MRData(hash=header.headerhash,
                                            type=qsclegacy_pb2.LegacyMessage.BK,

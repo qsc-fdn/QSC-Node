@@ -210,17 +210,15 @@ class TestMiner(TestCase):
         self.miner._mining_block = m_mining_block
         self.miner._current_difficulty = StringToUInt256('1')
 
-        # If the coinbase doesn't point to us, make it point to us.
+        # If the coinbase doesn't point to us, rebuild the template so the
+        # state root matches the new coinbase recipient.
         foreign_qaddress = bob.qaddress
         m_parent_block.headerhash = b'block_headerhash'
         m_mining_block.prev_headerhash = b'block_headerhash'
-        blob, difficulty = self.miner.get_block_to_mine(foreign_qaddress.encode(), self.txpool, m_parent_block,
-                                                        self.parent_difficulty)
-
-        # actually, the blob's value will not change because mining_block.update_mining_address() is a mock.
-        # it will have the same value as in test_get_block_to_mine_perfect_block_no_changes()
-        # it's enough to see that it actually runs
-        m_mining_block.update_mining_address.assert_called_once()
+        with patch.object(self.miner, 'prepare_next_unmined_block_template') as m_prepare:
+            blob, difficulty = self.miner.get_block_to_mine(foreign_qaddress.encode(), self.txpool,
+                                                            m_parent_block, self.parent_difficulty)
+            m_prepare.assert_called_once()
         self.assertIsNotNone(blob)
         self.assertEqual(difficulty, 1)
 

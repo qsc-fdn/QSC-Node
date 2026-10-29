@@ -2,6 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
+from unittest.mock import Mock
 
 from qsc.core import config
 from qsc.core.Block import Block
@@ -106,7 +107,6 @@ class TestTrustedLocalStateRoot(TestCase):
                                          [], alice.address, None, None, base_fee=0)
                 root_one = chain_manager.compute_block_state_root(block_one)
                 block_one.set_state_root(config.dev, root_one)
-                chain_manager.trust_state_root(block_one, root_one)
                 self.assertTrue(chain_manager.add_block(block_one))
                 self.assertEqual(root_one, chain_manager._state_tree.root)
 
@@ -116,5 +116,22 @@ class TestTrustedLocalStateRoot(TestCase):
                 block_two.set_state_root(config.dev, root_two)
                 self.assertTrue(chain_manager.add_block(block_two))
                 self.assertEqual(root_two, chain_manager._state_tree.root)
+        finally:
+            GenesisBlock.instance = None
+
+
+class TestFinalityRollbackGuard(TestCase):
+    def test_rollback_refuses_to_cross_finalized_height(self):
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                chain_manager = ChainManager(State())
+                chain_manager._finality_height = 5
+                chain_manager._last_block = Mock()
+                chain_manager._last_block.block_number = 5
+                chain_manager._last_block.headerhash = b'\x11' * 32
+                path, success = chain_manager._rollback(b'\x22' * 32)
+                self.assertFalse(success)
+                self.assertEqual([], path)
         finally:
             GenesisBlock.instance = None

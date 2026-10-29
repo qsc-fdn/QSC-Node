@@ -2,6 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
+from unittest.mock import Mock
 
 from qsc.core import config
 from qsc.core.Block import Block
@@ -169,3 +170,51 @@ class TestStakeTransactions(TestCase):
         vote = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, block_one.headerhash)
         self.assertTrue(manager.on_vote(vote))
         self.assertEqual(1, self.chain_manager.finalized_height())
+
+
+    def test_slash_fee_must_be_zero(self):
+        stake = StakeTransaction.create(self.key.pk, self.amount, 0)
+        stake._data.nonce = 1
+        stake.sign(self.key)
+        block_one = self._add_block(1, self.genesis, [stake])
+        vote_a = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, block_one.headerhash)
+        vote_b = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, self.genesis.headerhash)
+        slash = SlashTransaction.create(self.key.pk, 'ml_dsa_44', 1,
+                                        vote_a.headerhash, vote_a.signature,
+                                        vote_b.headerhash, vote_b.signature,
+                                        self.amount, 0, 0, fee=0)
+        slash._data.fee = 1
+        self.assertFalse(slash.validate(True))
+
+    def test_slash_transaction_is_exempt_from_base_fee(self):
+        stake = StakeTransaction.create(self.key.pk, self.amount, 0)
+        stake._data.nonce = 1
+        stake.sign(self.key)
+        block_one = self._add_block(1, self.genesis, [stake])
+        vote_a = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, block_one.headerhash)
+        vote_b = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, self.genesis.headerhash)
+        slash = SlashTransaction.create(self.key.pk, 'ml_dsa_44', 1,
+                                        vote_a.headerhash, vote_a.signature,
+                                        vote_b.headerhash, vote_b.signature,
+                                        self.amount, 0, 0, fee=0)
+        block = Mock()
+        block.blockheader.base_fee = 1000
+        self.assertTrue(self.chain_manager.transaction_meets_base_fee(block, slash))
+
+
+    def test_slash_transaction_hash_must_match(self):
+        stake = StakeTransaction.create(self.key.pk, self.amount, 0)
+        stake._data.nonce = 1
+        stake.sign(self.key)
+        block_one = self._add_block(1, self.genesis, [stake])
+        vote_a = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, block_one.headerhash)
+        vote_b = make_vote('v0', 'ml_dsa_44', self.key.sk, 1, self.genesis.headerhash)
+        slash = SlashTransaction.create(self.key.pk, 'ml_dsa_44', 1,
+                                        vote_a.headerhash, vote_a.signature,
+                                        vote_b.headerhash, vote_b.signature,
+                                        self.amount, 0, 0, fee=0)
+        original_hash = slash.txhash
+        slash._data.transaction_hash = b'\x00' * 32
+        self.assertFalse(slash.validate(True))
+        slash._data.transaction_hash = original_hash
+        self.assertTrue(slash.validate(True))

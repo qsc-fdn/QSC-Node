@@ -17,6 +17,7 @@ from qsc.core.DifficultyTracker import DifficultyTracker
 from qsc.core.TransactionPool import TransactionPool
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.crypto.Qryptonight import Qryptonight
 
 
@@ -153,7 +154,7 @@ class Miner:
             # Skip Transactions for later, which doesn't fit into block
             if block_size + tx.size + dev_config.tx_extra_overhead > block_size_limit:
                 continue
-            if tx.fee < base_fee * tx.size:
+            if not isinstance(tx, SlashTransaction) and tx.fee < base_fee * tx.size:
                 continue
 
             if not self._chain_manager.update_state_container(tx, state_container):
@@ -201,11 +202,9 @@ class Miner:
             if not self._chain_manager.apply_txn(coinbase_tx, state_container):
                 logger.error("[create_block] Failed to apply coinbase")
                 return None
-            tree_batch = self._chain_manager.new_state_batch()
             state_root = self._chain_manager.compute_state_root_from_container(
-                block, state_container, tree_batch)
+                block, state_container)
         else:
-            tree_batch = None
             state_root = self._chain_manager.compute_block_state_root(block)
         if not isinstance(state_root, (bytes, bytearray)):
             state_root = self._chain_manager.compute_block_state_root(block)
@@ -213,7 +212,6 @@ class Miner:
             logger.error("[create_block] Failed to compute the state root")
             return None
         block.set_state_root(dev_config, state_root)
-        self._chain_manager.trust_state_root(block, state_root, tree_batch)
 
         return block
 
@@ -236,8 +234,6 @@ class Miner:
                 if self._mining_block.transactions[0].coinbase.addr_to == mining_address:
                     return [bin2hstr(self._mining_block.mining_blob(dev_config)),
                             int(bin2hstr(self._current_difficulty), 16)]
-                else:
-                    self._mining_block.update_mining_address(dev_config, mining_address)  # Updates only Miner Address
 
         self.prepare_next_unmined_block_template(mining_address,
                                                  tx_pool,
