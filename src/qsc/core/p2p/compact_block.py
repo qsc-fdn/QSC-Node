@@ -12,6 +12,7 @@ from hashlib import sha256
 
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
+from qsc.crypto.misc import merkle_tx_hash
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 SHORT_TXID_LEN = 6
@@ -64,6 +65,7 @@ def reconstruct_compact(compact: qsclegacy_pb2.CBData, tx_pool) -> Block:
     block_pbdata.header.CopyFrom(compact.header)
     block_pbdata.transactions.extend(transactions)
     block = Block(block_pbdata)
-    if block.headerhash != header.headerhash:
-        raise CompactBlockIncomplete('header hash mismatch')
+    hashed_transactions = [transaction.transaction_hash for transaction in block.transactions]
+    if merkle_tx_hash(hashed_transactions) != block.blockheader.tx_merkle_root:
+        raise CompactBlockIncomplete('merkle root mismatch')
     return block

@@ -50,10 +50,13 @@ class P2PTxManagement(P2PBaseObserver):
         if mr_data.type not in MessageReceipt.allowed_types:
             return
 
-        if mr_data.type == qsclegacy_pb2.LegacyMessage.TX and source.factory.sync_state.state != ESyncState.synced:
+        if (mr_data.type in (qsclegacy_pb2.LegacyMessage.TX,
+                             qsclegacy_pb2.LegacyMessage.FINALITY)
+                and source.factory.sync_state.state != ESyncState.synced):
             return
 
-        if mr_data.type == qsclegacy_pb2.LegacyMessage.TX:
+        if mr_data.type in (qsclegacy_pb2.LegacyMessage.TX,
+                            qsclegacy_pb2.LegacyMessage.FINALITY):
             if ntp.getTime() < source.factory.pow.suspend_mining_timestamp:
                 return
 
@@ -267,11 +270,12 @@ class P2PTxManagement(P2PBaseObserver):
                 logger.error('%s txn rejected - invalid tx size - closing connection', tx_type_str)
                 source.loseConnection()
                 return
-            if not (slhdsa_validate_signature_shape(tx.signature, tx.PK) if is_slhdsa_pk(tx.PK)
-                    else XMSS.validate_signature_shape(tx.signature, tx.PK)):
-                logger.error('%s txn rejected - failed to verify - closing connection', tx_type_str)
-                source.loseConnection()
-                return
+            if tx.pbdata.WhichOneof('transactionType') != 'slash':
+                if not (slhdsa_validate_signature_shape(tx.signature, tx.PK) if is_slhdsa_pk(tx.PK)
+                        else XMSS.validate_signature_shape(tx.signature, tx.PK)):
+                    logger.error('%s txn rejected - failed to verify - closing connection', tx_type_str)
+                    source.loseConnection()
+                    return
         except Exception as e:
             logger.error('%s txn rejected - unable to decode serialised data - closing connection', tx_type_str)
             logger.exception(e)

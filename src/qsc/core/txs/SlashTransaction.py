@@ -53,6 +53,7 @@ class SlashTransaction(Transaction):
         slash.unbonding_amount = int(unbonding_amount)
         slash.unbonding_height = int(unbonding_height)
         transaction._data.fee = int(fee)
+        transaction._data.transaction_hash = transaction.generate_txhash()
         transaction.validate_or_raise(verify_signature=False)
         return transaction
 
@@ -70,7 +71,7 @@ class SlashTransaction(Transaction):
             return False
         if not slash.signature_a or not slash.signature_b:
             return False
-        if self.fee < 0:
+        if self.fee != 0:
             return False
         return True
 
@@ -84,7 +85,8 @@ class SlashTransaction(Transaction):
     def validate_or_raise(self, verify_signature=True):
         if not self._validate_custom():
             raise ValueError('Custom validation failed')
-        self._data.transaction_hash = self.generate_txhash()
+        if self.txhash != self.generate_txhash():
+            raise ValueError('Invalid slash transaction hash')
         if verify_signature and not self.verify_evidence():
             raise ValueError('Invalid slash evidence')
         return True

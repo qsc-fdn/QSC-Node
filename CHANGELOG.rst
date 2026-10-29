@@ -52,10 +52,20 @@ Changed
   restart until the stake is burned. Fixed 64-byte stateless addresses that
   begin with ``0x11`` being misclassified as multisig and rejected (a
   one-in-256 address-generation bug).
+- Fix: added missing P2P priorities for compact blocks, finality votes and
+  FINALITY transactions; slash transactions now burn the full stake with zero
+  fee and are exempt from the base-fee floor; fork recovery refuses to cross
+  the finalized height; same-height tip changes no longer auto-slash
+  validators; SMT caches are released on commit; LevelDB options moved to the
+  user config; compact-block reconstruction verifies the merkle root and only
+  registers valid blocks; FINALITY transaction MRs obey sync/pool gates;
+  mining templates are rebuilt when the coinbase address changes; slash
+  transaction hashes are verified rather than overwritten; block broadcasts
+  honour the request ignore-list; block fetch handles missing blocks; and DB
+  writes honour explicit sync requests.
 - Node speed: memoized public-key/address-key derivation and transaction
-  hashes, faster SMT node hashing, miner state-root reuse plus committing the
-  prepared SMT batch on local block add, and LevelDB caching raised from 5 KiB
-  to a configurable 64 MiB with a 32 MiB write buffer.
+  hashes, faster SMT node hashing, miner state-root reuse, and LevelDB caching
+  raised from 5 KiB to a configurable 64 MiB with a 32 MiB write buffer.
 - ``PublicAPI.GetFinalityCertificate`` returns the finalized height, header hash
   and state root for clients/light wallets.
 - ``PublicAPI.GetStakingInfo`` reports staking parameters and an address's

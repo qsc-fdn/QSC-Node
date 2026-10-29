@@ -59,7 +59,6 @@ class QRLNode:
         self.finality_manager = None
         self._finality_keyring = {}
         self._finality_key = None
-        self._slash_evidence_seen = set()
 
         reactor.callLater(10, self.monitor_chain_state)
 
@@ -237,29 +236,13 @@ class QRLNode:
                                      conflicting_vote.headerhash,
                                      conflicting_vote.signature,
                                      staked, unbonding, unbonding_height, fee=0)
-        base_fee = self._chain_manager.next_base_fee(self._chain_manager.last_block)
-        required_fee = int(base_fee) * tx.size
-        if required_fee <= staked + unbonding:
-            tx._data.fee = required_fee
-            tx._data.transaction_hash = tx.generate_txhash()
         if self._p2pfactory is not None:
             self._p2pfactory.add_unprocessed_txn(tx, '127.0.0.1')
-            self._slash_evidence_seen.add((first_vote.key_id, int(first_vote.height),
-                                           bytes(first_vote.headerhash),
-                                           bytes(conflicting_vote.headerhash)))
 
     def _resubmit_persisted_slash(self):
         if self._p2pfactory is None or self._chain_manager is None:
             return
         for evidence in self._chain_manager.get_slash_evidence():
-            try:
-                key = (evidence['key_id'], int(evidence['height']),
-                       bytes.fromhex(evidence['hash_a']),
-                       bytes.fromhex(evidence['hash_b']))
-            except (KeyError, TypeError, ValueError):
-                continue
-            if key in self._slash_evidence_seen:
-                continue
             entry = self._finality_keyring.get(evidence.get('key_id'))
             if not isinstance(entry, dict):
                 continue
@@ -271,20 +254,13 @@ class QRLNode:
                 unbonding = self._chain_manager.get_unbonding_balance(stake_address)
                 unbonding_height = self._chain_manager.get_unbonding_height(stake_address)
                 if staked + unbonding == 0:
-                    self._slash_evidence_seen.add(key)
                     continue
                 tx = SlashTransaction.create(
                     public_key, evidence['algorithm'], int(evidence['height']),
                     bytes.fromhex(evidence['hash_a']), bytes.fromhex(evidence['signature_a']),
                     bytes.fromhex(evidence['hash_b']), bytes.fromhex(evidence['signature_b']),
                     staked, unbonding, unbonding_height, fee=0)
-                base_fee = self._chain_manager.next_base_fee(self._chain_manager.last_block)
-                required_fee = int(base_fee) * tx.size
-                if required_fee <= staked + unbonding:
-                    tx._data.fee = required_fee
-                    tx._data.transaction_hash = tx.generate_txhash()
                 self._p2pfactory.add_unprocessed_txn(tx, '127.0.0.1')
-                self._slash_evidence_seen.add(key)
             except Exception as exc:
                 logger.warning('Could not resubmit slashing evidence: %s', exc)
 

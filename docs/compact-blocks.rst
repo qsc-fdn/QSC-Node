@@ -25,9 +25,9 @@ pool:
 * no match or an ambiguous (colliding) short id: the receiver requests the full
   block over the existing ``SFM``/``BK`` path.
 
-The reconstructed block must reproduce the announced header hash and is then
-validated and applied exactly like a full block (PoW, state transition, fees,
-signatures). Compact blocks are a bandwidth optimisation, never a trust
+The reconstructed block must reproduce the header’s transaction merkle root and
+is then validated and applied exactly like a full block (PoW, state transition,
+fees, signatures). Compact blocks are a bandwidth optimisation, never a trust
 shortcut. Syncing old blocks still uses the full-block download window because
 historical transactions are not in the mempool.
 

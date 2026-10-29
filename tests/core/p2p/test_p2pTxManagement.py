@@ -261,6 +261,46 @@ class TestP2PTxManagementHandlers(TestCase):
 
         self.channel.factory.request_full_message.assert_not_called()
 
+    def test_slash_transaction_with_ed25519_evidence_is_relayed(self):
+        from qsc.core.finality import make_vote
+        from qsc.core.txs.SlashTransaction import SlashTransaction
+        from qsc.network_manifest import generate_signing_key
+
+        public_key, secret_key = generate_signing_key('ed25519')
+        vote_a = make_vote('v0', 'ed25519', secret_key, 1, b'\x11' * 32)
+        vote_b = make_vote('v0', 'ed25519', secret_key, 1, b'\x22' * 32)
+        tx = SlashTransaction.create(public_key, 'ed25519', 1,
+                                     vote_a.headerhash, vote_a.signature,
+                                     vote_b.headerhash, vote_b.signature,
+                                     100, 0, 0, fee=0)
+        message = qsclegacy_pb2.LegacyMessage(
+            func_name=qsclegacy_pb2.LegacyMessage.FINALITY,
+            finalityData=tx.pbdata)
+
+        source = Mock()
+        source.factory._qsc_node.peer_manager.is_channel_in_ignore_incoming_tx.return_value = False
+        source.factory.master_mr.isRequested.return_value = True
+        with patch('qsc.core.p2p.p2pTxManagement.random.random', return_value=0):
+            P2PTxManagement._process_incoming_tx_message(
+                source=source,
+                msg_type=qsclegacy_pb2.LegacyMessage.FINALITY,
+                message=message,
+                sub_message=message.finalityData,
+                tx_type_str='finality_tx')
+
+        source.loseConnection.assert_not_called()
+        source.factory.add_unprocessed_txn.assert_called_once()
+
+    def test_handle_message_received_finality_ignored_while_unsynced(self):
+        self.channel.factory.sync_state.state = ESyncState.syncing
+
+        mrData = qsclegacy_pb2.MRData(type=qsclegacy_pb2.LegacyMessage.FINALITY)
+        msg = make_message(func_name=qsclegacy_pb2.LegacyMessage.MR, mrData=mrData)
+
+        P2PTxManagement.handle_message_received(self.channel, msg)
+
+        self.channel.factory.request_full_message.assert_not_called()
+
     def test_handle_message_received_transactions_ignored_while_unsynced(self):
         self.channel.factory.sync_state.state = ESyncState.syncing
 

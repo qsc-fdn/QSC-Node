@@ -163,3 +163,19 @@ class TestFinalityVotes(TestCase):
         self.assertIn('v0', reloaded.get_equivocated_keys())
         self.assertEqual(1, len(reloaded.get_slash_evidence()))
         self.assertFalse(FinalityManager(reloaded, self.keyring).on_vote(self._vote(0)))
+
+
+    def test_same_height_tip_change_does_not_vote_again(self):
+        _, secret = self.keys[0]
+        key = {'key_id': 'v0', 'algorithm': 'ed25519', 'secret_key': secret}
+        manager = FinalityManager(self.chain_manager, self.keyring, key)
+        callback = Mock()
+        manager.set_on_equivocation(callback)
+
+        first = manager.vote_tip(self.block_one)
+        self.assertIsNotNone(first)
+        replacement = Mock()
+        replacement.block_number = self.block_one.block_number
+        replacement.headerhash = b'\x99' * 32
+        self.assertIsNone(manager.vote_tip(replacement))
+        callback.assert_not_called()

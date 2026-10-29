@@ -33,7 +33,7 @@ class DB:
             self.db.put(b'state_version', str(config.dev.state_version).encode())
 
     def close(self):
-        del self.db
+        self.db.close()
 
     def open(self, db_dir=None):
         if db_dir:
@@ -81,6 +81,8 @@ class DB:
     def get_batch(self):
         return self.db.write_batch()
 
-    @staticmethod
-    def write_batch(batch, sync=True):
+    def write_batch(self, batch, sync=False):
         batch.write()
+        if sync:
+            self.db.put(b'__qsc_sync_marker__', b'', sync=True)
+            self.db.delete(b'__qsc_sync_marker__')

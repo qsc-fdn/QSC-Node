@@ -8,6 +8,7 @@ from qsc.core import state_commitment as sc
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.state_tree import (DEPTH, EMPTY, ContentAddressedStateTree, PersistentStateTree,
                                  SparseMerkleTree, address_key)
+from tests.misc.helper import set_qrl_dir
 
 
 class TestSparseMerkleTree(TestCase):
@@ -309,3 +310,17 @@ class TestPruning(TestCase):
             self.assertEqual(second, proof['value'])
             self.assertTrue(SparseMerkleTree.verify_proof(key, second,
                                                           proof['siblings'], new_root))
+
+
+class TestPersistentTreeCacheRelease(TestCase):
+    def test_commit_clears_node_and_leaf_caches(self):
+        with set_qrl_dir('no_data'):
+            from qsc.core.State import State
+            state = State()
+            tree = ContentAddressedStateTree(state._db, root=None)
+            tree.begin()
+            tree.update(b'\x11' * 32, b'value')
+            self.assertTrue(tree._nodes or tree._leaves)
+            tree.commit()
+            self.assertFalse(tree._nodes)
+            self.assertFalse(tree._leaves)

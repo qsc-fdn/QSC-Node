@@ -118,7 +118,7 @@ class State:
             logger.exception(e)
             raise
 
-    def write_batch(self, batch, sync=True):
+    def write_batch(self, batch, sync=False):
         self._db.write_batch(batch, sync)
 
     #########################################

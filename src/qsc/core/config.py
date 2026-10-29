@@ -84,6 +84,13 @@ class UserConfig(object):
         # ML-DSA-44 for daily use, XMSS^MT ('xmss_mt') as the daily fallback.
         self.state_root_retention_blocks = 1000
         self.prune_state_history_on_load = True
+
+        # ======================================
+        # DATABASE
+        # ======================================
+        self.db_cache_size = 64 * 1024 * 1024
+        self.db_write_buffer_size = 32 * 1024 * 1024
+        self.db_max_open_files = 1000
         self.daily_signature_scheme = 'ml_dsa_44'
         self.critical_signature_scheme = 'slh_dsa_sha2_256s'
 
@@ -344,13 +351,6 @@ class DevConfig(object):
         # SHOR PER QUANTA / MAX ALLOWED DECIMALS
         # ======================================
         self.shor_per_quanta = decimal.Decimal(10 ** 9)
-
-        # ======================================
-        # DATABASE
-        # ======================================
-        self.db_cache_size = 64 * 1024 * 1024
-        self.db_write_buffer_size = 32 * 1024 * 1024
-        self.db_max_open_files = 1000
 
         # ======================================
         # FINALITY / STAKING

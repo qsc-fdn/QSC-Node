@@ -46,6 +46,8 @@ p2p_msg_priority = {
             qsclegacy_pb2.LegacyMessage.SFM: 1,
 
             qsclegacy_pb2.LegacyMessage.BK: 1,
+            qsclegacy_pb2.LegacyMessage.CB: 1,
+            qsclegacy_pb2.LegacyMessage.FV: 1,
             qsclegacy_pb2.LegacyMessage.FB: 0,
             qsclegacy_pb2.LegacyMessage.PB: 0,
             qsclegacy_pb2.LegacyMessage.BH: 1,
@@ -68,6 +70,7 @@ p2p_msg_priority = {
             qsclegacy_pb2.LegacyMessage.MC: 1,
             qsclegacy_pb2.LegacyMessage.MS: 1,
             qsclegacy_pb2.LegacyMessage.MV: 1,
+            qsclegacy_pb2.LegacyMessage.FINALITY: 1,
         }
 
 
@@ -497,7 +500,10 @@ class P2PFactory(ServerFactory):
     def broadcast_block(self, block: Block):
         """Announce a compact block to capable peers, full block otherwise."""
         data = qsclegacy_pb2.MRData()
-        data.stake_selector = block.transactions[0].public_key
+        stake_selector = block.transactions[0].master_addr
+        if not isinstance(stake_selector, bytes):
+            stake_selector = b''
+        data.stake_selector = stake_selector
         data.block_number = block.block_number
         data.prev_headerhash = bytes(block.prev_headerhash)
 
@@ -509,8 +515,15 @@ class P2PFactory(ServerFactory):
             logger.warning('Could not build compact block for #%s: %s', block.block_number, exc)
             compact = None
 
+        full_request = self.master_mr.get_msg_request(block.headerhash)
+        full_ignore = set(full_request.peers_connection_list) if full_request else set()
+        compact_request = self.master_mr.get_msg_request(compact.hash) if compact is not None else None
+        compact_ignore = set(compact_request.peers_connection_list) if compact_request else set()
+
         for peer in self._peer_connections:
             if compact is not None and getattr(peer, 'supports_compact_blocks', False):
+                if peer in compact_ignore:
+                    continue
                 mr_data = qsclegacy_pb2.MRData(hash=compact.hash,
                                                type=qsclegacy_pb2.LegacyMessage.CB,
                                                stake_selector=data.stake_selector,
@@ -518,6 +531,8 @@ class P2PFactory(ServerFactory):
                                                prev_headerhash=data.prev_headerhash,
                                                reveal_hash=b'')
             else:
+                if peer in full_ignore:
+                    continue
                 mr_data = qsclegacy_pb2.MRData(hash=block.headerhash,
                                                type=qsclegacy_pb2.LegacyMessage.BK,
                                                stake_selector=data.stake_selector,

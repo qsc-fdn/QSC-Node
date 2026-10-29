@@ -287,7 +287,8 @@ class ContentAddressedStateTree:
         self._start_root = self._root
 
     def commit(self):
-        pass
+        self._nodes.clear()
+        self._leaves.clear()
 
     def rollback(self):
         self._root = self._start_root
