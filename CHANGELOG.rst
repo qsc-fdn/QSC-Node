@@ -15,6 +15,10 @@ Changed
   ``.env.example``, metrics exposure and deployment documentation. Explicit
   ``--qrldir`` paths are now used exactly as supplied instead of appending
   ``-testnet``.
+- Mainnet genesis regenerated with a fresh SLH-DSA treasury key and ten fresh
+  founder keys (3M QRL each; treasury retains 10M). The new genesis header hash
+  and state root are committed, and the secret keys are stored outside the
+  repository in ``~/.qsc/genesis_keys.json`` (mode 0600).
 - ``base_fee`` (shor per byte) in ``BlockHeader``, committed by the header/PoW
   hash. It starts at 0 and adjusts by 1/8 of the distance from half the block
   size limit (floor 0, ceiling ``config.dev.base_fee_max``).
