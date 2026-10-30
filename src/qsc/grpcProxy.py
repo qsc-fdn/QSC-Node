@@ -249,8 +249,8 @@ app.add_url_rule('/json_rpc', 'api', api.as_view(), methods=['POST'])
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description='QRL node')
-    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=config.user.qsc_dir,
-                        help="Use a different directory for node data/configuration")
+    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=None,
+                        help="Use a different directory for node data/configuration (disables the testnet suffix)")
     parser.add_argument('--network-type', dest='network_type', choices=['mainnet', 'testnet'],
                         default='mainnet', required=False, help="Runs QRL Testnet Node")
     return parser.parse_args()
@@ -261,8 +261,11 @@ def main():
 
     qsc_dir_post_fix = ''
     copy_files = []
+    if args.qsc_dir is None:
+        args.qsc_dir = config.user.qsc_dir
+        if args.network_type == 'testnet':
+            qsc_dir_post_fix = '-testnet'
     if args.network_type == 'testnet':
-        qsc_dir_post_fix = '-testnet'
         package_directory = os.path.dirname(os.path.abspath(__file__))
         copy_files.append(os.path.join(package_directory, 'network/testnet/genesis.yml'))
         copy_files.append(os.path.join(package_directory, 'network/testnet/config.yml'))

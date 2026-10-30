@@ -37,6 +37,19 @@ Install from source::
 This installs the ``qsc-node``, ``qsc-cli``, ``qsc-walletd``,
 ``qsc-grpcproxy`` and ``qsc-measure`` console scripts.
 
+Docker
+------
+
+Build and run a node with Docker Compose::
+
+    ./build_docker.sh
+    ./start_docker.sh
+
+The node stores data in the ``qsc-data`` volume and exposes P2P (19001),
+public gRPC (19009) and Prometheus metrics (9101). Copy ``.env.example`` to
+``.env`` to configure the network, mining and key paths. See
+``docs/docker.rst`` for details.
+
 Requirements: Python 3.8+
 
 A few dependencies are compiled native extensions

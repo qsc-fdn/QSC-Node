@@ -40,6 +40,7 @@ Contents
    Installation <installation>
    Configuration <configuration>
    Usage <usage>
+   Docker <docker>
    Development <development>
    Tokenomics <tokenomics>
    Fee market <fee-market>

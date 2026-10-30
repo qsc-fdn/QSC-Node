@@ -1,34 +1,67 @@
-FROM ubuntu:20.04
+FROM python:3.12-slim-bookworm AS builder
 
-COPY ./QSC-Node /qsc-node
-
-WORKDIR /qsc-node
-
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive \
+    SETUPTOOLS_SCM_PRETEND_VERSION=1.0.0 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-    swig3.0 cmake pkg-config git --assume-yes\
-    build-essential libboost-random-dev libssl-dev libffi-dev libhwloc-dev  ninja-build libboost-dev\
-    python3.8 python3-dev python3-pip python3-setuptools \
-    telnet \
-    && pip3 install -U pip setuptools 
-    
-RUN cd /qsc-node/src/qsc/crypto/xmssmt/xmss-reference \
-    && make \
-    && cd .. \
-    && pip3 install Cython \
-    && pip3 install .
+ && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      pkg-config \
+      swig \
+      libssl-dev \
+      libffi-dev \
+      libboost-dev \
+      libhwloc-dev \
+      libleveldb-dev \
+      libsnappy-dev \
+ && rm -rf /var/lib/apt/lists/*
 
-RUN pip3 install -r requirements.txt 
-RUN pip3 install . 
+WORKDIR /build
 
-RUN apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* 
-    #&& sed -i "s/TCP4ServerEndpoint(reactor, 8888, interface='127.0.0.1')/TCP4ServerEndpoint(reactor, 8888)/" /qsc-node/qrl/webwallet.py
+RUN pip install --upgrade pip setuptools wheel cython setuptools_scm
 
-RUN sed -i "s/qsc.generated.qrlbase_pb2/qsc.generated.qscbase_pb2/" /usr/local/lib/python3.8/dist-packages/qsc/services/BaseService.py
-RUN sed -i "s/qsc.generated.qrlbase_pb2_grpc/qsc.generated.qscbase_pb2_grpc/" /usr/local/lib/python3.8/dist-packages/qsc/services/BaseService.py
-COPY ./QSC-Node/src/qsc/core/genesis.yml /usr/local/lib/python3.8/dist-packages/qsc/core/
+COPY requirements.txt .
+RUN pip install -r requirements.txt
 
-EXPOSE 8080 8888 9000 19001 19009
+COPY . .
+RUN pip install ./src/qsc/crypto/xmssmt \
+ && pip install --no-deps .
+
+
+FROM python:3.12-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    QSC_DIR=/data \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libssl3 \
+      libffi8 \
+      libhwloc15 \
+      libleveldb1d \
+      libsnappy1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 999 qsc \
+ && useradd --system --uid 999 --gid 999 --home-dir /data --shell /usr/sbin/nologin qsc \
+ && mkdir -p /data \
+ && chown qsc:qsc /data
+
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+COPY docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
+COPY docker/config.yml /data/config.yml
+
+USER qsc
+WORKDIR /data
+VOLUME ["/data"]
+
+EXPOSE 19001 19009 9101
+
+ENTRYPOINT ["qsc-entrypoint"]
+CMD []

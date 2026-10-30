@@ -32,8 +32,8 @@ def parse_arguments():
                         default=None, help="Number of threads for mining")
     parser.add_argument('--quiet', '-q', dest='quiet', action='store_true', required=False, default=False,
                         help="Avoid writing data to the console")
-    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=config.user.qsc_dir,
-                        help="Use a different directory for node data/configuration")
+    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=None,
+                        help="Use a different directory for node data/configuration (disables the testnet suffix)")
     parser.add_argument('--no-colors', dest='no_colors', action='store_true', default=False,
                         help="Disables color output")
     parser.add_argument("-l", "--loglevel", dest="logLevel", choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'],
@@ -92,12 +92,15 @@ def main():
 
     qsc_dir_post_fix = ''
     copy_files = []
+    if args.qsc_dir is None:
+        args.qsc_dir = config.user.qsc_dir
+        if args.network_type == 'testnet':
+            qsc_dir_post_fix = '-testnet'
     if args.network_type == 'testnet':
         # Hard Fork Block Height For Testnet
         config.dev.hard_fork_heights = list(config.dev.testnet_hard_fork_heights)
         # Hard Fork Block Height Disconnect Delay For Testnet
         config.dev.hard_fork_node_disconnect_delay = list(config.dev.testnet_hard_fork_node_disconnect_delay)
-        qsc_dir_post_fix = '-testnet'
         package_directory = os.path.dirname(os.path.abspath(__file__))
         copy_files.append(os.path.join(package_directory, 'network/testnet/genesis.yml'))
         copy_files.append(os.path.join(package_directory, 'network/testnet/config.yml'))
