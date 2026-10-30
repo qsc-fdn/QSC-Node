@@ -1,1 +1,4 @@
-docker run -v ./data:/root/.qsc -it qscnode:latest bash
+#!/bin/sh
+set -eu
+
+docker compose up -d --build

@@ -10,6 +10,11 @@ Dynamic fee market.
 Changed
 -------
 
+- Docker deployment: a multi-stage Python 3.12 image, Compose service with a
+  persistent volume and health check, environment-variable entrypoint,
+  ``.env.example``, metrics exposure and deployment documentation. Explicit
+  ``--qrldir`` paths are now used exactly as supplied instead of appending
+  ``-testnet``.
 - ``base_fee`` (shor per byte) in ``BlockHeader``, committed by the header/PoW
   hash. It starts at 0 and adjusts by 1/8 of the distance from half the block
   size limit (floor 0, ceiling ``config.dev.base_fee_max``).

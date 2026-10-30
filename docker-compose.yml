@@ -1,0 +1,39 @@
+services:
+  qsc-node:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: qsc-node:latest
+    container_name: qsc-node
+    init: true
+    restart: unless-stopped
+    environment:
+      QSC_NETWORK: ${QSC_NETWORK:-mainnet}
+      QSC_MINING_ADDRESS: ${QSC_MINING_ADDRESS:-}
+      QSC_MINING_THREADS: ${QSC_MINING_THREADS:-}
+      QSC_METRICS_PORT: ${QSC_METRICS_PORT:-9101}
+      QSC_METRICS_BIND: 0.0.0.0
+      QSC_MANIFEST: ${QSC_MANIFEST:-}
+      QSC_MANIFEST_KEYRING: ${QSC_MANIFEST_KEYRING:-}
+      QSC_MANIFEST_THRESHOLD: ${QSC_MANIFEST_THRESHOLD:-}
+      QSC_FINALITY_KEY: ${QSC_FINALITY_KEY:-}
+      QSC_EXTRA_ARGS: ${QSC_EXTRA_ARGS:-}
+    ports:
+      - "19001:19001"
+      - "19009:19009"
+      - "9101:9101"
+    volumes:
+      - qsc-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, socket; s=socket.socket(); s.settimeout(2); s.connect(('127.0.0.1', 19009)); s.close()"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  qsc-data:
