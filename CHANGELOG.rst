@@ -14,7 +14,8 @@ Changed
   with HKDF-SHA256/AES-256-GCM frames, optional required mode and peer identity
   pins. Older peers fall back to the existing plaintext protocol. ``pqcrypto``
   is pinned to 0.3.4 for Falcon/ML-KEM support (ML-DSA/SLH-DSA names are
-  handled compatibly).
+  handled compatibly). ``tools/p2p_smoke_test.py`` runs secure, fallback,
+  required-mode and pin-mismatch two-node checks.
 - Docker deployment: a multi-stage Python 3.12 image, Compose service with a
   persistent volume and health check, environment-variable entrypoint,
   ``.env.example``, metrics exposure and deployment documentation. Explicit

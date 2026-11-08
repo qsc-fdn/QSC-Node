@@ -91,6 +91,24 @@ The transport requires a ``pqcrypto`` build that exposes ``falcon_1024`` and
 ``ml_kem_1024`` (pinned to ``0.3.4`` here). If Falcon is unavailable, the node
 logs the error and, unless ``p2p_pq_required`` is set, continues with plaintext.
 
+Local smoke test
+----------------
+
+``tools/p2p_smoke_test.py`` starts two nodes on free local ports and checks the
+transport:
+
+::
+
+    PYTHONPATH=src python tools/p2p_smoke_test.py --mode secure
+    PYTHONPATH=src python tools/p2p_smoke_test.py --mode fallback
+    PYTHONPATH=src python tools/p2p_smoke_test.py --mode required
+    PYTHONPATH=src python tools/p2p_smoke_test.py --mode pin
+
+``secure`` verifies the Falcon/ML-KEM handshake, ``fallback`` verifies a
+PQ-disabled peer, ``required`` verifies refusal of that peer, and ``pin``
+verifies a configured-key mismatch is rejected. Use ``--keep`` to retain the
+temporary node directories and logs.
+
 Limitations
 -----------
 
