@@ -31,5 +31,5 @@ idna>=3.0
 cryptography>=40.0
 daemonize>=2.5
 
-pqcrypto>=1.0.0
+pqcrypto==0.3.4
 pycryptodome>=3.20

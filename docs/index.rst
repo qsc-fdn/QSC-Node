@@ -47,6 +47,7 @@ Contents
    Finality <finality>
    Bonded staking <staking>
    Compact blocks <compact-blocks>
+   P2P encryption <p2p-encryption>
    Roadmap <roadmap>
    State commitment <state-commitment>
    Benchmarks <benchmarks>

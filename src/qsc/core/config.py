@@ -63,6 +63,13 @@ class UserConfig(object):
         self.peer_rate_limit = 500  # Max Number of messages per minute per peer
         self.p2p_q_size = 10000
         self.outgoing_message_expiry = 90  # Outgoing message expires after 90 seconds
+
+        # Post-quantum P2P transport (Falcon-1024 identity + ML-KEM-1024 KEM).
+        self.p2p_pq_enabled = True
+        self.p2p_pq_required = False
+        self.p2p_pq_handshake_timeout = 2.0
+        self.p2p_pq_identity_path = None
+        self.p2p_pq_pins = {}
         self.max_ignore_tx_ip_limit = 10000  # Number of peer ip to be maintained to ignore tx
         self.ignore_tx_duration_seconds = 60 * 60  # 3600 seconds = 1 hour
         self.chance_trigger_tx_validation_before_pending_pool = 0.1  # 10% chance to trigger the validation

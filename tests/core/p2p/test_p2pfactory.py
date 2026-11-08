@@ -50,7 +50,9 @@ class TestP2PMessagePriority(TestCase):
     def test_new_message_types_have_priorities(self):
         for message_type in (qsclegacy_pb2.LegacyMessage.CB,
                              qsclegacy_pb2.LegacyMessage.FV,
-                             qsclegacy_pb2.LegacyMessage.FINALITY):
+                             qsclegacy_pb2.LegacyMessage.FINALITY,
+                             qsclegacy_pb2.LegacyMessage.PQH,
+                             qsclegacy_pb2.LegacyMessage.PQHA):
             self.assertIn(message_type, p2p_msg_priority)
 
 

@@ -38,6 +38,8 @@ message LegacyMessage {
         CB = 23;            // Compact Block
         FV = 24;            // Finality Vote
         FINALITY = 25;      // Stake/unstake/withdraw transaction
+        PQH = 26;           // Post-quantum P2P handshake hello
+        PQHA = 27;          // Post-quantum P2P handshake acknowledgement
     }
 
     FuncName func_name = 1;
@@ -69,6 +71,8 @@ message LegacyMessage {
         CBData cbData = 25;
         FinalityVote fvData = 26;
         Transaction finalityData = 27;
+        PQHello pqHello = 28;
+        PQHelloAck pqHelloAck = 29;
     }
 }
 
@@ -119,6 +123,21 @@ message CBData {
     BlockHeader header = 2;         // full header (small)
     Transaction coinbase = 3;       // prefilled coinbase transaction
     repeated bytes short_txids = 4; // first 6 bytes of each non-coinbase tx hash
+}
+
+message PQHello {
+    bytes falcon_pk = 1;
+    bytes kem_pk = 2;
+    bytes nonce = 3;
+    uint64 timestamp = 4;
+    bytes signature = 5;
+}
+
+message PQHelloAck {
+    bytes ciphertext = 1;
+    bytes nonce = 2;
+    bytes transcript_hash = 3;
+    bytes signature = 4;
 }
 
 message FinalityVote {
