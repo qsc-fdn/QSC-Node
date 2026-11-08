@@ -1,0 +1,115 @@
+#!/bin/sh
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+cd "$ROOT"
+
+compose() {
+    docker compose "$@"
+}
+
+ensure_env() {
+    if [ ! -f .env ]; then
+        cp .env.example .env
+        echo "created .env from .env.example"
+    fi
+}
+
+wait_healthy() {
+    i=0
+    while [ "$i" -lt 60 ]; do
+        status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' qsc-node 2>/dev/null || true)"
+        case "$status" in
+            healthy|running)
+                echo "qsc-node is $status"
+                return 0
+                ;;
+            unhealthy|exited|dead)
+                echo "qsc-node is $status" >&2
+                compose logs --tail=100 qsc-node >&2 || true
+                return 1
+                ;;
+        esac
+        i=$((i + 1))
+        sleep 2
+    done
+    echo "timed out waiting for qsc-node" >&2
+    compose logs --tail=100 qsc-node >&2 || true
+    return 1
+}
+
+status_cmd() {
+    compose ps
+    status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' qsc-node 2>/dev/null || true)"
+    [ -n "$status" ] && echo "health: $status"
+    echo "p2p:        localhost:19001"
+    echo "public API: localhost:19009"
+    echo "metrics:    localhost:9101"
+}
+
+case "${1:-up}" in
+    up|start)
+        ensure_env
+        if [ -n "$(compose ps -q qsc-node 2>/dev/null)" ]; then
+            compose up -d
+        else
+            compose up -d --build
+        fi
+        wait_healthy
+        status_cmd
+        ;;
+    stop)
+        compose stop
+        ;;
+    down)
+        compose down
+        ;;
+    restart)
+        compose restart
+        wait_healthy
+        status_cmd
+        ;;
+    reset)
+        compose down -v
+        echo "containers and qsc-data volume removed"
+        ;;
+    logs)
+        compose logs -f --tail=200
+        ;;
+    status)
+        status_cmd
+        ;;
+    build)
+        compose build
+        ;;
+    config)
+        compose config
+        ;;
+    testnet)
+        ensure_env
+        if grep -q '^QSC_NETWORK=' .env; then
+            sed -i.bak 's/^QSC_NETWORK=.*/QSC_NETWORK=testnet/' .env && rm -f .env.bak
+        else
+            printf 'QSC_NETWORK=testnet\n' >> .env
+        fi
+        exec "$0" up
+        ;;
+    *)
+        cat <<'USAGE'
+Usage: ./qscctl [command]
+
+Commands:
+  up, start    Build if needed, start the node, wait for health, show status
+  stop         Stop the node container
+  down         Stop and remove the container (keeps the qsc-data volume)
+  restart      Restart the node and wait for health
+  reset        Remove the container and qsc-data volume (DESTRUCTIVE)
+  status       Show container status and endpoints
+  logs         Follow node logs
+  build        Build the image without starting
+  config       Print the resolved Compose configuration
+  testnet      Switch .env to testnet and start
+  help         Show this help
+USAGE
+        ;;
+esac

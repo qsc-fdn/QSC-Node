@@ -3,6 +3,28 @@
 Usage
 =====
 
+Easy startup
+------------
+
+Docker (recommended)::
+
+    ./qscctl up
+    ./qscctl status
+    ./qscctl logs
+    ./qscctl down
+
+The first ``up`` creates ``.env`` from ``.env.example`` and waits for gRPC
+health. Use ``./qscctl reset`` only to delete the data volume.
+
+Native process (runs at nice priority 10 by default)::
+
+    ./start.sh
+    QSC_NETWORK=testnet ./start.sh
+    ./start.sh --miningAddress Q<address>
+
+Set ``QSC_NICE=0`` to run at normal priority. Mining auto mode uses half the
+cores (capped at four); pass ``--mining_thread_count N`` to override.
+
 Running the node
 ----------------
 

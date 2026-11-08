@@ -19,6 +19,10 @@ ExecStart=/usr/local/bin/qsc-node \
     --metrics-port 9101 \
     --metrics-bind 127.0.0.1
 Restart=on-failure
+Nice=10
+CPUWeight=50
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 RestartSec=5s
 TimeoutStopSec=60s
 KillSignal=SIGTERM

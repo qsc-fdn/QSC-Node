@@ -61,3 +61,6 @@ p2p_identity.json
 
 # Local security scan output
 security-reports/
+
+# Local deployment configuration
+.env
