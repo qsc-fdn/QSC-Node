@@ -16,6 +16,7 @@ from qsc.core.TransactionPool import TransactionPool
 from qsc.core.misc.helper import parse_qaddress
 from qsc.core.node import POW
 from qsc.core.txs.CoinBase import CoinBase
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, replacement_getTime
 
@@ -257,6 +258,26 @@ class TestMiner(TestCase):
         result = self.miner.submit_mined_block(blob)
         self.assertTrue(result)
 
+    def test_get_miner_respects_hard_fork(self, m_getTime, m_logger):
+        self.assertIs(self.miner.get_miner(0, config.dev), self.miner.qryptonight_7_miner)
+        self.assertIs(self.miner.get_miner(1, config.dev), self.miner.qrandomx_miner)
+
+    def test_cancel_cancels_all_miners(self, m_getTime, m_logger):
+        with patch.object(self.miner.qryptonight_7_miner, 'cancel') as cancel_cn, \
+                patch.object(self.miner.qrandomx_miner, 'cancel') as cancel_rx:
+            self.miner.cancel()
+        cancel_cn.assert_called_once_with()
+        cancel_rx.assert_called_once_with()
+
+    def test_submit_mined_block_pre_block_logic_failure(self, m_getTime, m_logger):
+        m_mining_block = Mock(autospec=Block, name='mock _mining_block')
+        m_mining_block.block_number = 10
+        m_mining_block.verify_blob.return_value = True
+        self.miner._mining_block = m_mining_block
+        self.chain_manager.validate_mining_nonce = MagicMock(return_value=True)
+        self.m_pre_block_logic.return_value = False
+        self.assertFalse(self.miner.submit_mined_block(b'valid blob'))
+
 
 @patch('qsc.core.Miner.logger')
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
@@ -357,3 +378,63 @@ class TestMinerWithRealTransactionPool(TestCase):
                                     transactions=[], miner_address=alice.address,
                                     seed_height=seed_block.block_number, seed_hash=seed_block.headerhash,
                                     base_fee=0)
+
+    @patch('qsc.core.Miner.Block.create')
+    def test_create_block_skips_tx_below_base_fee(self, m_create, m_logger):
+        self.mock_new_state_container()
+        self.chain_manager.next_base_fee.return_value = 100
+        m_tx = Mock(autospec=TransferTransaction, name='below fee')
+        m_tx.configure_mock(**self.m_tx_args)
+        m_tx.fee = 0
+        m_tx.size = 10
+        m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
+        self.txpool.add_tx_to_pool(m_tx, 1, replacement_getTime())
+        self.miner.create_block(last_block=self.parent_block, mining_nonce=0, tx_pool=self.txpool,
+                                miner_address=self.m_mining_address)
+        self.assertEqual([], m_create.call_args.kwargs['transactions'])
+
+    @patch('qsc.core.Miner.Block.create')
+    def test_create_block_skips_tx_over_size_limit(self, m_create, m_logger):
+        self.mock_new_state_container()
+        m_tx = Mock(autospec=TransferTransaction, name='too big')
+        m_tx.configure_mock(**self.m_tx_args)
+        m_tx.size = 1000
+        m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
+        self.txpool.add_tx_to_pool(m_tx, 1, replacement_getTime())
+        self.miner.create_block(last_block=self.parent_block, mining_nonce=0, tx_pool=self.txpool,
+                                miner_address=self.m_mining_address)
+        self.assertEqual([], m_create.call_args.kwargs['transactions'])
+
+    @patch('qsc.core.Miner.Block.create')
+    def test_create_block_includes_zero_fee_slash_tx(self, m_create, m_logger):
+        self.mock_new_state_container()
+        self.chain_manager.next_base_fee.return_value = 100
+        regular = Mock(autospec=TransferTransaction, name='regular')
+        regular.configure_mock(**self.m_tx_args)
+        regular.fee = 0
+        regular.size = 10
+        slash = Mock(spec=SlashTransaction, name='slash')
+        slash.configure_mock(addr_from=alice.address, addrs_to=[], amounts=[],
+                             fee=0, size=10, PK=alice.pk, master_addr=None)
+        slash.validate_all.return_value = True
+        slash._data = Mock()
+        m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
+        self.txpool.add_tx_to_pool(regular, 1, replacement_getTime())
+        self.txpool.add_tx_to_pool(slash, 1, replacement_getTime())
+        self.miner.create_block(last_block=self.parent_block, mining_nonce=0, tx_pool=self.txpool,
+                                miner_address=self.m_mining_address)
+        self.assertEqual([slash], m_create.call_args.kwargs['transactions'])
+
+    @patch('qsc.core.Miner.Block.create')
+    def test_create_block_returns_none_when_tx_revert_fails(self, m_create, m_logger):
+        self.mock_new_state_container()
+        self.chain_manager.new_state_container.return_value.revert_update = MagicMock(return_value=False)
+        self.chain_manager.update_state_container.return_value = True
+        self.chain_manager.apply_txn.return_value = False
+        m_tx = Mock(autospec=TransferTransaction, name='revert failure')
+        m_tx.configure_mock(**self.m_tx_args)
+        m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
+        self.txpool.add_tx_to_pool(m_tx, 1, replacement_getTime())
+        result = self.miner.create_block(last_block=self.parent_block, mining_nonce=0, tx_pool=self.txpool,
+                                         miner_address=self.m_mining_address)
+        self.assertIsNone(result)

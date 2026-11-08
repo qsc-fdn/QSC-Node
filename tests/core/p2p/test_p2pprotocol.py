@@ -1,16 +1,21 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import os
+import shutil
+import tempfile
 from collections import namedtuple
 from unittest import TestCase
 
 from unittest.mock import Mock, patch, MagicMock
 from pyqrllib.pyqrllib import hstr2bin, bin2hstr
 
+from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.p2p import p2pPeerManager
 from qsc.core.p2p.p2pfactory import P2PFactory, p2p_msg_priority
 from qsc.core.p2p.p2pprotocol import P2PProtocol
+from qsc.core.p2p.pq_handshake import PQChannel, PQHandshake, PQHandshakeError, load_or_create_identity
 from qsc.core.qrlnode import QRLNode
 from qsc.generated import qsclegacy_pb2
 from tests.misc.helper import replacement_getTime
@@ -84,6 +89,76 @@ class TestP2PProtocol(TestCase):
         """
         self.channel.connectionLost()
         self.channel.peer_manager.remove_channel.assert_called_once_with(self.channel)
+
+    def _pq_client_server(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        alice = PQHandshake(load_or_create_identity(os.path.join(directory, 'alice.json')))
+        bob = PQHandshake(load_or_create_identity(os.path.join(directory, 'bob.json')))
+        hello_a = alice.make_hello()
+        hello_b = bob.make_hello()
+        ack_a = alice.process_hello(hello_b)
+        ack_b = bob.process_hello(hello_a)
+        if alice.is_client:
+            return alice, bob, ack_b
+        return bob, alice, ack_a
+
+    def test_dataReceived_processes_ack_and_encrypted_frame_in_same_packet(self):
+        client, server, ack = self._pq_client_server()
+        self.channel.factory._qsc_node.peer_manager.trusted_addresses = []
+        self.channel._pq_handshake = client
+        self.channel._pq_pending = True
+        server_channel = PQChannel(server._send_key, server._receive_key, server.is_client)
+        version = qsclegacy_pb2.LegacyMessage(
+            func_name=qsclegacy_pb2.LegacyMessage.VE,
+            veData=qsclegacy_pb2.VEData(version='test'))
+        encrypted = server_channel.encrypt(P2PProtocol._wrap_message(version))
+        ack_message = qsclegacy_pb2.LegacyMessage(
+            func_name=qsclegacy_pb2.LegacyMessage.PQHA, pqHelloAck=ack)
+        self.channel.dataReceived(P2PProtocol._wrap_message(ack_message) + encrypted)
+        self.assertTrue(self.channel._pq_secure)
+        notified = [call.args[0] for call in self.channel._observable.notify.call_args_list]
+        self.assertIn(qsclegacy_pb2.LegacyMessage.VE, [message.func_name for message in notified])
+        self.channel.peer_manager.ban_channel.assert_not_called()
+
+    def test_send_pq_message_counts_bytes_sent(self):
+        hello = qsclegacy_pb2.PQHello(nonce=b'1234567890abcdef')
+        expected = P2PProtocol._wrap_message(
+            qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.PQH,
+                                        pqHello=hello))
+        self.channel._send_pq_message(qsclegacy_pb2.LegacyMessage.PQH, hello)
+        self.channel.transport.write.assert_called_once_with(expected)
+        self.assertEqual(len(expected), self.channel.bytes_sent)
+
+    def test_secure_authentication_failure_bans_channel(self):
+        self.channel._pq_secure = True
+        self.channel._pq_channel = Mock()
+        self.channel._pq_channel.decrypt_frames.side_effect = PQHandshakeError('bad tag')
+        self.channel.dataReceived(b'1234')
+        self.channel.peer_manager.ban_channel.assert_called_once_with(self.channel)
+
+    def test_secure_send_encrypts_outgoing_bytes(self):
+        self.channel._pq_secure = True
+        self.channel._pq_channel = Mock()
+        self.channel._pq_channel.encrypt.return_value = b'ciphertext'
+        self.channel.send_version_request()
+        self.channel.transport.write.assert_called_with(b'ciphertext')
+
+    @patch('qsc.core.p2p.p2pprotocol.logger', autospec=True)
+    def test_pq_fallback_required_bans_channel(self, _logger):
+        self.channel._pq_pending = True
+        with patch.object(config.user, 'p2p_pq_required', True):
+            self.channel._pq_fallback()
+        self.channel.peer_manager.ban_channel.assert_called_once_with(self.channel)
+
+    @patch('qsc.core.p2p.p2pprotocol.logger', autospec=True)
+    def test_pq_fallback_optional_switches_to_plaintext(self, _logger):
+        self.channel.factory._qsc_node.peer_manager.trusted_addresses = []
+        self.channel._pq_pending = True
+        with patch.object(config.user, 'p2p_pq_required', False):
+            self.channel._pq_fallback()
+        self.assertFalse(self.channel._pq_pending)
+        self.assertFalse(self.channel._pq_secure)
 
     @patch('qsc.core.misc.ntp.getTime')
     def test_dataReceived_normal_message(self, getTime):
@@ -160,6 +235,13 @@ class TestP2PProtocol(TestCase):
                                               '000000191a170a0776657273696f6e120c67656e657369735f68617368'))
         messages = self.channel._parse_buffer([0])
         self.assertEqual(2, len(list(messages)))
+
+    def test_parse_buffer_consumes_frame_before_yield(self):
+        frame = bytes(hstr2bin('000000191a170a0776657273696f6e120c67656e657369735f68617368'))
+        self.channel._buffer = frame + frame
+        messages = self.channel._parse_buffer([0])
+        next(messages)
+        self.assertEqual(frame, self.channel._buffer)
 
     @patch('qsc.core.p2p.p2pprotocol.logger', autospec=True)
     def test_parse_buffer_invalid_data(self, logger):

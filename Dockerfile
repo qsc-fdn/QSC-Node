@@ -23,8 +23,13 @@ WORKDIR /build
 
 RUN pip install --upgrade pip setuptools wheel cython setuptools_scm
 
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements.lock ./
+RUN pip download --no-deps --no-binary=:all: pyqrllib==1.3.2 -d /tmp/pyqrllib \
+ && cd /tmp/pyqrllib \
+ && tar -xzf pyqrllib-1.3.2.tar.gz \
+ && sed -i "s/'-j2'/'-j1'/" pyqrllib-1.3.2/setup.py \
+ && pip install ./pyqrllib-1.3.2
+RUN pip install -r requirements.lock
 
 COPY . .
 RUN pip install ./src/qsc/crypto/xmssmt \
@@ -45,7 +50,7 @@ RUN apt-get update \
       libffi8 \
       libhwloc15 \
       libleveldb1d \
-      libsnappy1 \
+      libsnappy1v5 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 999 qsc \
  && useradd --system --uid 999 --gid 999 --home-dir /data --shell /usr/sbin/nologin qsc \

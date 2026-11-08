@@ -92,6 +92,8 @@ def main():
 
     qsc_dir_post_fix = ''
     copy_files = []
+    testnet_config_path = None
+    testnet_genesis_path = None
     if args.qsc_dir is None:
         args.qsc_dir = config.user.qsc_dir
         if args.network_type == 'testnet':
@@ -102,8 +104,10 @@ def main():
         # Hard Fork Block Height Disconnect Delay For Testnet
         config.dev.hard_fork_node_disconnect_delay = list(config.dev.testnet_hard_fork_node_disconnect_delay)
         package_directory = os.path.dirname(os.path.abspath(__file__))
-        copy_files.append(os.path.join(package_directory, 'network/testnet/genesis.yml'))
-        copy_files.append(os.path.join(package_directory, 'network/testnet/config.yml'))
+        testnet_genesis_path = os.path.join(package_directory, 'network/testnet/genesis.yml')
+        testnet_config_path = os.path.join(package_directory, 'network/testnet/config.yml')
+        copy_files.append(testnet_genesis_path)
+        copy_files.append(testnet_config_path)
 
     logger.debug("=====================================================================================")
     logger.info("QSC Path: %s", args.qsc_dir)
@@ -115,6 +119,9 @@ def main():
         dst = os.path.join(config.user.qsc_dir, os.path.basename(src))
         if not os.path.exists(dst):
             shutil.copy(src, dst)
+    if testnet_genesis_path is not None:
+        shutil.copy(testnet_genesis_path, os.path.join(config.user.qsc_dir, 'genesis.yml'))
+        config.user.load_yaml(testnet_config_path)
     config.user.load_yaml(config.user.config_path)
 
     valid_schemes = set(PQ_SIGNATURE_SCHEMES) | set(hash_functions) | {XMSS_MT_SCHEME}

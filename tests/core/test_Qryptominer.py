@@ -1,8 +1,9 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import platform
 import threading
-from unittest import TestCase
+from unittest import TestCase, skipIf
 
 from pyqryptonight.pyqryptonight import Qryptominer, PoWHelper, SOLUTION
 
@@ -15,6 +16,8 @@ from tests.misc.helper import read_data_file
 logger.initialize_default()
 
 
+@skipIf(platform.system() == 'Darwin' and platform.machine() == 'arm64',
+        'pyqryptonight Qryptominer crashes on macOS ARM64; run this test on production Linux')
 class TestQryptominer(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestQryptominer, self).__init__(*args, **kwargs)

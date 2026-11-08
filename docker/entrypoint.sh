@@ -47,4 +47,15 @@ if [ ! -f "$QSC_DIR/config.yml" ]; then
     "${QSC_PUBLIC_API_PORT:-19009}" > "$QSC_DIR/config.yml"
 fi
 
+if [ -n "${QSC_P2P_PQ_REQUIRED:-}" ] && ! grep -q '^p2p_pq_required:' "$QSC_DIR/config.yml"; then
+  printf 'p2p_pq_required: %s\n' "$QSC_P2P_PQ_REQUIRED" >> "$QSC_DIR/config.yml"
+fi
+
+if [ -n "${QSC_PEER_LIST:-}" ] && ! grep -q '^peer_list:' "$QSC_DIR/config.yml"; then
+  printf 'peer_list:\n' >> "$QSC_DIR/config.yml"
+  printf '%s\n' "$QSC_PEER_LIST" | tr ',' '\n' | while IFS= read -r peer; do
+    [ -z "$peer" ] || printf '  - "%s"\n' "$peer" >> "$QSC_DIR/config.yml"
+  done
+fi
+
 exec "$@"

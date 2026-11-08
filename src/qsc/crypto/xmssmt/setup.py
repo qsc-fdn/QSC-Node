@@ -1,6 +1,7 @@
 from setuptools import setup, Extension
 from Cython.Build import cythonize
 import os
+import platform
 import subprocess
 import sys
 
@@ -15,7 +16,7 @@ if sys.platform == 'darwin':
     openssl_lib = os.path.join(openssl_prefix, 'lib')
 else:
     openssl_include = '/usr/include/openssl'
-    openssl_lib = '/usr/lib/x86_64-linux-gnu'
+    openssl_lib = os.path.join('/usr/lib', platform.machine() + '-linux-gnu')
 
 # List of C source files
 c_sources = [
