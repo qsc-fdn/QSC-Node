@@ -10,6 +10,11 @@ Dynamic fee market.
 Changed
 -------
 
+- P2P encryption: opportunistic Falcon-1024 identity + ML-KEM-1024 handshake
+  with HKDF-SHA256/AES-256-GCM frames, optional required mode and peer identity
+  pins. Older peers fall back to the existing plaintext protocol. ``pqcrypto``
+  is pinned to 0.3.4 for Falcon/ML-KEM support (ML-DSA/SLH-DSA names are
+  handled compatibly).
 - Docker deployment: a multi-stage Python 3.12 image, Compose service with a
   persistent volume and health check, environment-variable entrypoint,
   ``.env.example``, metrics exposure and deployment documentation. Explicit

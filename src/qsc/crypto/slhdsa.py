@@ -10,7 +10,12 @@ exhaustion and no tree height - so an address is a plain 64-byte hash (see
 ``qsc.crypto.address``) and the verifier picks the scheme from the public-key
 length (SLH-DSA 64 B; ML-DSA 1312/1952/2592 B).
 """
-from pqcrypto.sign import ml_dsa_44, ml_dsa_65, ml_dsa_87, slh_dsa_sha2_256s
+from pqcrypto.sign import ml_dsa_44, ml_dsa_65, ml_dsa_87
+
+try:
+    from pqcrypto.sign import slh_dsa_sha2_256s
+except ImportError:  # pqcrypto 0.3.x uses the pre-FIPS module name
+    from pqcrypto.sign import sphincs_sha2_256s_simple as slh_dsa_sha2_256s
 
 from qsc.crypto.address import address_from_pk as _address_from_pk, address_to_string as _address_to_string
 
@@ -62,9 +67,15 @@ def is_stateless_pk(public_key) -> bool:
 is_slhdsa_pk = is_stateless_pk
 
 
+def _keygen(module):
+    if hasattr(module, 'keygen'):
+        return module.keygen()
+    return module.generate_keypair()
+
+
 def generate_keypair(scheme=SCHEME_NAME):
     """Return ``(public_key, secret_key)`` for ``scheme``."""
-    return SCHEMES[scheme].keygen()
+    return _keygen(SCHEMES[scheme])
 
 
 def sign(secret_key: bytes, message: bytes, scheme=SCHEME_NAME) -> bytes:
@@ -76,8 +87,8 @@ def verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
     if scheme is None:
         return False
     try:
-        SCHEMES[scheme].verify(bytes(public_key), bytes(message), bytes(signature))
-        return True
+        result = SCHEMES[scheme].verify(bytes(public_key), bytes(message), bytes(signature))
+        return result is not False
     except Exception:
         return False
 
@@ -131,7 +142,7 @@ class KeyPair:
 
     @classmethod
     def generate(cls, scheme: str = SCHEME_NAME):
-        public_key, secret_key = SCHEMES[scheme].keygen()
+        public_key, secret_key = _keygen(SCHEMES[scheme])
         return cls(public_key, secret_key, scheme)
 
     @classmethod

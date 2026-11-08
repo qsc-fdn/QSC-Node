@@ -12,7 +12,9 @@ Network
 
 The default peer list is empty. Add known peers to ``config.yml`` under
 ``peer_list``. ``block_download_window`` (default 16) controls how many blocks a
-syncing node requests ahead while applying them in order::
+syncing node requests ahead while applying them in order. P2P traffic uses an
+opportunistic Falcon-1024 + ML-KEM-1024 encrypted transport; see
+:ref:`p2p-encryption` for ``p2p_pq_*`` settings::
 
     peer_list:
       - 1.2.3.4

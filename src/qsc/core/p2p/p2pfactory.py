@@ -2,6 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import itertools
+import os
 import random
 
 from pyqrllib.pyqrllib import bin2hstr
@@ -18,6 +19,7 @@ from qsc.core.misc import ntp, logger
 from qsc.core.node import SyncState
 from qsc.core.p2p.block_download import BlockDownloadWindow
 from qsc.core.p2p.compact_block import build_compact
+from qsc.core.p2p.pq_handshake import identity_fingerprint, load_or_create_identity
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
@@ -71,6 +73,8 @@ p2p_msg_priority = {
             qsclegacy_pb2.LegacyMessage.MS: 1,
             qsclegacy_pb2.LegacyMessage.MV: 1,
             qsclegacy_pb2.LegacyMessage.FINALITY: 1,
+            qsclegacy_pb2.LegacyMessage.PQH: 1,
+            qsclegacy_pb2.LegacyMessage.PQHA: 1,
         }
 
 
@@ -108,6 +112,28 @@ class P2PFactory(ServerFactory):
 
         # Maintains the list of ips in the queue that can be tried to form a new p2p connection
         self._peer_q = []
+
+        self.pq_identity = None
+        self._pq_identity_loaded = False
+        self.pq_pins = dict(getattr(config.user, 'p2p_pq_pins', {}) or {})
+
+    def get_pq_identity(self):
+        if self._pq_identity_loaded:
+            return self.pq_identity
+        self._pq_identity_loaded = True
+        if not getattr(config.user, 'p2p_pq_enabled', False):
+            return None
+        try:
+            identity_path = (getattr(config.user, 'p2p_pq_identity_path', None) or
+                             os.path.join(config.user.qsc_dir, 'p2p_identity.json'))
+            self.pq_identity = load_or_create_identity(os.path.expanduser(identity_path))
+            logger.info('P2P Falcon identity: %s',
+                        identity_fingerprint(self.pq_identity['public_key']))
+        except Exception as exc:
+            logger.error('Could not load P2P post-quantum identity: %s', exc)
+            if getattr(config.user, 'p2p_pq_required', False):
+                raise
+        return self.pq_identity
 
     def add_new_peers_to_peer_q(self, peer_list):
         """

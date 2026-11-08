@@ -146,6 +146,11 @@ the corresponding environment variables. For example::
 
 Keep key files read-only and never commit them.
 
+The node also creates a Falcon-1024 P2P identity at
+``/data/p2p_identity.json``. It is not a financial key, but back it up if you
+use ``p2p_pq_pins`` for peer identity continuity. P2P encryption settings can be
+placed in the mounted ``/data/config.yml``; see :ref:`p2p-encryption`.
+
 Manual Docker run
 -----------------
 

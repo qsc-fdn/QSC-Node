@@ -1,0 +1,102 @@
+.. _p2p-encryption:
+
+P2P encryption
+==============
+
+QSC peers can negotiate an authenticated, post-quantum encrypted transport on
+the normal P2P port. The design uses:
+
+* **Falcon-1024** as the node's long-term identity signature.
+* **ML-KEM-1024** for an ephemeral key encapsulation per connection.
+* **HKDF-SHA256** to derive directional AES-256-GCM keys.
+
+Handshake
+---------
+
+Every node keeps a Falcon-1024 identity in
+``<qsc_dir>/p2p_identity.json`` (mode ``0600``, created on the first P2P connection). On a
+new connection both sides send a ``PQH`` hello containing their Falcon public
+key, a fresh ML-KEM public key, a 16-byte nonce and a Falcon signature. The
+side with the lower nonce is the client; the responder encapsulates a shared
+secret to the client's ML-KEM key and returns a signed ``PQHA`` acknowledgement.
+Both sides derive two AES-256-GCM keys from the shared secret and the canonical
+transcript.
+
+After the handshake, all normal P2P messages are encrypted and authenticated
+frame-by-frame. The handshake itself is public-key data and is therefore sent
+unencrypted.
+
+Compatibility and downgrade
+---------------------------
+
+The handshake is opportunistic by default. If the peer does not answer with a
+PQ handshake within ``p2p_pq_handshake_timeout`` seconds, the connection falls
+back to the existing plaintext protocol. This keeps older nodes connected, but
+means an active attacker can force a downgrade by blocking the handshake.
+
+Set::
+
+    p2p_pq_required: true
+
+to refuse plaintext fallback. In required mode a peer that cannot negotiate
+post-quantum transport is disconnected.
+
+Peer identity pins
+------------------
+
+Encryption alone does not prove who the peer is. To bind a remote IP to a
+known Falcon identity, add its public key::
+
+    p2p_pq_pins:
+      203.0.113.10: "<falcon-public-key-hex>"
+
+The public key is stored in the remote node's ``p2p_identity.json``; print it
+with::
+
+    python3 -c "import json; print(json.load(open('p2p_identity.json'))['public_key'])"
+
+If the configured pin does not match the key presented in the handshake, the
+connection is rejected. Without a pin, the transport is authenticated only to
+the ephemeral peer key presented during that handshake.
+
+Configuration
+-------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Setting
+     - Default
+     - Meaning
+   * - ``p2p_pq_enabled``
+     - ``true``
+     - Attempt the Falcon/ML-KEM handshake.
+   * - ``p2p_pq_required``
+     - ``false``
+     - Disconnect peers that do not negotiate PQ transport.
+   * - ``p2p_pq_handshake_timeout``
+     - ``2.0``
+     - Seconds before falling back to plaintext.
+   * - ``p2p_pq_identity_path``
+     - ``<qsc_dir>/p2p_identity.json``
+     - Long-term Falcon identity file.
+   * - ``p2p_pq_pins``
+     - ``{}``
+     - Optional ``ip: falcon-public-key-hex`` pins.
+
+Requirements
+------------
+
+The transport requires a ``pqcrypto`` build that exposes ``falcon_1024`` and
+``ml_kem_1024`` (pinned to ``0.3.4`` here). If Falcon is unavailable, the node
+logs the error and, unless ``p2p_pq_required`` is set, continues with plaintext.
+
+Limitations
+-----------
+
+* The fallback is a deliberate compatibility feature and is downgradeable
+  unless required mode is enabled.
+* The Falcon identity is not a financial key. Back it up only if you rely on
+  peer pins for identity continuity.
+* Traffic analysis can still observe connection timing and approximate frame
+  sizes.

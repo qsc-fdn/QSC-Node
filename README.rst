@@ -15,6 +15,7 @@ Features
 --------
 
 * Full blockchain node with peer-to-peer networking (Twisted)
+* Optional Falcon-1024 + ML-KEM-1024 authenticated P2P encryption
 * Tiered post-quantum signing (SLH-DSA critical, ML-DSA-44 daily,
   XMSS/XMSS^MT fallback) with 64-byte stateless addresses
 * Proof-of-Work mining (Qryptonight / QRandomX algorithms)

@@ -7,6 +7,7 @@ from typing import Callable, Optional
 
 from google.protobuf.json_format import MessageToJson
 from pyqrllib.pyqrllib import bin2hstr  # noqa
+from twisted.internet import reactor
 from twisted.internet.protocol import Protocol, connectionDone
 
 from qsc.core import config
@@ -14,6 +15,7 @@ from qsc.core.OutgoingMessage import OutgoingMessage
 from qsc.core.misc import logger, ntp
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pObservable import P2PObservable
+from qsc.core.p2p.pq_handshake import PQChannel, PQHandshake, PQHandshakeError
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 OUT_FACTOR = 0.9
@@ -45,6 +47,14 @@ class P2PProtocol(Protocol):
         self.supports_compact_blocks = False
         self.misbehavior_score = 0
         self.last_misbehavior_time = 0
+
+        self._pq_handshake = None
+        self._pq_channel = None
+        self._pq_pending = False
+        self._pq_secure = False
+        self._pq_deferred = []
+        self._pq_encrypted_buffer = b''
+        self._pq_timer = None
 
     @property
     def peer(self):
@@ -101,12 +111,13 @@ class P2PProtocol(Protocol):
             self.p2pchain_manager.new_channel(self)
             self.tx_manager.new_channel(self)
 
-            self.send_peer_list()
-            self.send_version_request()
+            self._pq_start()
         else:
             self.loseConnection()
 
     def connectionLost(self, reason=connectionDone):
+        if self._pq_timer is not None and self._pq_timer.active():
+            self._pq_timer.cancel()
         logger.debug('%s disconnected. remainder connected: %d', self.peer, self.factory.num_connections)
 
         self.factory.remove_connection(self)
@@ -114,15 +125,28 @@ class P2PProtocol(Protocol):
             self.peer_manager.remove_channel(self)
 
     def dataReceived(self, data: bytes) -> None:
-        if len(self._buffer) + len(data) > config.dev.max_bytes_out + config.dev.reserved_quota:
+        if (len(self._buffer) + len(self._pq_encrypted_buffer) + len(data) >
+                config.dev.max_bytes_out + config.dev.reserved_quota):
             logger.warning('Disconnecting peer %s', self.peer)
-            logger.warning('Buffer Size %s', len(self._buffer))
+            logger.warning('Buffer Size %s', len(self._buffer) + len(self._pq_encrypted_buffer))
             logger.warning('Incoming Data Size %s', len(data))
-            self._buffer = b''  # Empty buffer
+            self._buffer = b''
+            self._pq_encrypted_buffer = b''
             self.loseConnection()
             return
 
-        self._buffer += data
+        if self._pq_secure:
+            try:
+                frames, self._pq_encrypted_buffer = self._pq_channel.decrypt_frames(
+                    self._pq_encrypted_buffer + data)
+            except PQHandshakeError as exc:
+                logger.warning('P2P encrypted frame rejected from %s: %s', self.peer, exc)
+                self.peer_manager.ban_channel(self)
+                return
+            for frame in frames:
+                self._buffer += frame
+        else:
+            self._buffer += data
 
         read_bytes = [0]
 
@@ -139,13 +163,34 @@ class P2PProtocol(Protocol):
                 # Avoid overflows
                 self._valid_message_count += 1
 
+            if msg.func_name in (qsclegacy_pb2.LegacyMessage.PQH,
+                                 qsclegacy_pb2.LegacyMessage.PQHA):
+                self._handle_pq_message(msg)
+                if self._pq_secure:
+                    if self._buffer:
+                        self._pq_encrypted_buffer = self._buffer + self._pq_encrypted_buffer
+                        self._buffer = b''
+                    break
+                continue
+            if self._pq_pending:
+                self._pq_deferred.append(msg)
+                continue
+
             self._observable.notify(msg)
 
-        if msg is not None and read_bytes[0] and msg.func_name != qsclegacy_pb2.LegacyMessage.P2P_ACK:
+        if (msg is not None and read_bytes[0] and
+                msg.func_name not in (qsclegacy_pb2.LegacyMessage.P2P_ACK,
+                                      qsclegacy_pb2.LegacyMessage.PQH,
+                                      qsclegacy_pb2.LegacyMessage.PQHA)):
             p2p_ack = qsc_pb2.P2PAcknowledgement(bytes_processed=read_bytes[0])
             msg = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.P2P_ACK,
                                               p2pAckData=p2p_ack)
             self.send(msg)
+
+        if self._pq_secure and len(self._pq_encrypted_buffer) >= 4:
+            frame_length = struct.unpack('>L', self._pq_encrypted_buffer[:4])[0]
+            if frame_length > 0 and len(self._pq_encrypted_buffer) >= 4 + frame_length:
+                self.dataReceived(b'')
 
     def update_counters(self):
         time_diff = ntp.getTime() - self.last_rate_limit_update
@@ -155,8 +200,107 @@ class P2PProtocol(Protocol):
             self.last_rate_limit_update = ntp.getTime()
             return
 
+    def _pq_start(self):
+        try:
+            identity = self.factory.get_pq_identity()
+        except Exception as exc:
+            logger.warning('Could not load PQ P2P identity for %s: %s', self.peer, exc)
+            if getattr(config.user, 'p2p_pq_required', False):
+                self.peer_manager.ban_channel(self)
+            else:
+                self._pq_finish(False)
+            return
+        if not isinstance(identity, dict) or not getattr(config.user, 'p2p_pq_enabled', False):
+            if getattr(config.user, 'p2p_pq_required', False):
+                logger.warning('PQ P2P is required but no identity is available')
+                self.peer_manager.ban_channel(self)
+            else:
+                self._pq_finish(False)
+            return
+        try:
+            pins = getattr(self.factory, 'pq_pins', {}) or {}
+            pinned = pins.get(self.peer.ip, pins.get(self.peer.full_address))
+            expected = bytes.fromhex(pinned) if pinned else None
+            self._pq_handshake = PQHandshake(identity, expected)
+            self._pq_pending = True
+            self._send_pq_message(qsclegacy_pb2.LegacyMessage.PQH,
+                                  self._pq_handshake.make_hello())
+            timeout = float(getattr(config.user, 'p2p_pq_handshake_timeout', 2.0))
+            self._pq_timer = reactor.callLater(timeout, self._pq_fallback)
+        except Exception as exc:
+            logger.warning('Could not start PQ P2P handshake with %s: %s', self.peer, exc)
+            if getattr(config.user, 'p2p_pq_required', False):
+                self.peer_manager.ban_channel(self)
+            else:
+                self._pq_finish(False)
+
+    def _pq_fallback(self):
+        if not self._pq_pending:
+            return
+        if getattr(config.user, 'p2p_pq_required', False):
+            logger.warning('Peer %s did not negotiate PQ P2P; disconnecting', self.peer)
+            self.peer_manager.ban_channel(self)
+            return
+        logger.info('Peer %s does not support PQ P2P; using plaintext fallback', self.peer)
+        self._pq_finish(False)
+
+    def _finish_pq(self, secure: bool):
+        if not self._pq_pending:
+            if secure:
+                return
+            self.send_peer_list()
+            self.send_version_request()
+            self.send_next()
+            return
+        self._pq_pending = False
+        if self._pq_timer is not None and self._pq_timer.active():
+            self._pq_timer.cancel()
+        self._pq_timer = None
+        self._pq_secure = bool(secure)
+        if self._pq_secure:
+            self._pq_channel = PQChannel(self._pq_handshake._send_key,
+                                         self._pq_handshake._receive_key,
+                                         self._pq_handshake.is_client)
+            self._pq_deferred.clear()
+        else:
+            deferred = self._pq_deferred
+            self._pq_deferred = []
+            for message in deferred:
+                self._observable.notify(message)
+        self.send_peer_list()
+        self.send_version_request()
+        self.send_next()
+
+    def _send_pq_message(self, func_name, payload):
+        if func_name == qsclegacy_pb2.LegacyMessage.PQH:
+            message = qsclegacy_pb2.LegacyMessage(func_name=func_name, pqHello=payload)
+        else:
+            message = qsclegacy_pb2.LegacyMessage(func_name=func_name, pqHelloAck=payload)
+        data = self._wrap_message(message)
+        if data:
+            self.transport.write(data)
+
+    def _handle_pq_message(self, message):
+        if not self._pq_pending or self._pq_secure:
+            return
+        try:
+            if message.func_name == qsclegacy_pb2.LegacyMessage.PQH:
+                ack = self._pq_handshake.process_hello(message.pqHello)
+                if ack is not None:
+                    self._send_pq_message(qsclegacy_pb2.LegacyMessage.PQHA, ack)
+                if self._pq_handshake.complete:
+                    self._finish_pq(True)
+            else:
+                self._pq_handshake.process_ack(message.pqHelloAck)
+                self._finish_pq(True)
+        except PQHandshakeError as exc:
+            logger.warning('PQ P2P handshake rejected from %s: %s', self.peer, exc)
+            self.peer_manager.ban_channel(self)
+
     def send_next(self):
         self.update_counters()
+        if self._pq_pending:
+            return
         if self.out_counter >= self.rate_limit * OUT_FACTOR:
             return
 
@@ -165,6 +309,8 @@ class P2PProtocol(Protocol):
 
             if outgoing_bytes:
                 self.bytes_sent += len(outgoing_bytes)
+                if self._pq_secure:
+                    outgoing_bytes = self._pq_channel.encrypt(outgoing_bytes)
                 self.transport.write(outgoing_bytes)
 
     def get_bytes_from_q(self):
