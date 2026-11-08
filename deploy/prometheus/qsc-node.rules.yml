@@ -1,0 +1,50 @@
+groups:
+  - name: qsc-node
+    rules:
+      - alert: QSCNodeNoPeers
+        expr: qsc_peer_count == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "QSC node has no connected peers"
+
+      - alert: QSCNodeNotSynced
+        expr: qsc_synced == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "QSC node has not reported synced for 15 minutes"
+
+      - alert: QSCNodeHeightStalled
+        expr: delta(qsc_block_height[20m]) == 0 and qsc_block_height > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "QSC block height has not advanced in 20 minutes"
+
+      - alert: QSCFinalityLagging
+        expr: qsc_block_height - qsc_finalized_height > 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "QSC finality is more than 20 blocks behind the chain tip"
+
+      - alert: QSCEquivocationDetected
+        expr: qsc_finality_equivocations > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "QSC finality manager detected an equivocating validator"
+
+      - alert: QSCMempoolLarge
+        expr: qsc_tx_pool > 10000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "QSC transaction pool is larger than 10,000 transactions"

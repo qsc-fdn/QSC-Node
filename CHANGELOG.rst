@@ -20,7 +20,22 @@ Changed
   persistent volume and health check, environment-variable entrypoint,
   ``.env.example``, metrics exposure and deployment documentation. Explicit
   ``--qrldir`` paths are now used exactly as supplied instead of appending
-  ``-testnet``.
+  ``-testnet``. The image build now uses the bookworm ``libsnappy1v5`` package,
+  caps the ``pyqrllib`` compile to one job to avoid OOM in small Docker VMs,
+  and declares Cython for the ``xmssmt`` build. The entrypoint can set
+  ``p2p_pq_required`` and a comma-separated peer list from environment
+  variables.
+- Production assets: systemd unit, logrotate policy, cold backup/restore
+  scripts, Prometheus alert rules, a loopback-only production config example,
+  CycloneDX SBOM and dependency audit output.
+- Mainnet ``genesis_difficulty`` is set to 600,000 for a ~10 kH/s launch
+  target (60s blocks); the genesis header hash is unchanged. Testnet remains
+  at 5,000.
+- P2P fallback accounting: PQ hello/ack bytes are included in ``bytes_sent`` so
+  plaintext-fallback peers do not get disconnected by an over-subtracted ACK.
+- Test fixes: scoped the global ``Qryptonight`` singleton patch in the mining
+  API test; the legacy Qryptominer test is skipped on macOS ARM64 (where the
+  native backend bus-errors) and must run on the production Linux target.
 - Mainnet genesis regenerated with a fresh SLH-DSA treasury key and ten fresh
   founder keys (3M QRL each; treasury retains 10M). The new genesis header hash
   and state root are committed, and the secret keys are stored outside the

@@ -5,6 +5,8 @@ from unittest import TestCase
 
 from unittest.mock import Mock, MagicMock, patch
 
+from pyqrllib.pyqrllib import bin2hstr
+
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.BlockMetadata import BlockMetadata
@@ -99,6 +101,25 @@ class TestMiningAPI(TestCase):
         self.assertEqual(0, answer.height)
         self.assertEqual(0, answer.reserved_offset)
         self.assertEqual(0, answer.difficulty)
+
+    def test_GetBlockToMine_sets_seed_hash(self):
+        self.chain_manager.height = 10
+        self.qrlnode.get_block_to_mine = MagicMock(return_value=(b'blob', 123))
+        self.qrlnode.get_block_header_hash_by_number = MagicMock(return_value=b'seed')
+        with patch.object(self.service._qn, 'get_seed_height', return_value=3):
+            req = qscmining_pb2.GetBlockToMineReq(wallet_address=b'addr')
+            answer = self.service.GetBlockToMine(request=req, context=None)
+        self.assertEqual(11, answer.height)
+        self.assertEqual(123, answer.difficulty)
+        self.assertEqual(bin2hstr(b'seed'), answer.seed_hash)
+        self.qrlnode.get_block_header_hash_by_number.assert_called_once_with(3)
+
+    def test_SubmitMinedBlock_forwards_blob(self):
+        self.qrlnode.submit_mined_block = MagicMock(return_value=True)
+        req = qscmining_pb2.SubmitMinedBlockReq(blob=b'minedblob')
+        answer = self.service.SubmitMinedBlock(req, context=None)
+        self.assertFalse(answer.error)
+        self.qrlnode.submit_mined_block.assert_called_once_with(b'minedblob')
 
     def test_SubmitMinedBlock(self):
         req = qscmining_pb2.SubmitMinedBlockReq(blob=b'minedblob')

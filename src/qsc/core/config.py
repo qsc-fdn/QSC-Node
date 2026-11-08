@@ -38,7 +38,7 @@ class UserConfig(object):
 
         self.genesis_prev_headerhash = b'in the middle of every difficulty lies opportunity' # b'The sleeper must awaken'
         self.genesis_timestamp = 1728271369 # changed
-        self.genesis_difficulty = 10000000 #10000 # original: 10000000
+        self.genesis_difficulty = 600000  # ~10 kH/s -> 60s blocks at launch
 
         # Default configuration
         self.mining_enabled = False

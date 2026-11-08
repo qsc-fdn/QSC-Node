@@ -65,6 +65,12 @@ def _read(path):
         return ''
 
 
+def _secure_traffic_ok(text):
+    return ('PQ P2P handshake complete' in text and
+            'version:' in text and
+            'P2P frame authentication failed' not in text)
+
+
 def _wait_for(processes, log_paths, predicates, timeout):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -143,8 +149,8 @@ def run(mode, timeout, keep):
 
         if mode == 'secure':
             predicates = [
-                lambda _: 'PQ P2P handshake complete' in current_logs(None)['a'],
-                lambda _: 'PQ P2P handshake complete' in current_logs(None)['b'],
+                lambda _: _secure_traffic_ok(current_logs(None)['a']),
+                lambda _: _secure_traffic_ok(current_logs(None)['b']),
             ]
         elif mode == 'fallback':
             predicates = [
@@ -160,6 +166,11 @@ def run(mode, timeout, keep):
             ]
 
         _wait_for(processes, [log_a, log_b], predicates, timeout)
+        if mode == 'secure':
+            for name, text in current_logs(None).items():
+                if 'P2P frame authentication failed' in text:
+                    raise RuntimeError('encrypted frame authentication failed on node %s\n%s' %
+                                       (name, text))
         print('P2P smoke test passed: %s' % mode)
         print('  node A: p2p=%d api=%d' % (a_p2p, a_api))
         print('  node B: p2p=%d api=%d' % (b_p2p, b_api))

@@ -279,6 +279,7 @@ class P2PProtocol(Protocol):
             message = qsclegacy_pb2.LegacyMessage(func_name=func_name, pqHelloAck=payload)
         data = self._wrap_message(message)
         if data:
+            self.bytes_sent += len(data)
             self.transport.write(data)
 
     def _handle_pq_message(self, message):
@@ -398,8 +399,6 @@ class P2PProtocol(Protocol):
                 # Buffer is still incomplete as it doesn't have message size
                 return
 
-            ignore_skip = False
-
             try:
                 chunk_size_raw = self._buffer[:4]
                 chunk_size = struct.unpack('>L', chunk_size_raw)[0]  # is m length encoded correctly?
@@ -411,13 +410,15 @@ class P2PProtocol(Protocol):
                 if chunk_size > config.dev.message_buffer_size:
                     raise Exception("Invalid chunk size > message_buffer_size")
 
-                if len(self._buffer) - 4 < chunk_size:  # As 4 bytes includes chunk_size_raw
-                    ignore_skip = True  # Buffer is still incomplete as it doesn't have message so skip moving buffer
+                if len(self._buffer) - 4 < chunk_size:  # 4 bytes includes chunk_size_raw
                     return
 
                 message_raw = self._buffer[4:4 + chunk_size]
                 message = qsclegacy_pb2.LegacyMessage()
                 message.ParseFromString(message_raw)
+                skip = 4 + chunk_size
+                self._buffer = self._buffer[skip:]
+                total_read[0] += skip
                 yield message
 
             except Exception as e:  # no qa
@@ -425,12 +426,6 @@ class P2PProtocol(Protocol):
                 logger.exception(e)
                 self.peer_manager.ban_channel(self)
                 return
-
-            finally:
-                if not ignore_skip:
-                    skip = 4 + chunk_size
-                    self._buffer = self._buffer[skip:]
-                    total_read[0] += skip
 
     ###################################################
     ###################################################
