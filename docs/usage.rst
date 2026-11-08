@@ -109,6 +109,48 @@ its secret key)::
 ``wallet_secret`` also prints the public key for stateless addresses, which is
 what makes an ML-DSA backup recoverable.
 
+Local multi-node testnet
+------------------------
+
+The repository includes a small harness for two local testnet nodes. By default
+node A mines and node B follows::
+
+    PYTHONPATH=src python tools/longtest_nodes.py restart
+    PYTHONPATH=src python tools/longtest_nodes.py status
+
+Run both nodes as miners (competing forks converge through normal chain
+selection)::
+
+    PYTHONPATH=src python tools/longtest_nodes.py restart --miners a,b
+
+The nodes use ``~/.qsc-longtest`` by default and expose APIs on ports
+``20009`` and ``20109``. Set ``QSC_LONGTEST_DIR`` to use another directory.
+
+Node dashboard
+--------------
+
+``qsc-dashboard`` serves a read-only HTML page and JSON endpoint from the public
+gRPC API. It is intended for local testing and monitoring::
+
+    qsc-dashboard --rpc-port 19009 --port 8080
+
+Open ``http://127.0.0.1:8080``; ``/api/stats`` returns JSON. Tabs provide
+Status, Blocks, Transactions, Unconfirmed, Rich list, Peers and Wallet lookup.
+The status page includes height, difficulty, hash rate, block time, finality,
+peers, supply and SVG timeseries charts. Rich list reads paginated state
+snapshots; wallet lookup accepts a Q address or hex address. The default bind
+is ``127.0.0.1``. For a container, point ``--rpc-port`` at the published public API
+port. Do not expose the dashboard publicly without authentication and TLS.
+
+Wallet creation is disabled by default. Enable it explicitly for local testing::
+
+    qsc-dashboard --allow-wallet-create --wallet-dir ~/.qsc-dashboard-wallets
+
+The Wallet tab exposes a CSRF-protected creation form. It writes
+``wallet.json`` into the selected directory. Secret keys are never displayed in
+the browser; back up the file and passphrase offline. Never expose a dashboard
+with wallet creation enabled to an untrusted network.
+
 State snapshots
 ---------------
 

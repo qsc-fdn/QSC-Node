@@ -36,7 +36,8 @@ Install from source::
     pip install -e .
 
 This installs the ``qsc-node``, ``qsc-cli``, ``qsc-walletd``,
-``qsc-grpcproxy``, ``qsc-measure`` and ``qsc-deploy`` console scripts.
+``qsc-grpcproxy``, ``qsc-measure``, ``qsc-deploy`` and ``qsc-dashboard``
+console scripts.
 
 Quick start
 -----------
@@ -114,6 +115,24 @@ Start the CLI wallet::
 Start the wallet daemon::
 
     qsc-walletd
+
+Node dashboard
+--------------
+
+For testing, start the read-only web dashboard against a running node::
+
+    qsc-dashboard --rpc-port 19009 --port 8080
+
+Open ``http://127.0.0.1:8080``. Tabs show Status, Blocks, Transactions,
+Unconfirmed, Rich list, Peers and Wallet lookup. The status view includes
+height, difficulty, hash rate, block time, finality, supply and SVG charts;
+``/api/stats`` returns JSON. Wallet creation is opt-in:
+
+    qsc-dashboard --allow-wallet-create --wallet-dir ~/.qsc-dashboard-wallets
+
+Secrets are never displayed in the browser; back up the wallet file and
+passphrase offline. The dashboard binds to loopback by default; do not expose it
+publicly without authentication and TLS.
 
 Tokenomics
 ----------

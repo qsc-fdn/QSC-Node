@@ -338,6 +338,17 @@ class TestMinerWithRealTransactionPool(TestCase):
                                                                              batch=None)
 
     @patch('qsc.core.Miner.Block.create')
+    def test_create_block_uses_canonical_block_order_for_state_root(self, m_create, m_logger):
+        self.mock_new_state_container()
+        m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
+        self.chain_manager.compute_block_state_root = MagicMock(return_value=b'root')
+        result = self.miner.create_block(last_block=self.parent_block, mining_nonce=0,
+                                         tx_pool=self.txpool,
+                                         miner_address=self.m_mining_address)
+        self.chain_manager.compute_block_state_root.assert_called_once_with(m_create.return_value)
+        self.assertIsNotNone(result)
+
+    @patch('qsc.core.Miner.Block.create')
     def test_create_block_with_one_transaction(self, m_create, m_logger):
         self.mock_new_state_container()
         m_tx = Mock(autospec=TransferTransaction, name='mock TransferTransaction')

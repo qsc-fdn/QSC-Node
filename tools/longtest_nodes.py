@@ -14,6 +14,8 @@ import yaml
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.expanduser(os.environ.get('QSC_LONGTEST_DIR', '~/.qsc-longtest'))
 NET_CONFIG = os.path.join(REPO, 'src', 'qsc', 'network', 'testnet', 'config.yml')
+MINERS = {'a'}
+
 NODES = {
     'a': {'p2p': 20001, 'api': 20009, 'mining_api': 20007, 'admin': 20008,
           'debug': 20006, 'grpc_proxy': 20090, 'wallet_daemon': 20091,
@@ -47,14 +49,16 @@ def python_path():
     raise RuntimeError('no usable Python interpreter found')
 
 
-def mining_address():
-    path = os.path.join(BASE, 'mining_address.txt')
+def mining_address(name='a'):
+    path = os.path.join(BASE, 'mining_address-%s.txt' % name)
     if os.path.exists(path):
         with open(path) as f:
             return f.read().strip()
     keys_path = os.path.expanduser('~/.qsc/genesis_keys.json')
     with open(keys_path) as f:
-        address = json.load(f)['founders'][0]['qaddress']
+        founders = json.load(f)['founders']
+    index = 0 if name == 'a' else 1
+    address = founders[index]['qaddress']
     with open(path, 'w') as f:
         f.write(address + '\n')
     return address
@@ -141,8 +145,8 @@ def start(name):
     env['PYTHONUNBUFFERED'] = '1'
     cmd = [python_path(), '-m', 'qsc.main', '--network-type', 'testnet',
            '--qrldir', node_dir(name)]
-    if NODES[name]['mining']:
-        cmd += ['--miningAddress', mining_address(), '--mining_thread_count', '2']
+    if name in MINERS:
+        cmd += ['--miningAddress', mining_address(name), '--mining_thread_count', '2']
     log = open(log_path(name), 'ab')
     process = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log,
                                stderr=subprocess.STDOUT, start_new_session=True)
@@ -189,7 +193,14 @@ def status():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('start', 'stop', 'restart', 'status'))
+    parser.add_argument('--miners', default=os.environ.get('QSC_LONGTEST_MINERS', 'a'),
+                        help='comma-separated mining nodes, e.g. a,b')
     args = parser.parse_args()
+    global MINERS
+    MINERS = {name.strip() for name in args.miners.split(',') if name.strip()}
+    unknown = MINERS - set(NODES)
+    if unknown:
+        raise SystemExit('unknown miner(s): %s' % ', '.join(sorted(unknown)))
     os.makedirs(BASE, exist_ok=True)
     if args.command in ('start', 'restart'):
         if args.command == 'restart':
