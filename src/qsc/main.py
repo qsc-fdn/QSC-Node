@@ -25,6 +25,7 @@ from qsc.services.services import start_services
 from qsc.core import config
 from qsc.core.config import ConfigError
 from qsc.core.State import State
+from qsc.core.mining_resources import resolve_mining_thread_count
 
 
 def parse_arguments():

@@ -36,14 +36,15 @@ Install from source::
     pip install -e .
 
 This installs the ``qsc-node``, ``qsc-cli``, ``qsc-walletd``,
-``qsc-grpcproxy`` and ``qsc-measure`` console scripts.
+``qsc-grpcproxy``, ``qsc-measure`` and ``qsc-deploy`` console scripts.
 
 Quick start
 -----------
 
 One command builds (if needed), starts, waits for health and prints endpoints::
 
-    ./qscctl up
+    ./qscctl up          # POSIX wrapper
+    qsc-deploy up        # installed cross-platform command
 
 Other commands::
 
@@ -54,15 +55,18 @@ Other commands::
     ./qscctl reset      # removes the data volume; destructive
     ./qscctl testnet
 
-``make up``, ``make status``, ``make logs``, ``make down`` and ``make test``
-provide the same shortcuts. The first ``up`` creates ``.env`` from
-``.env.example``.
+``qsc-deploy`` works on Windows, macOS and Linux. ``make up``, ``make status``,
+``make logs`` and ``make test`` are optional POSIX shortcuts. The first ``up``
+creates ``.env`` from ``.env.example``.
 
-For a native process::
+For a native POSIX process::
 
     ./start.sh                    # mainnet, ~/.qsc
     QSC_NETWORK=testnet ./start.sh
     ./start.sh --miningAddress Q<address>
+
+On Windows use Docker Desktop with ``qsc-deploy up`` or run ``qsc-node``
+directly with an explicit ``--qrldir``.
 
 Mining auto mode uses half the available cores, capped at four. Docker Compose
 limits the container with ``QSC_CPUS`` (default ``2.0``).

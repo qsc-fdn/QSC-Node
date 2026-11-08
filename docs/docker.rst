@@ -21,29 +21,28 @@ Quick start
 
 Build if needed, start the node and wait for health with one command::
 
-    ./qscctl up
+    qsc-deploy up
 
-The first run creates ``.env`` from ``.env.example``. The command prints the
-P2P, public API and metrics endpoints after the container becomes healthy.
+``qsc-deploy`` is installed with the package and works on Windows, macOS and
+Linux. The repository also has a POSIX wrapper, ``./qscctl up``. The first run
+creates ``.env`` from ``.env.example``. The command prints the P2P, public API
+and metrics endpoints after the container becomes healthy.
 
 Common commands::
 
-    ./qscctl status
-    ./qscctl logs
-    ./qscctl restart
-    ./qscctl stop
-    ./qscctl down       # keeps the qsc-data volume
-    ./qscctl reset      # removes the container and qsc-data volume; destructive
-    ./qscctl testnet    # switch .env to testnet and start
-    ./qscctl build
-    ./qscctl config
+    qsc-deploy status
+    qsc-deploy logs
+    qsc-deploy restart
+    qsc-deploy stop
+    qsc-deploy down       # keeps the qsc-data volume
+    qsc-deploy reset      # removes the container and qsc-data volume; destructive
+    qsc-deploy testnet    # switch .env to testnet and start
+    qsc-deploy build
+    qsc-deploy config
 
-Or use Makefile shortcuts::
-
-    make up
-    make status
-    make logs
-    make down
+On POSIX, ``./qscctl <command>`` and ``make up/status/logs/down`` are
+equivalent shortcuts. Windows users should use ``qsc-deploy`` or
+``py qscctl <command>`` from the repository.
 
 Direct Compose usage remains available::
 
@@ -70,6 +69,18 @@ Stop the node while keeping the data volume::
 
 Use ``./qscctl reset`` only when you intentionally want to remove the chain
 database and wallet volume.
+
+Platform notes
+--------------
+
+* **Linux/macOS:** use ``qsc-deploy``, ``./qscctl``, or ``make``.
+* **Windows:** use Docker Desktop with ``qsc-deploy up`` (or
+  ``py qscctl up`` from the repository). The native ``start.sh`` and Makefile
+  targets are POSIX-only.
+* The Compose service uses ``QSC_CPUS`` (default ``2.0``) to limit container
+  CPU. Override it in ``.env`` for dedicated miners.
+* On Windows, native XMSSMT builds can point at OpenSSL with
+  ``OPENSSL_DIR=C:\Program Files\OpenSSL-Win64``.
 
 Configuration
 -------------
@@ -129,7 +140,7 @@ Testnet
 
 Run::
 
-    ./qscctl testnet
+    qsc-deploy testnet
 
 or set ``QSC_NETWORK=testnet`` in ``.env`` and run ``./qscctl up``. An explicitly
 supplied ``--qrldir`` (which the container always supplies) is used exactly as
@@ -227,8 +238,8 @@ Health check
 The image and Compose service use the standard ``grpc.health.v1`` service on
 ``qsc.PublicAPI``. If the container reports unhealthy, run::
 
-    ./qscctl status
-    ./qscctl logs
+    qsc-deploy status
+    qsc-deploy logs
 
 Security notes
 --------------
