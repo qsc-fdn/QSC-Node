@@ -52,6 +52,14 @@ Pre-built wheels are available for most platforms, but on macOS / Apple
 Silicon they frequently need to be built from source with the adjustments
 below.
 
+Build prerequisites (Windows)::
+
+    # Install OpenSSL and set its installation prefix
+    set OPENSSL_DIR=C:\Program Files\OpenSSL-Win64
+
+The ``xmssmt`` setup script uses ``OPENSSL_DIR`` on Windows. Prefer WSL or
+Docker Desktop for reproducible native builds.
+
 Build prerequisites (macOS)::
 
     brew install cmake swig openssl@3

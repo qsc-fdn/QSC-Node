@@ -6,17 +6,18 @@ Usage
 Easy startup
 ------------
 
-Docker (recommended)::
+Docker (recommended, Windows/macOS/Linux)::
 
-    ./qscctl up
-    ./qscctl status
-    ./qscctl logs
-    ./qscctl down
+    qsc-deploy up
+    qsc-deploy status
+    qsc-deploy logs
+    qsc-deploy down
 
-The first ``up`` creates ``.env`` from ``.env.example`` and waits for gRPC
-health. Use ``./qscctl reset`` only to delete the data volume.
+On POSIX the repository wrapper is equivalent: ``./qscctl up``. The first
+``up`` creates ``.env`` from ``.env.example`` and waits for gRPC health. Use
+``qsc-deploy reset`` only to delete the data volume.
 
-Native process (runs at nice priority 10 by default)::
+Native POSIX process (runs at nice priority 10 by default)::
 
     ./start.sh
     QSC_NETWORK=testnet ./start.sh

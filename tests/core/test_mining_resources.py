@@ -4,9 +4,13 @@
 from unittest import TestCase
 
 from qsc.core.mining_resources import resolve_mining_thread_count
+from qsc.main import resolve_mining_thread_count as main_resolver
 
 
 class TestMiningResources(TestCase):
+    def test_node_entrypoint_imports_resolver(self):
+        self.assertIs(main_resolver, resolve_mining_thread_count)
+
     def test_explicit_thread_count_is_preserved(self):
         self.assertEqual(6, resolve_mining_thread_count(6, cores=64))
 

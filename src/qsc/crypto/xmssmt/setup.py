@@ -14,6 +14,10 @@ if sys.platform == 'darwin':
         openssl_prefix = '/opt/homebrew/opt/openssl'
     openssl_include = os.path.join(openssl_prefix, 'include')
     openssl_lib = os.path.join(openssl_prefix, 'lib')
+elif sys.platform == 'win32':
+    openssl_prefix = os.environ.get('OPENSSL_DIR', r'C:\\Program Files\\OpenSSL-Win64')
+    openssl_include = os.path.join(openssl_prefix, 'include')
+    openssl_lib = os.path.join(openssl_prefix, 'lib')
 else:
     openssl_include = '/usr/include/openssl'
     openssl_lib = os.path.join('/usr/lib', platform.machine() + '-linux-gnu')
