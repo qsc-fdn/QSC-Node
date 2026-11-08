@@ -208,14 +208,14 @@ class P2PProtocol(Protocol):
             if getattr(config.user, 'p2p_pq_required', False):
                 self.peer_manager.ban_channel(self)
             else:
-                self._pq_finish(False)
+                self._finish_pq(False)
             return
         if not isinstance(identity, dict) or not getattr(config.user, 'p2p_pq_enabled', False):
             if getattr(config.user, 'p2p_pq_required', False):
                 logger.warning('PQ P2P is required but no identity is available')
                 self.peer_manager.ban_channel(self)
             else:
-                self._pq_finish(False)
+                self._finish_pq(False)
             return
         try:
             pins = getattr(self.factory, 'pq_pins', {}) or {}
@@ -232,7 +232,7 @@ class P2PProtocol(Protocol):
             if getattr(config.user, 'p2p_pq_required', False):
                 self.peer_manager.ban_channel(self)
             else:
-                self._pq_finish(False)
+                self._finish_pq(False)
 
     def _pq_fallback(self):
         if not self._pq_pending:
@@ -242,7 +242,7 @@ class P2PProtocol(Protocol):
             self.peer_manager.ban_channel(self)
             return
         logger.info('Peer %s does not support PQ P2P; using plaintext fallback', self.peer)
-        self._pq_finish(False)
+        self._finish_pq(False)
 
     def _finish_pq(self, secure: bool):
         if not self._pq_pending:
@@ -262,6 +262,7 @@ class P2PProtocol(Protocol):
                                          self._pq_handshake._receive_key,
                                          self._pq_handshake.is_client)
             self._pq_deferred.clear()
+            logger.info('PQ P2P handshake complete with %s (Falcon-1024/ML-KEM-1024)', self.peer)
         else:
             deferred = self._pq_deferred
             self._pq_deferred = []
