@@ -6,12 +6,15 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated.qsc_pb2 import TokenBalance
+from qsc.generated import qsclegacy_pb2
 
 
 class TransferTokenTransaction(Transaction):
+
     """
     TransferTokenTransaction for the transaction of pre-existing Token from one wallet to another.
     """
+    legacy_type = qsclegacy_pb2.LegacyMessage.TT
 
     def __init__(self, protobuf_transaction=None):
         super(TransferTokenTransaction, self).__init__(protobuf_transaction)

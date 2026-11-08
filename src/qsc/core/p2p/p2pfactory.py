@@ -23,19 +23,6 @@ from qsc.core.p2p.pq_handshake import identity_fingerprint, load_or_create_ident
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
-from qsc.core.txs.MessageTransaction import MessageTransaction
-from qsc.core.txs.SlaveTransaction import SlaveTransaction
-from qsc.core.txs.StakeTransaction import StakeTransaction
-from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
-from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
-from qsc.core.txs.SlashTransaction import SlashTransaction
-from qsc.core.txs.LatticeTransaction import LatticeTransaction
-from qsc.core.txs.TokenTransaction import TokenTransaction
-from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from qsc.core.txs.TransferTransaction import TransferTransaction
-from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
-from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
-from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 p2p_msg_priority = {
@@ -101,6 +88,7 @@ class P2PFactory(ServerFactory):
 
         self._genesis_processed = False
         self._peer_connections = []
+        self._secured_peers = {}
         self._txn_processor_running = False
 
         self.peer_blockheight = dict()
@@ -496,30 +484,10 @@ class P2PFactory(ServerFactory):
     ##############################################
     ##############################################
 
-    def broadcast_tx(self, tx: TransferTransaction):
+    def broadcast_tx(self, tx):
         logger.info('<<<Transmitting TX: %s', bin2hstr(tx.txhash))
-
-        if isinstance(tx, MessageTransaction):
-            legacy_type = qsclegacy_pb2.LegacyMessage.MT
-        elif isinstance(tx, TransferTransaction):
-            legacy_type = qsclegacy_pb2.LegacyMessage.TX
-        elif isinstance(tx, TokenTransaction):
-            legacy_type = qsclegacy_pb2.LegacyMessage.TK
-        elif isinstance(tx, TransferTokenTransaction):
-            legacy_type = qsclegacy_pb2.LegacyMessage.TT
-        elif isinstance(tx, SlaveTransaction):
-            legacy_type = qsclegacy_pb2.LegacyMessage.SL
-        elif isinstance(tx, LatticeTransaction):
-            legacy_type = qsclegacy_pb2.LegacyMessage.LT
-        elif isinstance(tx, MultiSigCreate):
-            legacy_type = qsclegacy_pb2.LegacyMessage.MC
-        elif isinstance(tx, MultiSigSpend):
-            legacy_type = qsclegacy_pb2.LegacyMessage.MS
-        elif isinstance(tx, MultiSigVote):
-            legacy_type = qsclegacy_pb2.LegacyMessage.MV
-        elif isinstance(tx, (StakeTransaction, UnstakeTransaction, WithdrawStakeTransaction, SlashTransaction)):
-            legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
-        else:
+        legacy_type = getattr(tx, 'legacy_type', None)
+        if not isinstance(legacy_type, int) or legacy_type not in self.p2p_msg_priority:
             raise ValueError('Invalid Transaction Type')
         self.register_and_broadcast(legacy_type, tx.get_message_hash(), tx.pbdata)
 
@@ -624,6 +592,32 @@ class P2PFactory(ServerFactory):
     def startedConnecting(self, connector):
         logger.debug('Started connecting: %s', connector)
 
+
+    def register_secure_connection(self, channel, fingerprint, connection_key):
+        existing = self._secured_peers.get(fingerprint)
+        if existing is not None and existing[0] is channel:
+            self._secured_peers[fingerprint] = (channel, connection_key)
+            return True
+        if existing is not None and existing[0] not in self._peer_connections:
+            del self._secured_peers[fingerprint]
+            existing = None
+        if existing is None:
+            self._secured_peers[fingerprint] = (channel, connection_key)
+            return True
+        if connection_key < existing[1]:
+            logger.info('Replacing duplicate P2P connection from %s', channel.peer)
+            self._secured_peers[fingerprint] = (channel, connection_key)
+            existing[0].loseConnection()
+            return True
+        logger.info('Closing duplicate P2P connection from %s', channel.peer)
+        channel.loseConnection()
+        return False
+
+    def unregister_secure_connection(self, channel):
+        for fingerprint, (secured_channel, _) in list(self._secured_peers.items()):
+            if secured_channel is channel:
+                del self._secured_peers[fingerprint]
+
     def add_connection(self, conn_protocol) -> bool:
         # TODO: Most of this can go peer manager
         if self._qsc_node.peer_manager.is_banned(conn_protocol.peer):
@@ -658,6 +652,7 @@ class P2PFactory(ServerFactory):
     def remove_connection(self, conn_protocol):
         if conn_protocol in self._peer_connections:
             self._peer_connections.remove(conn_protocol)
+        self.unregister_secure_connection(conn_protocol)
 
         if conn_protocol.peer.full_address in self.peer_blockheight:
             del self.peer_blockheight[conn_protocol.peer.full_address]

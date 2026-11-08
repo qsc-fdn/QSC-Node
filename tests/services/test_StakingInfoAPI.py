@@ -5,6 +5,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from qsc.core import config
+from qsc.core.qrlnode import QRLNode
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 
@@ -19,8 +20,8 @@ class TestStakingInfoAPI(TestCase):
         chain_manager.height = 10
         chain_manager.finalized_height.return_value = 8
         chain_manager.get_optimized_address_state.return_value = account
-        node = Mock()
-        node._chain_manager = chain_manager
+        node = QRLNode(mining_address=b'')
+        node.set_chain_manager(chain_manager)
         service = PublicAPIService(node)
 
         response = service.GetStakingInfo(
@@ -38,8 +39,8 @@ class TestStakingInfoAPI(TestCase):
         chain_manager = Mock()
         chain_manager.height = 0
         chain_manager.finalized_height.return_value = 0
-        node = Mock()
-        node._chain_manager = chain_manager
+        node = QRLNode(mining_address=b'')
+        node.set_chain_manager(chain_manager)
         response = PublicAPIService(node).GetStakingInfo(
             qsc_pb2.GetStakingInfoReq(), None)
         self.assertEqual(0, response.staked_balance)

@@ -76,8 +76,10 @@ def _wait_for(processes, log_paths, predicates, timeout):
     while time.time() < deadline:
         for process in processes:
             if process.poll() is not None:
+                detail = '\n'.join('--- %s ---\n%s' % (path, _read(path))
+                                   for path in log_paths)
                 raise RuntimeError('node exited early (rc=%s)\n%s' %
-                                   (process.returncode, '\n'.join(logs.values())))
+                                   (process.returncode, detail))
         if all(predicate(None) for predicate in predicates):
             return
         time.sleep(0.2)

@@ -4,6 +4,7 @@
 from unittest import TestCase
 from unittest.mock import Mock
 
+from qsc.core.qrlnode import QRLNode
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 
@@ -17,8 +18,8 @@ class TestFinalityAPI(TestCase):
         chain_manager = Mock()
         chain_manager.finalized_height.return_value = finalized
         chain_manager.get_block_by_number.return_value = block
-        node = Mock()
-        node._chain_manager = chain_manager
+        node = QRLNode(mining_address=b'')
+        node.set_chain_manager(chain_manager)
         return PublicAPIService(node), chain_manager
 
     def test_returns_latest_certificate(self):

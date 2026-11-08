@@ -61,12 +61,18 @@ COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/pytho
 COPY --from=builder /usr/local/bin /usr/local/bin
 COPY docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
 COPY docker/config.yml /data/config.yml
+RUN pip install --no-cache-dir --upgrade 'setuptools>=78.1.1' \
+ && pip uninstall -y setuptools
 
 USER qsc
 WORKDIR /data
 VOLUME ["/data"]
 
 EXPOSE 19001 19009 9101
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD python -c "import grpc; from grpc_health.v1 import health_pb2, health_pb2_grpc; c=grpc.insecure_channel('127.0.0.1:19009'); r=health_pb2_grpc.HealthStub(c).Check(health_pb2.HealthCheckRequest(service='qsc.PublicAPI'), timeout=3); assert r.status == health_pb2.HealthCheckResponse.SERVING"
 
 ENTRYPOINT ["qsc-entrypoint"]
 CMD []

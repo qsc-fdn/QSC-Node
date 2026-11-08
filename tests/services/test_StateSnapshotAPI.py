@@ -96,7 +96,7 @@ class TestStateSnapshotAPI(TestCase):
                     {'height': 1, 'hash': block_one.headerhash.hex()}]
                 self.assertTrue(chain_manager.add_block(block_one))
 
-                archive = os.path.join(config.user.qsc_dir, 'state_snapshots', '1.json')
+                archive = os.path.join(config.user.qsc_dir, 'state_snapshots', '1.json.zst')
                 self.assertTrue(os.path.isfile(archive))
 
                 block_two = Block.create(config.dev, 2, block_one.headerhash, block_one.timestamp,

@@ -2,10 +2,11 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-import sys
 from time import time
 
 from ntplib import NTPClient
+from tenacity import (RetryError, Retrying, retry_if_exception_type,
+                      stop_after_attempt, wait_exponential)
 
 from qsc.core import config
 from qsc.core.misc import logger
@@ -17,19 +18,30 @@ last_refresh = 0
 
 
 def get_ntp_response():
-    for retry in range(NTP_RETRIES):
-        ntp_server = config.user.ntp_servers[retry % len(config.user.ntp_servers)]
-        try:
-            ntp_client = NTPClient()
-            response = ntp_client.request(ntp_server, version=NTP_VERSION, timeout=config.user.ntp_request_timeout)
-        except Exception as e:
-            logger.warning(e)
-            continue
-        return response
-
-    # FIXME: Provide some proper clean before exiting
-    logger.fatal("Could not contact NTP servers after %d retries", NTP_RETRIES)
-    sys.exit(-1)
+    servers = list(config.user.ntp_servers)
+    if not servers:
+        return None
+    retryer = Retrying(
+        stop=stop_after_attempt(NTP_RETRIES),
+        wait=wait_exponential(multiplier=0.2, max=2),
+        retry=retry_if_exception_type(Exception),
+        reraise=False,
+    )
+    try:
+        for attempt in retryer:
+            with attempt:
+                ntp_server = servers[(attempt.retry_state.attempt_number - 1) % len(servers)]
+                response = NTPClient().request(
+                    ntp_server, version=NTP_VERSION,
+                    timeout=config.user.ntp_request_timeout)
+                if response is None:
+                    raise RuntimeError('empty NTP response')
+                return response
+    except RetryError:
+        pass
+    logger.warning('Could not contact NTP servers after %d retries; using the system clock',
+                   NTP_RETRIES)
+    return None
 
 
 def getNTP():
@@ -44,9 +56,12 @@ def setDrift():
     global drift, last_refresh
     response = get_ntp_response()
     if not response:
-        return response
+        drift = 0.0
+        last_refresh = int(time())
+        return False
     drift = response.offset
     last_refresh = drift + int(time())
+    return True
 
 
 def getTime():

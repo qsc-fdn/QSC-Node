@@ -21,6 +21,23 @@ Installing the test extras::
 
     pip install -e ".[testing]"
 
+Quality checks
+--------------
+
+Install the local hooks and run the quality gates::
+
+    pip install pre-commit ruff mypy
+    pre-commit install
+    pre-commit run --all-files
+
+The repository also provides a ``buf`` module for protobuf validation::
+
+    buf lint
+    buf breaking --against '.git#branch=main'
+
+Ruff runs critical correctness rules only; mypy checks the extracted production
+modules. CI runs both plus ``buf lint``.
+
 Native dependencies
 -------------------
 

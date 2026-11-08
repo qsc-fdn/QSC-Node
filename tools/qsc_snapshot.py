@@ -11,7 +11,6 @@ State snapshot utility.
     PYTHONPATH=src python tools/qsc_snapshot.py prune --qrldir ~/.qsc --keep 1000
 """
 import argparse
-import json
 import os
 import sys
 
@@ -22,7 +21,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.state_snapshot import (export_snapshot, fetch_snapshot, import_snapshot,
-                                     verify_snapshot)
+                                     read_snapshot_file, verify_snapshot, write_snapshot_file)
 from qsc.generated import qsc_pb2_grpc
 
 
@@ -37,9 +36,7 @@ def _open_chain(qsc_dir):
 
 
 def _write(path, snapshot):
-    with open(path, 'w') as f:
-        json.dump(snapshot, f, indent=2)
-        f.write('\n')
+    write_snapshot_file(path, snapshot)
 
 
 def cmd_export(args):
@@ -51,15 +48,13 @@ def cmd_export(args):
 
 
 def cmd_verify(args):
-    with open(args.snapshot) as f:
-        snapshot = json.load(f)
+    snapshot = read_snapshot_file(args.snapshot)
     root = verify_snapshot(snapshot)
     print('OK %d accounts, root %s' % (len(snapshot['accounts']), root.hex()))
 
 
 def cmd_import(args):
-    with open(args.snapshot) as f:
-        snapshot = json.load(f)
+    snapshot = read_snapshot_file(args.snapshot)
     config.user.qsc_dir = os.path.expanduser(args.qrldir)
     config.create_path(config.user.qsc_dir)
     state = State()

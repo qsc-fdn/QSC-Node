@@ -6,11 +6,14 @@ from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import sha256
+from qsc.generated import qsclegacy_pb2
 
 SLASH_DOMAIN = b'QSC-SLASH-V1'
 
 
 class SlashTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
+
     def __init__(self, protobuf_transaction=None):
         super(SlashTransaction, self).__init__(protobuf_transaction)
 

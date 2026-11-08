@@ -23,6 +23,7 @@ from qsc.core.misc import ntp, logger, set_logger
 from qsc.core.qrlnode import QRLNode
 from qsc.services.services import start_services
 from qsc.core import config
+from qsc.core.config import ConfigError
 from qsc.core.State import State
 
 
@@ -122,7 +123,13 @@ def main():
     if testnet_genesis_path is not None:
         shutil.copy(testnet_genesis_path, os.path.join(config.user.qsc_dir, 'genesis.yml'))
         config.user.load_yaml(testnet_config_path)
-    config.user.load_yaml(config.user.config_path)
+    try:
+        config.user.load_yaml(config.user.config_path)
+    except ConfigError as exc:
+        logger.error('Invalid configuration: %s', exc)
+        return False
+
+    GenesisBlock.reset()
 
     valid_schemes = set(PQ_SIGNATURE_SCHEMES) | set(hash_functions) | {XMSS_MT_SCHEME}
     for setting in ('daily_signature_scheme', 'critical_signature_scheme'):

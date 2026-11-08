@@ -15,7 +15,8 @@ from qsc.core.OutgoingMessage import OutgoingMessage
 from qsc.core.misc import logger, ntp
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pObservable import P2PObservable
-from qsc.core.p2p.pq_handshake import PQChannel, PQHandshake, PQHandshakeError
+from qsc.core.p2p.pq_handshake import (PQChannel, PQHandshake, PQHandshakeError,
+                                       identity_fingerprint)
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 OUT_FACTOR = 0.9
@@ -258,6 +259,11 @@ class P2PProtocol(Protocol):
         self._pq_timer = None
         self._pq_secure = bool(secure)
         if self._pq_secure:
+            fingerprint = identity_fingerprint(
+                bytes(self._pq_handshake._peer_hello.falcon_pk))
+            if not self.factory.register_secure_connection(
+                    self, fingerprint, self._pq_handshake.connection_key()):
+                return
             self._pq_channel = PQChannel(self._pq_handshake._send_key,
                                          self._pq_handshake._receive_key,
                                          self._pq_handshake.is_client)

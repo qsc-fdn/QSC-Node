@@ -1,0 +1,16 @@
+target-version = "py312"
+line-length = 120
+exclude = [
+    "build",
+    "dist",
+    ".git",
+    ".hypothesis",
+    ".pytest_cache",
+    "src/qsc/generated",
+    "src/qsc/protos/google",
+    "src/qsc/crypto/xmssmt/xmss-reference",
+    "tests/crypto/test_xmss2.py",
+]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]

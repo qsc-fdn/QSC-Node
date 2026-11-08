@@ -7,6 +7,7 @@ from collections import namedtuple
 from typing import List, Optional
 
 import simplejson
+from filelock import FileLock
 from pyqrllib.pyqrllib import mnemonic2bin, bin2hstr, hstr2bin
 
 from qsc.core import config
@@ -266,6 +267,10 @@ class Wallet:
             return
 
     def save_wallet(self, filename):
+        with FileLock(filename + '.lock'):
+            return self._save_wallet_locked(filename)
+
+    def _save_wallet_locked(self, filename):
         if not self.verify_wallet():
             raise WalletException("Could not be saved. Invalid wallet.")
 

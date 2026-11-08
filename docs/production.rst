@@ -44,6 +44,13 @@ Docker
     docker compose build
     docker compose up -d
 
+Container integration tests use ``testcontainers`` and the built image:
+
+::
+
+    docker build -t qsc-node:production-test .
+    PYTHONPATH=src pytest tests/integration -q
+
 The image runs as the non-root ``qsc`` user and stores state in the
 ``qsc-data`` volume. The container entrypoint writes a minimal ``config.yml``
 when ``/data/config.yml`` does not exist. For production, mount a reviewed
@@ -69,6 +76,20 @@ and wallet endpoints are disabled or loopback-only in the production example.
 Monitoring
 ----------
 
+Wallet writes are protected by a cross-process lock file (``wallet.json.lock``);
+back up wallets only while the wallet daemon/CLI is not mutating them.
+
+Use ``chrony`` or ``systemd-timesyncd`` to discipline the host clock. The
+node retries NTP with backoff and falls back to the system clock if all NTP
+servers are unavailable; it does not terminate.
+
+Production deployments enable JSON structured logs with ``QSC_LOG_JSON=1``.
+Set ``SENTRY_DSN`` to enable error reporting; leave it empty to disable.
+
+All gRPC servers expose the standard ``grpc.health.v1`` health service.
+The Compose healthcheck probes ``qsc.PublicAPI``; use the same service name
+for load balancers and orchestration checks.
+
 Enable metrics with::
 
     qsc-node --network-type mainnet --qrldir /var/lib/qsc \
@@ -78,23 +99,57 @@ Use ``deploy/prometheus/qsc-scrape.example.yml`` and
 ``deploy/prometheus/qsc-node.rules.yml``. Alert on zero peers, unsynced state,
 stalled height, finality lag, equivocation and a large mempool.
 
+Image scanning
+--------------
+
+Scan the built image for actionable HIGH/CRITICAL vulnerabilities and generate
+an image SBOM::
+
+    deploy/security/scan_image.sh qsc-node:production-test
+
+Reports are written to ``security-reports/`` (git-ignored). The scanner ignores
+unfixed base-image findings; fixable findings fail the command.
+
+After pushing the image to a registry, attach the CycloneDX attestation and
+Sigstore signature with keyless OIDC::
+
+    deploy/security/attest_image.sh registry.example/qsc-node:TAG
+
+The CI image-security job builds the image, uploads Trivy SARIF results and the
+CycloneDX image SBOM. Registry signing/attestation requires a registry push and
+Sigstore identity and is intentionally kept as a release step.
+
 Backups
 -------
 
-Cold backup::
+Encrypted, deduplicated backup with restic::
 
-    sudo deploy/backup_qsc.sh /var/backups/qsc
+    sudo install -m 0600 deploy/backup.env.example /etc/qsc/backup.env
+    sudo install -m 0600 /dev/null /etc/qsc/restic-password
+    # write the repository password into /etc/qsc/restic-password
+    sudo restic init
+    sudo deploy/backup_qsc_restic.sh
 
-The script stops the service, archives the complete QSC directory, writes a
-SHA-256 checksum and restarts the service. Backups contain node keys and must
-be encrypted and stored offline. Optional GPG encryption is enabled with
-``QSC_BACKUP_GPG_RECIPIENT``.
+The backup script stops the service for a consistent LevelDB snapshot,
+backs up the complete QSC directory, applies daily/weekly/monthly retention,
+and restarts the node. Set ``RESTIC_PASSWORD_FILE``; never place the password
+in the repository.
 
 Restore::
 
-    sudo QSC_RESTORE_REPLACE=1 deploy/restore_qsc.sh /var/backups/qsc/qsc-...tar.gz
+    sudo QSC_RESTORE_REPLACE=1 deploy/restore_qsc_restic.sh latest
 
-The old data directory is moved aside before extraction.
+The script verifies the restored files, moves the old data directory aside,
+copies the verified snapshot into place and restarts the service. Use
+``RESTIC_PATH`` when restoring a backup originally taken from a different
+absolute path.
+
+For scheduled daily backups install ``deploy/systemd/qsc-backup.service`` and
+``deploy/systemd/qsc-backup.timer`` and place the environment in
+``/etc/qsc/backup.env``.
+
+The older tar-based ``backup_qsc.sh``/``restore_qsc.sh`` scripts remain as a
+minimal fallback for hosts without restic.
 
 Log rotation
 ------------

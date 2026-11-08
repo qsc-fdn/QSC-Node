@@ -4,11 +4,14 @@
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
+from qsc.generated import qsclegacy_pb2
 
 WITHDRAW_DOMAIN = b'QSC-WITHDRAW-STAKE-V1'
 
 
 class WithdrawStakeTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
+
     def __init__(self, protobuf_transaction=None):
         super(WithdrawStakeTransaction, self).__init__(protobuf_transaction)
 

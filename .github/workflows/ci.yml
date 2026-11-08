@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config swig \
+            libssl-dev libffi-dev libboost-dev libhwloc-dev \
+            libleveldb-dev libsnappy-dev
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          pip download --no-deps --no-binary=:all: pyqrllib==1.3.2 -d /tmp/pyqrllib
+          cd /tmp/pyqrllib
+          tar -xzf pyqrllib-1.3.2.tar.gz
+          sed -i "s/'-j2'/'-j1'/" pyqrllib-1.3.2/setup.py
+          pip install ./pyqrllib-1.3.2
+          cd "$GITHUB_WORKSPACE"
+          pip install -r requirements.lock
+          pip install ./src/qsc/crypto/xmssmt
+          pip install --no-deps -e .
+          pip install pytest pytest-cov pytest-subtests hypothesis pip-audit
+
+      - name: Run full test suite
+        run: |
+          PYTHONPATH=src pytest tests/core tests/services -q -o addopts="" -p no:cacheprovider
+
+      - name: Run P2P smoke tests
+        run: |
+          for mode in secure fallback required pin; do
+            PYTHONPATH=src python tools/p2p_smoke_test.py --mode "$mode" --timeout 90
+          done
+
+      - name: Audit dependencies
+        run: pip-audit -r requirements.lock
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t qsc-node:ci .
+
+      - name: Start container
+        run: |
+          docker run -d --name qsc-ci \
+            -e QSC_NETWORK=testnet \
+            -e QSC_PEER_LIST= \
+            -p 19009:19009 \
+            qsc-node:ci
+
+      - name: Verify container
+        run: |
+          for i in $(seq 1 30); do
+            if docker logs qsc-ci 2>&1 | grep -q "grpc public service - started"; then
+              echo "QSC container started"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs qsc-ci
+          exit 1
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f qsc-ci || true
+
+  container-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build image
+        run: docker build -t qsc-node:integration .
+      - name: Install integration test dependencies
+        run: pip install grpcio grpcio-health-checking protobuf pytest testcontainers
+      - name: Run container integration test
+        env:
+          QSC_TEST_IMAGE: qsc-node:integration
+        run: PYTHONPATH=src pytest tests/integration -q -o addopts="" -p no:cacheprovider
+
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: bufbuild/buf-setup-action@v1
+      - name: Install quality tools
+        run: pip install ruff mypy
+      - name: Ruff critical checks
+        run: ruff check --config ruff.toml .
+      - name: MyPy selected modules
+        run: mypy --config-file mypy.ini
+      - name: Buf lint
+        run: buf lint
+
+  image-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t qsc-node:security .
+      - name: Scan image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: qsc-node:security
+          format: sarif
+          output: trivy-results.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: '1'
+      - name: Upload Trivy SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-results.sarif
+      - name: Generate image SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: qsc-node:security
+          format: cyclonedx-json
+          output-file: image.sbom.cdx.json
+      - name: Upload image SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: qsc-image-sbom
+          path: image.sbom.cdx.json

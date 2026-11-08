@@ -406,6 +406,22 @@ class TestP2PFactory(TestCase):
         self.channel_1.send.assert_not_called()
         m_reactor.callLater.assert_not_called()
 
+    def test_secure_connections_are_deduplicated(self, m_reactor, m_logger):
+        fingerprint = b'peer-fingerprint'
+        self.assertTrue(self.factory.register_secure_connection(
+            self.channel_1, fingerprint, b'2'))
+        self.assertFalse(self.factory.register_secure_connection(
+            self.channel_2, fingerprint, b'3'))
+        self.channel_2.loseConnection.assert_called_once_with()
+
+        self.assertTrue(self.factory.register_secure_connection(
+            self.channel_3, fingerprint, b'1'))
+        self.channel_1.loseConnection.assert_called_once_with()
+        self.assertIs(self.factory._secured_peers[fingerprint][0], self.channel_3)
+
+        self.factory.remove_connection(self.channel_3)
+        self.assertNotIn(fingerprint, self.factory._secured_peers)
+
     def test_broadcast(self, m_reactor, m_logger):
         # broadcast msg_type is qsclegacy_pb2.LegacyMessage
         self.factory.broadcast(qsclegacy_pb2.LegacyMessage.TX, b'1234')

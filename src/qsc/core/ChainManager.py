@@ -33,6 +33,8 @@ from qsc.core.PaginatedData import PaginatedData
 from qsc.core.PaginatedBitfield import PaginatedBitfield
 from qsc.core.Indexer import Indexer
 from qsc.core.Block import Block
+from qsc.core.chain_repository import BlockRepository
+from qsc.core.account_repository import AccountRepository
 from qsc.core.checkpoints import CheckpointError, configured_checkpoints, verify_block
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.DifficultyTracker import DifficultyTracker
@@ -58,10 +60,19 @@ from qsc.generated import qsc_pb2, qscstateinfo_pb2
 
 
 class ChainManager:
+    """Chain state and consensus manager.
+
+    All persistent chain/state mutations are serialized through ``self.lock``.
+    Read-only repositories (``_blocks`` and ``_accounts``) must only be used
+    while that lock is held by the caller.
+    """
+
     def __init__(self, state):
         self._state = state
         self.tx_pool = TransactionPool(None)
         self._last_block = Block.deserialize(GenesisBlock().serialize())
+        self._blocks = BlockRepository(self._state, lambda: self._last_block)
+        self._accounts = AccountRepository(self._state)
         self.current_difficulty = StringToUInt256(str(config.user.genesis_difficulty))
 
         self.trigger_miner = False
@@ -99,13 +110,11 @@ class ChainManager:
 
     def get_cumulative_difficulty(self):
         with self.lock:
-            last_block_metadata = BlockMetadata.get_block_metadata(self._state,
-                                                                   self._last_block.headerhash)
-            return last_block_metadata.cumulative_difficulty
+            return self._blocks.get_cumulative_difficulty()
 
     def get_block_by_number(self, block_number) -> Optional[Block]:
         with self.lock:
-            return Block.get_block_by_number(self._state, block_number)
+            return self._blocks.get_block_by_number(block_number)
 
     def get_staked_balance_at(self, height: int, address: bytes) -> int:
         with self.lock:
@@ -167,12 +176,11 @@ class ChainManager:
 
     def get_block_header_hash_by_number(self, block_number) -> Optional[bytes]:
         with self.lock:
-            return Block.get_block_header_hash_by_number(self._state,
-                                                         block_number)
+            return self._blocks.get_block_header_hash_by_number(block_number)
 
     def get_block(self, header_hash: bytes) -> Optional[Block]:
         with self.lock:
-            return Block.get_block(self._state, header_hash)
+            return self._blocks.get_block(header_hash)
 
     def get_address_balance(self, address: bytes) -> int:
         with self.lock:
@@ -180,7 +188,7 @@ class ChainManager:
 
     def get_address_is_used(self, address: bytes) -> bool:
         with self.lock:
-            return self._state.get_address_is_used(address)
+            return self._accounts.get_address_is_used(address)
 
     def get_address_state(self,
                           address: bytes,
@@ -254,70 +262,59 @@ class ChainManager:
 
     def get_optimized_address_state(self, address: bytes) -> OptimizedAddressState:
         with self.lock:
-            return OptimizedAddressState.get_optimized_address_state(self._state, address)
+            return self._accounts.get_optimized_address_state(address)
 
     def get_multi_sig_address_state(self, address: bytes) -> MultiSigAddressState:
         with self.lock:
-            return MultiSigAddressState.get_multi_sig_address_state_by_address(self._state._db, address)
+            return self._accounts.get_multi_sig_address_state(address)
 
     def get_bitfield(self, address: bytes, page: int):
         with self.lock:
-            p = PaginatedBitfield(False, self._state._db)
-            return p.get_paginated_data(address, page)
+            return self._accounts.get_bitfield(address, page)
 
     def is_slave(self, master_address: bytes, slave_pk: bytes) -> bool:
         with self.lock:
-            slave_meta_data = self._state.get_slave_pk_access_type(master_address, slave_pk)
-            if slave_meta_data:
-                return slave_meta_data.access_type == 0
-            return False
+            return self._accounts.is_slave(master_address, slave_pk)
 
     def get_slave_pk_access_type(self, address: bytes, slave_pk: bytes) -> qsc_pb2.SlaveMetadata:
         with self.lock:
-            return self._state.get_slave_pk_access_type(address, slave_pk)
+            return self._accounts.get_slave_pk_access_type(address, slave_pk)
 
     def get_transaction_hashes(self, address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_tx_hash', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(address, item_index)
+            return self._accounts.get_transaction_hashes(address, item_index)
 
     def get_multi_sig_spend_txn_hashes(self, multi_sig_address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_multi_sig_spend', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(multi_sig_address, item_index)
+            return self._accounts.get_multi_sig_spend_txn_hashes(multi_sig_address, item_index)
 
     def get_token_transaction_hashes(self, address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_tokens', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(address, item_index)
+            return self._accounts.get_token_transaction_hashes(address, item_index)
 
     def get_slave_transaction_hashes(self, address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_slaves', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(address, item_index)
+            return self._accounts.get_slave_transaction_hashes(address, item_index)
 
     def get_lattice_pks_transaction_hashes(self, address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_lattice_pk', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(address, item_index)
+            return self._accounts.get_lattice_pks_transaction_hashes(address, item_index)
 
     def get_multi_sig_addresses(self, address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_multisig_address', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(address, item_index)
+            return self._accounts.get_multi_sig_addresses(address, item_index)
 
     def get_inbox_message_transaction_hashes(self, address: bytes, item_index: int) -> list:
-        p = PaginatedData(b'p_inbox_message', False, self._state._db)
         with self.lock:
-            return p.get_paginated_data(address, item_index)
+            return self._accounts.get_inbox_message_transaction_hashes(address, item_index)
 
     def get_vote_stats(self, multi_sig_spend_txn_hash: bytes) -> VoteStats:
         with self.lock:
-            return VoteStats.get_state(state=self._state, shared_key=multi_sig_spend_txn_hash)
+            return self._accounts.get_vote_stats(multi_sig_spend_txn_hash)
 
     def get_token(self, address: bytes, token_txhash: bytes) -> qsc_pb2.TokenBalance:
         with self.lock:
-            return self._state.get_token(address, token_txhash)
+            return self._accounts.get_token(address, token_txhash)
 
     def validate_all(self, tx: Transaction, check_nonce: bool) -> bool:
         with self.lock:
@@ -367,17 +364,17 @@ class ChainManager:
 
     def get_block_metadata(self, header_hash: bytes) -> Optional[BlockMetadata]:
         with self.lock:
-            return BlockMetadata.get_block_metadata(self._state, header_hash)
+            return self._blocks.get_block_metadata(header_hash)
 
     def get_blockheader_and_metadata(self, block_number=0) -> Tuple:
         with self.lock:
             block_number = block_number or self.height  # if both are non-zero, then block_number takes priority
 
             result = (None, None)
-            block = self.get_block_by_number(block_number)
+            block = self._blocks.get_block_by_number(block_number)
             if block:
                 blockheader = block.blockheader
-                blockmetadata = self.get_block_metadata(blockheader.headerhash)
+                blockmetadata = self._blocks.get_block_metadata(blockheader.headerhash)
                 result = (blockheader, blockmetadata)
 
             return result
@@ -529,33 +526,7 @@ class ChainManager:
 
     def get_headerhashes(self, start_blocknumber):
         with self.lock:
-            start_blocknumber = max(0, start_blocknumber)
-            end_blocknumber = min(self._last_block.block_number,
-                                  start_blocknumber + 2 * config.dev.reorg_limit)
-
-            total_expected_headerhash = end_blocknumber - start_blocknumber + 1
-
-            node_header_hash = qsc_pb2.NodeHeaderHash()
-            node_header_hash.block_number = start_blocknumber
-
-            block = Block.get_block_by_number(self._state, end_blocknumber)
-            block_headerhash = block.headerhash
-            node_header_hash.headerhashes.append(block_headerhash)
-            end_blocknumber -= 1
-
-            while end_blocknumber >= start_blocknumber:
-                block_metadata = BlockMetadata.get_block_metadata(self._state, block_headerhash)
-                for headerhash in block_metadata.last_N_headerhashes[-1::-1]:
-                    node_header_hash.headerhashes.append(headerhash)
-                end_blocknumber -= len(block_metadata.last_N_headerhashes)
-                if len(block_metadata.last_N_headerhashes) == 0:
-                    break
-                block_headerhash = block_metadata.last_N_headerhashes[0]
-
-            node_header_hash.headerhashes[:] = node_header_hash.headerhashes[-1::-1]
-            del node_header_hash.headerhashes[:len(node_header_hash.headerhashes) - total_expected_headerhash]
-
-            return node_header_hash
+            return self._blocks.get_headerhashes(start_blocknumber)
 
     def set_broadcast_tx(self, broadcast_tx):
         with self.lock:
@@ -828,14 +799,12 @@ class ChainManager:
                 return
             if configured_checkpoints()[block.block_number] != block.headerhash:
                 return
-            from qsc.core.state_snapshot import export_snapshot
-            import json
+            from qsc.core.state_snapshot import export_snapshot, SNAPSHOT_SUFFIX, write_snapshot_file
             snapshot = export_snapshot(self._state, block)
             directory = os.path.join(config.user.qsc_dir, 'state_snapshots')
             os.makedirs(directory, exist_ok=True)
-            filename = os.path.join(directory, '%d.json' % block.block_number)
-            from qsc.core.misc.fileutils import atomic_write
-            atomic_write(filename, json.dumps(snapshot, sort_keys=True).encode('utf-8'))
+            filename = os.path.join(directory, '%d%s' % (block.block_number, SNAPSHOT_SUFFIX))
+            write_snapshot_file(filename, snapshot)
         except Exception as exc:
             logger.warning('Could not archive checkpoint snapshot #%s: %s',
                            block.block_number, exc)
@@ -1046,6 +1015,11 @@ class ChainManager:
     def bootstrap_from_checkpoint(self, block: Block, snapshot: dict, record: dict,
                                   prior_blocks: list = None) -> bool:
         """Start a node from a signed checkpoint header and a verified snapshot."""
+        with self.lock:
+            return self._bootstrap_from_checkpoint_locked(block, snapshot, record, prior_blocks)
+
+    def _bootstrap_from_checkpoint_locked(self, block: Block, snapshot: dict, record: dict,
+                                          prior_blocks: list = None) -> bool:
         from qsc.core.state_snapshot import import_snapshot
         from qsc.core.state_tree import ContentAddressedStateTree
 
@@ -1084,6 +1058,10 @@ class ChainManager:
 
     def prune_state_history(self, keep_blocks: int = None, batch=None) -> int:
         """Drop content-addressed state nodes outside the retention window."""
+        with self.lock:
+            return self._prune_state_history_locked(keep_blocks, batch)
+
+    def _prune_state_history_locked(self, keep_blocks: int = None, batch=None) -> int:
         if self._state_tree is None:
             return 0
         keep = keep_blocks or getattr(config.user, 'state_root_retention_blocks', 1000)
@@ -1170,31 +1148,33 @@ class ChainManager:
             logger.warning('Could not persist finality state: %s', exc)
 
     def record_equivocation(self, key_id: str):
-        if key_id not in self._equivocated_keys:
-            self._equivocated_keys.add(key_id)
-            self._persist_finality()
+        with self.lock:
+            if key_id not in self._equivocated_keys:
+                self._equivocated_keys.add(key_id)
+                self._persist_finality()
 
     def get_equivocated_keys(self):
         return set(self._equivocated_keys)
 
     def record_slash_evidence(self, first_vote, second_vote):
-        if first_vote.key_id != second_vote.key_id:
-            return
-        record = {
-            'key_id': first_vote.key_id,
-            'algorithm': first_vote.algorithm,
-            'height': int(first_vote.height),
-            'hash_a': bytes(first_vote.headerhash).hex(),
-            'signature_a': bytes(first_vote.signature).hex(),
-            'hash_b': bytes(second_vote.headerhash).hex(),
-            'signature_b': bytes(second_vote.signature).hex(),
-        }
-        if record in self._slash_evidence:
-            return
-        self._slash_evidence.append(record)
-        while len(self._slash_evidence) > 100:
-            self._slash_evidence.pop(0)
-        self._persist_finality()
+        with self.lock:
+            if first_vote.key_id != second_vote.key_id:
+                return
+            record = {
+                'key_id': first_vote.key_id,
+                'algorithm': first_vote.algorithm,
+                'height': int(first_vote.height),
+                'hash_a': bytes(first_vote.headerhash).hex(),
+                'signature_a': bytes(first_vote.signature).hex(),
+                'hash_b': bytes(second_vote.headerhash).hex(),
+                'signature_b': bytes(second_vote.signature).hex(),
+            }
+            if record in self._slash_evidence:
+                return
+            self._slash_evidence.append(record)
+            while len(self._slash_evidence) > 100:
+                self._slash_evidence.pop(0)
+            self._persist_finality()
 
     def get_slash_evidence(self):
         return list(self._slash_evidence)

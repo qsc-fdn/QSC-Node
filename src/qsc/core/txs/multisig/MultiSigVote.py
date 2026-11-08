@@ -5,12 +5,15 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.crypto.misc import sha256
+from qsc.generated import qsclegacy_pb2
 
 
 class MultiSigVote(Transaction):
+
     """
     MultiSigSpend for the transaction of QRL from a multi sig wallet to another wallet.
     """
+    legacy_type = qsclegacy_pb2.LegacyMessage.MV
 
     def __init__(self, protobuf_transaction=None):
         super(MultiSigVote, self).__init__(protobuf_transaction)

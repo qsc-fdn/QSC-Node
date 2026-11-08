@@ -12,6 +12,7 @@ StateDirectory=qsc
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/qsc
 Environment=PYTHONUNBUFFERED=1
+Environment=QSC_LOG_JSON=1
 ExecStart=/usr/local/bin/qsc-node \
     --network-type mainnet \
     --qrldir /var/lib/qsc \
