@@ -62,7 +62,8 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 COPY docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
 COPY docker/config.yml /data/config.yml
 RUN pip install --no-cache-dir --upgrade 'setuptools>=78.1.1' \
- && pip uninstall -y setuptools
+ && pip uninstall -y setuptools \
+ && chown -R qsc:qsc /data
 
 USER qsc
 WORKDIR /data

@@ -186,6 +186,7 @@ def main():
         args.debug = True
         config.user.mining_enabled = True
         config.user.mining_thread_count = 1
+        args.mining_thread_count = 1
         config.user.mining_pause = 500
         config.dev.pbdata.block.block_timing_in_seconds = 1
         config.user.genesis_difficulty = 2
@@ -195,6 +196,8 @@ def main():
         # Mocknet mining hexseed
         # 010500dd70f898c2cb4c11ce7fd85aa04554e41dcc46569871d189a3f48d84e2fbedbe176695e291e9b81e619b3625c624cde6
         args.mining_address = 'Q01050058bb3f8cb66fd90d0347478e5bdf3a475e82cfc5fe5dc276500ca21531e6edaf3d2d0f7e'
+
+    args.mining_thread_count = resolve_mining_thread_count(args.mining_thread_count)
 
     if args.debug:
         logger.warning("FAULT HANDLER ENABLED")

@@ -45,4 +45,4 @@ wallet_daemon_host: 127.0.0.1
 
 mining_enabled: false
 mining_address: ""
-mining_thread_count: 0
+mining_thread_count: 0  # 0 = half the cores, capped at 4

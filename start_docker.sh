@@ -1,4 +1,3 @@
 #!/bin/sh
 set -eu
-
-docker compose up -d --build
+exec "$(dirname "$0")/qscctl" up

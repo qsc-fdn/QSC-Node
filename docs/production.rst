@@ -38,7 +38,15 @@ mainnet, binds the public API to loopback and exposes Prometheus metrics on
 Docker
 ------
 
-::
+Recommended one-command workflow::
+
+    ./qscctl up
+    ./qscctl status
+    ./qscctl logs
+
+The first run creates ``.env`` from ``.env.example``. Use ``./qscctl down`` to
+keep the volume, and ``./qscctl reset`` only when intentionally deleting chain
+data. Equivalent Compose commands remain available::
 
     cp .env.example .env
     docker compose build
@@ -72,6 +80,22 @@ APIs
 Expose only the public API through a TLS reverse proxy. Keep the default
 rate limits and enable request-size limits at the proxy. Admin, mining, debug
 and wallet endpoints are disabled or loopback-only in the production example.
+
+CPU and mining capacity
+----------------------
+
+Mining hashes are CPU-intensive and should not compete with consensus, P2P and
+API serving on the same cores.
+
+* ``mining_thread_count: 0`` means bounded auto: half the available cores,
+  capped at four. Set an explicit count to override it.
+* The systemd unit runs with ``Nice=10``, ``CPUWeight=50`` and best-effort I/O.
+* Docker Compose caps the container at ``QSC_CPUS`` (default ``2.0``) and drops
+  all capabilities.
+* Native ``start.sh`` runs at ``QSC_NICE`` (default ``10``); set ``QSC_NICE=0``
+  to disable.
+* For sustained mining, prefer a dedicated miner and keep public/API nodes
+  non-mining. A public node needs low, predictable CPU more than hash power.
 
 Monitoring
 ----------

@@ -12,18 +12,40 @@ Files
 * ``docker-compose.yml`` – node service, persistent volume, ports and health check.
 * ``docker/entrypoint.sh`` – maps environment variables to ``qsc-node`` arguments.
 * ``docker/config.yml`` – container default configuration; binds the public gRPC API to ``0.0.0.0``.
-* ``build_docker.sh`` – builds the image.
-* ``start_docker.sh`` – starts the Compose service.
+* ``qscctl`` – one-command build/start/status/logs/stop/restart/reset helper.
+* ``Makefile`` – shortcuts for the common ``qscctl`` commands.
+* ``build_docker.sh`` / ``start_docker.sh`` – compatibility wrappers around ``qscctl``.
 
 Quick start
 -----------
 
-Build and start the node::
+Build if needed, start the node and wait for health with one command::
 
-    ./build_docker.sh
-    ./start_docker.sh
+    ./qscctl up
 
-Or directly with Compose::
+The first run creates ``.env`` from ``.env.example``. The command prints the
+P2P, public API and metrics endpoints after the container becomes healthy.
+
+Common commands::
+
+    ./qscctl status
+    ./qscctl logs
+    ./qscctl restart
+    ./qscctl stop
+    ./qscctl down       # keeps the qsc-data volume
+    ./qscctl reset      # removes the container and qsc-data volume; destructive
+    ./qscctl testnet    # switch .env to testnet and start
+    ./qscctl build
+    ./qscctl config
+
+Or use Makefile shortcuts::
+
+    make up
+    make status
+    make logs
+    make down
+
+Direct Compose usage remains available::
 
     docker compose up -d --build
 
@@ -37,17 +59,17 @@ listens on:
 * ``19009/tcp`` – public gRPC API
 * ``9101/tcp`` – Prometheus metrics
 
-Check status::
+Check status and follow logs::
 
-    docker compose ps
-    docker compose logs -f qsc-node
+    ./qscctl status
+    ./qscctl logs
 
-Stop the node::
+Stop the node while keeping the data volume::
 
-    docker compose down
+    ./qscctl down
 
-Keep the data volume when stopping; it contains the chain database and wallet
-files.
+Use ``./qscctl reset`` only when you intentionally want to remove the chain
+database and wallet volume.
 
 Configuration
 -------------
@@ -105,9 +127,14 @@ Pass the file to Compose::
 Testnet
 -------
 
-Set ``QSC_NETWORK=testnet``. An explicitly supplied ``--qrldir`` (which the
-container always supplies) is used exactly as given, so the testnet state also
-lives under ``/data`` rather than a separate ``-testnet`` suffix.
+Run::
+
+    ./qscctl testnet
+
+or set ``QSC_NETWORK=testnet`` in ``.env`` and run ``./qscctl up``. An explicitly
+supplied ``--qrldir`` (which the container always supplies) is used exactly as
+given, so the testnet state also lives under ``/data`` rather than a separate
+``-testnet`` suffix.
 
 Mining
 ------
@@ -197,15 +224,18 @@ default). On Linux::
 Health check
 ------------
 
-Compose checks that the public gRPC API is listening on ``QSC_PUBLIC_API_PORT``.
-If the container reports unhealthy, inspect logs::
+The image and Compose service use the standard ``grpc.health.v1`` service on
+``qsc.PublicAPI``. If the container reports unhealthy, run::
 
-    docker compose logs qsc-node
+    ./qscctl status
+    ./qscctl logs
 
 Security notes
 --------------
 
 * The image runs as the non-root ``qsc`` user.
+* The Compose service uses a read-only root filesystem, drops all Linux
+  capabilities, enables ``no-new-privileges`` and sets a PID limit.
 * Only P2P, public API and metrics ports are published by default.
 * Admin, mining and debug APIs remain bound inside the container.
 * Use a reverse proxy or firewall if you expose the public API publicly.

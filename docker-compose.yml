@@ -38,6 +38,7 @@ services:
     cap_drop:
       - ALL
     pids_limit: 512
+    cpus: ${QSC_CPUS:-2.0}
     healthcheck:
       test:
         - CMD

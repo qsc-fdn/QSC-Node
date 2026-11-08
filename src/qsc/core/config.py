@@ -148,7 +148,7 @@ class UserConfig(object):
         # Default configuration
         self.mining_enabled = False
         self.mining_address = ''
-        self.mining_thread_count = 0  # 0 to auto detect thread count based on CPU/GPU number of processors
+        self.mining_thread_count = 0  # 0 = bounded auto (half the cores, capped at 4)
         self.mining_pause = 0  # this will force a sleep (ms) while mining to reduce cpu usage. Only for mocknet
 
         # Ephemeral Configuration

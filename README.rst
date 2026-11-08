@@ -38,18 +38,42 @@ Install from source::
 This installs the ``qsc-node``, ``qsc-cli``, ``qsc-walletd``,
 ``qsc-grpcproxy`` and ``qsc-measure`` console scripts.
 
+Quick start
+-----------
+
+One command builds (if needed), starts, waits for health and prints endpoints::
+
+    ./qscctl up
+
+Other commands::
+
+    ./qscctl status
+    ./qscctl logs
+    ./qscctl restart
+    ./qscctl down
+    ./qscctl reset      # removes the data volume; destructive
+    ./qscctl testnet
+
+``make up``, ``make status``, ``make logs``, ``make down`` and ``make test``
+provide the same shortcuts. The first ``up`` creates ``.env`` from
+``.env.example``.
+
+For a native process::
+
+    ./start.sh                    # mainnet, ~/.qsc
+    QSC_NETWORK=testnet ./start.sh
+    ./start.sh --miningAddress Q<address>
+
+Mining auto mode uses half the available cores, capped at four. Docker Compose
+limits the container with ``QSC_CPUS`` (default ``2.0``).
+
 Docker
 ------
 
-Build and run a node with Docker Compose::
-
-    ./build_docker.sh
-    ./start_docker.sh
-
 The node stores data in the ``qsc-data`` volume and exposes P2P (19001),
-public gRPC (19009) and Prometheus metrics (9101). Copy ``.env.example`` to
-``.env`` to configure the network, mining and key paths. See
-``docs/docker.rst`` for details.
+public gRPC (19009) and Prometheus metrics (9101). Edit ``.env`` to configure
+the network, mining address and other settings. See ``docs/docker.rst`` for
+details.
 
 Requirements: Python 3.8+
 

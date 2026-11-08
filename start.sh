@@ -1,2 +1,13 @@
-#pip install .
-python3 src/qsc/main.py --debug --network-type mainnet --miningAddress q000a00283951e3dc80bfad24da5b6615bea8662d72a3d4f5657e2ad6805b7c0d8b5ff12aa3ae5f
+#!/bin/sh
+set -eu
+NICE_LEVEL="${QSC_NICE:-10}"
+if command -v nice >/dev/null 2>&1; then
+    exec nice -n "$NICE_LEVEL" qsc-node \
+      --network-type "${QSC_NETWORK:-mainnet}" \
+      --qrldir "${QSC_DIR:-$HOME/.qsc}" \
+      "$@"
+fi
+exec qsc-node \
+  --network-type "${QSC_NETWORK:-mainnet}" \
+  --qrldir "${QSC_DIR:-$HOME/.qsc}" \
+  "$@"
