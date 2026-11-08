@@ -9,6 +9,13 @@ state-DB entries at a block's state root. Import verifies every value against
 its raw entries and the aggregate Merkle root before writing the state. Snapshots
 are currently taken at a node's tip; chain/header bootstrap is the next phase.
 """
+import os
+from typing import Optional
+
+import orjson
+import zstandard as zstd
+
+from qsc.core.misc.fileutils import atomic_write
 from qsc.core.state_commitment import (account_raw_entries, account_value_from_entries,
                                        address_key, build_persistent_tree,
                                        is_committed_address)
@@ -16,6 +23,38 @@ from qsc.core.state_tree import SparseMerkleTree
 from qsc.generated import qsc_pb2
 
 SNAPSHOT_VERSION = 1
+SNAPSHOT_SUFFIX = '.json.zst'
+LEGACY_SNAPSHOT_SUFFIX = '.json'
+ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
+
+
+def encode_snapshot(snapshot: dict, compress: bool = True) -> bytes:
+    payload = orjson.dumps(snapshot, option=orjson.OPT_SORT_KEYS)
+    return zstd.ZstdCompressor().compress(payload) if compress else payload
+
+
+def decode_snapshot(data: bytes) -> dict:
+    if data.startswith(ZSTD_MAGIC):
+        data = zstd.ZstdDecompressor().decompress(data)
+    return orjson.loads(data)
+
+
+def write_snapshot_file(path: str, snapshot: dict) -> None:
+    atomic_write(path, encode_snapshot(snapshot, compress=path.endswith('.zst')))
+
+
+def snapshot_path(qsc_dir: str, height: int) -> str:
+    directory = os.path.join(qsc_dir, 'state_snapshots')
+    compressed = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
+    if os.path.exists(compressed):
+        return compressed
+    legacy = os.path.join(directory, '%d%s' % (height, LEGACY_SNAPSHOT_SUFFIX))
+    return legacy if os.path.exists(legacy) else compressed
+
+
+def read_snapshot_file(path: str) -> dict:
+    with open(path, 'rb') as snapshot_file:
+        return decode_snapshot(snapshot_file.read())
 
 
 def committed_addresses(state) -> list:
@@ -119,7 +158,7 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     return root
 
 
-def fetch_snapshot(request_fn, header_hash: bytes = None, page_size: int = 200) -> dict:
+def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: int = 200) -> dict:
     """Download and verify a snapshot using a function ``request(req) -> resp``."""
     accounts = []
     after = b''

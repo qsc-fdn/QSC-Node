@@ -88,6 +88,10 @@ class TestPQHandshake(TestCase):
         server = PQChannel(server_handshake._send_key, server_handshake._receive_key, False)
         return client, server
 
+    def test_connection_key_matches_on_both_sides(self):
+        alice, bob = self._run_handshake()
+        self.assertEqual(alice.connection_key(), bob.connection_key())
+
     def test_partial_encrypted_frame_is_buffered(self):
         client, server = self._channels()
         encrypted = client.encrypt(b'hello')

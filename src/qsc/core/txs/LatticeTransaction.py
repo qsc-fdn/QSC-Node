@@ -5,9 +5,12 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated.qsc_pb2 import LatticePKMetadata
+from qsc.generated import qsclegacy_pb2
 
 
 class LatticeTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.LT
+
 
     def __init__(self, protobuf_transaction=None):
         super(LatticeTransaction, self).__init__(protobuf_transaction)

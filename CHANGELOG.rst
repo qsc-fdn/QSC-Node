@@ -36,6 +36,45 @@ Changed
 - Test fixes: scoped the global ``Qryptonight`` singleton patch in the mining
   API test; the legacy Qryptominer test is skipped on macOS ARM64 (where the
   native backend bus-errors) and must run on the production Linux target.
+- Architecture hardening: YAML configuration now validates through a generated
+  Pydantic model (with peer/PQ cross-field checks) and rejects unknown keys,
+  invalid types, ports, peer IPs and numeric ranges at startup. Prometheus
+  exposition now uses ``prometheus_client`` while preserving metric names,
+  API throttling uses ``limits`` with a bounded in-memory LRU of client IPs,
+  checkpoint snapshots use ``orjson`` plus optional ``zstandard``
+  compression with transparent reading of legacy ``.json`` archives, and the
+  gRPC/JSON proxy runs under ``waitress`` instead of Flask's development server.
+  Encrypted, deduplicated restic backup/restore scripts and a daily systemd
+  timer replace the tar-only backup path. gRPC servers expose the standard
+  ``grpc.health.v1`` health service, and the Compose healthcheck uses it.
+  Structured JSON logging is available through ``structlog`` (default in
+  production), with optional Sentry error reporting via ``SENTRY_DSN``.
+  NTP uses bounded ``tenacity`` retry/backoff and falls back to the system
+  clock instead of terminating the node. Wallet/daemon writes take a
+  cross-process ``filelock`` next to the wallet file. Added Hypothesis
+  property tests for SMT order independence/proofs and snapshot codec
+  round-trips, plus Testcontainers integration coverage for container health
+  and height. Added ``buf`` protobuf lint, Ruff critical checks, selected
+  mypy checks, pre-commit hooks and a CI quality job. Added Trivy image
+  scanning, CycloneDX image SBOM generation and a cosign attestation helper.
+  Added a tag-triggered GHCR release workflow with keyless signing, container
+  runtime hardening, and a Docker healthcheck. Dependency hashes are pinned
+  in ``requirements.lock`` and Dependabot tracks Python, Docker and GitHub
+  Action updates. ``QRLNode``
+  exposes finality, staking, account-proof and snapshot
+  application methods so gRPC services no longer reach into ``_chain_manager``.
+  Transaction classes carry their own legacy broadcast type, removing the P2P
+  factory's dependency on every transaction class. Singletons support explicit
+  reset, and ``GenesisBlock`` is reset when a node starts under a new network
+  configuration. Added a GitHub Actions workflow for Python tests, P2P smoke
+  tests, Docker startup and dependency audit.
+- Split read-only slices out of ``ChainManager`` into ``BlockRepository`` and
+  ``AccountRepository`` for block/header/metadata and account/token/state
+  reads. All persistent mutation entry points (block import, checkpoint
+  bootstrap, history pruning and finality/slash evidence) now share the chain
+  write lock. Secure PQ connections are deduplicated by peer identity with a
+  deterministic handshake-derived tie-breaker, eliminating duplicate two-node
+  connections.
 - Mainnet genesis regenerated with a fresh SLH-DSA treasury key and ten fresh
   founder keys (3M QRL each; treasury retains 10M). The new genesis header hash
   and state root are committed, and the secret keys are stored outside the

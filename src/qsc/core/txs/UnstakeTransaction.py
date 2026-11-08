@@ -4,11 +4,14 @@
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
+from qsc.generated import qsclegacy_pb2
 
 UNSTAKE_DOMAIN = b'QSC-UNSTAKE-V1'
 
 
 class UnstakeTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
+
     def __init__(self, protobuf_transaction=None):
         super(UnstakeTransaction, self).__init__(protobuf_transaction)
 

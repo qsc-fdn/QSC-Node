@@ -5,9 +5,12 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated.qsc_pb2 import SlaveMetadata
+from qsc.generated import qsclegacy_pb2
 
 
 class SlaveTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.SL
+
 
     def __init__(self, protobuf_transaction=None):
         super(SlaveTransaction, self).__init__(protobuf_transaction)

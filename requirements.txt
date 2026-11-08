@@ -33,3 +33,14 @@ daemonize>=2.5
 
 pqcrypto==0.3.4
 pycryptodome>=3.20
+pydantic-settings>=2.7,<3
+prometheus-client>=0.20,<1
+limits>=4,<6
+orjson>=3.10,<4
+zstandard>=0.23,<1
+waitress>=3,<4
+grpcio-health-checking>=1.60,<2
+structlog>=24,<26
+sentry-sdk>=2.20,<3
+tenacity>=8.5,<10
+filelock>=4.2.1,<5

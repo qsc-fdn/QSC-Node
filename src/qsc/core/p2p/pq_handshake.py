@@ -167,6 +167,12 @@ class PQHandshake(object):
             return local, peer
         return peer, local
 
+    def connection_key(self) -> bytes:
+        client_hello, server_hello = self._canonical_hellos()
+        return hashlib.sha256(TRANSCRIPT_DOMAIN +
+                              len(client_hello).to_bytes(4, 'big') + client_hello +
+                              len(server_hello).to_bytes(4, 'big') + server_hello).digest()
+
     def _transcript(self, ciphertext: bytes) -> bytes:
         client_hello, server_hello = self._canonical_hellos()
         return (TRANSCRIPT_DOMAIN +

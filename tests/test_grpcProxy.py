@@ -148,7 +148,7 @@ class TestGrpcProxyPaymentHelpers(TestCase):
 
         fake_tx = Mock()
         fake_tx.pbdata = qsc_pb2.Transaction()  # real message so PushTransactionReq accepts it
-        with patch('qsc.grpcProxy.Transaction.from_json', return_value=fake_tx) as from_json:
+        with patch('qsc.proxy.payments.Transaction.from_json', return_value=fake_tx) as from_json:
             result = grpcProxy.valid_payment_permission(stub, b'master_address', xmss, '{"slave": "txn"}')
 
         self.assertIsNone(result)

@@ -8,12 +8,15 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated.qsc_pb2 import TokenBalance
+from qsc.generated import qsclegacy_pb2
 
 
 class TokenTransaction(Transaction):
+
     """
     TokenTransaction to create new Token.
     """
+    legacy_type = qsclegacy_pb2.LegacyMessage.TK
 
     def __init__(self, protobuf_transaction=None):
         super(TokenTransaction, self).__init__(protobuf_transaction)

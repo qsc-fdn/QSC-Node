@@ -7,6 +7,7 @@ from collections import namedtuple
 from typing import List, Optional
 
 import simplejson
+from filelock import FileLock
 from pyqrllib.pyqrllib import mnemonic2bin, bin2hstr, hstr2bin
 
 from qsc.core import config
@@ -303,6 +304,10 @@ class Wallet:
             return
 
     def save_wallet(self, filename):
+        with FileLock(filename + '.lock'):
+            return self._save_wallet_locked(filename)
+
+    def _save_wallet_locked(self, filename):
         address_items_asdict = [a._asdict() for a in self._address_items]
         for a in address_items_asdict:
             a["address"] = a.pop("qaddress")  # for backwards compatibility with webwallet

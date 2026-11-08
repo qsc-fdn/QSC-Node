@@ -1,0 +1,20 @@
+version: v2
+modules:
+  - path: src/qsc/protos
+    excludes:
+      - src/qsc/protos/google
+deps:
+  - buf.build/googleapis/googleapis
+lint:
+  use:
+    - DIRECTORY_SAME_PACKAGE
+    - PACKAGE_DEFINED
+    - IMPORT_USED
+    - MESSAGE_PASCAL_CASE
+    - ENUM_PASCAL_CASE
+    - ENUM_VALUE_UPPER_SNAKE_CASE
+    - SERVICE_PASCAL_CASE
+    - RPC_PASCAL_CASE
+breaking:
+  use:
+    - WIRE_JSON

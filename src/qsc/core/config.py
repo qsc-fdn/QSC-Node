@@ -3,6 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import shutil
 import decimal
+import ipaddress
 from os.path import expanduser
 import base64
 
@@ -15,6 +16,8 @@ import os
 import yaml
 from math import ceil, log
 
+from pydantic import ConfigDict, Field, ValidationError, create_model
+
 
 # One-time-signature keys kept at the top of every address's tree for the final
 # "transfer all" (sweep) transaction. This is a protocol-wide constant (not a
@@ -24,6 +27,108 @@ from math import ceil, log
 # attempt uses a fresh one (re-using a key after an ambiguous broadcast could
 # leak it). Must be >= 1.
 RESERVED_OTS_KEYS = 3
+
+
+class ConfigError(ValueError):
+    pass
+
+
+PORT_FIELDS = {
+    'p2p_local_port', 'p2p_public_port', 'admin_api_port', 'public_api_port',
+    'mining_api_port', 'debug_api_port', 'grpc_proxy_port', 'wallet_daemon_port',
+    'wallet_api_port',
+}
+
+
+NON_NEGATIVE_FIELDS = {
+    'genesis_timestamp', 'genesis_difficulty', 'mining_thread_count',
+    'mining_pause', 'max_redundant_connections', 'peer_q_size',
+    'block_download_window', 'peer_rate_limit', 'p2p_q_size',
+    'outgoing_message_expiry', 'max_ignore_tx_ip_limit',
+    'ignore_tx_duration_seconds', 'ban_minutes', 'public_api_threads',
+    'public_api_max_concurrent_rpc', 'public_api_tx_push_rate_limit',
+    'public_api_tx_push_rate_limit_window', 'public_api_tx_push_rate_limit_max_ips',
+    'public_api_ots_rate_limit', 'public_api_ots_rate_limit_window',
+    'public_api_ots_rate_limit_max_ips', 'admin_api_threads',
+    'admin_api_max_concurrent_rpc', 'mining_api_threads',
+    'mining_api_max_concurrent_rpc', 'debug_api_threads',
+    'debug_api_max_concurrent_rpc', 'grpc_proxy_threads',
+}
+
+
+def _config_model(defaults):
+    fields = {}
+    for key, default in defaults.items():
+        if key.startswith('manifest_'):
+            continue
+        field_type = type(default)
+        if field_type not in (bool, int, float, str, list, dict, bytes):
+            field_type = object
+        field_info = default
+        if key in PORT_FIELDS:
+            field_info = Field(default=default, ge=1, le=65535)
+        elif key == 'genesis_difficulty':
+            field_info = Field(default=default, gt=0)
+        elif key in NON_NEGATIVE_FIELDS:
+            field_info = Field(default=default, ge=0)
+        fields[key] = (field_type, field_info)
+    return create_model('UserConfigValues',
+                        __config__=ConfigDict(extra='forbid', arbitrary_types_allowed=True),
+                        **fields)
+
+
+def validate_config_values(data, defaults):
+    """Validate and normalize a YAML configuration mapping."""
+    if not isinstance(data, dict):
+        raise ConfigError('configuration root must be a mapping')
+
+    manifest_values = {key: value for key, value in data.items()
+                       if str(key).startswith('manifest_')}
+    values = {key: value for key, value in data.items()
+              if not str(key).startswith('manifest_')}
+    for key, value in list(values.items()):
+        default = defaults.get(key)
+        if value is None and isinstance(default, list):
+            values[key] = []
+        elif value is None and isinstance(default, dict):
+            values[key] = {}
+
+    try:
+        model = _config_model(defaults).model_validate(values)
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        location = '.'.join(str(part) for part in error['loc'])
+        raise ConfigError('%s: %s' % (location or 'configuration', error['msg']))
+
+    normalized = model.model_dump()
+    normalized.update(manifest_values)
+
+    peers = normalized.get('peer_list', defaults.get('peer_list', []))
+    for peer in peers:
+        if not isinstance(peer, str):
+            raise ConfigError('peer_list entries must be strings')
+        host, sep, port = peer.rpartition(':')
+        if not sep:
+            host, port = peer, None
+        elif peer.startswith('[') and ']' in peer:
+            host, port = peer[1:peer.index(']')], peer[peer.index(']') + 2:]
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            raise ConfigError('peer_list entry is not a numeric IP: %s' % peer)
+        if port is not None and not (port.isdigit() and 0 < int(port) <= 65535):
+            raise ConfigError('peer_list entry has an invalid port: %s' % peer)
+
+    pins = normalized.get('p2p_pq_pins', defaults.get('p2p_pq_pins', {}))
+    if not isinstance(pins, dict):
+        raise ConfigError('p2p_pq_pins must be a mapping')
+
+    required = normalized.get('p2p_pq_required', defaults.get('p2p_pq_required', False))
+    enabled = normalized.get('p2p_pq_enabled', defaults.get('p2p_pq_enabled', True))
+    if required and not enabled:
+        raise ConfigError('p2p_pq_required requires p2p_pq_enabled')
+
+    return normalized
 
 
 class UserConfig(object):
@@ -159,6 +264,7 @@ class UserConfig(object):
         # ======================================
         self.grpc_proxy_host = "127.0.0.1"
         self.grpc_proxy_port = 18090
+        self.grpc_proxy_threads = 4
 
         # ======================================
         #      WALLET DAEMON CONFIGURATION
@@ -242,7 +348,7 @@ class UserConfig(object):
                 if dataMap is not None:
                     if 'genesis_prev_headerhash' in dataMap:
                         dataMap['genesis_prev_headerhash'] = dataMap['genesis_prev_headerhash'].encode()
-                    self.__dict__.update(**dataMap)
+                    self.__dict__.update(**validate_config_values(dataMap, self.__dict__))
 
 
 def create_path(path, copy_files=None):

@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import os
 from decimal import Decimal
 from typing import Optional, List, Iterator, Tuple
 
@@ -16,6 +17,10 @@ from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
 from qsc.core.finality import FinalityManager
+from qsc.core.state_commitment import address_key
+from qsc.core.state_snapshot import (read_snapshot_file, snapshot_page,
+                                     snapshot_page_from_dict, snapshot_path)
+from qsc.core.metrics import render_metrics
 from qsc.core.misc import ntp
 from qsc.core.misc.logger import logger
 from qsc.core.node import POW, SyncState
@@ -287,25 +292,18 @@ class QRLNode:
         equivocations = 0
         if self.finality_manager is not None:
             equivocations = len(self.finality_manager._equivocated)
-        values = (
-            ('qsc_block_height', 'Current mainchain height', height),
-            ('qsc_finalized_height', 'Highest finalized height', finalized),
-            ('qsc_peer_count', 'Connected peers', self.num_connections),
-            ('qsc_known_peers', 'Known peer addresses', self.num_known_peers),
-            ('qsc_tx_pool', 'Transactions in the merged pool', tx_pool),
-            ('qsc_base_fee_shor', 'Current per-byte base fee in shor', base_fee),
-            ('qsc_uptime_seconds', 'Node uptime in seconds', int(self.uptime)),
-            ('qsc_finality_equivocations', 'Validators excluded for equivocation', equivocations),
-            ('qsc_synced', '1 when the node reports synced', 1 if sync_state == 'synced' else 0),
-        )
-        lines = ['# HELP qsc_sync_state Current sync state',
-                 '# TYPE qsc_sync_state gauge',
-                 'qsc_sync_state{sync="%s"} 1' % sync_state]
-        for name, help_text, value in values:
-            lines.append('# HELP %s %s' % (name, help_text))
-            lines.append('# TYPE %s gauge' % name)
-            lines.append('%s %s' % (name, value))
-        return '\n'.join(lines)
+        return render_metrics((
+            ('qsc_block_height', 'Current mainchain height', height, {}),
+            ('qsc_finalized_height', 'Highest finalized height', finalized, {}),
+            ('qsc_peer_count', 'Connected peers', self.num_connections, {}),
+            ('qsc_known_peers', 'Known peer addresses', self.num_known_peers, {}),
+            ('qsc_tx_pool', 'Transactions in the merged pool', tx_pool, {}),
+            ('qsc_base_fee_shor', 'Current per-byte base fee in shor', base_fee, {}),
+            ('qsc_uptime_seconds', 'Node uptime in seconds', int(self.uptime), {}),
+            ('qsc_finality_equivocations', 'Validators excluded for equivocation', equivocations, {}),
+            ('qsc_synced', '1 when the node reports synced', 1 if sync_state == 'synced' else 0, {}),
+            ('qsc_sync_state', 'Current sync state', 1, {'sync': sync_state}),
+        ))
 
     def start_pow(self, mining_thread_count):
         self._pow = POW(chain_manager=self._chain_manager,
@@ -1135,6 +1133,83 @@ class QRLNode:
             headerhash_current = data_point.header_hash_prev
 
         return reversed(result)
+
+    def get_finality_certificate(self, height=0):
+        chain_manager = self._chain_manager
+        finalized = chain_manager.finalized_height()
+        height = int(height) if height else finalized
+        result = {'finalized_height': finalized, 'block_number': 0,
+                  'header_hash': b'', 'state_root': b''}
+        if height <= 0 or height > finalized:
+            return result
+        block = chain_manager.get_block_by_number(height)
+        if block is None:
+            return result
+        result.update(block_number=height,
+                      header_hash=bytes(block.headerhash),
+                      state_root=bytes(block.blockheader.state_root))
+        return result
+
+    def get_staking_info(self, address=b''):
+        chain_manager = self._chain_manager
+        result = {
+            'finalized_height': chain_manager.finalized_height(),
+            'height': chain_manager.height,
+            'activated': chain_manager.height >= config.dev.stake_activation_height,
+            'staked_balance': 0,
+            'unbonding_balance': 0,
+            'unbonding_height': 0,
+        }
+        if address:
+            address_state = chain_manager.get_optimized_address_state(bytes(address))
+            result.update(staked_balance=int(address_state.staked_balance),
+                          unbonding_balance=int(address_state.unbonding_balance),
+                          unbonding_height=int(address_state.unbonding_height))
+        return result
+
+    def get_account_proof(self, address, header_hash=None):
+        chain_manager = self._chain_manager
+        if header_hash:
+            block = chain_manager.get_block(bytes(header_hash))
+        else:
+            block = chain_manager.last_block
+        if block is None:
+            return {'error': 'block_not_found'}
+        tree = chain_manager._state_tree
+        if tree is None:
+            return {'error': 'state_tree_unavailable'}
+        try:
+            proof = tree.prove_at(block.blockheader.state_root, address_key(bytes(address)))
+        except (KeyError, ValueError):
+            return {'error': 'proof_not_available'}
+        return {
+            'found': proof['value'] is not None,
+            'address': bytes(address),
+            'header_hash': block.headerhash,
+            'block_number': block.block_number,
+            'state_root': block.blockheader.state_root,
+            'value': proof['value'],
+            'siblings': proof['siblings'],
+        }
+
+    def get_state_snapshot_page(self, header_hash=None, after=b'', limit=100):
+        chain_manager = self._chain_manager
+        tip = chain_manager.last_block
+        limit = min(max(int(limit), 1), 1000)
+        if header_hash and bytes(header_hash) != tip.headerhash:
+            block = chain_manager.get_block(bytes(header_hash))
+            archived = None
+            if block is not None:
+                path = snapshot_path(config.user.qsc_dir, block.block_number)
+                try:
+                    archived = read_snapshot_file(path)
+                except (OSError, ValueError):
+                    archived = None
+            if archived is None or archived.get('header_hash') != bytes(header_hash).hex():
+                return None
+            return snapshot_page_from_dict(archived, bytes(after), limit)
+        return snapshot_page(chain_manager._state, tip, bytes(after), limit)
+
 
     def get_blockheader_and_metadata(self, block_number=0) -> Tuple:
         return self._chain_manager.get_blockheader_and_metadata(block_number)

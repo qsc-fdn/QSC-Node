@@ -8,12 +8,15 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
+from qsc.generated import qsclegacy_pb2
 
 
 class TransferTransaction(Transaction):
+
     """
     SimpleTransaction for the transaction of QRL from one wallet to another.
     """
+    legacy_type = qsclegacy_pb2.LegacyMessage.TX
 
     def __init__(self, protobuf_transaction=None):
         super(TransferTransaction, self).__init__(protobuf_transaction)

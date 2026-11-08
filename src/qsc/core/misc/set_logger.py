@@ -36,6 +36,7 @@ def set_logger(args, sync_state):
     file_handler.setLevel(logging.DEBUG)
     logger.set_colors(not args.no_colors, LOG_FORMAT_CUSTOM)
     logger.set_unhandled_exception_handler()
+    logger.initialize_sentry()
     logger_twisted.enable_twisted_log_observer()
 
 

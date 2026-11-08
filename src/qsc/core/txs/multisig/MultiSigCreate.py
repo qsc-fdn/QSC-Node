@@ -8,12 +8,15 @@ from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.crypto.misc import sha256
+from qsc.generated import qsclegacy_pb2
 
 
 class MultiSigCreate(Transaction):
+
     """
     MultiSigCreate for the creation of multi sig wallet.
     """
+    legacy_type = qsclegacy_pb2.LegacyMessage.MC
 
     def __init__(self, protobuf_transaction=None):
         super(MultiSigCreate, self).__init__(protobuf_transaction)

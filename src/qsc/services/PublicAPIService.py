@@ -1,7 +1,6 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-import json
 import traceback
 from collections import OrderedDict
 import os
@@ -9,15 +8,16 @@ from statistics import variance, mean
 import threading
 
 import grpc
+from limits import RateLimitItemPerSecond
+from limits.storage import MemoryStorage
+from limits.strategies import MovingWindowRateLimiter
 
 from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor
 from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
-from qsc.core.state_commitment import address_key
-from qsc.core.state_snapshot import snapshot_page, snapshot_page_from_dict
 from qsc.core.AddressState import AddressState
-from qsc.core.misc import logger, ntp
+from qsc.core.misc import logger
 from qsc.core.qrlnode import QRLNode
 from qsc.core.txs.Transaction import Transaction, CODEMAP
 from qsc.crypto.misc import address_is_well_formed
@@ -35,10 +35,11 @@ class PublicAPIService(PublicAPIServicer):
     # TODO: Separate the Service from the node model
     def __init__(self, qrlnode: QRLNode):
         self.qrlnode = qrlnode
-        self._tx_rate_limiter = OrderedDict()
-        self._tx_rate_limiter_lock = threading.Lock()
-        self._ots_rate_limiter = OrderedDict()
-        self._ots_rate_limiter_lock = threading.Lock()
+        self._rate_storage = MemoryStorage()
+        self._rate_limiter = MovingWindowRateLimiter(self._rate_storage)
+        self._tx_rate_ips = OrderedDict()
+        self._ots_rate_ips = OrderedDict()
+        self._rate_limiter_lock = threading.Lock()
 
     @staticmethod
     def _peer_ip(context) -> str:
@@ -47,51 +48,32 @@ class PublicAPIService(PublicAPIServicer):
         except Exception:
             return 'unknown'
 
-    @staticmethod
-    def _rate_limit_ok(store, lock, peer_ip: str, now: int,
-                       limit: int, window: int, max_ips: int) -> bool:
-        with lock:
-            existing = store.get(peer_ip)
-            if existing is not None:
-                count, window_start = existing
-                if now - window_start >= window:
-                    count, window_start = 0, now
+    def _rate_limit_ok(self, namespace, store, peer_ip, limit, window, max_ips):
+        if limit <= 0 or max_ips <= 0:
+            return False
+        item = RateLimitItemPerSecond(limit, max(1, window))
+        with self._rate_limiter_lock:
+            if peer_ip not in store:
+                if len(store) >= max_ips:
+                    expired = [ip for ip in store if self._rate_storage.get_expiry(
+                        item.key_for(namespace, ip)) <= 0]
+                    for ip in expired:
+                        store.pop(ip, None)
+                if len(store) >= max_ips:
+                    old_ip, _ = store.popitem(last=False)
+                    self._rate_storage.clear(item.key_for(namespace, old_ip))
+                store[peer_ip] = None
+            store.move_to_end(peer_ip)
+            return self._rate_limiter.hit(item, namespace, peer_ip)
 
-                if count >= limit:
-                    return False
-
-                store[peer_ip] = [count + 1, window_start]
-                store.move_to_end(peer_ip)
-                return True
-
-            # New IP path: prune expired windows only when at capacity.
-            if len(store) >= max_ips:
-                expired_ips = [
-                    ip
-                    for ip, (_, window_start) in store.items()
-                    if now - window_start >= window
-                ]
-                for ip in expired_ips:
-                    store.pop(ip, None)
-
-            # Still full after pruning: evict one least-recently-used entry.
-            if len(store) >= max_ips:
-                store.popitem(last=False)
-
-            if 0 >= limit:
-                return False
-
-            store[peer_ip] = [1, now]
-            return True
-
-    def _check_and_update_tx_rate_limit(self, peer_ip: str, now: int) -> bool:
-        return self._rate_limit_ok(self._tx_rate_limiter, self._tx_rate_limiter_lock, peer_ip, now,
+    def _check_and_update_tx_rate_limit(self, peer_ip: str) -> bool:
+        return self._rate_limit_ok('tx', self._tx_rate_ips, peer_ip,
                                    config.user.public_api_tx_push_rate_limit,
                                    config.user.public_api_tx_push_rate_limit_window,
                                    config.user.public_api_tx_push_rate_limit_max_ips)
 
-    def _check_and_update_ots_rate_limit(self, peer_ip: str, now: int) -> bool:
-        return self._rate_limit_ok(self._ots_rate_limiter, self._ots_rate_limiter_lock, peer_ip, now,
+    def _check_and_update_ots_rate_limit(self, peer_ip: str) -> bool:
+        return self._rate_limit_ok('ots', self._ots_rate_ips, peer_ip,
                                    config.user.public_api_ots_rate_limit,
                                    config.user.public_api_ots_rate_limit_window,
                                    config.user.public_api_ots_rate_limit_max_ips)
@@ -121,38 +103,28 @@ class PublicAPIService(PublicAPIServicer):
 
     def GetFinalityCertificate(self, request: qsc_pb2.GetFinalityCertificateReq,
                                context) -> qsc_pb2.GetFinalityCertificateResp:
-        chain_manager = self.qrlnode._chain_manager
-        finalized = chain_manager.finalized_height()
-        height = int(request.height) if request.height else finalized
-        response = qsc_pb2.GetFinalityCertificateResp(finalized_height=finalized)
-        if height <= 0 or height > finalized:
-            return response
-        block = chain_manager.get_block_by_number(height)
-        if block is None:
-            return response
-        response.block_number = height
-        response.header_hash = bytes(block.headerhash)
-        response.state_root = bytes(block.blockheader.state_root)
-        return response
+        certificate = self.qrlnode.get_finality_certificate(request.height)
+        return qsc_pb2.GetFinalityCertificateResp(
+            finalized_height=certificate['finalized_height'],
+            block_number=certificate['block_number'],
+            header_hash=certificate['header_hash'],
+            state_root=certificate['state_root'])
 
 
     @GrpcExceptionWrapper(qsc_pb2.GetStakingInfoResp)
     def GetStakingInfo(self, request: qsc_pb2.GetStakingInfoReq,
                        context) -> qsc_pb2.GetStakingInfoResp:
-        chain_manager = self.qrlnode._chain_manager
-        response = qsc_pb2.GetStakingInfoResp(
+        info = self.qrlnode.get_staking_info(request.address)
+        return qsc_pb2.GetStakingInfoResp(
             address=bytes(request.address),
             min_stake=int(config.dev.finality_min_stake),
             unbonding_blocks=int(config.dev.stake_unbonding_blocks),
             activation_height=int(config.dev.stake_activation_height),
-            finalized_height=chain_manager.finalized_height(),
-            activated=chain_manager.height >= config.dev.stake_activation_height)
-        if request.address:
-            address_state = chain_manager.get_optimized_address_state(bytes(request.address))
-            response.staked_balance = int(address_state.staked_balance)
-            response.unbonding_balance = int(address_state.unbonding_balance)
-            response.unbonding_height = int(address_state.unbonding_height)
-        return response
+            finalized_height=info['finalized_height'],
+            activated=info['activated'],
+            staked_balance=info['staked_balance'],
+            unbonding_balance=info['unbonding_balance'],
+            unbonding_height=info['unbonding_height'])
 
     @GrpcExceptionWrapper(qsc_pb2.GetKnownPeersResp)
     def GetKnownPeers(self, request: qsc_pb2.GetKnownPeersReq, context) -> qsc_pb2.GetKnownPeersResp:
@@ -263,8 +235,7 @@ class PublicAPIService(PublicAPIServicer):
         answer = qsc_pb2.PushTransactionResp()
 
         peer_ip = self._peer_ip(context)
-        current_time = ntp.getTime()
-        if not self._check_and_update_tx_rate_limit(peer_ip, current_time):
+        if not self._check_and_update_tx_rate_limit(peer_ip):
             answer.error_description = 'rate limit exceeded'
             answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
             return answer
@@ -664,36 +635,28 @@ class PublicAPIService(PublicAPIServicer):
                 context.set_details('address is required')
             return response
 
-        chain_manager = self.qrlnode._chain_manager
-        if request.header_hash:
-            block = chain_manager.get_block(bytes(request.header_hash))
-        else:
-            block = chain_manager.last_block
-        if block is None:
+        proof = self.qrlnode.get_account_proof(request.address, request.header_hash)
+        if proof.get('error') == 'block_not_found':
             if context is not None:
                 context.set_code(grpc.StatusCode.NOT_FOUND)
                 context.set_details('block not found')
             return response
-
-        tree = chain_manager._state_tree
-        if tree is None:
+        if proof.get('error') == 'state_tree_unavailable':
             if context is not None:
                 context.set_code(grpc.StatusCode.UNAVAILABLE)
                 context.set_details('state tree is not available')
             return response
-
-        try:
-            proof = tree.prove_at(block.blockheader.state_root, address_key(bytes(request.address)))
-        except (KeyError, ValueError):
+        if proof.get('error') == 'proof_not_available':
             if context is not None:
                 context.set_code(grpc.StatusCode.NOT_FOUND)
                 context.set_details('state proof is not available for this block')
             return response
-        response.found = proof['value'] is not None
-        response.address = bytes(request.address)
-        response.header_hash = block.headerhash
-        response.block_number = block.block_number
-        response.state_root = block.blockheader.state_root
+
+        response.found = proof['found']
+        response.address = proof['address']
+        response.header_hash = proof['header_hash']
+        response.block_number = proof['block_number']
+        response.state_root = proof['state_root']
         if proof['value'] is not None:
             response.value = proof['value']
         response.siblings.extend(proof['siblings'])
@@ -702,29 +665,13 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetStateSnapshotResp)
     def GetStateSnapshot(self, request: qsc_pb2.GetStateSnapshotReq, context) -> qsc_pb2.GetStateSnapshotResp:
         logger.debug("[PublicAPI] GetStateSnapshot")
-        chain_manager = self.qrlnode._chain_manager
-        tip = chain_manager.last_block
-        limit = request.limit or 100
-        limit = min(max(int(limit), 1), 1000)
-        if request.header_hash and bytes(request.header_hash) != tip.headerhash:
-            block = chain_manager.get_block(bytes(request.header_hash))
-            archived = None
-            if block is not None:
-                path = os.path.join(config.user.qsc_dir, 'state_snapshots',
-                                    '%d.json' % block.block_number)
-                try:
-                    with open(path) as snapshot_file:
-                        archived = json.load(snapshot_file)
-                except (OSError, ValueError):
-                    archived = None
-            if archived is None or archived.get('header_hash') != bytes(request.header_hash).hex():
-                if context is not None:
-                    context.set_code(grpc.StatusCode.NOT_FOUND)
-                    context.set_details('snapshot is not available for this block')
-                return qsc_pb2.GetStateSnapshotResp()
-            page = snapshot_page_from_dict(archived, bytes(request.after), limit)
-        else:
-            page = snapshot_page(chain_manager._state, tip, bytes(request.after), limit)
+        page = self.qrlnode.get_state_snapshot_page(
+            request.header_hash, request.after, request.limit or 100)
+        if page is None:
+            if context is not None:
+                context.set_code(grpc.StatusCode.NOT_FOUND)
+                context.set_details('snapshot is not available for this block')
+            return qsc_pb2.GetStateSnapshotResp()
 
         response = qsc_pb2.GetStateSnapshotResp()
         response.header_hash = page['header_hash']
@@ -761,7 +708,7 @@ class PublicAPIService(PublicAPIServicer):
         # The signature-derived fallback scans the whole address history, so
         # rate-limit this unauthenticated endpoint to avoid turning that into a
         # cheap DoS vector.
-        if not self._check_and_update_ots_rate_limit(self._peer_ip(context), ntp.getTime()):
+        if not self._check_and_update_ots_rate_limit(self._peer_ip(context)):
             context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
             context.set_details('rate limit exceeded')
             return qsc_pb2.GetOTSResp()

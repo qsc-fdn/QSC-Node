@@ -55,3 +55,9 @@ MANIFEST
 
 # P2P identity secret
 p2p_identity.json
+
+# Hypothesis test database
+.hypothesis/
+
+# Local security scan output
+security-reports/
