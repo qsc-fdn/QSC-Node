@@ -23,6 +23,7 @@ This installs the following console scripts:
 * ``qsc-grpcproxy`` — gRPC/JSON-RPC proxy for mining pools
 * ``qsc-measure`` — PoW hashrate measurement utility
 * ``qsc-deploy`` — cross-platform Docker node lifecycle helper
+* ``qsc-dashboard`` — read-only local web dashboard for node statistics
 
 Installing dependencies manually
 --------------------------------

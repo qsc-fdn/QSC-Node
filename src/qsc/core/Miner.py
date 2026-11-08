@@ -191,24 +191,12 @@ class Miner:
                              seed_hash=seed_block.headerhash,
                              base_fee=base_fee)
 
-        try:
-            coinbase_tx = Transaction.from_pbdata(block.transactions[0])
-        except Exception:
-            coinbase_tx = None
-        if coinbase_tx is not None:
-            if not self._chain_manager.update_state_container(coinbase_tx, state_container):
-                logger.error("[create_block] Error updating state_container for coinbase")
-                return None
-            if not self._chain_manager.apply_txn(coinbase_tx, state_container):
-                logger.error("[create_block] Failed to apply coinbase")
-                return None
-            state_root = self._chain_manager.compute_state_root_from_container(
-                block, state_container)
-        else:
-            state_root = self._chain_manager.compute_block_state_root(block)
-        if not isinstance(state_root, (bytes, bytearray)):
-            state_root = self._chain_manager.compute_block_state_root(block)
-        if state_root is None:
+        # Re-apply the complete block in canonical order (coinbase first, then
+        # transactions). Applying the transfer before the coinbase can reorder
+        # paginated transaction hashes for the miner's own address and produce
+        # a state root that block application rejects.
+        state_root = self._chain_manager.compute_block_state_root(block)
+        if not isinstance(state_root, (bytes, bytearray)) or state_root is None:
             logger.error("[create_block] Failed to compute the state root")
             return None
         block.set_state_root(dev_config, state_root)
