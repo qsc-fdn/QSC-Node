@@ -162,6 +162,9 @@ class UserConfig(object):
         self.genesis_prev_headerhash = b'in the middle of every difficulty lies opportunity' # b'The sleeper must awaken'
         self.genesis_timestamp = 1728271369 # changed
         self.genesis_difficulty = 600000  # ~10 kH/s -> 60s blocks at launch
+        # Set by main() from --network-type. Unset in tools/tests so they can
+        # infer the network from an unmodified genesis file.
+        self.network_type = None
 
         # Default configuration
         self.mining_enabled = False
