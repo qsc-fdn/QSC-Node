@@ -137,6 +137,9 @@ def main():
         logger.error('Invalid configuration: %s', exc)
         return False
 
+    # The CLI, not config.yml, decides which packaged genesis is authoritative.
+    config.user.network_type = args.network_type
+
     violations = validate_api_security(config.user)
     if violations:
         for violation in violations:
