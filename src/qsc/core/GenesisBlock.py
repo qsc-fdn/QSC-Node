@@ -78,6 +78,17 @@ class GenesisBlock(Block, metaclass=Singleton):
         Parse(genesisBlock_json, tmp_block)
         super(GenesisBlock, self).__init__(tmp_block)
 
+        if not _CUSTOM_GENESIS_ALLOWED:
+            expected = config.genesis_header_hashes.get(network_type)
+            if expected is not None:
+                stored = bytes(self.headerhash)
+                computed = bytes(self.blockheader.generate_headerhash(config.dev))
+                if stored != expected or computed != expected:
+                    raise ValueError(
+                        'refusing to start: %s genesis does not match the pinned release '
+                        'hash (stored=%s computed=%s expected=%s)'
+                        % (network_type, stored.hex(), computed.hex(), expected.hex()))
+
     @property
     def transactions(self):
         return self._data.transactions
