@@ -6,11 +6,11 @@ from abc import ABCMeta, abstractmethod
 from math import log, floor
 
 from google.protobuf.json_format import MessageToJson, Parse
-from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
 from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature as slhdsa_validate_signature, SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE
 
-from qsc.core import config
+from qsc.core import chainid, config, key_rotation
 from qsc.core.State import State
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.StateContainer import StateContainer
@@ -18,7 +18,6 @@ from qsc.core.misc import logger
 from qsc.core.txs import build_tx as main_build_tx
 from qsc.crypto.misc import sha256
 from qsc.generated import qsc_pb2
-from qsc.crypto.xmss import XMSS
 
 CODEMAP = {
     'transfer': 1,
@@ -35,7 +34,11 @@ CODEMAP = {
     'unstake': 12,
     'withdraw_stake': 13,
     'slash': 14,
+    'register_validator': 15,
 }
+
+
+TX_SIGNING_DOMAIN = b'QSC-TX-V2'
 
 
 class Transaction(object, metaclass=ABCMeta):
@@ -51,6 +54,8 @@ class Transaction(object, metaclass=ABCMeta):
         self._data_hash_value = None
         self._txhash_key = None
         self._txhash_value = None
+        self._signable_key = None
+        self._signable_value = None
 
     def __lt__(self, tx):
         if self.fee < tx.fee:
@@ -121,14 +126,19 @@ class Transaction(object, metaclass=ABCMeta):
         # SLH-DSA is stateless: there is no one-time-signature index.
         if is_slhdsa_pk(self.PK):
             return None
-        return self.get_ots_from_signature(self.signature)
+        # The signature starts with the OTS index: 4 bytes for XMSS and 3 for
+        # XMSS^MT (tree height 20). Read the width from the key descriptor, not
+        # from the address, so the rule works for any address format.
+        index_bytes = 3 if len(self.PK) == 67 and (self.PK[0] >> 4) == 1 else 4
+        return self.get_ots_from_signature(self.signature, index_bytes)
 
     @staticmethod
-    def get_ots_from_signature(signature):
+    def get_ots_from_signature(signature, index_bytes=4):
         try:
-            return int(bin2hstr(signature[0:4]), 16)
+            return int(bin2hstr(signature[0:index_bytes]), 16)
         except ValueError:
-            raise ValueError('OTS Key Index: First 4 bytes of signature are invalid')
+            raise ValueError('OTS Key Index: the first {} bytes of the signature are '
+                             'invalid'.format(index_bytes))
 
     @staticmethod
     def calc_allowed_decimals(value):
@@ -175,8 +185,23 @@ class Transaction(object, metaclass=ABCMeta):
     def update_txhash(self):
         self._data.transaction_hash = self.generate_txhash()
 
-    def generate_txhash(self):
-        key = (self.get_data_hash(), bytes(self.signature), bytes(self.PK))
+    def _payload_hash(self, chain_id=None) -> bytes:
+        """Payload hash under a given signing chain ID.
+
+        Only the staking transactions bind the chain discriminator into their
+        payload; every other payload is chain-independent.
+        """
+        return self.get_data_hash()
+
+    def generate_txhash(self, chain_id=None):
+        if getattr(config.user, 'tx_signing_domain_enabled', True):
+            nonce = self.nonce.to_bytes(8, byteorder='big', signed=False)
+            key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), nonce)
+            if key != self._txhash_key:
+                self._txhash_key = key
+                self._txhash_value = sha256(key[0] + key[1] + key[2] + key[3])
+            return self._txhash_value
+        key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK))
         if key != self._txhash_key:
             self._txhash_key = key
             self._txhash_value = sha256(key[0] + key[1] + key[2])
@@ -200,8 +225,38 @@ class Transaction(object, metaclass=ABCMeta):
             self._data_hash_value = sha256(data)
         return self._data_hash_value
 
+    def _signing_chain_id(self, chain_id=None) -> bytes:
+        if chain_id is not None:
+            return bytes(chain_id)
+        return chainid.signing_chain_id(chainid.next_block_height())
+
+    def get_signable_bytes(self, chain_id=None) -> bytes:
+        """Bytes covered by the transaction signature.
+
+        Chain ID, transaction type and nonce are outside the historical
+        get_data_bytes() payload, so bind them here. This prevents signature
+        replay across networks/transaction types and nonce mutation. The chain
+        ID is derived from the genesis block (see qsc.core.chainid).
+        """
+        # Commit the payload hash rather than rebuilding the variable-size
+        # payload on every verification. get_data_hash() is cached per object.
+        chain_id = self._signing_chain_id(chain_id)
+        payload_hash = self._payload_hash(chain_id)
+        tx_type = CODEMAP.get(self.type or '', 0)
+        return (TX_SIGNING_DOMAIN + chain_id + bytes([tx_type]) +
+                self.nonce.to_bytes(8, byteorder='big', signed=False) + payload_hash)
+
+    def get_signable_hash(self, chain_id=None) -> bytes:
+        if not getattr(config.user, 'tx_signing_domain_enabled', True):
+            return self._payload_hash(chain_id)
+        data = self.get_signable_bytes(chain_id)
+        if data != self._signable_key:
+            self._signable_key = data
+            self._signable_value = sha256(data)
+        return self._signable_value
+
     def sign(self, object_with_sign_method):
-        self._data.signature = object_with_sign_method.sign(self.get_data_hash())
+        self._data.signature = object_with_sign_method.sign(self.get_signable_hash())
         self.update_txhash()
 
     def set_affected_address(self, addresses_set: set):
@@ -251,15 +306,16 @@ class Transaction(object, metaclass=ABCMeta):
 
         return True
 
-    def validate(self, verify_signature=True) -> bool:
+    def validate(self, verify_signature=True, height=None) -> bool:
         """
         This method calls validate_or_raise, logs any failure and returns True or False accordingly
         The main purpose is to avoid exceptions and accommodate legacy code
+        :param height: block height the signature is evaluated for (defaults to the next block)
         :return: True is the transaction is valid
         :rtype: bool
         """
         try:
-            self.validate_or_raise(verify_signature)
+            self.validate_or_raise(verify_signature, height)
         except ValueError as e:
             logger.info('[%s] failed validate_tx', bin2hstr(self.txhash))
             logger.warning(str(e))
@@ -299,7 +355,7 @@ class Transaction(object, metaclass=ABCMeta):
                 return False
             return True
 
-        if not self.validate(True):  # It also calls _validate_custom
+        if not self.validate(True, state_container.block_number):  # It also calls _validate_custom
             return False
         if not self.validate_slave(state_container):
             return False
@@ -330,7 +386,14 @@ class Transaction(object, metaclass=ABCMeta):
             # The top config.RESERVED_OTS_KEYS OTS keys of every tree are kept in
             # reserve for the final "transfer all" sweep. A reserved key may only
             # be used by a transaction that drains the spending account.
-            reserved_from = (2 ** OptimizedAddressState.get_height_from_address(addr_from_pk)) - config.RESERVED_OTS_KEYS
+            #
+            # The tree budget is a property of the signing key, so it is read
+            # from the public key's descriptor, never from the address bytes.
+            # The two agree for legacy keys (the address is derived from the
+            # key), and this keeps the rule correct for any future address
+            # format that does not encode the scheme.
+            profile = key_rotation.profile_from_public_key(self.PK)
+            reserved_from = profile.num_signatures - config.RESERVED_OTS_KEYS
             if self.ots_key >= reserved_from and not self._is_final_sweep(state_container):
                 logger.warning('reserved OTS key used by a non-sweeping transaction: invalid tx %s',
                                bin2hstr(self.txhash))
@@ -375,9 +438,11 @@ class Transaction(object, metaclass=ABCMeta):
         return self.addr_from
 
     # TODO: will need state_container
-    def validate_or_raise(self, verify_signature=True) -> bool:
+    def validate_or_raise(self, verify_signature=True, height=None) -> bool:
         """
         This method will validate a transaction and raise exception if problems are found
+        :param height: block height the signature is evaluated for; below the
+                       chain-ID fork height the legacy chain ID is still accepted
         :return: True if the exception is valid, exceptions otherwise
         :rtype: bool
         """
@@ -386,20 +451,25 @@ class Transaction(object, metaclass=ABCMeta):
 
         self._coinbase_filter()
 
-        expected_transaction_hash = self.generate_txhash()
-        if verify_signature and self.txhash != expected_transaction_hash:
-            logger.warning('Invalid Transaction hash')
-            logger.warning('Expected Transaction hash %s', bin2hstr(expected_transaction_hash))
-            logger.warning('Found Transaction hash %s', bin2hstr(self.txhash))
-            raise ValueError("Invalid Transaction Hash")
-
         if verify_signature:
-            if is_slhdsa_pk(self.PK):
-                valid = slhdsa_validate_signature(self.get_data_hash(), self.signature, self.PK)
-            else:
-                valid = XMSS.validate_signature(self.get_data_hash(), self.signature, self.PK)
-            if not valid:
-                raise ValueError("Invalid signature")
+            chain_ids = chainid.verification_chain_ids(height)
+            expected_hashes = {self.generate_txhash(chain_id) for chain_id in chain_ids}
+            if self.txhash not in expected_hashes:
+                logger.warning('Invalid Transaction hash')
+                logger.warning('Expected Transaction hash %s',
+                               bin2hstr(self.generate_txhash(chain_ids[0])))
+                logger.warning('Found Transaction hash %s', bin2hstr(self.txhash))
+                raise ValueError("Invalid Transaction Hash")
+
+            for chain_id in chain_ids:
+                signable_hash = self.get_signable_hash(chain_id)
+                if is_slhdsa_pk(self.PK):
+                    valid = slhdsa_validate_signature(signable_hash, self.signature, self.PK)
+                else:
+                    valid = False
+                if valid:
+                    return True
+            raise ValueError("Invalid signature")
 
         return True
 

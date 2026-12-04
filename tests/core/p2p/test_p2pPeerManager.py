@@ -7,8 +7,7 @@ import time
 from unittest import TestCase
 
 from unittest.mock import Mock, PropertyMock, patch
-from pyqrllib.pyqrllib import hstr2bin
-from pyqryptonight.pyqryptonight import StringToUInt256
+from qsc.crypto.qrllib_compat import hstr2bin
 
 import unittest.mock as mock
 from qsc.core import config
@@ -242,45 +241,44 @@ class TestP2PPeerManager(TestCase):
             self.peer_manager.handle_version(channel, message)
             channel.loseConnection.assert_any_call()
 
-    def test_get_better_difficulty(self):
+    def test_get_better_chain(self):
         """
-        Returns the P2PProtocol that has a higher cumulative difficulty than our node.
-        Should not take any other variable into account,including block_number or timestamp.
-        Also updates the 'best seen cumulative difficulty' variable.
+        Returns the P2PProtocol with the highest finalized height, tie-broken
+        by block number. Timestamp and cumulative difficulty are ignored.
         """
-        test_cumulative_difficulty = StringToUInt256('5000')
+        local = qsc_pb2.NodeChainState(block_number=100, finalized_height=100)
 
         channel_1, channel_2, channel_3 = self.populate_peer_manager()
 
-        self.peer_manager._peer_node_status[channel_1].cumulative_difficulty = bytes(StringToUInt256('5001'))
-        self.peer_manager._peer_node_status[channel_2].cumulative_difficulty = bytes(StringToUInt256('0'))
-        self.peer_manager._peer_node_status[channel_3].cumulative_difficulty = bytes(StringToUInt256('3'))
+        self.peer_manager._peer_node_status[channel_1].finalized_height = 101
+        self.peer_manager._peer_node_status[channel_2].finalized_height = 0
+        self.peer_manager._peer_node_status[channel_3].finalized_height = 0
 
-        self.assertEqual(self.peer_manager.get_better_difficulty(test_cumulative_difficulty), channel_1)
+        self.assertEqual(self.peer_manager.get_better_chain(local), channel_1)
 
-        # But channel_1 has a very old timestamp! doesn't matter.
+        # channel_1 has a very old timestamp! doesn't matter.
         self.peer_manager._peer_node_status[channel_1].timestamp = 1400000000
-        self.assertEqual(self.peer_manager.get_better_difficulty(test_cumulative_difficulty), channel_1)
+        self.assertEqual(self.peer_manager.get_better_chain(local), channel_1)
 
-        # But other nodes have higher blockheight! Doesn't matter
+        # Other nodes have higher blockheight but lower finalized height.
         self.peer_manager._peer_node_status[channel_1].block_number = 1
         self.peer_manager._peer_node_status[channel_2].block_number = 4
         self.peer_manager._peer_node_status[channel_3].block_number = 5
 
-        self.assertEqual(self.peer_manager.get_better_difficulty(test_cumulative_difficulty), channel_1)
+        self.assertEqual(self.peer_manager.get_better_chain(local), channel_1)
 
-    def test_get_better_difficulty_self(self):
+    def test_get_better_chain_self(self):
         """
-        If we have the highest cum-difficulty, this function should return None.
+        If we have the highest finalized height, this function should return None.
         """
-        test_cumulative_difficulty = StringToUInt256('5000')
+        local = qsc_pb2.NodeChainState(block_number=100, finalized_height=100)
         channel_1, channel_2, channel_3 = self.populate_peer_manager()
 
-        self.peer_manager._peer_node_status[channel_1].cumulative_difficulty = bytes(StringToUInt256('49'))
-        self.peer_manager._peer_node_status[channel_2].cumulative_difficulty = bytes(StringToUInt256('4800'))
-        self.peer_manager._peer_node_status[channel_3].cumulative_difficulty = bytes(StringToUInt256('3'))
+        self.peer_manager._peer_node_status[channel_1].finalized_height = 49
+        self.peer_manager._peer_node_status[channel_2].finalized_height = 99
+        self.peer_manager._peer_node_status[channel_3].finalized_height = 3
 
-        self.assertIsNone(self.peer_manager.get_better_difficulty(test_cumulative_difficulty))
+        self.assertIsNone(self.peer_manager.get_better_chain(local))
 
     @patch('qsc.core.p2p.p2pPeerManager.logger', autospec=True)
     def test_handle_peer_list_works(self, logger):

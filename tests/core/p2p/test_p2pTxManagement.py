@@ -202,8 +202,8 @@ class TestP2PTxManagement(TestCase):
         self.tx_manager.new_channel(channel)
 
         # Build a well-formed tx, then give it a malformed PK the way a peer
-        # could. SlaveTransaction.create() validates, and pyqrllib >= 1.3
-        # rejects a height-0 descriptor there, so it cannot build this tx.
+        # could. SlaveTransaction.create() validates, and a height-0 descriptor
+        # is rejected there, so it cannot build this tx.
         alice_xmss = get_alice_xmss()
         tx = SlaveTransaction.create(
             slave_pks=[alice_xmss.pk],
@@ -227,8 +227,8 @@ class TestP2PTxManagementHandlers(TestCase):
     def setUp(self):
         self.channel = Mock(autospec=P2PProtocol)
         self.channel.factory = Mock(autospec=P2PFactory)
-        self.channel.factory.pow = Mock()
-        self.channel.factory.pow.suspend_mining_timestamp = 0
+        self.channel.factory.block_processor = Mock()
+        self.channel.factory.block_processor.suspend_mining_timestamp = 0
         self.channel.factory.master_mr = Mock(autospec=MessageReceipt)
         self.xmss = get_alice_xmss()
 

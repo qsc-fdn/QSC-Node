@@ -1,6 +1,6 @@
 import random
 
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core import config
 from qsc.core.ESyncState import ESyncState
@@ -8,7 +8,6 @@ from qsc.core.txs.Transaction import Transaction
 from qsc.core.messagereceipt import MessageReceipt
 from qsc.core.misc import logger, ntp
 from qsc.core.p2p.p2pObserver import P2PBaseObserver
-from qsc.crypto.xmss import XMSS
 from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature_shape as slhdsa_validate_signature_shape
 from qsc.generated import qsclegacy_pb2
 
@@ -57,7 +56,7 @@ class P2PTxManagement(P2PBaseObserver):
 
         if mr_data.type in (qsclegacy_pb2.LegacyMessage.TX,
                             qsclegacy_pb2.LegacyMessage.FINALITY):
-            if ntp.getTime() < source.factory.pow.suspend_mining_timestamp:
+            if ntp.getTime() < source.factory.block_processor.suspend_mining_timestamp:
                 return
 
             if source.factory._chain_manager.tx_pool.is_full_pending_transaction_pool():
@@ -271,8 +270,8 @@ class P2PTxManagement(P2PBaseObserver):
                 source.loseConnection()
                 return
             if tx.pbdata.WhichOneof('transactionType') != 'slash':
-                if not (slhdsa_validate_signature_shape(tx.signature, tx.PK) if is_slhdsa_pk(tx.PK)
-                        else XMSS.validate_signature_shape(tx.signature, tx.PK)):
+                if not (is_slhdsa_pk(tx.PK)
+                        and slhdsa_validate_signature_shape(tx.signature, tx.PK)):
                     logger.error('%s txn rejected - failed to verify - closing connection', tx_type_str)
                     source.loseConnection()
                     return

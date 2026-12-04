@@ -13,10 +13,12 @@ from typing import Optional
 from time import sleep
 from daemonize import Daemonize
 
-from pyqrllib.pyqrllib import hstr2bin, mnemonic2bin, bin2hstr, QRLHelper
+from qsc.crypto.qrllib_compat import hstr2bin, bin2hstr
 from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
+from qsc.core.misc.grpc_config import channel
+from qsc.core.security import validate_api_security
 from qsc.core.AddressState import AddressState
 from qsc.daemon.helper import logger
 from qsc.daemon.helper.DaemonHelper import WalletDecryptionError, Wallet, UNRESERVED_OTS_INDEX_START
@@ -28,7 +30,6 @@ from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from qsc.crypto.xmss import XMSS
 from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES, XMSS_MT_SCHEME
 
 CONNECTION_TIMEOUT = 30
@@ -54,7 +55,7 @@ def ots_locked(method):
 class WalletD:
     def __init__(self):
         self._wallet_path = os.path.join(config.user.wallet_dir, 'walletd.json')
-        self._public_stub = qsc_pb2_grpc.PublicAPIStub(grpc.insecure_channel(config.user.public_api_server))
+        self._public_stub = qsc_pb2_grpc.PublicAPIStub(channel(config.user.public_api_server))
         self._wallet = None
         self._passphrase = None
         # Reentrant: signing entry points (relay_*/add_new_address_with_slaves)
@@ -277,22 +278,7 @@ class WalletD:
     def add_address_from_seed(self, seed=None) -> str:
         self.authenticate()
 
-        words = seed.split()
-        if len(words) == 34:
-            bin_seed = mnemonic2bin(seed)
-        elif len(seed) == 102:
-            bin_seed = hstr2bin(seed)
-        else:
-            raise ValueError("Invalid Seed")
-
-        address_from_seed = XMSS.from_extended_seed(bin_seed)
-        if self._wallet.get_xmss_by_qaddress(address_from_seed.qaddress, self._passphrase):
-            raise Exception("Address is already in the wallet")
-        self._wallet.append_xmss(address_from_seed)
-        self._encrypt_last_item()
-        self._wallet.save()
-
-        return address_from_seed.qaddress
+        raise ValueError("Seed-based (XMSS) address import is no longer supported")
 
     def list_address(self) -> list:
         self.authenticate()
@@ -988,6 +974,9 @@ class WalletD:
 
 
 def run():
+    violations = validate_api_security(config.user)
+    if violations:
+        raise SystemExit('Refusing to start wallet API: %s' % '; '.join(violations))
     logger.initialize_default(force_console_output=True).setLevel(logging.INFO)
     file_handler = logger.log_to_file()
     file_handler.setLevel(logging.INFO)

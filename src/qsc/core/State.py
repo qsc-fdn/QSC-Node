@@ -5,6 +5,7 @@ from typing import Optional
 
 from qsc.core import config
 from qsc.core.misc import logger, db
+from qsc.core.validator_registry import POS_REGISTRY_ADDRESS
 from qsc.generated import qsc_pb2, qscstateinfo_pb2
 
 
@@ -121,6 +122,9 @@ class State:
     def write_batch(self, batch, sync=False):
         self._db.write_batch(batch, sync)
 
+    def compact(self):
+        self._db.compact()
+
     #########################################
     #########################################
     #########################################
@@ -166,6 +170,26 @@ class State:
 
     def put_fork_state(self, fork_state: qscstateinfo_pb2.ForkState, batch=None):
         self._db.put_raw(b'fork_state', fork_state.SerializeToString(), batch)
+
+    def get_validator_registry(self) -> qsc_pb2.ValidatorRegistry:
+        try:
+            data = self._db.get_raw(POS_REGISTRY_ADDRESS)
+            pbdata = qsc_pb2.ValidatorRegistry()
+            pbdata.ParseFromString(bytes(data))
+            return pbdata
+        except KeyError:
+            return qsc_pb2.ValidatorRegistry()
+        except Exception as e:
+            logger.error('Exception in get_validator_registry')
+            logger.exception(e)
+            return qsc_pb2.ValidatorRegistry()
+
+    def put_validator_registry(self, pbdata: qsc_pb2.ValidatorRegistry, batch=None):
+        if pbdata is None or len(pbdata.entries) == 0:
+            self._db.delete(POS_REGISTRY_ADDRESS, batch)
+        else:
+            self._db.put_raw(POS_REGISTRY_ADDRESS,
+                             pbdata.SerializeToString(deterministic=True), batch)
 
     def get_fork_state(self) -> Optional[qscstateinfo_pb2.ForkState]:
         try:

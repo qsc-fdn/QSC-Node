@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from collections import OrderedDict
 
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 from twisted.internet import reactor
 
 from qsc.core import config
@@ -26,33 +26,30 @@ class ConsensusMechanism(object):
         self.chain_manager = chain_manager
 
 
-class POW(ConsensusMechanism):
+class BlockProcessor(ConsensusMechanism):
     def __init__(self,
                  chain_manager: ChainManager,
                  p2p_factory,
                  sync_state: SyncState,
                  time_provider,
-                 mining_address: bytes,
-                 mining_thread_count):
+                 mining_address: bytes):
 
         super().__init__(chain_manager)
         self.sync_state = sync_state
         self.time_provider = time_provider
 
-        self.miner_toggler = False
         self.mining_address = mining_address
 
         self.p2p_factory = p2p_factory  # FIXME: Decouple from p2pFactory. Comms vs node logic
-        self.p2p_factory.pow = self  # FIXME: Temporary hack to keep things working while refactoring
+        self.p2p_factory.block_processor = self  # FIXME: Temporary hack to keep things working while refactoring
 
         self.miner = Miner(self.chain_manager,
                            self.pre_block_logic,
-                           self.mining_address,
-                           mining_thread_count)
+                           self.mining_address)
 
         ########
 
-        self.last_pow_cycle = 0
+        self.last_production_cycle = 0
         self.last_bk_time = 0
         self.last_pb_time = 0
         self.suspend_mining_timestamp = 0
@@ -68,10 +65,9 @@ class POW(ConsensusMechanism):
 
     def start(self):
         self.restart_monitor_bk(80)
-        reactor.callLater(1, self.initialize_pow)
+        reactor.callLater(1, self.initialize_sync)
 
     def _handler_state_unsynced(self):
-        self.miner.cancel()
         self.last_bk_time = ntp.getTime()
         self.restart_unsynced_logic()
 
@@ -79,7 +75,7 @@ class POW(ConsensusMechanism):
         self.last_pb_time = ntp.getTime()
 
     def _handler_state_synced(self):
-        self.last_pow_cycle = ntp.getTime()
+        self.last_production_cycle = ntp.getTime()
         last_block = self.chain_manager.last_block
         self._mine_next(last_block)
 
@@ -112,12 +108,12 @@ class POW(ConsensusMechanism):
     def monitor_bk(self):
         # FIXME: Too many magic numbers / timing constants
         # FIXME: This is obsolete
-        time_diff1 = ntp.getTime() - self.last_pow_cycle
+        time_diff1 = ntp.getTime() - self.last_production_cycle
         if 90 < time_diff1:
             if self.sync_state.state == ESyncState.unsynced:
                 if ntp.getTime() - self.last_bk_time > 120:
-                    self.last_pow_cycle = ntp.getTime()
-                    logger.info(' POW cycle activated by monitor_bk() ')
+                    self.last_production_cycle = ntp.getTime()
+                    logger.info('Block production cycle activated by monitor_bk()')
                     self.update_node_state(ESyncState.synced)
                 reactor.monitor_bk = reactor.callLater(60, self.monitor_bk)
                 return
@@ -129,9 +125,12 @@ class POW(ConsensusMechanism):
 
         reactor.monitor_bk = reactor.callLater(60, self.monitor_bk)
 
-    def initialize_pow(self):
+    def initialize_sync(self):
         reactor.callLater(0, self.update_node_state, ESyncState.synced)
-        reactor.callLater(60, self.monitor_miner)
+        if getattr(config.user, 'pos_enabled', False):
+            reactor.callLater(1, self.monitor_miner)
+        else:
+            reactor.callLater(60, self.monitor_miner)
 
     ##############################################
     ##############################################
@@ -158,7 +157,7 @@ class POW(ConsensusMechanism):
             reactor.unsynced_logic = reactor.callLater(20, self.start_download)
 
     def start_download(self):
-        # FIXME: Why PoW is downloading blocks?
+        # Blocks are downloaded from peers until the node reports synced.
         # add peers and their identity to requested list
         # FMBH
         if self.sync_state.state == ESyncState.synced:
@@ -185,18 +184,10 @@ class POW(ConsensusMechanism):
     ##############################################
 
     def monitor_miner(self):
-        reactor.callLater(15, self.monitor_miner)
-
-        if not config.user.mining_enabled:
-            return
-        if not self.miner.isRunning() or self.miner_toggler:
-            logger.debug('Mine next called by monitor_miner')
-            self.miner_toggler = False
+        interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+        reactor.callLater(interval, self.monitor_miner)
+        if config.user.mining_enabled and self.sync_state.state == ESyncState.synced:
             self._mine_next(self.chain_manager.last_block)
-        elif self.miner.solutionAvailable():
-            self.miner_toggler = True
-        else:
-            self.miner_toggler = False
 
     def add_future_block(self, block):
         self.future_blocks[block.headerhash] = block
@@ -232,8 +223,16 @@ class POW(ConsensusMechanism):
             logger.debug('Inside add_block')
             result = self.chain_manager.add_block(block)
 
+            if result:
+                node = getattr(self.p2p_factory, '_qsc_node', None)
+                finality_manager = getattr(node, 'finality_manager', None)
+                if finality_manager is not None:
+                    finality_manager.note_block(block)
+                    if self.sync_state.state == ESyncState.synced:
+                        finality_manager.vote_tip(block)
+
             logger.debug('trigger_miner %s', self.chain_manager.trigger_miner)
-            if self.chain_manager.trigger_miner:
+            if self.chain_manager.trigger_miner or getattr(config.user, 'pos_enabled', False):
                 logger.debug('try last block')
                 last_block = self.chain_manager.last_block
                 logger.debug('got last block')
@@ -242,11 +241,6 @@ class POW(ConsensusMechanism):
             if not result:
                 logger.debug('Block Rejected %s %s', block.block_number, bin2hstr(block.headerhash))
                 return False
-
-            node = getattr(self.p2p_factory, '_qsc_node', None)
-            finality_manager = getattr(node, 'finality_manager', None)
-            if finality_manager is not None:
-                finality_manager.note_block(block)
 
             reactor.callLater(0, self.broadcast_block, block)
         logger.debug('LOCK - RELEASE - pre_block_logic')
@@ -264,7 +258,7 @@ class POW(ConsensusMechanism):
         return False
 
     def _mine_next(self, parent_block):
-        if ntp.getTime() < self.suspend_mining_timestamp:
+        if ntp.getTime() < self.suspend_mining_timestamp and not config.user.pos_enabled:
             return
 
         if config.user.mining_enabled:
@@ -278,6 +272,3 @@ class POW(ConsensusMechanism):
                                                            parent_difficulty=parent_metadata.block_difficulty,
                                                            dev_config=dev_config)
             logger.info('Mining Block #%s', parent_block.block_number + 1)
-            self.miner.start_mining(parent_block,
-                                    parent_metadata.block_difficulty,
-                                    dev_config)

@@ -1,13 +1,12 @@
 # coding=utf-8
-import functools
 
 from google.protobuf.json_format import MessageToJson, Parse
-from pyqrllib.pyqrllib import shake128, bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core.config import DevConfig, user as user_config
-from qsc.core.formulas import block_reward
+from qsc.core.formulas import block_reward, tail_emission_reward
 from qsc.core.misc import ntp, logger
-from qsc.crypto.Qryptonight import Qryptonight
+from qsc.crypto.misc import sha256
 from qsc.generated import qsc_pb2
 
 
@@ -76,56 +75,21 @@ class BlockHeader(object):
     def mining_nonce(self):
         return self._data.mining_nonce
 
-    @staticmethod
-    def nonce_offset(dev_config: DevConfig):
-        return dev_config.mining_nonce_offset
-
-    @staticmethod
-    def extra_nonce_offset(dev_config: DevConfig):
-        return dev_config.extra_nonce_offset
-
-    def mining_blob(self, dev_config: DevConfig) -> bytes:
-        blob = self.block_number.to_bytes(8, byteorder='big', signed=False) \
-               + self.timestamp.to_bytes(8, byteorder='big', signed=False) \
-               + self.prev_headerhash \
-               + self.block_reward.to_bytes(8, byteorder='big', signed=False) \
-               + self.fee_reward.to_bytes(8, byteorder='big', signed=False) \
-               + self.tx_merkle_root \
-               + (self.state_root or bytes(32)) \
-               + self.base_fee.to_bytes(8, byteorder='big', signed=False)
-
-        # reduce mining blob: 1 byte zero + 4 bytes nonce + 8 bytes extra_nonce by pool + 5 bytes for pool (17 bytes)
-        blob = bytes(shake128(dev_config.mining_blob_size_in_bytes - 18, blob))
-
-        zero = 0
-        blob = zero.to_bytes(1, byteorder='big', signed=False) + blob
-
-        nonce_offset = self.nonce_offset(dev_config)
-        if len(blob) < nonce_offset:
-            raise Exception("Mining blob size below 56 bytes")
-
-        # Now insert mining nonce and extra nonce in offset 56 for compatibility
-        mining_nonce_bytes = \
-            self.mining_nonce.to_bytes(4, byteorder='big', signed=False) + \
-            self.extra_nonce.to_bytes(8, byteorder='big', signed=False) + \
-            zero.to_bytes(5, byteorder='big', signed=False)
-
-        blob = blob[:nonce_offset] + mining_nonce_bytes + blob[nonce_offset:]
-
-        return bytes(blob)
-
-    @staticmethod
-    @functools.lru_cache(maxsize=5)
-    def _get_qryptonight_hash(block_number, seed_height, seed_hash, blob):
-        qn = Qryptonight()
-        qnhash = bytes(qn.hash(block_number, seed_height, seed_hash, blob))
-        return qnhash
+    HEADERHASH_DOMAIN = b'QSC-HEADER-V1'
 
     def generate_headerhash(self, dev_config: DevConfig):
-        return self._get_qryptonight_hash(self.block_number,
-                                          self._seed_height,
-                                          self._seed_hash,
-                                          self.mining_blob(dev_config))
+        # PoS block hash: a plain SHA-256 over the consensus header fields.
+        # PoW nonce/seed/Qryptonight are gone.
+        payload = (self.HEADERHASH_DOMAIN +
+                   self.block_number.to_bytes(8, byteorder='big', signed=False) +
+                   self.timestamp.to_bytes(8, byteorder='big', signed=False) +
+                   self.prev_headerhash +
+                   self.block_reward.to_bytes(8, byteorder='big', signed=False) +
+                   self.fee_reward.to_bytes(8, byteorder='big', signed=False) +
+                   self.tx_merkle_root +
+                   (self.state_root or bytes(32)) +
+                   self.base_fee.to_bytes(8, byteorder='big', signed=False))
+        return sha256(payload)
 
     @staticmethod
     def create(dev_config: DevConfig,
@@ -137,19 +101,23 @@ class BlockHeader(object):
                seed_height: int,
                seed_hash: bytes,
                state_root: bytes = None,
-               base_fee: int = 0):
+               base_fee: int = 0,
+               total_coin_supply: int = None):
         bh = BlockHeader()
         bh._data.block_number = blocknumber
 
         if bh._data.block_number != 0:
-            bh._data.timestamp_seconds = int(ntp.getTime())
-            # If current block timestamp is less than or equals to the previous block timestamp
-            # then set current block timestamp 1 sec higher than prev_timestamp
-            if bh._data.timestamp_seconds <= prev_timestamp:
+            if getattr(user_config, 'deterministic_block_timestamp', False):
                 bh._data.timestamp_seconds = prev_timestamp + 1
-            if bh._data.timestamp_seconds == 0:
-                logger.warning('Failed to get NTP timestamp')
-                return
+            else:
+                bh._data.timestamp_seconds = int(ntp.getTime())
+                # If current block timestamp is less than or equals to the previous block timestamp
+                # then set current block timestamp 1 sec higher than prev_timestamp
+                if bh._data.timestamp_seconds <= prev_timestamp:
+                    bh._data.timestamp_seconds = prev_timestamp + 1
+                if bh._data.timestamp_seconds == 0:
+                    logger.warning('Failed to get NTP timestamp')
+                    return
         else:
             bh._data.timestamp_seconds = prev_timestamp  # Set timestamp for genesis block
 
@@ -159,7 +127,7 @@ class BlockHeader(object):
         bh._data.state_root = bytes(state_root or bytes(32))
         bh._data.base_fee = int(base_fee)
 
-        bh._data.reward_block = bh.block_reward_calc(blocknumber, dev_config)
+        bh._data.reward_block = bh.block_reward_calc(blocknumber, dev_config, total_coin_supply)
 
         if seed_hash is None:
             seed_hash = bytes(32)
@@ -180,29 +148,21 @@ class BlockHeader(object):
         self._data.extra_nonce = extra_nonce
         self._data.hash_header = self.generate_headerhash(dev_config)
 
-    def set_mining_nonce_from_blob(self, blob, dev_config: DevConfig):
-        nonce_offset = self.nonce_offset(dev_config)
-        extra_nonce_offset = self.extra_nonce_offset(dev_config)
-
-        mining_nonce_bytes = blob[nonce_offset: nonce_offset + 4]
-        mining_nonce = int.from_bytes(mining_nonce_bytes, byteorder='big', signed=False)
-
-        extra_nonce_bytes = blob[extra_nonce_offset: extra_nonce_offset + 8]
-        extra_nonce = int.from_bytes(extra_nonce_bytes, byteorder='big', signed=False)
-
-        self.set_nonces(dev_config, mining_nonce, extra_nonce)
-
     @staticmethod
-    def block_reward_calc(block_number, dev_config: DevConfig):
+    def block_reward_calc(block_number, dev_config: DevConfig, total_coin_supply: int = None):
         """
         return block reward for the block_n
         :return:
         """
         if block_number == 0:
             return dev_config.supplied_coins
-        return int(block_reward(block_number, dev_config))
+        reward = int(block_reward(block_number, dev_config))
+        if total_coin_supply is not None:
+            reward += int(tail_emission_reward(total_coin_supply, dev_config))
+        return reward
 
-    def validate(self, fee_reward, coinbase_amount, tx_merkle_root, dev_config: DevConfig):
+    def validate(self, fee_reward, coinbase_amount, tx_merkle_root, dev_config: DevConfig,
+                 total_coin_supply: int = None, genesis_timestamp: int = None):
         current_time = ntp.getTime()
         allowed_timestamp = current_time + dev_config.block_lead_timestamp
         if self.timestamp > allowed_timestamp:
@@ -211,9 +171,14 @@ class BlockHeader(object):
             logger.warning('threshold timestamp %s', allowed_timestamp)
             return False
 
-        if self.timestamp < user_config.genesis_timestamp:
+        # The genesis timestamp is part of the chain, not a local setting: use
+        # the timestamp committed in block 0 so every node applies the same
+        # lower bound. Fall back to the configured value for genesis itself.
+        if genesis_timestamp is None:
+            genesis_timestamp = user_config.genesis_timestamp
+        if self.timestamp < genesis_timestamp:
             logger.warning('Timestamp lower than genesis timestamp')
-            logger.warning('Genesis Timestamp %s', user_config.genesis_timestamp)
+            logger.warning('Genesis Timestamp %s', genesis_timestamp)
             logger.warning('Block Timestamp %s', self.timestamp)
             return False
 
@@ -224,7 +189,7 @@ class BlockHeader(object):
             logger.warning('Headerhash false for block: failed validation')
             return False
 
-        if self.block_reward != self.block_reward_calc(self.block_number, dev_config):
+        if self.block_reward != self.block_reward_calc(self.block_number, dev_config, total_coin_supply):
             logger.warning('Block reward incorrect for block: failed validation')
             return False
 
@@ -268,18 +233,6 @@ class BlockHeader(object):
         pbdata = qsc_pb2.BlockHeader()
         Parse(json_data, pbdata)
         return BlockHeader(pbdata)
-
-    def verify_blob(self, blob: bytes, dev_config: DevConfig) -> bool:
-        mining_nonce_offset = dev_config.mining_nonce_offset
-        blob = blob[:mining_nonce_offset] + blob[mining_nonce_offset + 17:]
-
-        actual_blob = self.mining_blob(dev_config)
-        actual_blob = actual_blob[:mining_nonce_offset] + actual_blob[mining_nonce_offset + 17:]
-
-        if blob != actual_blob:
-            return False
-
-        return True
 
     def to_json(self):
         # FIXME: Remove once we move completely to protobuf

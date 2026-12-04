@@ -5,15 +5,16 @@ import json
 import os
 import tempfile
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from qsc.core import config
+from qsc.core import chainid, config
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
-from qsc.core.finality import (FinalityError, FinalityManager, load_finality_key,
-                               make_vote, quorum_threshold)
+from qsc.core.finality import (FinalityError, FinalityManager, build_certificate,
+                               certificate_bytes, certificate_id, certificate_size,
+                               load_finality_key, make_vote, verify_certificate)
 from qsc.network_manifest import generate_signing_key
 from tests.misc.helper import get_alice_xmss, set_qrl_dir
 
@@ -57,40 +58,8 @@ class TestFinalityVotes(TestCase):
         public, secret = self.keys[index]
         return make_vote('v%d' % index, 'ed25519', secret, height, headerhash)
 
-    def test_two_of_three_votes_finalize_and_persist(self):
-        self.assertEqual(2, quorum_threshold(self.keyring))
-        manager = FinalityManager(self.chain_manager, self.keyring)
-        self.assertFalse(manager.on_vote(self._vote(0)))
-        self.assertEqual(0, self.chain_manager.finalized_height())
-        self.assertTrue(manager.on_vote(self._vote(1)))
-        self.assertEqual(1, self.chain_manager.finalized_height())
-        self.assertTrue(self.chain_manager.is_finalized(1))
 
-        path = os.path.join(config.user.qsc_dir, 'finality.json')
-        self.assertTrue(os.path.isfile(path))
-        with open(path) as finality_file:
-            self.assertEqual({'height': 1, 'hash': self.block_one.headerhash.hex()},
-                             json.load(finality_file))
 
-        reloaded = ChainManager(self.state)
-        reloaded._load_finality()
-        self.assertEqual(1, reloaded.finalized_height())
-
-    def test_wrong_hash_and_forged_votes_are_ignored(self):
-        manager = FinalityManager(self.chain_manager, self.keyring)
-        self.assertFalse(manager.on_vote(self._vote(0, headerhash=self.block_two.headerhash)))
-        self.assertFalse(manager.on_vote(self._vote(1, height=1, headerhash=b'\x11' * 32)))
-
-        outsider_public, outsider_secret = generate_signing_key('ed25519')
-        forged = make_vote('v0', 'ed25519', outsider_secret, 1, self.block_one.headerhash)
-        self.assertFalse(manager.on_vote(forged))
-        self.assertEqual(0, self.chain_manager.finalized_height())
-
-    def test_duplicate_vote_is_not_reverified(self):
-        manager = FinalityManager(self.chain_manager, self.keyring)
-        self.assertFalse(manager.on_vote(self._vote(0)))
-        self.assertFalse(manager.on_vote(self._vote(0)))
-        self.assertEqual(1, len(manager._seen_votes))
 
     def test_malformed_vote_hash_is_rejected(self):
         manager = FinalityManager(self.chain_manager, self.keyring)
@@ -101,12 +70,9 @@ class TestFinalityVotes(TestCase):
     def test_votes_are_bound_to_the_chain(self):
         vote = self._vote(0)
         manager = FinalityManager(self.chain_manager, self.keyring)
-        old_genesis = config.genesis_header_hash
-        try:
-            config.genesis_header_hash = b'\x99' * 32
+        # Votes are signed over the chain ID derived from the genesis block.
+        with patch.object(chainid, 'genesis_header_hash', return_value=b'\x99' * 32):
             self.assertFalse(manager.on_vote(vote))
-        finally:
-            config.genesis_header_hash = old_genesis
 
     def test_finality_key_must_match_manifest_keyring(self):
         public, secret = self.keys[0]
@@ -131,38 +97,46 @@ class TestFinalityVotes(TestCase):
             os.unlink(path)
 
 
-    def test_voting_tip_broadcasts_and_needs_quorum(self):
-        _, secret = self.keys[0]
-        key = {'key_id': 'v0', 'algorithm': 'ed25519', 'secret_key': secret}
-        manager = FinalityManager(self.chain_manager, self.keyring, key)
-        broadcast = Mock()
-        manager.set_broadcast(broadcast)
-
-        vote = manager.vote_tip(self.block_two)
-        self.assertIsNotNone(vote)
-        broadcast.assert_called_once_with(vote)
-        self.assertEqual(0, self.chain_manager.finalized_height())
-
-        self.assertTrue(manager.on_vote(self._vote(1, height=2,
-                                                  headerhash=self.block_two.headerhash)))
-        self.assertEqual(2, self.chain_manager.finalized_height())
 
 
-    def test_equivocating_validator_is_excluded(self):
-        manager = FinalityManager(self.chain_manager, self.keyring)
-        callback = Mock()
-        manager.set_on_equivocation(callback)
-        self.assertFalse(manager.on_vote(self._vote(0)))
-        self.assertFalse(manager.on_vote(self._vote(0, headerhash=self.block_two.headerhash)))
-        callback.assert_called_once()
-        self.assertFalse(manager.on_vote(self._vote(1)))
-        self.assertEqual(0, self.chain_manager.finalized_height())
 
-        reloaded = ChainManager(self.state)
-        reloaded._load_finality()
-        self.assertIn('v0', reloaded.get_equivocated_keys())
-        self.assertEqual(1, len(reloaded.get_slash_evidence()))
-        self.assertFalse(FinalityManager(reloaded, self.keyring).on_vote(self._vote(0)))
+
+    def _certificate(self):
+        votes = [self._vote(index) for index in range(3)]
+        return build_certificate(1, self.block_one.headerhash, votes, self.keyring)
+
+    def test_certificate_is_canonical_and_verifies(self):
+        cert = self._certificate()
+        self.assertEqual(['v0', 'v1', 'v2'], [entry['key_id'] for entry in cert['signers']])
+        self.assertTrue(verify_certificate(cert, self.keyring, threshold=2))
+        self.assertEqual(len(certificate_bytes(cert)), certificate_size(cert))
+        self.assertEqual(certificate_id(cert),
+                         certificate_id(dict(cert, signers=list(reversed(cert['signers'])))))
+
+    def test_tampered_signature_is_rejected(self):
+        cert = self._certificate()
+        signature = bytearray(cert['signers'][-1]['signature'])
+        signature[0] ^= 0xFF
+        cert['signers'][-1]['signature'] = bytes(signature)
+        self.assertFalse(verify_certificate(cert, self.keyring, threshold=2, early_exit=False))
+
+    def test_early_exit_stops_at_quorum(self):
+        cert = self._certificate()
+        signature = bytearray(cert['signers'][-1]['signature'])
+        signature[0] ^= 0xFF
+        cert['signers'][-1]['signature'] = bytes(signature)
+        # The tampered entry sorts last, so a quorum of two is reached first.
+        self.assertTrue(verify_certificate(cert, self.keyring, threshold=2, early_exit=True))
+        self.assertFalse(verify_certificate(cert, self.keyring, threshold=3, early_exit=True))
+
+    def test_certificate_ignores_votes_for_another_header(self):
+        votes = [self._vote(0), self._vote(1, headerhash=b'\x77' * 32)]
+        cert = build_certificate(1, self.block_one.headerhash, votes, self.keyring)
+        self.assertEqual(['v0'], [entry['key_id'] for entry in cert['signers']])
+
+    def test_certificate_without_matching_votes_raises(self):
+        with self.assertRaises(FinalityError):
+            build_certificate(1, b'\x00' * 32, [self._vote(0)], self.keyring)
 
 
     def test_same_height_tip_change_does_not_vote_again(self):

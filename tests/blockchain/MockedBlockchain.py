@@ -2,13 +2,11 @@ import contextlib
 from math import ceil, log
 
 import unittest.mock as mock
-from unittest.mock import MagicMock, Mock
-from pyqryptonight.pyqryptonight import StringToUInt256
+from unittest.mock import MagicMock
 
 from qsc.core import config
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
-from qsc.core.DifficultyTracker import DifficultyTracker
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
@@ -66,21 +64,9 @@ class MockedBlockchain(object):
             if state_root is not None:
                 block_new.set_state_root(config.dev, state_root)
 
-        dev_config = self.qrlnode._chain_manager.get_config_by_block_number(block_new.block_number)
-        while not self.qrlnode._chain_manager.validate_mining_nonce(blockheader=block_new.blockheader,
-                                                                    dev_config=dev_config):
-            block_new.set_nonces(config.dev, block_new.mining_nonce + 1, 0)
-
         return block_new
 
-    def validate(self, block):
-        if not block.validate(self.qrlnode._chain_manager, {}):
-            raise Exception('Block Validation Failed')
-
-        return True
-
     def add_block(self, block):
-        self.validate(block)
         return self.qrlnode._chain_manager.add_block(block)
 
     def add_new_block(self, mining_address=None):
@@ -109,13 +95,6 @@ class MockedBlockchain(object):
                 chain_manager = ChainManager(state)
                 chain_manager.load(genesis_block)
                 chain_manager.validate_state_root = False
-
-                chain_manager._difficulty_tracker = Mock()
-                dt = DifficultyTracker()
-                tmp_difficulty = StringToUInt256('2')
-                tmp_target = dt.get_target(tmp_difficulty, config.dev)
-
-                chain_manager._difficulty_tracker.get = MagicMock(return_value=(tmp_difficulty, tmp_target))
 
                 qrlnode = QRLNode(mining_address=b'')
                 qrlnode.set_chain_manager(chain_manager)

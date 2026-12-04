@@ -24,6 +24,12 @@ an unlock height; ``WithdrawStakeTransaction`` can move the unbonded amount back
 to spendable balance only after that height. One unbonding batch is allowed per
 address at a time.
 
+The two-mode reward ``pending_reward`` pool is separate from bonded stake and is
+not cleared by unstaking or withdrawing. Unstake and withdraw only move
+``staked_balance`` / ``unbonding_balance``; the pending pool is reduced only when
+it is converted into stake — by the automatic Mode-2-to-Mode-1 promotion or by a
+``StakeTransaction`` carrying a ``pending_flush``.
+
 Finality weight
 ---------------
 The finality quorum is two thirds of the sum of validator ``staked_balance`` in
@@ -53,8 +59,9 @@ key-count finality but have no stake weight.
 API
 ---
 ``PublicAPI.GetStakingInfo`` returns the staking parameters, finalized height
-and, when an address is supplied, its bonded/unbonding balances and unbonding
-height. ``GetAddressState`` also carries the three staking fields.
+and, when an address is supplied, its bonded/unbonding balances, unbonding
+height and the two-mode ``pending_reward`` pool. ``GetAddressState`` also
+carries the bonded/unbonding fields (but not the pending pool).
 
 CLI
 ---

@@ -64,3 +64,4 @@ security-reports/
 
 # Local deployment configuration
 .env
+deploy/nodes.local.yml

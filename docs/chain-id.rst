@@ -1,0 +1,115 @@
+.. _chain-id:
+
+Chain identity and the chain-ID fork
+====================================
+
+Every signature the node produces is bound to a **chain ID** so that it cannot
+be replayed on another network:
+
+.. code-block:: text
+
+   chain_id = genesis_prev_headerhash || genesis_header_hash
+
+The chain ID is part of three signed domains:
+
+* proposer signatures on block headers (``QSC-POS-PROPOSER-V1``),
+* PoS attestations and finality votes (``QSC-POS-ATTESTATION-V1``,
+  ``QSC-FINALITY-VOTE-V1``),
+* transaction and staking-transaction signatures (``QSC-TX-V2``; the staking
+  transactions also commit the chain ID in their payload).
+
+Where the chain ID comes from
+-----------------------------
+
+``genesis_header_hash`` used to be a hard-coded constant in
+``qsc/core/config.py`` that had to be edited by hand whenever ``genesis.yml``
+changed. When it drifted from the genesis block a node actually loads, the
+signed domains stopped committing to the real chain: a signature made on a
+different chain that shared the stale constant verified here.
+
+The chain ID is now derived from the genesis block the node loaded
+(``qsc.core.chainid``). ``config.genesis_header_hash`` is retained **only** as
+the legacy chain ID that pre-fork signatures were made with.
+
+Switching is a consensus change, so it is gated by a height:
+
+``chain_id_activation_height`` (default ``0``)
+    Below this height the legacy constant is used for signing and accepted for
+    verification, so an upgraded node can replay and serve pre-fork history. At
+    and above it only the derived chain ID is signed and accepted.
+
+``0`` means "derived from genesis", which is correct for a **new** network. An
+existing network must schedule the switch (see below) — with ``0`` an upgraded
+node refuses every block, vote and transaction signed with the legacy constant,
+which includes all of its existing history.
+
+At startup the node logs the derived chain ID, the activation height and, when
+the compiled-in constant no longer matches the loaded genesis, a warning naming
+both IDs. The same values can be printed with::
+
+   PYTHONPATH=src python -c "from qsc.core import chainid; \
+       print(chainid.genesis_header_hash().hex()); \
+       print(chainid.derived_chain_id().hex()); print(chainid.legacy_chain_id().hex())"
+
+Rollout plan for an existing network
+------------------------------------
+
+``chain_id_activation_height`` is a **consensus parameter**: every node must use
+the same value, and it must not be lowered below a height that has already been
+produced.
+
+#. Pick the fork height ``H``. Use the current tip plus a margin that comfortably
+   covers the upgrade of every validator and the finality window, for example
+   ``H = current_height + 200`` (about three hours at 60-second blocks, and at
+   least two finality windows).
+#. Put ``chain_id_activation_height: H`` in ``config.yml`` on **every** node
+   (validators, non-voting nodes and archive nodes) and roll out the release
+   before the chain reaches ``H``. Below ``H`` the new code behaves exactly like
+   the old code for signing and verification, so a partially upgraded network
+   keeps producing and finalizing blocks.
+#. Upgrade wallets and API clients before ``H``. They sign with the chain ID in
+   force at the next block, so after ``H`` they must run the new release.
+#. Expect transaction churn at ``H``: transactions signed with the legacy ID
+   that are not included before ``H`` no longer verify and are dropped from the
+   mempool. Re-create and re-sign them with an upgraded client.
+#. Watch the transition in the node log::
+
+       Chain ID (derived from genesis ...): ...
+       Chain ID activation height: H
+
+   and confirm that block ``H`` and later finality certificates are accepted on
+   every node. A node whose proposer signature fails logs
+   ``PoS proposer signature verification failed for block #N (chain ID fork
+   height H; see docs/chain-id.rst)``; that means its activation height (or its
+   ``genesis.yml``) differs from the rest of the network.
+#. Never lower ``chain_id_activation_height`` below an already produced height:
+   blocks, votes and transactions at and above ``H`` were signed with the
+   derived ID and no longer verify with the legacy one.
+
+Rollback
+~~~~~~~~
+
+Before ``H`` the change is inert for new work; reverting the binary is safe.
+After ``H`` the chain has derived-ID blocks, so a reverted node stops at
+``H - 1`` and partitions. Recover by either upgrading again (keeping the same
+``H``) or restoring a snapshot taken before ``H`` and restarting the network
+with the old rule set — a decided, coordinated action, never a local one.
+
+Fresh networks and testnets
+---------------------------
+
+* New chains keep the default ``chain_id_activation_height: 0``; nothing is
+  signed with the legacy constant.
+* A testnet or a private chain that was produced before the change (such as a
+  ``--qrldir`` long-test node) should set ``chain_id_activation_height`` to a
+  height above its tip when it is upgraded, or be re-genesised.
+* ``tools/qsc_fastsync.py`` and the network manifest already derive
+  ``genesis_header_hash`` from the loaded genesis block, so a manifest pin and a
+  node agree on the chain identity they verify.
+
+Tests
+-----
+
+``tests/core/test_chainid.py`` covers the derivation, the activation-height
+switch, the pre-fork grace window, and that proposer, vote and staking
+transaction signatures made with one chain ID do not verify with the other.

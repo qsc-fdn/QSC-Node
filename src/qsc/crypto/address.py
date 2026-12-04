@@ -53,12 +53,19 @@ def address_from_string(value: str) -> bytes:
         raise ValueError('Invalid address')
     if len(value) != 1 + 2 * ADDRESS_LENGTH:
         raise ValueError('Invalid address length')
+    hex_part = value[1:]
     try:
-        address = bytes.fromhex(value[1:])
+        address = bytes.fromhex(hex_part)
     except ValueError:
         raise ValueError('Invalid address')
     if not address_is_well_formed(address):
         raise ValueError('Invalid address')
+    # QIP-55: a mixed-case string carries a display checksum. All-lowercase and
+    # all-uppercase strings are accepted as unchecksummed, but any other casing
+    # must match the canonical mixed-case form exactly.
+    if hex_part != hex_part.lower() and hex_part != hex_part.upper():
+        if value != address_to_string(address):
+            raise ValueError('Invalid address checksum')
     return address
 
 

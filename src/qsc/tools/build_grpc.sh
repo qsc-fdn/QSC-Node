@@ -6,7 +6,6 @@ cd ..
 python -m grpc_tools.protoc -I=qsc/protos --python_out=qsc/generated --grpc_python_out=qsc/generated qsc/protos/qsc.proto
 python -m grpc_tools.protoc -I=qsc/protos/qsc.proto -I=qsc/protos --python_out=qsc/generated --grpc_python_out=qsc/generated qsc/protos/qsclegacy.proto
 python -m grpc_tools.protoc -I=qsc/protos --python_out=qsc/generated --grpc_python_out=qsc/generated qsc/protos/qscbase.proto
-python -m grpc_tools.protoc -I=qsc/protos --python_out=qsc/generated --grpc_python_out=qsc/generated qsc/protos/qscmining.proto
 
 python -m grpc_tools.protoc -I=qsc/protos --python_out=qsc/generated --grpc_python_out=qsc/generated qsc/protos/qscstateinfo.proto
 python -m grpc_tools.protoc -I=qsc/protos --python_out=qsc/generated --grpc_python_out=qsc/generated qsc/protos/qscbase.proto
@@ -16,7 +15,6 @@ python -m grpc_tools.protoc -I=qsc/protos --python_out=qsc/generated --grpc_pyth
 # Patch import problem in generated code
 sed -i 's|import qsc_pb2 as qsc__pb2|import qsc.generated.qsc_pb2 as qsc__pb2|g' qsc/generated/qsc_pb2_grpc.py
 sed -i 's|import qsc_pb2 as qsc__pb2|import qsc.generated.qsc_pb2 as qsc__pb2|g' qsc/generated/qsclegacy_pb2.py
-sed -i 's|import qsc_pb2 as qsc__pb2|import qsc.generated.qsc_pb2 as qsc__pb2|g' qsc/generated/qscmining_pb2.py
 
 sed -i 's|import qsc_pb2 as qsc__pb2|import qsc.generated.qsc_pb2 as qsc__pb2|g' qsc/generated/qscstateinfo_pb2.py
 sed -i 's|import qsc_pb2 as qsc__pb2|import qsc.generated.qsc_pb2 as qsc__pb2|g' qsc/generated/qscbase_pb2.py
@@ -25,7 +23,6 @@ sed -i 's|import qsc_pb2 as qsc__pb2|import qsc.generated.qsc_pb2 as qsc__pb2|g'
 
 sed -i 's|import qsclegacy_pb2 as qsclegacy__pb2|import qsc.generated.qsclegacy_pb2 as qsclegacy__pb2|g' qsc/generated/qsclegacy_pb2_grpc.py
 sed -i 's|import qscbase_pb2 as qscbase__pb2|import qsc.generated.qscbase_pb2 as qscbase__pb2|g' qsc/generated/qscbase_pb2_grpc.py
-sed -i 's|import qscmining_pb2 as qscmining__pb2|import qsc.generated.qscmining_pb2 as qscmining__pb2|g' qsc/generated/qscmining_pb2_grpc.py
 
 sed -i 's|import qscstateinfo_pb2 as qscstateinfo__pb2|import qsc.generated.qscstateinfo_pb2 as qscstateinfo__pb2|g' qsc/generated/qscstateinfo_pb2_grpc.py
 sed -i 's|import qscbase_pb2 as qscbase__pb2|import qsc.generated.qscbase_pb2 as qscbase__pb2|g' qsc/generated/qscbase_pb2_grpc.py

@@ -29,6 +29,9 @@ ACK_DOMAIN = b'QSC-P2P-PQ-ACK-V1'
 TRANSCRIPT_DOMAIN = b'QSC-P2P-PQ-TRANSCRIPT-V1'
 KEY_INFO = b'QSC-P2P-PQ-KEYS-V1'
 IDENTITY_ALGORITHM = 'falcon_1024'
+# Must cover the largest block (16 MiB) plus framing/signature overhead, and
+# matches config.dev.max_receivable_bytes so the transport and application
+# limits cannot disagree.
 MAX_FRAME_SIZE = 32 * 1024 * 1024
 HANDSHAKE_SKEW_SECONDS = 300
 

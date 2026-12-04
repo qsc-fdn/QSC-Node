@@ -1,4 +1,4 @@
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core.config import DevConfig
 from qsc.core.State import State
@@ -20,8 +20,9 @@ class CoinBase(Transaction):
     @property
     def max_size_limit(self):
         # CoinBase carries no public key; widen the limit for the larger
-        # address formats (39-byte XMSS, 71-byte XMSS^MT, 64-byte stateless PQ).
-        return 133 + max(0, min(len(self.addr_to), 71) - 39)
+        # address formats and for multi-recipient PoS rewards.
+        base = 133 + 16 + max(0, min(len(self.addr_to), 71) - 39)
+        return base + sum(len(address) + 24 for address, _, _, _ in self.rewards)
 
     @property
     def addr_to(self):
@@ -31,20 +32,61 @@ class CoinBase(Transaction):
     def amount(self):
         return self._data.coinbase.amount
 
+    @property
+    def proposer_payout(self):
+        return self._data.coinbase.proposer_payout
+
+    @property
+    def proposer_stake(self):
+        return self._data.coinbase.proposer_stake
+
+    @property
+    def rewards(self):
+        return [(bytes(item.address), int(item.amount), int(item.payout), int(item.stake))
+                for item in self._data.coinbase.rewards]
+
     def get_data_bytes(self):
-        # nonce only added to the hashable bytes of CoinBase
-        return self.master_addr + \
-               self.addr_to + \
-               self.nonce.to_bytes(8, byteorder='big', signed=False) + \
-               self.amount.to_bytes(8, byteorder='big', signed=False)
+        data = (self.master_addr +
+                self.addr_to +
+                self.nonce.to_bytes(8, byteorder='big', signed=False) +
+                self.amount.to_bytes(8, byteorder='big', signed=False))
+        for address, reward, _, _ in self.rewards:
+            data += (address +
+                     int(reward).to_bytes(8, byteorder='big', signed=False))
+        # Multi-recipient (PoS) coinbases also carry a payout/stake split that
+        # changes balances, so commit it to the transaction hash. Single-
+        # recipient coinbases keep the historical encoding: the pre-mined
+        # genesis block's hash is fixed on chain and must stay reproducible.
+        if self.rewards:
+            data += (int(self.proposer_payout).to_bytes(8, byteorder='big', signed=False) +
+                     int(self.proposer_stake).to_bytes(8, byteorder='big', signed=False))
+            for _, _, payout, stake in self.rewards:
+                data += (int(payout).to_bytes(8, byteorder='big', signed=False) +
+                         int(stake).to_bytes(8, byteorder='big', signed=False))
+        return data
 
     @staticmethod
-    def create(dev_config: DevConfig, amount, miner_address, block_number):
+    def create(dev_config: DevConfig, amount, miner_address, block_number, rewards=None,
+               proposer_payout=None, proposer_stake=None):
         transaction = CoinBase()
         transaction._data.master_addr = dev_config.coinbase_address
         transaction._data.coinbase.addr_to = miner_address
         transaction._data.coinbase.amount = amount
         transaction._data.nonce = block_number + 1
+        reward_list = list(rewards or [])
+        proposer_credit = int(amount) - sum(int(reward) for _, reward, _, _ in reward_list)
+        if proposer_payout is None:
+            proposer_payout = proposer_credit
+        if proposer_stake is None:
+            proposer_stake = 0
+        transaction._data.coinbase.proposer_payout = int(proposer_payout)
+        transaction._data.coinbase.proposer_stake = int(proposer_stake)
+        for address, reward, payout, stake in reward_list:
+            entry = transaction._data.coinbase.rewards.add()
+            entry.address = bytes(address)
+            entry.amount = int(reward)
+            entry.payout = int(payout)
+            entry.stake = int(stake)
         # Coinbase stores get_data_hash() directly as its transaction_hash.
         transaction._data.transaction_hash = transaction.get_data_hash()
 
@@ -102,6 +144,23 @@ class CoinBase(Transaction):
             logger.warning('Invalid address addr_from: %s addr_to: %s',
                            bin2hstr(self.master_addr), bin2hstr(self.addr_to))
             return False
+        total_rewards = sum(reward for _, reward, _, _ in self.rewards)
+        if total_rewards > self.amount:
+            logger.warning('Coinbase rewards exceed the block reward')
+            return False
+        proposer_credit = int(self.amount) - total_rewards
+        if int(self.proposer_payout) + int(self.proposer_stake) > proposer_credit:
+            logger.warning('Coinbase proposer payout exceeds the proposer credit')
+            return False
+        if int(self.proposer_payout) < 0 or int(self.proposer_stake) < 0:
+            return False
+        for address, reward, payout, stake in self.rewards:
+            if not OptimizedAddressState.address_is_valid(address):
+                logger.warning('Invalid coinbase reward address')
+                return False
+            if payout < 0 or stake < 0 or payout + stake > reward:
+                logger.warning('Coinbase reward payout exceeds the reward')
+                return False
 
         if self.nonce != block_number + 1:
             logger.warning('Nonce %s doesnt match with block_number %s',
@@ -113,13 +172,36 @@ class CoinBase(Transaction):
     def set_affected_address(self, addresses_set: set):
         addresses_set.add(self.master_addr)
         addresses_set.add(self.addr_to)
+        for address, _, _, _ in self.rewards:
+            addresses_set.add(address)
 
     def apply(self,
               state: State,
               state_container: StateContainer) -> bool:
-        address_state = state_container.addresses_state[self.addr_to]
-        address_state.update_balance(state_container, self.amount)
-        state_container.paginated_tx_hash.insert(address_state, self.txhash)
+        proposer_credit = self.amount - sum(reward for _, reward, _, _ in self.rewards)
+
+        # Proposer reward: credit to pending, flush payout to balance and stake
+        # the auto-staked portion.
+        proposer_state = state_container.addresses_state[self.addr_to]
+        proposer_state.update_pending_reward(proposer_credit)
+        if self.proposer_payout:
+            proposer_state.update_balance(state_container, self.proposer_payout)
+            proposer_state.update_pending_reward(self.proposer_payout, subtract=True)
+        if self.proposer_stake:
+            proposer_state.update_staked_balance(self.proposer_stake)
+            proposer_state.update_pending_reward(self.proposer_stake, subtract=True)
+        state_container.paginated_tx_hash.insert(proposer_state, self.txhash)
+
+        for address, reward, payout, stake in self.rewards:
+            reward_state = state_container.addresses_state[address]
+            reward_state.update_pending_reward(reward)
+            if payout:
+                reward_state.update_balance(state_container, payout)
+                reward_state.update_pending_reward(payout, subtract=True)
+            if stake:
+                reward_state.update_staked_balance(stake)
+                reward_state.update_pending_reward(stake, subtract=True)
+            state_container.paginated_tx_hash.insert(reward_state, self.txhash)
 
         address_state = state_container.addresses_state[self.master_addr]
         address_state.update_balance(state_container, state_container.block_reward, subtract=True)
@@ -131,9 +213,28 @@ class CoinBase(Transaction):
     def revert(self,
                state: State,
                state_container: StateContainer) -> bool:
-        address_state = state_container.addresses_state[self.addr_to]
-        address_state.update_balance(state_container, self.amount, subtract=True)
-        state_container.paginated_tx_hash.remove(address_state, self.txhash)
+        proposer_credit = self.amount - sum(reward for _, reward, _, _ in self.rewards)
+
+        proposer_state = state_container.addresses_state[self.addr_to]
+        if self.proposer_stake:
+            proposer_state.update_pending_reward(self.proposer_stake)
+            proposer_state.update_staked_balance(self.proposer_stake, subtract=True)
+        if self.proposer_payout:
+            proposer_state.update_pending_reward(self.proposer_payout)
+            proposer_state.update_balance(state_container, self.proposer_payout, subtract=True)
+        proposer_state.update_pending_reward(proposer_credit, subtract=True)
+        state_container.paginated_tx_hash.remove(proposer_state, self.txhash)
+
+        for address, reward, payout, stake in self.rewards:
+            reward_state = state_container.addresses_state[address]
+            if stake:
+                reward_state.update_pending_reward(stake)
+                reward_state.update_staked_balance(stake, subtract=True)
+            if payout:
+                reward_state.update_pending_reward(payout)
+                reward_state.update_balance(state_container, payout, subtract=True)
+            reward_state.update_pending_reward(reward, subtract=True)
+            state_container.paginated_tx_hash.remove(reward_state, self.txhash)
 
         address_state = state_container.addresses_state[self.master_addr]
         address_state.update_balance(state_container, state_container.block_reward)

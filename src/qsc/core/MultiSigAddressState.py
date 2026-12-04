@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-from pyqrllib.pyqrllib import hstr2bin, sha2_256
+from qsc.crypto.qrllib_compat import hstr2bin, sha2_256
 
 from collections import namedtuple
 from qsc.crypto.misc import address_is_well_formed

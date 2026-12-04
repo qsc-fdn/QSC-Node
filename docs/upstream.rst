@@ -228,7 +228,7 @@ SLH-DSA remains the conservative critical tier (~29.8 KB).
 Native dependencies
 ~~~~~~~~~~~~~~~~~~~
 
-The native PoW/crypto libraries must be built with specific flags (bundle +
+The native crypto libraries must be built with specific flags (bundle +
 ``-undefined dynamic_lookup``, ``-DFORCE_USE_HEAP``, LevelDB ``-frtti``). See
 :ref:`development`.
 

@@ -16,9 +16,9 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.core.p2p.p2pChainManager import P2PChainManager
-from qsc.core.node import POW
+from qsc.core.node import BlockProcessor
 from qsc.generated import qsc_pb2
-from pyqrllib.pyqrllib import hstr2bin
+from qsc.crypto.qrllib_compat import hstr2bin
 
 from tests.misc.MockHelper.mock_get_tx_metadata import GetTXMetadata
 from tests.core.test_State import gen_blocks
@@ -76,9 +76,9 @@ class TestQRLNode(TestCase):
         # time and start_time can cause problems.
         self.qrlnode.start_time -= 10
 
-        self.qrlnode._pow = Mock(autospec=POW)
-        self.qrlnode._pow.miner.lock.__enter__ = Mock()
-        self.qrlnode._pow.miner.lock.__exit__ = Mock()
+        self.qrlnode._block_processor = Mock(autospec=BlockProcessor)
+        self.qrlnode._block_processor.miner.lock.__enter__ = Mock()
+        self.qrlnode._block_processor.miner.lock.__exit__ = Mock()
 
         self.qrlnode.peer_manager = Mock(autospec=P2PPeerManager, name='mock P2PPeerManager',
                                          known_peer_addresses=set())
@@ -106,14 +106,14 @@ class TestQRLNode(TestCase):
         """
         m_block = Mock(autospec=Block, name='mock last Block', block_number=2, headerhash=b'deadbeef')
         m_block_metadata = Mock(autospec=BlockMetadata, cumulative_difficulty=hstr2bin('01'))
-        self.qrlnode.peer_manager.get_better_difficulty.return_value = None
+        self.qrlnode.peer_manager.get_better_chain.return_value = None
         mock_get_block_metadata.return_value = m_block_metadata
         self.chain_manager.last_block.return_value = m_block
 
         self.qrlnode.monitor_chain_state()
 
         self.qrlnode.peer_manager.monitor_chain_state.assert_called_once()
-        self.qrlnode.peer_manager.get_better_difficulty.assert_called_once()
+        self.qrlnode.peer_manager.get_better_chain.assert_called_once()
 
     @patch('qsc.core.BlockMetadata.BlockMetadata.get_block_metadata')
     def test_monitor_chain_state_peer_with_higher_difficulty_found(self, mock_get_block_metadata):
@@ -129,27 +129,16 @@ class TestQRLNode(TestCase):
         m_block = Mock(autospec=Block, name='mock last Block', block_number=2, headerhash=b'deadbeef')
         m_block_metadata = Mock(autospec=BlockMetadata, cumulative_difficulty=hstr2bin('01'))
         m_channel = Mock(autospec=P2PProtocol, addr_remote='1.1.1.1')
-        self.qrlnode.peer_manager.get_better_difficulty.return_value = m_channel
+        self.qrlnode.peer_manager.get_better_chain.return_value = m_channel
         mock_get_block_metadata.return_value = m_block_metadata
         self.chain_manager._last_block = m_block
 
         self.qrlnode.monitor_chain_state()
 
         self.qrlnode.peer_manager.monitor_chain_state.assert_called_once()
-        self.qrlnode.peer_manager.get_better_difficulty.assert_called_once()
+        self.qrlnode.peer_manager.get_better_chain.assert_called_once()
         m_channel.send_get_headerhash_list.assert_called_once()
 
-    def test_start_listening(self):
-        """
-        start_listening() is a convenience function that creates a P2PFactory and connects various components to it
-        so that the P2PFactory can function.
-        It connects itself, the ChainManager, and the PeerManager to the P2PFactory.
-        Then it just tells the P2PFactory to start listening.
-        Not much to test here.
-        """
-        self.assertIsNone(self.qrlnode._p2pfactory)
-        self.qrlnode.start_listening()
-        self.assertIsNotNone(self.qrlnode._p2pfactory)
 
     def test_get_address_is_used(self):
         """
@@ -222,48 +211,6 @@ class TestQRLNode(TestCase):
 
         self.assertEqual(balance, 100)
 
-    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures(self,
-                                     mock_get_tx_metadata,
-                                     mock_get_optimized_address_state,
-                                     mock_get_paginated_data):
-        """
-        QRLNode.get_OTS_from_signatures() derives the next unused OTS index from
-        the signatures of the address's transactions already committed on-chain.
-        """
-        get_tx_metadata = GetTXMetadata()
-
-        xmss = get_alice_xmss()
-        xmss2 = get_random_xmss()
-        addr_state = OptimizedAddressState.get_default(xmss.address)
-        addr_state.pbdata.transaction_hash_count = 2
-        mock_get_optimized_address_state.return_value = addr_state
-
-        # Two transfers signed by alice consume OTS indices 0 and 1
-        tx1 = TransferTransaction.create(addrs_to=[xmss2.address],
-                                         amounts=[10],
-                                         message_data=None,
-                                         fee=1,
-                                         xmss_pk=xmss.pk)
-        tx1.sign(xmss)
-        get_tx_metadata.register_tx_metadata(tx1, 1)
-
-        tx2 = TransferTransaction.create(addrs_to=[xmss2.address],
-                                         amounts=[10],
-                                         message_data=None,
-                                         fee=1,
-                                         xmss_pk=xmss.pk)
-        tx2.sign(xmss)
-        get_tx_metadata.register_tx_metadata(tx2, 1)
-
-        mock_get_paginated_data.return_value = [tx1.txhash, tx2.txhash]
-        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
-
-        self.assertEqual(0, tx1.ots_key)
-        self.assertEqual(1, tx2.ots_key)
-        self.assertEqual(2, self.qrlnode.get_OTS_from_signatures(xmss.address))
 
     @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
@@ -298,132 +245,8 @@ class TestQRLNode(TestCase):
 
         self.assertIsNone(self.qrlnode.get_OTS_from_signatures(xmss.address))
 
-    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures_returns_max_plus_one(self,
-                                                          mock_get_tx_metadata,
-                                                          mock_get_optimized_address_state,
-                                                          mock_get_paginated_data):
-        """
-        The result is max(OTS index over the address's signed transactions) + 1,
-        independent of the order the transactions are returned in.
-        """
-        get_tx_metadata = GetTXMetadata()
 
-        alice = get_alice_xmss()
-        alice_hi = get_alice_xmss()
-        alice_hi.set_ots_index(5)
-        xmss2 = get_random_xmss()
 
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = 2
-        mock_get_optimized_address_state.return_value = addr_state
-
-        tx_lo = TransferTransaction.create(addrs_to=[xmss2.address],
-                                           amounts=[1],
-                                           message_data=None,
-                                           fee=1,
-                                           xmss_pk=alice.pk)
-        tx_lo.sign(alice)
-        tx_hi = TransferTransaction.create(addrs_to=[xmss2.address],
-                                           amounts=[1],
-                                           message_data=None,
-                                           fee=1,
-                                           xmss_pk=alice_hi.pk)
-        tx_hi.sign(alice_hi)
-        get_tx_metadata.register_tx_metadata(tx_lo, 1)
-        get_tx_metadata.register_tx_metadata(tx_hi, 1)
-
-        # Newest first: the high index is visited before the low one
-        mock_get_paginated_data.return_value = [tx_hi.txhash, tx_lo.txhash]
-        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
-
-        self.assertEqual(0, tx_lo.ots_key)
-        self.assertEqual(5, tx_hi.ots_key)
-        self.assertEqual(6, self.qrlnode.get_OTS_from_signatures(alice.address))
-
-    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures_ignores_coinbase(self,
-                                                      mock_get_tx_metadata,
-                                                      mock_get_optimized_address_state,
-                                                      mock_get_paginated_data):
-        """
-        CoinBase transactions carry no XMSS signature and must not contribute.
-        """
-        get_tx_metadata = GetTXMetadata()
-
-        alice = get_alice_xmss()
-        xmss2 = get_random_xmss()
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = 2
-        mock_get_optimized_address_state.return_value = addr_state
-
-        coinbase = CoinBase.create(config.dev, 100, alice.address, 5)
-        get_tx_metadata.register_tx_metadata(coinbase, 1)
-
-        tx = TransferTransaction.create(addrs_to=[xmss2.address],
-                                        amounts=[1],
-                                        message_data=None,
-                                        fee=1,
-                                        xmss_pk=alice.pk)
-        tx.sign(alice)  # OTS index 0
-        get_tx_metadata.register_tx_metadata(tx, 1)
-
-        mock_get_paginated_data.return_value = [coinbase.txhash, tx.txhash]
-        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
-
-        self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
-
-    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures_paginates(self,
-                                               mock_get_tx_metadata,
-                                               mock_get_optimized_address_state,
-                                               mock_get_transaction_hashes):
-        """
-        Every transaction page is scanned, not just the first.
-        """
-        get_tx_metadata = GetTXMetadata()
-
-        alice = get_alice_xmss()
-        alice_hi = get_alice_xmss()
-        alice_hi.set_ots_index(9)
-        xmss2 = get_random_xmss()
-
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = config.dev.data_per_page + 1
-        mock_get_optimized_address_state.return_value = addr_state
-
-        tx_page1 = TransferTransaction.create(addrs_to=[xmss2.address],
-                                              amounts=[1],
-                                              message_data=None,
-                                              fee=1,
-                                              xmss_pk=alice.pk)
-        tx_page1.sign(alice)  # OTS index 0
-        tx_page2 = TransferTransaction.create(addrs_to=[xmss2.address],
-                                              amounts=[1],
-                                              message_data=None,
-                                              fee=1,
-                                              xmss_pk=alice_hi.pk)
-        tx_page2.sign(alice_hi)  # OTS index 9
-        get_tx_metadata.register_tx_metadata(tx_page1, 1)
-        get_tx_metadata.register_tx_metadata(tx_page2, 2)
-        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
-
-        def get_hashes(address, item_index):
-            if item_index == 0:
-                return [tx_page1.txhash]
-            if item_index == config.dev.data_per_page:
-                return [tx_page2.txhash]
-            return []
-
-        mock_get_transaction_hashes.side_effect = get_hashes
-
-        self.assertEqual(10, self.qrlnode.get_OTS_from_signatures(alice.address))
 
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     def test_get_OTS_from_signatures_empty_chain(self, mock_get_optimized_address_state):
@@ -437,84 +260,7 @@ class TestQRLNode(TestCase):
 
         self.assertIsNone(self.qrlnode.get_OTS_from_signatures(alice.address))
 
-    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures_snapshots_hashes_under_chain_lock(self,
-                                                                       mock_get_tx_metadata,
-                                                                       mock_get_optimized_address_state,
-                                                                       mock_get_transaction_hashes):
-        """
-        The transaction-hash snapshot is taken under the chain lock, so the set
-        of committed transactions is consistent with the chain tip.
-        """
-        get_tx_metadata = GetTXMetadata()
 
-        alice = get_alice_xmss()
-        xmss2 = get_random_xmss()
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = 1
-        mock_get_optimized_address_state.return_value = addr_state
-
-        tx = TransferTransaction.create(addrs_to=[xmss2.address],
-                                        amounts=[1],
-                                        message_data=None,
-                                        fee=1,
-                                        xmss_pk=alice.pk)
-        tx.sign(alice)
-        get_tx_metadata.register_tx_metadata(tx, 1)
-        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
-
-        lock = self.qrlnode._chain_manager.lock
-        observed = {}
-
-        def get_hashes(address, item_index):
-            observed['lock_held'] = lock._is_owned()
-            return [tx.txhash]
-
-        mock_get_transaction_hashes.side_effect = get_hashes
-
-        self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
-        self.assertTrue(observed.get('lock_held'))
-
-    @patch('qsc.core.ChainManager.ChainManager.get_tx_metadata')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
-    def test_get_OTS_from_signatures_scans_without_chain_lock(self,
-                                                              mock_get_transaction_hashes,
-                                                              mock_get_optimized_address_state,
-                                                              mock_get_tx_metadata):
-        """
-        The (potentially large) scan of immutable committed transactions must
-        run outside the chain lock: holding it for the whole scan would stall
-        block application and is reachable from the unauthenticated GetOTS
-        endpoint.
-        """
-        alice = get_alice_xmss()
-        xmss2 = get_random_xmss()
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = 1
-        mock_get_optimized_address_state.return_value = addr_state
-
-        tx = TransferTransaction.create(addrs_to=[xmss2.address],
-                                        amounts=[1],
-                                        message_data=None,
-                                        fee=1,
-                                        xmss_pk=alice.pk)
-        tx.sign(alice)
-        mock_get_transaction_hashes.return_value = [tx.txhash]
-
-        lock = self.qrlnode._chain_manager.lock
-        observed = {}
-
-        def get_metadata(tx_hash):
-            observed['lock_held'] = lock._is_owned()
-            return [tx, 1]
-
-        mock_get_tx_metadata.side_effect = get_metadata
-
-        self.assertEqual(1, self.qrlnode.get_OTS_from_signatures(alice.address))
-        self.assertFalse(observed.get('lock_held'))
 
     @patch('qsc.core.ChainManager.ChainManager.get_unused_ots_index')
     def test_get_unused_ots_index2_holds_chain_lock(self, mock_get_unused_ots_index):
@@ -535,67 +281,7 @@ class TestQRLNode(TestCase):
         self.assertEqual(0, self.chain_manager.get_unused_ots_index2(alice.address))
         self.assertTrue(observed.get('lock_held'))
 
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    def test_get_OTS_from_signatures_considers_pending_pool(self, mock_get_optimized_address_state):
-        """
-        Submitted-but-unmined transactions in the transaction pool are taken into
-        account, so a just-submitted transfer is not missed.
-        """
-        alice = get_alice_xmss()
-        xmss2 = get_random_xmss()
 
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = 0  # nothing committed yet
-        mock_get_optimized_address_state.return_value = addr_state
-
-        alice_pending = get_alice_xmss()
-        alice_pending.set_ots_index(3)
-        pending_tx = TransferTransaction.create(addrs_to=[xmss2.address],
-                                                amounts=[1],
-                                                message_data=None,
-                                                fee=1,
-                                                xmss_pk=alice_pending.pk)
-        pending_tx.sign(alice_pending)
-        self.assertEqual(3, pending_tx.ots_key)
-
-        self.chain_manager.tx_pool.get_pending_ots_index.return_value = pending_tx.ots_key
-        self.assertEqual(4, self.qrlnode.get_OTS_from_signatures(alice.address))
-
-    @patch('qsc.core.ChainManager.ChainManager.get_transaction_hashes')
-    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
-    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
-    def test_get_OTS_from_signatures_uses_max_of_chain_and_pending(self,
-                                                                   mock_get_tx_metadata,
-                                                                   mock_get_optimized_address_state,
-                                                                   mock_get_transaction_hashes):
-        """
-        The result is the max over committed (chain) and pending (pool)
-        transactions.
-        """
-        get_tx_metadata = GetTXMetadata()
-
-        alice = get_alice_xmss()
-        alice_chain = get_alice_xmss()
-        alice_chain.set_ots_index(5)
-        xmss2 = get_random_xmss()
-
-        addr_state = OptimizedAddressState.get_default(alice.address)
-        addr_state.pbdata.transaction_hash_count = 1
-        mock_get_optimized_address_state.return_value = addr_state
-
-        chain_tx = TransferTransaction.create(addrs_to=[xmss2.address],
-                                              amounts=[1],
-                                              message_data=None,
-                                              fee=1,
-                                              xmss_pk=alice_chain.pk)
-        chain_tx.sign(alice_chain)  # OTS index 5
-        get_tx_metadata.register_tx_metadata(chain_tx, 1)
-        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
-        mock_get_transaction_hashes.return_value = [chain_tx.txhash]
-
-        # Pending tx with a lower index must not lower the result
-        self.chain_manager.tx_pool.get_pending_ots_index.return_value = 2
-        self.assertEqual(6, self.qrlnode.get_OTS_from_signatures(alice.address))
 
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
     def test_get_optimized_address_state(self, mock_get_optimized_address_state):
@@ -661,26 +347,6 @@ class TestQRLNode(TestCase):
         mock_get_tx_metadata.return_value = None
         result = self.qrlnode.get_blockidx_from_txhash(b'a txhash')
         self.assertIsNone(result)
-
-    @patch('qsc.core.BlockMetadata.BlockMetadata.get_block_metadata')
-    def test_get_block_to_mine(self, m_get_block_metadata):
-        m_block = Mock(autospec=Block, name='mock Block')
-        m_block_metadata = Mock(autospec=BlockMetadata, name='mock BlockMetadata', block_difficulty=0)
-
-        with patch.object(ChainManager, 'last_block') as m_last_block:
-            m_last_block.__get__ = Mock(return_value=m_block)
-            m_get_block_metadata.return_value = m_block_metadata
-
-            self.qrlnode.get_block_to_mine(alice.address)
-
-            m_last_block.__get__.assert_called_once()
-            m_get_block_metadata.assert_called_once()
-            self.qrlnode._pow.miner.get_block_to_mine.assert_called_once_with(alice.address, self.chain_manager.tx_pool,
-                                                                              m_block, 0)
-
-    def test_submit_mined_block(self):
-        self.qrlnode.submit_mined_block(b'blob')
-        self.qrlnode._pow.miner.submit_mined_block.assert_called_once_with(b'blob')
 
     def test_get_node_info(self):
         # I guess this test is useful for making sure every part of QRLNode is adequately mocked

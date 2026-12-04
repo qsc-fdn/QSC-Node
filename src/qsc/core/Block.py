@@ -11,7 +11,7 @@ from statistics import median
 from typing import Optional
 
 from google.protobuf.json_format import MessageToJson, Parse
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core.config import DevConfig
 from qsc.core.misc import logger, ntp
@@ -19,6 +19,7 @@ from qsc.core.State import State
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.BlockHeader import BlockHeader
+from qsc.core.network_history import allows_duplicate_coinbase
 from qsc.crypto.misc import merkle_tx_hash
 from qsc.generated import qsc_pb2
 
@@ -82,20 +83,11 @@ class Block(object):
     def timestamp(self):
         return self.blockheader.timestamp
 
-    def mining_blob(self, dev_config: DevConfig) -> bytes:
-        return self.blockheader.mining_blob(dev_config)
-
-    def mining_nonce_offset(self, dev_config: DevConfig) -> bytes:
-        return self.blockheader.nonce_offset(dev_config)
-
     @staticmethod
     def from_json(json_data):
         pbdata = qsc_pb2.Block()
         Parse(json_data, pbdata)
         return Block(pbdata)
-
-    def verify_blob(self, blob: bytes, dev_config: DevConfig) -> bool:
-        return self.blockheader.verify_blob(blob, dev_config)
 
     def set_nonces(self, dev_config: DevConfig, mining_nonce: int, extra_nonce: int = 0):
         self.blockheader.set_nonces(dev_config, mining_nonce, extra_nonce)
@@ -129,7 +121,11 @@ class Block(object):
                seed_height: Optional[int],
                seed_hash: Optional[bytes],
                state_root: Optional[bytes] = None,
-               base_fee: int = 0):
+               base_fee: int = 0,
+               coinbase_rewards=None,
+               proposer_payout=None,
+               proposer_stake=None,
+               total_coin_supply: Optional[int] = None):
         """Assemble a new block.
 
         Prepend the coinbase (block reward + summed transaction fees) to the given
@@ -146,8 +142,12 @@ class Block(object):
             fee_reward += tx.fee
 
         # Prepare coinbase tx
-        total_reward_amount = BlockHeader.block_reward_calc(block_number, dev_config) + fee_reward
-        coinbase_tx = CoinBase.create(dev_config, total_reward_amount, miner_address, block_number)
+        total_reward_amount = BlockHeader.block_reward_calc(block_number, dev_config,
+                                                            total_coin_supply) + fee_reward
+        coinbase_tx = CoinBase.create(dev_config, total_reward_amount, miner_address, block_number,
+                                      rewards=coinbase_rewards,
+                                      proposer_payout=proposer_payout,
+                                      proposer_stake=proposer_stake)
         hashedtransactions.append(coinbase_tx.txhash)
         Block._copy_tx_pbdata_into_block(block, coinbase_tx)  # copy memory rather than sym link
 
@@ -166,7 +166,8 @@ class Block(object):
                                              seed_height=seed_height,
                                              seed_hash=seed_hash,
                                              state_root=state_root,
-                                             base_fee=base_fee)
+                                             base_fee=base_fee,
+                                             total_coin_supply=total_coin_supply)
 
         block.blockheader = tmp_blockheader
 
@@ -209,7 +210,7 @@ class Block(object):
         Fully validate a received block against consensus rules.
 
         Rejects duplicates and blocks with an unknown parent, checks the
-        parent/child relation and the proof-of-work, requires exactly one
+        parent/child relation and the proposer signature, requires exactly one
         coinbase (except the historical block 2078158), then rebuilds the
         transaction merkle root and fee reward from the block's transactions and
         confirms the header agrees. Returns True only if every check passes.
@@ -234,8 +235,8 @@ class Block(object):
             logger.warning('Failed to validate blocks parent child relation')
             return False
 
-        if not chain_manager.validate_mining_nonce(self.blockheader, dev_config):
-            logger.warning('Failed PoW Validation')
+        if not chain_manager.validate_block_proposer(self.blockheader, dev_config):
+            logger.warning('Failed proposer signature validation')
             return False
 
         if len(self.transactions) == 0:
@@ -255,23 +256,28 @@ class Block(object):
             if not coinbase_txn.validate_all(state_container):
                 return False
 
-            if self.block_number != 2078158:
+            if not allows_duplicate_coinbase(self.block_number):
                 for proto_tx in self.transactions[1:]:
                     if proto_tx.WhichOneof('transactionType') == 'coinbase':
                         logger.warning("Multiple coinbase transaction found")
                         return False
                     tx = Transaction.from_pbdata(proto_tx)
-                    if tx.master_addr:
-                        if not chain_manager.update_state_container(tx, state_container):
-                            return False
-                        if not tx.validate_slave(state_container):
-                            return False
-                    elif proto_tx.WhichOneof('transactionType') == 'slave':
+                    # Load every sender's state, not only master_addr spends:
+                    # otherwise a plain transfer's nonce, signature and balance
+                    # were never checked by Block.validate.
+                    if not chain_manager.update_state_container(tx, state_container):
+                        return False
+                    if proto_tx.WhichOneof('transactionType') == 'slave':
                         for idx, slave_pk in enumerate(tx.slave_pks):
                             state_container.slaves.data.setdefault(
                                 (tx.addr_from, slave_pk),
                                 qsc_pb2.SlaveMetadata(access_type=tx.access_types[idx],
                                                       tx_hash=tx.txhash))
+                    if not tx.validate_all(state_container):
+                        return False
+                    if not chain_manager.transaction_meets_base_fee(self, tx):
+                        logger.warning('Base fee not met for tx in block #%s', self.block_number)
+                        return False
 
         except Exception as e:
             logger.warning('Exception %s', e)
@@ -288,16 +294,20 @@ class Block(object):
         for index in range(1, len(self.transactions)):
             fee_reward += self.transactions[index].fee
 
-        seed_block = chain_manager.get_seed_block(self.blockheader)
+        # The coinbase must pay the protocol-defined reward split, not whatever
+        # the proposer chose: totals alone cannot detect a diverted attester pool.
+        if not chain_manager.validate_coinbase_rewards(self, parent_block, fee_reward):
+            logger.warning('Invalid coinbase reward distribution')
+            return False
 
-        if not self.blockheader._seed_hash:
-            self.blockheader._seed_height = seed_block.block_number
-            self.blockheader._seed_hash = seed_block.headerhash
-
+        genesis_block = chain_manager.get_block_by_number(0)
+        genesis_timestamp = genesis_block.timestamp if genesis_block is not None else None
         if not self.blockheader.validate(fee_reward,
                                          coinbase_amount,
                                          merkle_tx_hash(hashedtransactions),
-                                         dev_config):
+                                         dev_config,
+                                         chain_manager.total_coin_supply,
+                                         genesis_timestamp):
             return False
 
         return True
@@ -332,16 +342,28 @@ class Block(object):
         """
         Return the allowed block size: the median size of the last 10 blocks,
         clamped between the configured min and max block-size limits.
+
+        Read stored block bytes and number mappings instead of deserializing
+        ten full blocks. Large blocks can be several MB each, so this path runs
+        on every mining round and should not allocate their transactions.
         """
-        # NOTE: Miner
         block_size_list = []
+        number = block.block_number - 1
         for _ in range(0, 10):
-            block = Block.get_block(state, block.prev_headerhash)
-            if not block:
-                return None
-            block_size_list.append(block.size)
-            if block.block_number == 0:
+            if number < 0:
                 break
+            mapping = Block.get_block_number_mapping(state, number)
+            if not mapping:
+                return None
+            try:
+                block_size_list.append(len(state._db.get_raw(mapping.headerhash)))
+            except KeyError:
+                return None
+            if number == 0:
+                break
+            number -= 1
+        if not block_size_list:
+            return None
         return min(dev_config.block_max_size_limit_in_bytes,
                    max(dev_config.block_min_size_limit_in_bytes,
                        dev_config.size_multiplier * median(block_size_list)))

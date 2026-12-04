@@ -5,9 +5,11 @@
 Secure checkpoint-snapshot bootstrap.
 
 Trust model: a threshold-signed network manifest supplies a checkpoint header
-hash plus the difficulty metadata needed to validate block H+1. The snapshot's
-state root must equal the checkpoint header's state root. The provider is
-untrusted for the state and headers; blocks after H are validated normally.
+hash. For PoW chains the checkpoint must also carry the difficulty metadata
+needed to validate block H+1; PoS derives difficulty from a fixed constant, so
+its checkpoints only need ``{height, hash}``. The snapshot's state root must
+equal the checkpoint header's state root. The provider is untrusted for the
+state and headers; blocks after H are validated normally.
 
     PYTHONPATH=src python tools/qsc_fastsync.py --qrldir /tmp/qsc-fast \\
         --server 127.0.0.1:19009 --manifest network.json \\
@@ -23,6 +25,7 @@ import os
 import sys
 
 import grpc
+from qsc.core.misc.grpc_config import channel as grpc_channel
 
 from qsc import network_manifest as nm
 from qsc.core import config
@@ -55,7 +58,7 @@ def _fetch(args):
     if record is None:
         raise SystemExit('checkpoint height not present in the manifest')
 
-    channel = grpc.insecure_channel(args.server)
+    channel = grpc_channel(args.server)
     stub = qsc_pb2_grpc.PublicAPIStub(channel)
     response = stub.GetBlockByNumber(
         qsc_pb2.GetBlockByNumberReq(block_number=args.checkpoint_height))

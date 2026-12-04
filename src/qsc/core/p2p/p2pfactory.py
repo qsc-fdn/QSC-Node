@@ -5,8 +5,8 @@ import itertools
 import os
 import random
 
-from pyqrllib.pyqrllib import bin2hstr
-from pyqryptonight.pyqryptonight import UInt256ToString
+from qsc.crypto.qrllib_compat import bin2hstr
+from qsc.core.uint256 import uint256_to_string
 from twisted.internet import reactor
 from twisted.internet.protocol import ServerFactory
 
@@ -14,6 +14,7 @@ from qsc.core import config
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
+from qsc.core import fast_sync
 from qsc.core.messagereceipt import MessageReceipt
 from qsc.core.misc import ntp, logger
 from qsc.core.node import SyncState
@@ -73,7 +74,7 @@ class P2PFactory(ServerFactory):
                  sync_state: SyncState,
                  qsc_node):
         self.master_mr = MessageReceipt()
-        self.pow = None
+        self.block_processor = None
         self.sync_state = sync_state
 
         self._ntp = ntp
@@ -85,6 +86,7 @@ class P2PFactory(ServerFactory):
         self._target_channel = None
         self._target_node_header_hash = None
         self._block_download = None
+        self._fast_sync_in_progress = False
 
         self._genesis_processed = False
         self._peer_connections = []
@@ -178,7 +180,7 @@ class P2PFactory(ServerFactory):
 
     def update_peer_blockheight(self, addr_remote, block_number, headerhash, cumulative_difficulty):
         # FIXME: Use a named tuple to improve readability?
-        self.peer_blockheight[addr_remote] = [block_number, headerhash, int(UInt256ToString(cumulative_difficulty))]
+        self.peer_blockheight[addr_remote] = [block_number, headerhash, int(uint256_to_string(cumulative_difficulty))]
 
     def request_peer_blockheight(self):
         for peer in self._peer_connections:
@@ -204,7 +206,7 @@ class P2PFactory(ServerFactory):
 
     @property
     def synced(self):
-        return self.pow.sync_state.state == ESyncState.synced
+        return self.block_processor.sync_state.state == ESyncState.synced
 
     @property
     def reached_conn_limit(self):
@@ -224,6 +226,10 @@ class P2PFactory(ServerFactory):
     def chain_height(self):
         return self._chain_manager.height
 
+    @property
+    def last_block(self):
+        return self.get_last_block()
+
     def get_last_block(self):
         return self._chain_manager.last_block
 
@@ -238,13 +244,13 @@ class P2PFactory(ServerFactory):
 
     def is_block_present(self, header_hash: bytes) -> bool:
         if not self._chain_manager.get_block(header_hash):
-            if header_hash not in self.pow.future_blocks:
+            if header_hash not in self.block_processor.future_blocks:
                 return False
 
         return True
 
     def block_received(self, source, block: Block):
-        self.pow.last_pb_time = ntp.getTime()
+        self.block_processor.last_pb_time = ntp.getTime()
         logger.info('>>> Received Block #%d %s', block.block_number, bin2hstr(block.headerhash))
 
         if source != self._target_channel:
@@ -278,20 +284,23 @@ class P2PFactory(ServerFactory):
             return
 
         for ready_block in window.ready():
-            if not ready_block.validate(self._chain_manager, self.pow.future_blocks):
-                logger.warning('Syncing Failed: Block Validation Failed')
-                self._qsc_node.peer_manager.ban_channel(source)
+            if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):
+                logger.warning('Syncing Failed: Block Validation Failed (resetting sync)')
+                self.is_syncing_finished(force_finish=True)
+                source.loseConnection()
                 return
 
             if self._chain_manager.add_block(ready_block, check_stale=False):
                 finality_manager = getattr(self._qsc_node, 'finality_manager', None)
                 if finality_manager is not None:
                     finality_manager.note_block(ready_block)
+                    finality_manager.vote_tip(ready_block)
                 if self._chain_manager.last_block.headerhash == ready_block.headerhash:
-                    self.pow.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
+                    self.block_processor.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
             else:
-                logger.warning('Failed to Add Block')
-                self._qsc_node.peer_manager.ban_channel(source)
+                logger.warning('Failed to Add Block (resetting sync)')
+                self.is_syncing_finished(force_finish=True)
+                source.loseConnection()
                 return
 
         try:
@@ -335,8 +344,8 @@ class P2PFactory(ServerFactory):
         if not self._syncing_enabled or self._block_download is None:
             return
         if retry >= 5:
-            logger.debug('Retry Limit Hit')
-            self._qsc_node.peer_manager.ban_channel(self._target_channel)
+            logger.warning('Sync retry limit reached for %s; abandoning this download',
+                           self._target_channel.peer)
             self.is_syncing_finished(force_finish=True)
             return
 
@@ -365,7 +374,7 @@ class P2PFactory(ServerFactory):
         reactor.download_monitor = reactor.callLater(100, self.peer_fetch_block, retry + 1)
 
     def compare_and_sync(self, source_peer, node_header_hash: qsc_pb2.NodeHeaderHash):
-        if self._syncing_enabled:
+        if self._syncing_enabled or self._fast_sync_in_progress:
             logger.info('>> Ignoring compare_and_sync Syncing Enabled')
             return
         last_block = self.get_last_block()
@@ -384,12 +393,59 @@ class P2PFactory(ServerFactory):
             fork_found = True
 
         if fork_found or (last_block.block_number < node_last_block_number):
+            if self._maybe_start_fast_sync(source_peer, node_last_block_number):
+                return
             self._target_channel = source_peer
             self._target_node_header_hash = node_header_hash
             self._block_download = BlockDownloadWindow(
                 fork_block_number, node_last_block_number, config.user.block_download_window)
             self._syncing_enabled = True
             self.peer_fetch_block()
+
+    def _maybe_start_fast_sync(self, source_peer, peer_height: int) -> bool:
+        if not getattr(config.user, 'fast_sync_enabled', False):
+            return False
+        if self._fast_sync_in_progress:
+            return True
+        gap = peer_height - self._chain_manager.height
+        if gap <= int(getattr(config.user, 'fast_sync_threshold_blocks', 0)):
+            return False
+        checkpoint = fast_sync.checkpoint_for_height(peer_height)
+        if checkpoint is None:
+            return False
+        height, record = checkpoint
+        if self._chain_manager.get_block_by_number(height) is not None:
+            return False
+        server = fast_sync.fast_sync_server(source_peer.peer.ip)
+        self._fast_sync_in_progress = True
+        logger.info('Fast sync from %s at checkpoint #%d (%d blocks behind)',
+                    server, height, gap)
+        reactor.callInThread(self._run_fast_sync, source_peer, server, height, record)
+        return True
+
+    def _run_fast_sync(self, source_peer, server, height, record):
+        try:
+            block, snapshot, prior = fast_sync.fetch_checkpoint(server, height)
+            reactor.callFromThread(self._apply_fast_sync, source_peer,
+                                   block, snapshot, record, prior)
+        except Exception as exc:
+            logger.warning('Fast sync from %s failed: %s', server, exc)
+            reactor.callFromThread(self._fast_sync_failed, source_peer)
+
+    def _apply_fast_sync(self, source_peer, block, snapshot, record, prior):
+        self._fast_sync_in_progress = False
+        try:
+            fast_sync.apply_checkpoint(self._chain_manager, block, snapshot, record, prior)
+            logger.info('Fast sync complete at block #%d', block.block_number)
+        except Exception as exc:
+            logger.warning('Fast sync apply failed, falling back to full sync: %s', exc)
+            return
+        height = self._chain_manager.height
+        if height < self._peer_height(source_peer):
+            source_peer.send_get_headerhash_list(height)
+
+    def _fast_sync_failed(self, source_peer):
+        self._fast_sync_in_progress = False
 
     ###################################################
     ###################################################
@@ -563,10 +619,12 @@ class P2PFactory(ServerFactory):
             if peer not in ignore_peers:
                 peer.send(data)
 
-    def broadcast_finality_vote(self, vote):
+    def broadcast_finality_vote(self, vote, ignore_peer=None):
         message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.FV,
                                               fvData=vote)
         for peer in self._peer_connections:
+            if peer is ignore_peer:
+                continue
             peer.send(message)
 
     def broadcast_get_synced_state(self):

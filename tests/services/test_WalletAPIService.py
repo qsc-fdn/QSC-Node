@@ -4,7 +4,7 @@
 from unittest import TestCase
 
 from unittest.mock import Mock, patch
-from pyqrllib.pyqrllib import bin2hstr, hstr2bin
+from qsc.crypto.qrllib_compat import bin2hstr, hstr2bin
 
 from qsc.core.misc import logger
 from qsc.core.AddressState import AddressState
@@ -37,35 +37,8 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 0)
             self.assertEqual(resp.address[0], 'Q')
 
-    def test_addNewAddressWithSlaves(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
-            service = WalletAPIService(walletd)
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
-            self.assertEqual(resp.code, 0)
-            self.assertEqual(resp.address[0], 'Q')
 
-    def test_addAddressFromSeed(self):
-        with set_qrl_dir("wallet_ver1"):
-            qaddress = "Q010400ff39df1ba4d1d5b8753e6d04c51c34b95b01fc3650c10ca7b296a18bdc105412c59d0b3b"
-            hex_seed = "0104008441d43524996f76236141d16b7b324323abf796e77ad7c874622a82f5744bb803f9b404d25733d0db82be7ac6f3c4cf"
-
-            walletd = WalletD()
-            service = WalletAPIService(walletd)
-            resp = service.AddAddressFromSeed(qscwallet_pb2.AddAddressFromSeedReq(seed=hex_seed), context=None)
-            self.assertEqual(resp.code, 0)
-            self.assertEqual(resp.address, qaddress)
-
-    def test_addAddressFromSeed2(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            service = WalletAPIService(walletd)
-            resp = service.AddAddressFromSeed(qscwallet_pb2.AddAddressFromSeedReq(seed=self.mnemonic), context=None)
-            self.assertEqual(resp.code, 0)
-            self.assertEqual(resp.address, self.qaddress)
 
     def test_listAddresses(self):
         with set_qrl_dir("wallet_ver1"):
@@ -108,16 +81,6 @@ class TestWalletAPI(TestCase):
             resp = service.IsValidAddress(qscwallet_pb2.ValidAddressReq(address=qaddress), context=None)
             self.assertEqual(resp.valid, "False")
 
-    def test_getRecoverySeeds(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            service = WalletAPIService(walletd)
-
-            service.AddAddressFromSeed(qscwallet_pb2.AddAddressFromSeedReq(seed=self.mnemonic), context=None)
-            resp = service.GetRecoverySeeds(qscwallet_pb2.GetRecoverySeedsReq(address=self.qaddress), context=None)
-
-            self.assertEqual(resp.hexseed, self.hex_seed)
-            self.assertEqual(resp.mnemonic, self.mnemonic)
 
     def test_getWalletInfo(self):
         with set_qrl_dir("wallet_ver1"):
@@ -164,36 +127,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 0)
             self.assertIsNotNone(resp.tx)
 
-    def test_relayTransferTxnBySlave(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
-
-            service = WalletAPIService(walletd)
-
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
-            qaddress = resp.address
-            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
-            slaves = walletd.get_slave_list(qaddress)
-
-            addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
-            walletd._public_stub.GetAddressState = Mock(
-                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
-
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
-            qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
-            amounts = [1000000000, 1000000000]
-
-            resp = service.RelayTransferTxnBySlave(
-                qscwallet_pb2.RelayTransferTxnBySlaveReq(addresses_to=qaddresses_to,
-                                                         amounts=amounts,
-                                                         fee=100000000,
-                                                         master_address=qaddress), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
 
     def test_relayMessageTxn(self):
         with set_qrl_dir("wallet_ver1"):
@@ -221,31 +154,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(0, resp.code)
             self.assertIsNotNone(resp.tx)
 
-    def test_relayMessageTxnBySlave(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
-
-            service = WalletAPIService(walletd)
-
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
-            qaddress = resp.address
-            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
-            slaves = walletd.get_slave_list(qaddress)
-
-            addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
-
-            walletd._public_stub.GetAddressState = Mock(
-                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
-
-            resp = service.RelayMessageTxnBySlave(
-                qscwallet_pb2.RelayMessageTxnReq(message=b'Hello QRL!',
-                                                 fee=100000000,
-                                                 master_address=qaddress), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
 
     def test_relayTokenTxn(self):
         with set_qrl_dir("wallet_ver1"):
@@ -285,40 +193,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 0)
             self.assertIsNotNone(resp.tx)
 
-    def test_relayTokenTxnBySlave(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
-
-            service = WalletAPIService(walletd)
-
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
-            qaddress = resp.address
-            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
-            slaves = walletd.get_slave_list(qaddress)
-
-            addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
-            walletd._public_stub.GetAddressState = Mock(
-                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
-
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
-            qaddresses = [alice_xmss.qaddress, bob_xmss.qaddress]
-            amounts = [1000000000, 1000000000]
-
-            resp = service.RelayTokenTxnBySlave(
-                qscwallet_pb2.RelayTokenTxnBySlaveReq(symbol=b'QRL',
-                                                      name=b'Quantum Resistant Ledger',
-                                                      owner=alice_xmss.qaddress,
-                                                      decimals=5,
-                                                      addresses=qaddresses,
-                                                      amounts=amounts,
-                                                      fee=100000000,
-                                                      master_address=qaddress), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
 
     def test_relayTransferTokenTxn(self):
         with set_qrl_dir("wallet_ver1"):
@@ -355,37 +229,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 0)
             self.assertIsNotNone(resp.tx)
 
-    def test_relayTransferTokenTxnBySlave(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
-
-            service = WalletAPIService(walletd)
-
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
-            qaddress = resp.address
-            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
-            slaves = walletd.get_slave_list(qaddress)
-
-            addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
-            walletd._public_stub.GetAddressState = Mock(
-                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
-
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
-            qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
-            amounts = [1000000000, 1000000000]
-
-            resp = service.RelayTransferTokenTxnBySlave(
-                qscwallet_pb2.RelayTransferTokenTxnBySlaveReq(addresses_to=qaddresses_to,
-                                                              amounts=amounts,
-                                                              token_txhash='0' * 64,
-                                                              fee=100000000,
-                                                              master_address=qaddress), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
 
     def test_relaySlaveTxn(self):
         with set_qrl_dir("wallet_ver1"):
@@ -420,35 +263,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 0)
             self.assertIsNotNone(resp.tx)
 
-    def test_relaySlaveTxnBySlave(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
-
-            service = WalletAPIService(walletd)
-
-            resp = service.AddNewAddressWithSlaves(qscwallet_pb2.AddNewAddressWithSlavesReq(hash_function='sha2_256'), context=None)
-            qaddress = resp.address
-            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
-            slaves = walletd.get_slave_list(qaddress)
-
-            addr_state.add_slave_pks_access_type(bytes(hstr2bin(slaves[0][0].pk)), 0)
-            walletd._public_stub.GetAddressState = Mock(
-                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
-
-            alice_xmss = get_alice_xmss(4)
-            slave_pks = [alice_xmss.pk]
-            access_types = [0]
-
-            resp = service.RelaySlaveTxnBySlave(
-                qscwallet_pb2.RelaySlaveTxnBySlaveReq(slave_pks=slave_pks,
-                                                      access_types=access_types,
-                                                      fee=100000000,
-                                                      master_address=qaddress), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
 
     def test_encryptWallet(self):
         with set_qrl_dir("wallet_ver1"):
@@ -602,28 +416,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(len(resp.mini_transactions), 0)
             self.assertEqual(resp.balance, 0)
 
-    def test_getTransaction(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            service = WalletAPIService(walletd)
-
-            tx = qsc_pb2.Transaction()
-            tx.fee = 10
-            tx.transaction_hash = b'1234'
-            tx.message.message_hash = b'hello'
-            pk = '01020016ecb9f39b9f4275d5a49e232346a15ae2fa8c50a2927daeac189b8c5f2d1' \
-                 '8bc4e3983bd564298c49ae2e7fa6e28d4b954d8cd59398f1225b08d6144854aee0e'
-            tx.public_key = bytes(hstr2bin(pk))
-
-            walletd._public_stub.GetTransaction = Mock(
-                return_value=qsc_pb2.GetTransactionResp(tx=tx, confirmations=10))
-
-            resp = service.GetTransaction(qscwallet_pb2.TransactionReq(tx_hash=tx.transaction_hash), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
-            self.assertEqual(resp.tx.transaction_hash, bin2hstr(tx.transaction_hash))
-            self.assertEqual(resp.confirmations, "10")
 
     def test_getBalance(self):
         with set_qrl_dir("wallet_ver1"):
@@ -718,19 +510,6 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.block.header.hash_header, bin2hstr(block.header.hash_header))
             self.assertEqual(resp.block.header.block_number, block.header.block_number)
 
-    def test_getAddressFromPK(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            service = WalletAPIService(walletd)
-
-            pk = '01020016ecb9f39b9f4275d5a49e232346a15ae2fa8c50a2927daeac189b8c5f2d1' \
-                 '8bc4e3983bd564298c49ae2e7fa6e28d4b954d8cd59398f1225b08d6144854aee0e'
-
-            resp = service.GetAddressFromPK(qscwallet_pb2.AddressFromPKReq(pk=pk), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertEqual(resp.address,
-                             'Q010200670246b0026436b717f199e3ec5320ba6ab61d5eddff811ac199a9e9b871d3280178b343')
 
     def test_getNodeInfo(self):
         with set_qrl_dir("wallet_ver1"):

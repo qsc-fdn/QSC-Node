@@ -730,6 +730,7 @@ message GetStateSnapshotResp {
     repeated SnapshotAccount accounts = 5;
     bytes next_after = 6;
     bool done = 7;
+    bytes validator_registry = 8;  // raw on-chain validator registry (first page only)
 }
 
 message GetBalanceReq {
@@ -839,6 +840,7 @@ message GetStakingInfoResp
     uint64 activation_height = 7;
     uint64 finalized_height = 8;
     bool activated = 9;
+    uint64 pending_reward = 10;
 }
 
 message NodeInfo
@@ -918,6 +920,7 @@ message OptimizedAddressState {
     uint64 staked_balance = 17;
     uint64 unbonding_balance = 18;
     uint64 unbonding_height = 19;
+    uint64 pending_reward = 20;
 }
 
 message MultiSigAddressState {
@@ -966,6 +969,13 @@ message AddressAmount {
     uint64 amount = 2;
 }
 
+message CoinbaseReward {
+    bytes address = 1;
+    uint64 amount = 2;   // reward credited to the pending pool this block
+    uint64 payout = 3;   // amount flushed from pending to the spendable balance
+    uint64 stake = 4;    // amount auto-staked from pending when min_stake is reached
+}
+
 message BlockHeader {
     // Header
     bytes hash_header = 1;
@@ -981,6 +991,9 @@ message BlockHeader {
     uint64 extra_nonce = 9;
     bytes state_root = 10;
     uint64 base_fee = 11;
+    bytes proposer_public_key = 12;
+    string proposer_algorithm = 13;
+    bytes proposer_signature = 14;
 }
 
 message BlockHeaderExtended {
@@ -1021,6 +1034,7 @@ message GenesisBalance
 {
     bytes address = 1;                     // Address is string only here to increase visibility
     uint64 balance = 2;
+    uint64 staked_balance = 3;             // pre-staked at genesis (two-mode PoS bootstrap)
 }
 
 message BlockMetaDataList {
@@ -1055,6 +1069,7 @@ message Transaction {
         Unstake unstake = 20;
         WithdrawStake withdraw_stake = 21;
         Slash slash = 22;
+        RegisterValidator register_validator = 23;
     }
 
     //////////
@@ -1067,6 +1082,9 @@ message Transaction {
     message CoinBase {
         bytes addr_to = 1;
         uint64 amount = 2;
+        repeated CoinbaseReward rewards = 3;
+        uint64 proposer_payout = 4;  // proposer reward flushed to spendable balance
+        uint64 proposer_stake = 5;   // proposer reward auto-staked when min_stake is reached
     }
 
     message LatticePublicKey {
@@ -1185,6 +1203,7 @@ message Transaction {
 
     message Stake {
         uint64 amount = 1;
+        uint64 pending_flush = 2;  // deferred rewards flushed to balance on staking
     }
 
     message Unstake {
@@ -1206,6 +1225,11 @@ message Transaction {
         uint64 staked_amount = 8;
         uint64 unbonding_amount = 9;
         uint64 unbonding_height = 10;
+    }
+
+    message RegisterValidator {
+        string algorithm = 1;
+        string key_id = 2;
     }
 }
 
@@ -1309,6 +1333,18 @@ message NodeChainState {
     bytes cumulative_difficulty = 3;
     string version = 4;
     uint64 timestamp = 5;
+    uint64 finalized_height = 6;
+}
+
+message ValidatorRegistryEntry {
+    bytes address = 1;
+    bytes public_key = 2;
+    string algorithm = 3;
+    string key_id = 4;
+}
+
+message ValidatorRegistry {
+    repeated ValidatorRegistryEntry entries = 1;
 }
 
 message NodeHeaderHash {
@@ -1347,6 +1383,7 @@ message DevConfig {
         uint64 reorg_limit = 1;
         uint64 max_coin_supply = 2;
         uint64 complete_emission_time_span_in_years = 3;
+        uint64 tail_emission_rate = 4;  // annual tail emission in basis points (200 = 2%)
     }
 
     message Block {

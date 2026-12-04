@@ -1,12 +1,12 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from unittest import TestCase
 
 from qsc.core import config
 from qsc.core.misc import logger
-from qsc.core.formulas import block_reward, calc_coeff, get_total_blocks, remaining_emission
+from qsc.core.formulas import block_reward, calc_coeff, get_total_blocks, remaining_emission, tail_emission_reward
 
 logger.initialize_default()
 
@@ -32,3 +32,16 @@ class TestFormulas(TestCase):
         self.assertLess(remaining_emission(total_blocks, config.dev), Decimal(2 * 10 ** 9))
         emitted = remaining_emission(0, config.dev) - remaining_emission(total_blocks, config.dev)
         self.assertEqual(emitted, Decimal('59999999000000000'))
+
+    def test_tail_emission_reward(self):
+        config.dev.pbdata.chain.tail_emission_rate = 200  # 2% per year
+        self.addCleanup(setattr, config.dev.pbdata.chain, 'tail_emission_rate', 0)
+        supply = 40_000_000 * 10 ** 9  # 40M QSC in shor
+        reward = tail_emission_reward(supply, config.dev)
+        self.assertGreater(int(reward), 0)
+        blocks_per_year = get_total_blocks(config.dev) / Decimal(config.dev.complete_emission_time_span_in_years)
+        expected = Decimal(supply) * Decimal(200) / Decimal(10000) / blocks_per_year
+        self.assertEqual(reward, expected.quantize(Decimal('1.'), rounding=ROUND_DOWN))
+
+    def test_tail_emission_disabled_when_rate_zero(self):
+        self.assertEqual(Decimal(0), tail_emission_reward(40_000_000 * 10 ** 9, config.dev))

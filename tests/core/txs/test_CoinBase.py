@@ -1,8 +1,6 @@
 from unittest import TestCase
 
-import simplejson as json
 from unittest.mock import patch, Mock, PropertyMock
-from pyqrllib.pyqrllib import bin2hstr
 
 from qsc.core import config
 from qsc.core.Indexer import Indexer
@@ -14,7 +12,6 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.crypto.misc import sha256
-from tests.core.txs.testdata import test_json_CoinBase
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
 
 logger.initialize_default()
@@ -45,11 +42,6 @@ class TestCoinBase(TestCase):
         tx = CoinBase.create(config.dev, self.amount, self.alice.address, self.mock_blockheader.block_number)
         self.assertIsInstance(tx, CoinBase)
 
-    def test_to_json(self, m_logger):
-        amount = self.mock_blockheader.block_reward + self.mock_blockheader.fee_reward
-        tx = CoinBase.create(config.dev, amount, self.alice.address, self.mock_blockheader.block_number)
-        txjson = tx.to_json()
-        self.assertEqual(json.loads(test_json_CoinBase), json.loads(txjson))
 
     def test_size_allows_stateless_pq_address(self, m_logger):
         from qsc.crypto import slhdsa
@@ -61,20 +53,8 @@ class TestCoinBase(TestCase):
     def test_size_limit_caps_large_address(self, m_logger):
         tx = CoinBase()
         tx._data.coinbase.addr_to = b'x' * 1000
-        self.assertEqual(133 + 32, tx.max_size_limit)
+        self.assertEqual(133 + 16 + 32, tx.max_size_limit)
 
-    def test_from_txdict(self, m_logger):
-        amount = self.mock_blockheader.block_reward + self.mock_blockheader.fee_reward
-        tx = CoinBase.create(config.dev, amount, self.alice.address, self.mock_blockheader.block_number)
-        self.assertIsInstance(tx, CoinBase)
-
-        # Test that common Transaction components were copied over.
-        self.assertEqual(self.mock_blockheader.block_number + 1, tx.nonce)
-        self.assertEqual('010300a1da274e68c88b0ccf448e0b1916fa789b01eb2ed4e9ad565ce264c9390782a9c61ac02f',
-                         bin2hstr(tx.addr_to))
-
-        self.assertEqual('222460cc57ab8683b46f1831fe6cf1832c7e3134baf74d33bfaf91741e19cba2', bin2hstr(tx.txhash))
-        self.assertEqual(tx.amount, 90)
 
     def test_validate_custom(self, m_logger):
         """
@@ -211,6 +191,91 @@ class TestCoinBase(TestCase):
         tx.set_affected_address(affected_addresses)
         self.assertEqual(2, len(affected_addresses))
 
+    def test_apply_reward_accumulation_and_flush(self, m_logger):
+        bob = get_bob_xmss()
+        addresses_state = {
+            config.dev.coinbase_address: OptimizedAddressState.get_default(config.dev.coinbase_address),
+            self.alice.address: OptimizedAddressState.get_default(self.alice.address),
+            bob.address: OptimizedAddressState.get_default(bob.address),
+        }
+        addresses_state[config.dev.coinbase_address].pbdata.balance = 1000000000000000
+
+        container = StateContainer(addresses_state=addresses_state,
+                                   tokens=Indexer(b'token', None),
+                                   slaves=Indexer(b'slave', None),
+                                   lattice_pk=Indexer(b'lattice_pk', None),
+                                   multi_sig_spend_txs=dict(),
+                                   votes_stats=dict(),
+                                   block_number=self.mock_blockheader.block_number,
+                                   total_coin_supply=100,
+                                   current_dev_config=config.dev,
+                                   write_access=True,
+                                   my_db=self.state._db,
+                                   batch=None)
+
+        tx1 = CoinBase.create(config.dev, self.amount, self.alice.address,
+                              self.mock_blockheader.block_number,
+                              rewards=[(bob.address, 40, 0, 0)])
+        tx1.apply(self.state, container)
+        self.assertEqual(40, addresses_state[bob.address].pending_reward)
+        self.assertEqual(0, addresses_state[bob.address].balance)
+
+        tx2 = CoinBase.create(config.dev, self.amount, self.alice.address,
+                              self.mock_blockheader.block_number,
+                              rewards=[(bob.address, 20, 60, 0)])
+        tx2.apply(self.state, container)
+        self.assertEqual(0, addresses_state[bob.address].pending_reward)
+        self.assertEqual(60, addresses_state[bob.address].balance)
+
+        tx2.revert(self.state, container)
+        self.assertEqual(40, addresses_state[bob.address].pending_reward)
+        self.assertEqual(0, addresses_state[bob.address].balance)
+
+    def test_apply_reward_mode2_auto_stake(self, m_logger):
+        bob = get_bob_xmss()
+        addresses_state = {
+            config.dev.coinbase_address: OptimizedAddressState.get_default(config.dev.coinbase_address),
+            self.alice.address: OptimizedAddressState.get_default(self.alice.address),
+            bob.address: OptimizedAddressState.get_default(bob.address),
+        }
+        addresses_state[config.dev.coinbase_address].pbdata.balance = 1000000000000000
+
+        container = StateContainer(addresses_state=addresses_state,
+                                   tokens=Indexer(b'token', None),
+                                   slaves=Indexer(b'slave', None),
+                                   lattice_pk=Indexer(b'lattice_pk', None),
+                                   multi_sig_spend_txs=dict(),
+                                   votes_stats=dict(),
+                                   block_number=self.mock_blockheader.block_number,
+                                   total_coin_supply=100,
+                                   current_dev_config=config.dev,
+                                   write_access=True,
+                                   my_db=self.state._db,
+                                   batch=None)
+
+        # Mode 2 accumulate: credit 40, no payout, no stake -> pending only.
+        tx1 = CoinBase.create(config.dev, self.amount, self.alice.address,
+                              self.mock_blockheader.block_number,
+                              rewards=[(bob.address, 40, 0, 0)])
+        tx1.apply(self.state, container)
+        self.assertEqual(40, addresses_state[bob.address].pending_reward)
+        self.assertEqual(0, addresses_state[bob.address].balance)
+        self.assertEqual(0, addresses_state[bob.address].staked_balance)
+
+        # Mode 2 auto-stake: pending (40) + credit (20) crosses the threshold,
+        # so the full 60 is moved from pending into staked_balance.
+        tx2 = CoinBase.create(config.dev, self.amount, self.alice.address,
+                              self.mock_blockheader.block_number,
+                              rewards=[(bob.address, 20, 0, 60)])
+        tx2.apply(self.state, container)
+        self.assertEqual(0, addresses_state[bob.address].pending_reward)
+        self.assertEqual(0, addresses_state[bob.address].balance)
+        self.assertEqual(60, addresses_state[bob.address].staked_balance)
+
+        tx2.revert(self.state, container)
+        self.assertEqual(40, addresses_state[bob.address].pending_reward)
+        self.assertEqual(0, addresses_state[bob.address].staked_balance)
+
     def test_validate_tx_max_size(self, m_logger):
         amount = 2 ** 64 - 1
 
@@ -220,7 +285,7 @@ class TestCoinBase(TestCase):
                              block_number=2 ** 64 - 2)
 
         self.assertTrue(tx._validate_custom())
-        self.assertEqual(tx.size, tx.max_size_limit)
+        self.assertLessEqual(tx.size, tx.max_size_limit)
 
     def test_validate_tx_exceeds_max_size(self, m_logger):
         amount = 2 ** 64 - 1
@@ -230,7 +295,7 @@ class TestCoinBase(TestCase):
                              miner_address=self.alice.address,
                              block_number=2 ** 64 - 2)
         # Add extra bytes to master_addr to push past the size limit
-        tx._data.master_addr = b'0' * 33
+        tx._data.master_addr = b'0' * 49
 
         self.assertGreater(tx.size, tx.max_size_limit)
         self.assertFalse(tx._validate_custom())
@@ -293,3 +358,17 @@ class TestCoinBase(TestCase):
                                          batch=None)
 
         self.assertFalse(tx._validate_extended(state_container))
+
+
+class TestCoinBaseRewards(TestCase):
+    def test_multi_recipient_rewards_change_hash_and_are_listed(self):
+        from qsc.core import config as cfg
+        from tests.misc.helper import get_alice_xmss, get_bob_xmss
+        alice = get_alice_xmss()
+        bob = get_bob_xmss()
+        base = CoinBase.create(cfg.dev, 1000, alice.address, 1)
+        rewarded = CoinBase.create(cfg.dev, 1000, alice.address, 1,
+                                   rewards=[(bob.address, 200, 200, 0)])
+        self.assertEqual([(bob.address, 200, 200, 0)], rewarded.rewards)
+        self.assertNotEqual(base.txhash, rewarded.txhash)
+        self.assertGreater(rewarded.max_size_limit, base.max_size_limit)

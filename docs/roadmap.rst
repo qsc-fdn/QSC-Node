@@ -37,7 +37,30 @@ Tier 1
    fallback, checkpoint snapshot archives, and per-peer misbehavior scoring
    are in place. libp2p/discv5 and gossipsub remain.
 6. **PQ key management** (ERC-4337, Cosmos vesting). Native rotation/recovery,
-   on-chain vesting for founders/treasury, multisig treasury.
+   on-chain vesting for founders/treasury, multisig treasury. The one-time
+   signature lifecycle is item 9. Consensus transaction validation already
+   takes the signature budget from the public key, so it does not read the
+   address format. A stable account ID plus an on-chain scheme/rotation record
+   is still needed to remove the remaining address-only lookup in the ``GetOTS``
+   RPC, which interprets legacy descriptor heights.
+7. **Finality vote aggregation** (lean consensus, EIP-8292 aggregators, Aerie
+   lattice SNARKs). One post-quantum attestation per validator per height is
+   the dominant byte cost of a certificate. *Phase 1a started:* canonical
+   quorum-certificate encoding, quorum early-exit verification and a size /
+   verification benchmark in ``qsc.core.finality``. *Phase 1b:* aggregate the
+   signer set into one succinct proof; consensus rules stay unchanged until
+   that lands behind an activation height.
+8. **Mandatory post-quantum transport** (QUIC with hybrid X25519+ML-KEM).
+   *Default done:* ``p2p_pq_required`` now defaults to ``true`` and plaintext
+   fallback is an explicit opt-out. *Next:* move the encrypted stream onto QUIC
+   so PQ transport is mandatory by construction and multiplexing, loss
+   recovery and connection migration come from the transport.
+9. **PQ key lifecycle: rotation and recovery** (RFC 10033 state and backup
+   management). *Started:* ``qsc.core.key_rotation`` plus
+   ``qrl address_key_health`` report the remaining signature budget, the
+   reserved band and rotation/recovery plans from a scheme-independent key
+   profile. *Next:* an on-chain recovery policy (pre-delegated recovery key
+   with an inactivity delay) and automatic rotation before exhaustion.
 
 Tier 2
 ------

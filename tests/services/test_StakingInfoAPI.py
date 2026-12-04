@@ -16,6 +16,7 @@ class TestStakingInfoAPI(TestCase):
         account.staked_balance = 123
         account.unbonding_balance = 45
         account.unbonding_height = 999
+        account.pending_reward = 678
         chain_manager = Mock()
         chain_manager.height = 10
         chain_manager.finalized_height.return_value = 8
@@ -30,8 +31,9 @@ class TestStakingInfoAPI(TestCase):
         self.assertEqual(123, response.staked_balance)
         self.assertEqual(45, response.unbonding_balance)
         self.assertEqual(999, response.unbonding_height)
+        self.assertEqual(678, response.pending_reward)
         self.assertEqual(int(config.dev.finality_min_stake), response.min_stake)
-        self.assertEqual(int(config.dev.stake_unbonding_blocks), response.unbonding_blocks)
+        self.assertEqual(int(config.user.stake_unbonding_blocks), response.unbonding_blocks)
         self.assertEqual(8, response.finalized_height)
         self.assertTrue(response.activated)
 
@@ -44,4 +46,5 @@ class TestStakingInfoAPI(TestCase):
         response = PublicAPIService(node).GetStakingInfo(
             qsc_pb2.GetStakingInfoReq(), None)
         self.assertEqual(0, response.staked_balance)
+        self.assertEqual(0, response.pending_reward)
         self.assertEqual(int(config.dev.finality_min_stake), response.min_stake)

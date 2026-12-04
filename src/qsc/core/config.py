@@ -7,14 +7,14 @@ import ipaddress
 from os.path import expanduser
 import base64
 
-from pyqrllib.pyqrllib import hstr2bin
+from qsc.crypto.qrllib_compat import hstr2bin
 from qsc import __version__ as version
 from qsc.generated import qsc_pb2
 
 import os
 
 import yaml
-from math import ceil, log
+from math import ceil
 
 from pydantic import ConfigDict, Field, ValidationError, create_model
 
@@ -41,18 +41,27 @@ PORT_FIELDS = {
 
 
 NON_NEGATIVE_FIELDS = {
-    'genesis_timestamp', 'genesis_difficulty', 'mining_thread_count',
-    'mining_pause', 'max_redundant_connections', 'peer_q_size',
-    'block_download_window', 'peer_rate_limit', 'p2p_q_size',
+    'genesis_timestamp', 'genesis_difficulty',
+    'mining_pause', 'pos_activation_height', 'pos_block_interval',
+    'pos_signed_activation_height', 'pos_min_stake', 'pos_attester_fraction',
+    'stake_unbonding_blocks', 'chain_id_activation_height',
+    'max_redundant_connections', 'peer_q_size',
+    'block_download_window', 'fast_sync_enabled', 'fast_sync_threshold_blocks',
+    'fast_sync_peer_api_port', 'peer_rate_limit', 'p2p_q_size',
     'outgoing_message_expiry', 'max_ignore_tx_ip_limit',
     'ignore_tx_duration_seconds', 'ban_minutes', 'public_api_threads',
     'public_api_max_concurrent_rpc', 'public_api_tx_push_rate_limit',
     'public_api_tx_push_rate_limit_window', 'public_api_tx_push_rate_limit_max_ips',
     'public_api_ots_rate_limit', 'public_api_ots_rate_limit_window',
-    'public_api_ots_rate_limit_max_ips', 'admin_api_threads',
+    'public_api_ots_rate_limit_max_ips', 'public_api_block_rate_limit',
+    'public_api_block_rate_limit_window', 'public_api_block_rate_limit_max_ips',
+    'public_api_snapshot_rate_limit', 'public_api_snapshot_rate_limit_window',
+    'public_api_snapshot_rate_limit_max_ips', 'admin_api_threads',
     'admin_api_max_concurrent_rpc', 'mining_api_threads',
     'mining_api_max_concurrent_rpc', 'debug_api_threads',
     'debug_api_max_concurrent_rpc', 'grpc_proxy_threads',
+    'state_root_retention_blocks', 'state_prune_interval_blocks',
+    'deterministic_block_timestamp',
 }
 
 
@@ -77,6 +86,12 @@ def _config_model(defaults):
                         **fields)
 
 
+# Keys accepted from older releases but no longer used. They are dropped while
+# loading so existing config.yml files keep working; delete the line when
+# upgrading. Block production is Proof-of-Stake and needs no hashing threads.
+LEGACY_IGNORED_FIELDS = {'mining_thread_count'}
+
+
 def validate_config_values(data, defaults):
     """Validate and normalize a YAML configuration mapping."""
     if not isinstance(data, dict):
@@ -86,6 +101,9 @@ def validate_config_values(data, defaults):
                        if str(key).startswith('manifest_')}
     values = {key: value for key, value in data.items()
               if not str(key).startswith('manifest_')}
+    for key in list(values):
+        if key in LEGACY_IGNORED_FIELDS:
+            values.pop(key)
     for key, value in list(values.items()):
         default = defaults.get(key)
         if value is None and isinstance(default, list):
@@ -123,7 +141,7 @@ def validate_config_values(data, defaults):
     if not isinstance(pins, dict):
         raise ConfigError('p2p_pq_pins must be a mapping')
 
-    required = normalized.get('p2p_pq_required', defaults.get('p2p_pq_required', False))
+    required = normalized.get('p2p_pq_required', defaults.get('p2p_pq_required', True))
     enabled = normalized.get('p2p_pq_enabled', defaults.get('p2p_pq_enabled', True))
     if required and not enabled:
         raise ConfigError('p2p_pq_required requires p2p_pq_enabled')
@@ -148,8 +166,38 @@ class UserConfig(object):
         # Default configuration
         self.mining_enabled = False
         self.mining_address = ''
-        self.mining_thread_count = 0  # 0 = bounded auto (half the cores, capped at 4)
         self.mining_pause = 0  # this will force a sleep (ms) while mining to reduce cpu usage. Only for mocknet
+        self.pos_enabled = False
+        # Deprecated and ignored: PoS activation is the protocol constant
+        # pos.SIGNED_ACTIVATION_HEIGHT so every node agrees on it.
+        self.pos_activation_height = 0
+        self.pos_block_interval = 60
+        self.pos_signed_activation_height = 0
+        self.pos_proposer_key = ''
+        # Deprecated and ignored: the expected proposer comes from the on-chain
+        # validator registry, never from local configuration.
+        self.pos_proposer_public_key = ''
+        self.pos_proposer_algorithm = ''
+        self.pos_validators = []
+        self.pos_proposer_id = ''
+        # Deprecated and ignored: only a registry-selected validator may propose.
+        self.pos_bootstrap_id = ''
+        self.finality_keyring_file = ''
+        self.finality_key_file = ''
+        # Height at which signed domains (proposer, attestation, transaction)
+        # switch from the legacy hard-coded genesis constant to the chain ID
+        # derived from the real genesis block. 0 = derived from genesis, which
+        # is correct for a new network; an existing network must schedule a
+        # future height before upgrading (see docs/chain-id.rst).
+        self.chain_id_activation_height = 0
+        # Kept for tooling/display only: proposer eligibility is the protocol
+        # constant pos.MIN_STAKE so nodes cannot disagree about it.
+        # Deprecated: the bond and attester share are protocol constants
+        # (pos.MIN_STAKE, pos.ATTESTER_FRACTION_BPS) because the coinbase is
+        # validated against them.
+        self.pos_min_stake = 10000000000000  # 10,000 QSC
+        self.pos_attester_fraction = 2000  # 20% (basis points)
+        self.stake_unbonding_blocks = 14 * 24 * 60  # 14 days at a 60s target (testnets override)
 
         # Ephemeral Configuration
         self.accept_ephemeral = True
@@ -162,6 +210,10 @@ class UserConfig(object):
 
         self.peer_q_size = 10000
         self.block_download_window = 16
+        self.fast_sync_enabled = False
+        self.fast_sync_threshold_blocks = 1000
+        self.fast_sync_peer_api_port = 19009
+        self.deterministic_block_timestamp = False
         self.p2p_local_port = 19001  # Locally binded port at which node will listen for connection, changed from 19000
         self.p2p_public_port = 19001  # Public port forwarding connections to server, changed from 19000
 
@@ -171,7 +223,9 @@ class UserConfig(object):
 
         # Post-quantum P2P transport (Falcon-1024 identity + ML-KEM-1024 KEM).
         self.p2p_pq_enabled = True
-        self.p2p_pq_required = False
+        # PQ transport is mandatory: peers that cannot negotiate it are dropped.
+        # Set to false only during a mixed-version rollout.
+        self.p2p_pq_required = True
         self.p2p_pq_handshake_timeout = 2.0
         self.p2p_pq_identity_path = None
         self.p2p_pq_pins = {}
@@ -195,6 +249,7 @@ class UserConfig(object):
         # Signature scheme policy: SLH-DSA for critical/high-value use,
         # ML-DSA-44 for daily use, XMSS^MT ('xmss_mt') as the daily fallback.
         self.state_root_retention_blocks = 1000
+        self.state_prune_interval_blocks = 500  # 0 disables periodic pruning
         self.prune_state_history_on_load = True
 
         # ======================================
@@ -240,6 +295,19 @@ class UserConfig(object):
         self.public_api_ots_rate_limit = 600               # max GetOTS calls per IP per window
         self.public_api_ots_rate_limit_window = 60         # window in seconds
         self.public_api_ots_rate_limit_max_ips = 1000      # max tracked IPs
+        self.public_api_block_rate_limit = 120             # max block/latest-data calls per IP per window
+        self.public_api_block_rate_limit_window = 60
+        self.public_api_block_rate_limit_max_ips = 1000
+        self.public_api_snapshot_rate_limit = 30           # max state-snapshot pages per IP per window
+        self.public_api_snapshot_rate_limit_window = 60
+        self.public_api_snapshot_rate_limit_max_ips = 1000
+        # Optional TLS for the public API. Both paths must be supplied.
+        self.public_api_tls_cert = ''
+        self.public_api_tls_key = ''
+        self.public_api_auth_token = ''
+        # New chains must bind chain ID, transaction type and nonce into the
+        # signature. Legacy mode exists only for old-chain compatibility.
+        self.tx_signing_domain_enabled = True
 
         # ======================================
         #        MINING API CONFIGURATION
@@ -401,8 +469,6 @@ class DevConfig(object):
 
         self.blocks_per_epoch = 100
         self.xmss_tree_height = 20
-        self.slave_xmss_height = int(ceil(log(self.blocks_per_epoch * 3, 2)))
-        self.slave_xmss_height += self.slave_xmss_height % 2
 
         # Maximum number of ots index upto which OTS index should be tracked. Any OTS index above the specified value
         # will be managed by OTS Counter
@@ -439,7 +505,7 @@ class DevConfig(object):
         #      STATE VERSION
         # ======================================
         # Max number of data to be stored per key
-        self._state_version = 3
+        self._state_version = 4
 
         # ======================================
         #      STATE PAGINATION CONTROLLER
@@ -450,7 +516,9 @@ class DevConfig(object):
         # ======================================
         #            P2P SETTINGS
         # ======================================
-        self.max_receivable_bytes = 10 * 1024 * 1024  # 10 MB
+        # Aligned with MAX_FRAME_SIZE in the PQ transport and large enough for
+        # the maximum block size plus framing overhead.
+        self.max_receivable_bytes = 32 * 1024 * 1024  # 32 MB
         self.reserved_quota = 1024  # 1 KB
         self.max_bytes_out = self.max_receivable_bytes - self.reserved_quota
         self.sync_delay_mining = 60  # Delay mining by 60 seconds while syncing blocks to mainchain
@@ -547,6 +615,10 @@ class DevConfig(object):
     @property
     def complete_emission_time_span_in_years(self):
         return self.pbdata.chain.complete_emission_time_span_in_years
+
+    @property
+    def tail_emission_rate(self):
+        return self.pbdata.chain.tail_emission_rate
 
     @property
     def coin_remaining_at_genesis(self):
@@ -677,7 +749,8 @@ class DevConfig(object):
                ignore_singleton=False):
         chain = qsc_pb2.DevConfig.Chain(reorg_limit=300,
                                         max_coin_supply=100000000, # orginal: 105000000
-                                        complete_emission_time_span_in_years=200)
+                                        complete_emission_time_span_in_years=200,
+                                        tail_emission_rate=200)  # 2% annual tail emission
         block_size_controller = qsc_pb2.DevConfig.Block.BlockSizeController(number_of_blocks_analyze=10,
                                                                             size_multiplier=110,  # 1.1
                                                                             block_min_size_limit_in_bytes=8 * 1024 * 1024)
@@ -750,7 +823,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "N1fvHr1edMwK/lE6vvxtsHwPwTc/Ga6p0r94IsjKXNk=" # NOTE: needs change if genesis.yml changed!
+base64_string = "aaDp3KCounS2GB84DQkJ3t2aZyBSXc6yKz6sZBCkwwY=" # NOTE: needs change if genesis.yml changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string

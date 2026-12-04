@@ -81,6 +81,9 @@ class DB:
     def get_batch(self):
         return self.db.write_batch()
 
+    def compact(self):
+        self.db.compact_range()
+
     def write_batch(self, batch, sync=False):
         batch.write()
         if sync:

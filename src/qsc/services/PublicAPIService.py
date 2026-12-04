@@ -12,18 +12,15 @@ from limits import RateLimitItemPerSecond
 from limits.storage import MemoryStorage
 from limits.strategies import MovingWindowRateLimiter
 
-from pyqrllib.pyqrllib import hstr2bin, QRLHelper, QRLDescriptor
+from qsc.crypto.qrllib_compat import hstr2bin
 from qsc.crypto.misc import address_from_pk
 
-from qsc.core import config
+from qsc.core import config, pos
 from qsc.core.AddressState import AddressState
 from qsc.core.misc import logger
 from qsc.core.qrlnode import QRLNode
 from qsc.core.txs.Transaction import Transaction, CODEMAP
 from qsc.crypto.misc import address_is_well_formed
-from qsc.crypto.xmssmt.xmssmt import XMSSMTDescriptor
-from qsc.crypto.xmss import XMSS
-from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature_shape as slhdsa_validate_signature_shape
 from qsc.generated import qsc_pb2
 from qsc.generated.qsc_pb2_grpc import PublicAPIServicer
 from qsc.services.grpcHelper import GrpcExceptionWrapper
@@ -31,6 +28,7 @@ from qsc.services.grpcHelper import GrpcExceptionWrapper
 
 class PublicAPIService(PublicAPIServicer):
     MAX_REQUEST_QUANTITY = 100
+    MAX_SNAPSHOT_PAGE_SIZE = 1000
 
     # TODO: Separate the Service from the node model
     def __init__(self, qrlnode: QRLNode):
@@ -39,6 +37,8 @@ class PublicAPIService(PublicAPIServicer):
         self._rate_limiter = MovingWindowRateLimiter(self._rate_storage)
         self._tx_rate_ips = OrderedDict()
         self._ots_rate_ips = OrderedDict()
+        self._block_rate_ips = OrderedDict()
+        self._snapshot_rate_ips = OrderedDict()
         self._rate_limiter_lock = threading.Lock()
 
     @staticmethod
@@ -77,6 +77,31 @@ class PublicAPIService(PublicAPIServicer):
                                    config.user.public_api_ots_rate_limit,
                                    config.user.public_api_ots_rate_limit_window,
                                    config.user.public_api_ots_rate_limit_max_ips)
+
+    def _check_large_response_rate_limit(self, namespace, store, context,
+                                         limit, window, max_ips) -> bool:
+        if context is None:
+            return True
+        return self._rate_limit_ok(namespace, store, self._peer_ip(context),
+                                   limit, window, max_ips)
+
+    @staticmethod
+    def _page_size(requested: int) -> int:
+        return min(max(1, int(requested)), PublicAPIService.MAX_REQUEST_QUANTITY)
+
+    def _block_rate_limited(self, context) -> bool:
+        return not self._check_large_response_rate_limit(
+            'block', self._block_rate_ips, context,
+            config.user.public_api_block_rate_limit,
+            config.user.public_api_block_rate_limit_window,
+            config.user.public_api_block_rate_limit_max_ips)
+
+    def _snapshot_rate_limited(self, context) -> bool:
+        return not self._check_large_response_rate_limit(
+            'snapshot', self._snapshot_rate_ips, context,
+            config.user.public_api_snapshot_rate_limit,
+            config.user.public_api_snapshot_rate_limit_window,
+            config.user.public_api_snapshot_rate_limit_max_ips)
 
     @GrpcExceptionWrapper(qsc_pb2.GetAddressFromPKResp)
     def GetAddressFromPK(self, request: qsc_pb2.GetAddressFromPKReq, context) -> qsc_pb2.GetAddressFromPKResp:
@@ -117,14 +142,15 @@ class PublicAPIService(PublicAPIServicer):
         info = self.qrlnode.get_staking_info(request.address)
         return qsc_pb2.GetStakingInfoResp(
             address=bytes(request.address),
-            min_stake=int(config.dev.finality_min_stake),
+            min_stake=int(pos.MIN_STAKE),
             unbonding_blocks=int(config.dev.stake_unbonding_blocks),
             activation_height=int(config.dev.stake_activation_height),
             finalized_height=info['finalized_height'],
             activated=info['activated'],
             staked_balance=info['staked_balance'],
             unbonding_balance=info['unbonding_balance'],
-            unbonding_height=info['unbonding_height'])
+            unbonding_height=info['unbonding_height'],
+            pending_reward=info['pending_reward'])
 
     @GrpcExceptionWrapper(qsc_pb2.GetKnownPeersResp)
     def GetKnownPeers(self, request: qsc_pb2.GetKnownPeersReq, context) -> qsc_pb2.GetKnownPeersResp:
@@ -180,15 +206,7 @@ class PublicAPIService(PublicAPIServicer):
             response.desc.signatures = 0
             response.desc.address_format = 'SHA2-512'
             return response
-        descriptor = XMSSMTDescriptor(request.address[:3])
-        hf_dict = {0: 'SHA2-256', 1: 'SHAKE-128', 2: 'SHAKE-256', 3: 'RESERVED'}
-        ss_dict = {0: 'XMSS', 1: 'XMSS-MT'}
-        af_dict = {0: 'SHA2-256', 1: 'SHA2-512', 3: 'RESERVED'}
-        response.desc.hash_function = hf_dict[descriptor.getHashFunction()]
-        response.desc.tree_height = descriptor.getHeight()
-        response.desc.signatures = 2**response.desc.tree_height
-        response.desc.signature_scheme = ss_dict[descriptor.getSignatureType()]
-        response.desc.address_format = af_dict[descriptor.getAddrFormatType()]
+        # Legacy (XMSS) addresses are no longer supported; return validity only.
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetAddressStateResp)
@@ -249,18 +267,20 @@ class PublicAPIService(PublicAPIServicer):
             if not tx.validate_size():
                 answer.error_description = 'transaction size is too long'
                 answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
-            elif (slhdsa_validate_signature_shape(tx.signature, tx.PK) if is_slhdsa_pk(tx.PK)
-                  else XMSS.validate_signature_shape(tx.signature, tx.PK)):
+            elif not tx.validate(verify_signature=True):
+                answer.error_description = 'signature validation failed for transaction'
+                answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
+            else:
                 self.qrlnode.submit_send_tx(tx)
                 answer.error_code = qsc_pb2.PushTransactionResp.SUBMITTED
                 answer.tx_hash = tx.txhash
-            else:
-                answer.error_description = 'signature validation failed for transaction'
-                answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
 
         except Exception as e:
-            error_str = traceback.format_exception(None, e, e.__traceback__)
-            answer.error_description = str(''.join(error_str))
+            # Log the detail server-side; returning a traceback to an anonymous
+            # caller discloses internal paths and library versions.
+            logger.warning('PushTransaction failed: %s', e)
+            logger.debug('PushTransaction traceback: %s', traceback.format_exc())
+            answer.error_description = 'malformed transaction'
             answer.error_code = qsc_pb2.PushTransactionResp.ERROR
 
         return answer
@@ -461,6 +481,11 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetLatestDataResp)
     def GetLatestData(self, request: qsc_pb2.GetLatestDataReq, context) -> qsc_pb2.GetLatestDataResp:
         logger.debug("[PublicAPI] GetLatestData")
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return qsc_pb2.GetLatestDataResp()
         response = qsc_pb2.GetLatestDataResp()
 
         all_requested = request.filter == qsc_pb2.GetLatestDataReq.ALL
@@ -526,7 +551,7 @@ class PublicAPIService(PublicAPIServicer):
                                      context) -> qsc_pb2.GetMiniTransactionsByAddressResp:
         logger.debug("[PublicAPI] GetTransactionsByAddress")
         return self.qrlnode.get_mini_transactions_by_address(request.address,
-                                                             request.item_per_page,
+                                                             self._page_size(request.item_per_page),
                                                              request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetTransactionsByAddressResp)
@@ -535,7 +560,7 @@ class PublicAPIService(PublicAPIServicer):
                                  context) -> qsc_pb2.GetTransactionsByAddressResp:
         logger.debug("[PublicAPI] GetTransactionsByAddress")
         return self.qrlnode.get_transactions_by_address(request.address,
-                                                        request.item_per_page,
+                                                        self._page_size(request.item_per_page),
                                                         request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetTokensByAddressResp)
@@ -544,7 +569,7 @@ class PublicAPIService(PublicAPIServicer):
                            context) -> qsc_pb2.GetTokensByAddressResp:
         logger.debug("[PublicAPI] GetTokensByAddress")
         return self.qrlnode.get_tokens_by_address(request.address,
-                                                  request.item_per_page,
+                                                  self._page_size(request.item_per_page),
                                                   request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetSlavesByAddressResp)
@@ -553,7 +578,7 @@ class PublicAPIService(PublicAPIServicer):
                            context) -> qsc_pb2.GetSlavesByAddressResp:
         logger.debug("[PublicAPI] GetSlavesByAddress")
         return self.qrlnode.get_slaves_by_address(request.address,
-                                                  request.item_per_page,
+                                                  self._page_size(request.item_per_page),
                                                   request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetLatticePKsByAddressResp)
@@ -562,7 +587,7 @@ class PublicAPIService(PublicAPIServicer):
                                context) -> qsc_pb2.GetLatticePKsByAddressResp:
         logger.debug("[PublicAPI] GetLatticePKsByAddress")
         return self.qrlnode.get_lattice_pks_by_address(request.address,
-                                                       request.item_per_page,
+                                                       self._page_size(request.item_per_page),
                                                        request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetMultiSigAddressesByAddressResp)
@@ -571,7 +596,7 @@ class PublicAPIService(PublicAPIServicer):
                                       context) -> qsc_pb2.GetMultiSigAddressesByAddressResp:
         logger.debug("[PublicAPI] GetMultiSigAddressesByAddress")
         return self.qrlnode.get_multi_sig_addresses_by_address(request.address,
-                                                               request.item_per_page,
+                                                               self._page_size(request.item_per_page),
                                                                request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetMultiSigSpendTxsByAddressResp)
@@ -580,7 +605,7 @@ class PublicAPIService(PublicAPIServicer):
                                      context) -> qsc_pb2.GetMultiSigSpendTxsByAddressResp:
         logger.debug("[PublicAPI] GetMultiSigSpendTxsByAddress")
         return self.qrlnode.get_multi_sig_spend_txs_by_address(request.address,
-                                                               request.item_per_page,
+                                                               self._page_size(request.item_per_page),
                                                                request.page_number,
                                                                request.filter_type)
 
@@ -590,7 +615,7 @@ class PublicAPIService(PublicAPIServicer):
                                   context) -> qsc_pb2.GetInboxMessagesByAddressResp:
         logger.debug("[PublicAPI] GetInboxMessagesByAddress")
         return self.qrlnode.get_inbox_messages_by_address(request.address,
-                                                          request.item_per_page,
+                                                          self._page_size(request.item_per_page),
                                                           request.page_number)
 
     @GrpcExceptionWrapper(qsc_pb2.GetVoteStatsResp)
@@ -665,8 +690,14 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetStateSnapshotResp)
     def GetStateSnapshot(self, request: qsc_pb2.GetStateSnapshotReq, context) -> qsc_pb2.GetStateSnapshotResp:
         logger.debug("[PublicAPI] GetStateSnapshot")
+        if self._snapshot_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return qsc_pb2.GetStateSnapshotResp()
         page = self.qrlnode.get_state_snapshot_page(
-            request.header_hash, request.after, request.limit or 100)
+            request.header_hash, request.after,
+            min(request.limit or 100, self.MAX_SNAPSHOT_PAGE_SIZE))
         if page is None:
             if context is not None:
                 context.set_code(grpc.StatusCode.NOT_FOUND)
@@ -688,6 +719,8 @@ class PublicAPIService(PublicAPIServicer):
                 entry.value = bytes.fromhex(value)
         response.next_after = page['next_after']
         response.done = page['done']
+        if page.get('validator_registry'):
+            response.validator_registry = bytes.fromhex(page['validator_registry'])
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetTotalBalanceResp)
@@ -695,7 +728,7 @@ class PublicAPIService(PublicAPIServicer):
         logger.debug("[PublicAPI] GetTotalBalance")
         response = qsc_pb2.GetBalanceResp(balance=0)
 
-        for address in request.addresses:
+        for address in list(request.addresses)[:self.MAX_REQUEST_QUANTITY]:
             address_state = self.qrlnode.get_optimized_address_state(address)
             response.balance += address_state.balance
 
@@ -750,6 +783,11 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetBlockResp)
     def GetBlock(self, request: qsc_pb2.GetBlockReq, context) -> qsc_pb2.GetBlockResp:
         logger.debug("[PublicAPI] GetBlock")
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return qsc_pb2.GetBlockResp()
         block = self.qrlnode.get_block_from_hash(request.header_hash)
         if block:
             return qsc_pb2.GetBlockResp(block=block.pbdata)
@@ -758,6 +796,11 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetBlockByNumberResp)
     def GetBlockByNumber(self, request: qsc_pb2.GetBlockByNumberReq, context) -> qsc_pb2.GetBlockByNumberResp:
         logger.debug("[PublicAPI] GetBlockFromNumber")
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return qsc_pb2.GetBlockByNumberResp()
         block = self.qrlnode.get_block_from_index(request.block_number)
         if block:
             return qsc_pb2.GetBlockByNumberResp(block=block.pbdata)

@@ -15,9 +15,10 @@ Attestation votes (phase 1)
   ``algorithm``, ``secret_key``, and ``public_key`` for ML-DSA); the key must
   match the keyring and the file must be mode ``0600``.
 * Each vote signs
-  ``QSC-FINALITY-VOTE-V1 || genesis_header_hash || height || headerhash``.
-  Binding the genesis hash prevents replaying votes on another chain. Nodes
-  without a signing key still collect votes.
+  ``QSC-FINALITY-VOTE-V1 || chain_id || height || headerhash``, where the chain
+  ID is derived from the genesis block (see :ref:`chain-id`). Binding it
+  prevents replaying votes on another chain. Nodes without a signing key still
+  collect votes.
 * A height becomes final only when the matching mainchain block has quorum; the
   certificate is persisted in ``<qsc_dir>/finality.json`` and
   ``ChainManager.set_finalized`` refuses conflicting or unknown blocks.
@@ -38,8 +39,8 @@ Attestation votes (phase 1)
   equivocating: its votes are excluded from that point on. A node only signs a
   new height, so an ordinary same-height reorg does not cause it to sign two
   conflicting hashes.
-* Fork recovery refuses to roll back through a finalized height, so a difficulty
-  reversal cannot undo an attested checkpoint or quorum vote.
+* Fork recovery refuses to roll back through a finalized height, so a reorg
+  cannot undo an attested checkpoint or quorum vote.
 
 Signed-checkpoint finality
 --------------------------
@@ -54,6 +55,23 @@ Signed-checkpoint finality
 * ``NodeInfo.finalized_height`` exposes it through ``GetNodeState``.
 * ``PublicAPI.GetFinalityCertificate`` returns the finalized height, header
   hash and state root, optionally for a historical finalized height.
+
+Quorum certificates
+-------------------
+``FinalityManager.certificate(height)`` assembles the votes collected for a
+finalized height into a canonical quorum certificate with
+``qsc.core.finality.build_certificate``:
+
+* signers are de-duplicated by ``key_id`` and sorted, so the encoding is
+  deterministic;
+* ``certificate_bytes`` / ``certificate_size`` / ``certificate_id`` give that
+  encoding, its wire size and a stable digest over it;
+* ``verify_certificate(..., early_exit=True)`` stops as soon as a count or
+  stake quorum is reached instead of checking every signature;
+* every entry still carries one post-quantum signature. Aggregating them into a
+  single succinct proof (EIP-8292-style aggregators, Aerie lattice SNARKs) is
+  roadmap item 7; this encoding is the input that aggregation consumes and it
+  does not change consensus rules.
 
 Limitations
 -----------
@@ -70,3 +88,27 @@ Bonded phase 2
 period and a 10,000 QRL minimum. When eligible bonded stake exists, the finality
 quorum is two thirds of that stake; otherwise the phase-1 keyring count quorum
 is used. See :ref:`staking`.
+
+Offline validators
+------------------
+
+A validator whose machine is down cannot sign, so counting its bond forever
+would leave the running validators short of two thirds for no reason. From
+height 3500 (``pos.LIVE_SET_ACTIVATION_HEIGHT``) the quorum denominator is the
+set of bonded validators that produced a block inside the last
+``pos.LIVE_WINDOW_BLOCKS`` (288) heights. Liveness is read from the header
+chain -- every node sees the proposer of every block, so every node computes the
+same set -- and a validator that misses the whole window simply stops counting
+until it proposes again.
+
+The full bonded set is still used whenever the live set cannot be trusted: below
+the activation height, when the window is short of blocks, and when fewer than
+two bonded validators are live. So a chain that stalls completely keeps its
+original denominator and resumes normally when the machines come back, and a
+single surviving validator cannot finalize on its own.
+
+The rule buys liveness, not safety under a partition: if the set splits into two
+groups that both keep running and cannot see each other, each side counts only
+its own members and both can finalize a chain. Keep the validator set on one
+network, or accept that a network split is a governance event rather than
+something the protocol resolves.

@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from google.protobuf.json_format import MessageToJson, Parse
 
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.State import State
@@ -120,4 +120,4 @@ class BlockMetadata(object):
         except Exception as e:
             logger.error('[get_block_metadata] %s', e)
 
-        return None
+        return None

@@ -99,9 +99,6 @@ The container entrypoint maps environment variables to ``qsc-node`` options.
    * - ``QSC_MINING_ADDRESS``
      - empty
      - Mining reward address. Setting this enables mining.
-   * - ``QSC_MINING_THREADS``
-     - empty
-     - Mining thread count. Empty uses the config-file default.
    * - ``QSC_METRICS_PORT``
      - ``9101``
      - Prometheus metrics port inside the container. Set to ``0`` to disable.
@@ -128,7 +125,6 @@ Example ``.env`` file (see ``.env.example``)::
 
     QSC_NETWORK=mainnet
     QSC_MINING_ADDRESS=Q...
-    QSC_MINING_THREADS=4
     QSC_METRICS_PORT=9101
 
 Pass the file to Compose::

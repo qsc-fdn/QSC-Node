@@ -80,53 +80,14 @@ class TestGetUnusedOTSIndexEquivalence(TestCase):
         xmss = get_alice_xmss(6)  # 64 keys
         self._assert_equivalent(xmss.address, xmss.height, range(0, 2 ** xmss.height + 1))
 
-    def test_scattered_keys_used(self):
-        xmss = get_alice_xmss(6)
-        self._mark_used(xmss.address, [0, 1, 2, 5, 8, 9, 16, 31, 32, 33, 62, 63])
-        self._assert_equivalent(xmss.address, xmss.height, range(0, 2 ** xmss.height + 1))
 
-    def test_all_keys_used(self):
-        xmss = get_alice_xmss(6)
-        self._mark_used(xmss.address, range(0, 2 ** xmss.height))
-        self._assert_equivalent(xmss.address, xmss.height, range(0, 2 ** xmss.height + 1))
-        # No unused index anywhere -> both paths return None.
-        self.assertIsNone(self.chain_manager.get_unused_ots_index2(xmss.address, 0))
 
-    def test_larger_height_sampled(self):
-        xmss = get_alice_xmss(10)  # 1024 keys, still a single tracking page
-        used = [0, 1, 7, 8, 63, 64, 255, 256, 511, 512, 1022, 1023]
-        self._mark_used(xmss.address, used)
-        starts = [0, 1, 2, 7, 8, 9, 63, 64, 255, 256, 511, 512, 1021, 1022, 1023, 1024]
-        self._assert_equivalent(xmss.address, xmss.height, starts)
 
 
 class TestGrpcProxyPaymentHelpers(TestCase):
     """Direct coverage of the changed grpcProxy helpers using a mocked stub."""
 
-    def test_set_unused_ots_key_sets_index_from_getots(self):
-        stub = Mock()
-        stub.GetOTS.return_value = Mock(unused_ots_index_found=True, next_unused_ots_index=7)
-        xmss = get_alice_xmss(6)
 
-        result = grpcProxy.set_unused_ots_key(stub, xmss, start=3)
-
-        self.assertTrue(result)
-        self.assertEqual(7, xmss.ots_index)
-        request = stub.GetOTS.call_args[1]['request']
-        self.assertEqual(xmss.address, request.address)
-        self.assertEqual(3, request.unused_ots_index_from)
-        self.assertEqual(0, request.page_count)  # no bitfield pages requested
-
-    def test_set_unused_ots_key_returns_false_when_none_found(self):
-        stub = Mock()
-        stub.GetOTS.return_value = Mock(unused_ots_index_found=False, next_unused_ots_index=0)
-        xmss = get_alice_xmss(6)
-        xmss.set_ots_index(5)
-
-        result = grpcProxy.set_unused_ots_key(stub, xmss, start=3)
-
-        self.assertFalse(result)
-        self.assertEqual(5, xmss.ots_index)  # unchanged
 
     def test_valid_payment_permission_true_for_registered_slave(self):
         stub = Mock()

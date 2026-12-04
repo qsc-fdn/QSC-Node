@@ -182,7 +182,7 @@ def _verify_one(algorithm: str, public_key: bytes, message: bytes, signature: by
             return True
         if algorithm in slhdsa.SCHEMES:
             result = slhdsa.SCHEMES[algorithm].verify(public_key, message, signature)
-            return result is not False
+            return bool(result)
     except Exception:
         return False
     return False

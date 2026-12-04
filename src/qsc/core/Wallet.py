@@ -8,15 +8,14 @@ from typing import List, Optional
 
 import simplejson
 from filelock import FileLock
-from pyqrllib.pyqrllib import mnemonic2bin, bin2hstr, hstr2bin
+from qsc.crypto.qrllib_compat import bin2hstr, hstr2bin
 
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
-from qsc.crypto.xmss import XMSS, XMSSMT_TREE_HEIGHT, hash_functions
 from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, \
-    SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES, XMSS_MT_SCHEME
+    SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES
 
 AddressItem = namedtuple('AddressItem',
                          'qaddress pk hexseed mnemonic height hashFunction signatureType index encrypted')
@@ -89,7 +88,7 @@ class Wallet:
         return any([item.encrypted for item in self.address_items]) and not self.encrypted
 
     @functools.lru_cache(maxsize=20)
-    def get_xmss_by_index(self, idx, passphrase=None) -> Optional[XMSS]:
+    def get_xmss_by_index(self, idx, passphrase=None) -> Optional[SLHDSAKey]:
         """
         Generates an XMSS tree based on the information contained in the wallet
         :param idx: The index of the address item
@@ -120,7 +119,7 @@ class Wallet:
 
         return self.version, len(self._address_items), self.encrypted
 
-    def _get_xmss_by_index_no_cache(self, idx) -> Optional[XMSS]:
+    def _get_xmss_by_index_no_cache(self, idx) -> Optional[SLHDSAKey]:
         """
         Generates an XMSS tree based on the information contained in the wallet
         :param idx: The index of the address item
@@ -141,23 +140,7 @@ class Wallet:
                 raise Exception("hexseed does not match.")
             return tmp_xmss
 
-        extended_seed = mnemonic2bin(item.mnemonic.strip())
-        tmp_xmss = XMSS.from_extended_seed(extended_seed)
-        tmp_xmss.set_ots_index(item.index)
-
-        if item.qaddress.lower() != ('q' + bin2hstr(tmp_xmss.address)).lower():
-            raise Exception("Mnemonic and address do not match.")
-
-        if item.hexseed != tmp_xmss.hexseed:
-            raise Exception("hexseed does not match.")
-
-        if item.mnemonic != tmp_xmss.mnemonic:
-            raise Exception("mnemonic does not match.")
-
-        if item.height != tmp_xmss.height:
-            raise Exception("height does not match.")
-
-        return tmp_xmss
+        raise Exception("Unsupported address item: only ML-DSA/SLH-DSA keys are supported")
 
     @staticmethod
     def _get_Qaddress(addr: bytes) -> str:
@@ -169,7 +152,7 @@ class Wallet:
         return 'Q' + bin2hstr(addr)
 
     @staticmethod
-    def _get_address_item_from_xmss(xmss: XMSS) -> AddressItem:
+    def _get_address_item_from_xmss(xmss: SLHDSAKey) -> AddressItem:
         return AddressItem(
             qaddress=Wallet._get_Qaddress(xmss.address),
             pk=bin2hstr(xmss.pk) if isinstance(xmss, SLHDSAKey) else None,
@@ -188,11 +171,11 @@ class Wallet:
                 return idx, item
         return -1, None
 
-    def get_xmss_by_address(self, search_addr) -> Optional[XMSS]:
+    def get_xmss_by_address(self, search_addr) -> Optional[SLHDSAKey]:
         search_addr_str = self._get_Qaddress(search_addr)
         return self.get_xmss_by_qaddress(search_addr_str)
 
-    def get_xmss_by_qaddress(self, search_addr_str, passphrase: str=None) -> Optional[XMSS]:
+    def get_xmss_by_qaddress(self, search_addr_str, passphrase: str=None) -> Optional[SLHDSAKey]:
         idx, _ = self.get_address_item(search_addr_str)
 
         if idx == -1:
@@ -233,7 +216,20 @@ class Wallet:
             except Exception as e:
                 logger.warning(e)
                 return False
+            return True
 
+        # An encrypted wallet cannot be decrypted without its password, but its
+        # payloads must still be well formed. Previously any encrypted wallet
+        # was accepted, so a corrupted or plaintext file could be saved over a
+        # good one.
+        try:
+            for item in self._address_items:
+                if not (AESHelper.is_encrypted_payload(item.hexseed)
+                        and AESHelper.is_encrypted_payload(item.mnemonic)):
+                    return False
+        except Exception as e:
+            logger.warning(e)
+            return False
         return True
 
     def _read_wallet_ver0(self, filename) -> None:
@@ -385,14 +381,8 @@ class Wallet:
             hash_function = config.user.daily_signature_scheme
         elif hash_function == 'critical':
             hash_function = config.user.critical_signature_scheme
-        if hash_function == XMSS_MT_SCHEME:
-            hash_function = 'sha2_256'
-            height = XMSSMT_TREE_HEIGHT
-
         if hash_function in SLHDSA_SCHEMES:
             tmp_xmss = SLHDSAKey.generate(hash_function)
-        elif hash_function in hash_functions:
-            tmp_xmss = XMSS.from_height(height, hash_function)
         else:
             raise ValueError("Unsupported signature scheme: %s" % hash_function)
 

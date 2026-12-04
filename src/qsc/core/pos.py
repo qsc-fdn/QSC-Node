@@ -1,0 +1,490 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""Stake-weighted PoS proposer primitives.
+
+Provides the deterministic validator-set, proposer-selection and signed-header
+layer used by block production (``Miner``) and block validation
+(``ChainManager._validate_pos_proposer``).
+"""
+import hashlib
+from dataclasses import dataclass
+from typing import Iterable, Mapping
+
+from qsc.crypto.misc import sha256
+from qsc.crypto import slhdsa
+from qsc.core.misc.helper import parse_qaddress
+
+# Protocol constants. These decide who may propose and when a proposer
+# signature is required, so they must not be read from a node's local config:
+# two nodes with different values would disagree about block validity.
+MIN_STAKE = 10_000 * 10 ** 9  # 10,000 QSC
+SIGNED_ACTIVATION_HEIGHT = 0
+
+# Liveness rule for finality: a bonded validator that produced no block in this
+# many heights is treated as offline and its stake no longer counts toward the
+# finality threshold, so the validators that are actually running can still
+# finalize when part of the set is down. Blocks are ~5s apart, so the window is
+# about 24 minutes.
+LIVE_WINDOW_BLOCKS = 288
+# Protocol constant, not a local setting: nodes that disagree about when the
+# rule starts would compute different thresholds for the same certificate.
+# Set ahead of the rollout so every node can be upgraded before it applies.
+LIVE_SET_ACTIVATION_HEIGHT = 3500
+
+# Share of the block reward reserved for the bonded validator set, in basis
+# points. The coinbase is checked against this value, so it is a consensus
+# constant rather than a local setting: changing it is a hard fork.
+ATTESTER_FRACTION_BPS = 2000
+
+PROPOSER_DOMAIN = b'QSC-POS-PROPOSER-V1'
+
+
+@dataclass(frozen=True)
+class Validator:
+    key_id: str
+    address: bytes
+    stake: int
+    public_key: bytes = b''
+    algorithm: str = ''
+
+
+def active_validators(stakes: Mapping[str, int], addresses: Mapping[str, bytes] = None,
+                      min_stake: int = 0) -> list:
+    """Return the deterministic active validator set filtered by stake."""
+    addresses = addresses or {}
+    result = []
+    for key_id, stake in stakes.items():
+        stake = int(stake)
+        if stake < min_stake or stake <= 0:
+            continue
+        address = addresses.get(key_id, b'')
+        result.append(Validator(key_id=key_id, address=bytes(address), stake=stake))
+    return sorted(result, key=lambda validator: validator.key_id)
+
+
+def validators_from_chain(chain_manager, records, height: int, min_stake: int = 0) -> list:
+    """Build the active set from configured validator records and chain stake."""
+    result = []
+    for record in records or []:
+        key_id = str(record.get('key_id', '')).strip()
+        address_text = record.get('address', '')
+        if not key_id or not address_text:
+            continue
+        try:
+            address = parse_qaddress(address_text) if isinstance(address_text, str) else bytes(address_text)
+            stake = int(chain_manager.get_staked_balance_at(int(height), address))
+        except Exception:
+            continue
+        if stake >= int(min_stake) and stake > 0:
+            try:
+                public_key = bytes.fromhex(record.get('public_key', '')) if record.get('public_key') else b''
+            except (TypeError, ValueError):
+                public_key = b''
+            result.append(Validator(key_id=key_id, address=address, stake=stake,
+                                    public_key=public_key,
+                                    algorithm=str(record.get('algorithm', ''))))
+    return sorted(result, key=lambda validator: validator.key_id)
+
+
+def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
+                             parent_hash: bytes = b'') -> list:
+    """Active proposer set as of the state a block is built on.
+
+    When ``parent_hash`` is supplied the registry and stakes are read from that
+    block's committed state root, which is what a fork-aware caller needs: two
+    blocks at the same height can have different parents and therefore different
+    validator sets. Otherwise the canonical block at ``height`` is used.
+
+    The result is cached per (block, registry digest): converting the registry
+    needs one state proof per entry, and the same set is requested by header
+    validation, mining and finality for every block.
+    """
+    from qsc.core.validator_registry import to_validators
+    parent_hash = bytes(parent_hash or b'')
+    if parent_hash:
+        registry = chain_manager.get_validator_registry_at_hash(parent_hash)
+        staked_lookup = (lambda _height, address:
+                         chain_manager.get_staked_balance_at_hash(parent_hash, address))
+    else:
+        registry = chain_manager.get_validator_registry_at(height)
+        staked_lookup = None
+    digest = hashlib.sha256(registry.SerializeToString(deterministic=True)).digest()
+    cache = getattr(chain_manager, '_validator_cache', None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            chain_manager._validator_cache = cache
+        except AttributeError:
+            pass
+    key = (int(height), digest, int(min_stake), parent_hash.hex())
+    if key in cache:
+        return cache[key]
+    validators = to_validators(registry, chain_manager, height, min_stake=min_stake,
+                               staked_lookup=staked_lookup)
+    cache[key] = validators
+    while len(cache) > 64:
+        cache.pop(next(iter(cache)))
+    return validators
+
+
+def proposer_for(chain_manager, height: int, parent_hash: bytes = b''):
+    """Stake-weighted proposer for ``height`` using the registry at its parent.
+
+    Validators below ``MIN_STAKE`` are not eligible: registering a key is free,
+    but consensus power requires an actual bond. Selection is deterministic
+    (key_id order) and weighted by stake, so an attacker cannot take turns with
+    a zero-stake identity.
+
+    ``parent_hash`` also selects the state the validator set is read from, so a
+    side-branch block is judged against *its* parent rather than whatever block
+    happens to be canonical at the previous height.
+    """
+    height = int(height)
+    parent_hash = bytes(parent_hash or b'')
+    lookup_height = max(0, height - 1)
+    if parent_hash:
+        parent = chain_manager.get_block(parent_hash)
+        if parent is not None:
+            lookup_height = parent.block_number
+    validators = validators_from_registry(chain_manager, lookup_height,
+                                          min_stake=MIN_STAKE,
+                                          parent_hash=parent_hash)
+    if not validators:
+        return None
+    return select_proposer(validators, height, parent_hash)
+
+
+def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
+                        window: int = LIVE_WINDOW_BLOCKS):
+    """Weights restricted to validators that proposed a block recently.
+
+    Liveness is read from the header chain, so every node computes the same
+    set from the same blocks: a bonded validator that is online is selected and
+    proposes inside ``window`` heights with overwhelming probability, while one
+    whose machine is down never does. Votes are not used because they are not
+    part of the chain and different nodes would count different signers.
+
+    Returns ``None`` -- meaning "keep the full bonded set" -- before the
+    activation height, while the window is still short of history, and whenever
+    fewer than two bonded validators are live: a stalled or freshly started
+    chain must not shrink its denominator to nothing.
+    """
+    if not weights:
+        return None
+    height = int(height)
+    if height < LIVE_SET_ACTIVATION_HEIGHT:
+        return None
+    start = height - int(window)
+    if start < 0:
+        return None
+    try:
+        registry = chain_manager.get_validator_registry_at(max(0, height - 1))
+        entries = list(getattr(registry, 'entries', []))
+    except Exception:
+        return None
+    by_public_key = {}
+    for entry in entries:
+        key_id = str(getattr(entry, 'key_id', '') or '')
+        public_key = getattr(entry, 'public_key', b'')
+        try:
+            public_key = (bytes.fromhex(public_key) if isinstance(public_key, str)
+                          else bytes(public_key))
+        except (TypeError, ValueError):
+            continue
+        if key_id and public_key:
+            by_public_key[public_key] = key_id
+    if not by_public_key:
+        return None
+    live = set()
+    for block_number in range(start, height):
+        block = chain_manager.get_block_by_number(block_number)
+        if block is None:
+            continue
+        try:
+            proposer = bytes(block.blockheader.proposer_public_key)
+        except Exception:
+            continue
+        key_id = by_public_key.get(proposer)
+        if key_id:
+            live.add(key_id)
+    filtered = {key_id: stake for key_id, stake in weights.items() if key_id in live}
+    if len(filtered) < 2 or sum(filtered.values()) <= 0:
+        return None
+    return filtered
+
+
+def total_stake(validators: Iterable[Validator]) -> int:
+    return sum(validator.stake for validator in validators)
+
+
+def threshold_stake(validators: Iterable[Validator]) -> int:
+    total = total_stake(validators)
+    return (2 * total + 2) // 3 if total else 0
+
+
+def select_proposer(validators: Iterable[Validator], height: int,
+                    parent_hash: bytes, epoch_seed: bytes = b'') -> Validator:
+    """Select a proposer with probability proportional to active stake.
+
+    The seed must come from a value the proposer cannot freely grind, such as
+    the finalized epoch seed and the parent block hash.
+    """
+    ordered = sorted(validators, key=lambda validator: validator.key_id)
+    total = total_stake(ordered)
+    if not ordered or total <= 0:
+        raise ValueError('no active validators')
+    seed = (PROPOSER_DOMAIN + bytes(epoch_seed) + int(height).to_bytes(8, 'big') +
+            bytes(parent_hash))
+    for validator in ordered:
+        seed += validator.key_id.encode() + validator.stake.to_bytes(16, 'big')
+    draw = int.from_bytes(sha256(seed), 'big') % total
+    cumulative = 0
+    for validator in ordered:
+        cumulative += validator.stake
+        if draw < cumulative:
+            return validator
+    return ordered[-1]
+
+
+def signed_stake(validators: Iterable[Validator], signers: Iterable[str]) -> int:
+    signer_set = set(signers)
+    return sum(validator.stake for validator in validators
+               if validator.key_id in signer_set)
+
+
+def has_stake_quorum(validators: Iterable[Validator], signers: Iterable[str]) -> bool:
+    validators = list(validators)
+    return signed_stake(validators, signers) >= threshold_stake(validators)
+
+
+PROPOSER_SIGNING_DOMAIN = b'QSC-POS-PROPOSER-V1'
+
+
+def proposer_message(chain_id: bytes, header_hash: bytes) -> bytes:
+    return PROPOSER_SIGNING_DOMAIN + bytes(chain_id) + bytes(header_hash)
+
+
+def _verify_signature(algorithm: str, public_key: bytes, message: bytes,
+                      signature: bytes) -> bool:
+    try:
+        if algorithm == 'ed25519':
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(bytes(public_key)).verify(
+                bytes(signature), bytes(message))
+            return True
+        if algorithm in slhdsa.SCHEMES:
+            return bool(slhdsa.SCHEMES[algorithm].verify(bytes(public_key), bytes(message),
+                                                         bytes(signature)))
+    except Exception:
+        return False
+    return False
+
+
+def load_signing_key(path: str) -> dict:
+    import json
+    import os
+    if os.stat(path).st_mode & 0o077:
+        raise ValueError('proposer key file must not be group/other readable')
+    with open(path) as key_file:
+        data = json.load(key_file)
+    algorithm = data.get('algorithm')
+    if algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+        raise ValueError('unsupported proposer algorithm')
+    return {
+        'algorithm': algorithm,
+        'public_key': bytes.fromhex(data['public_key']),
+        'secret_key': bytes.fromhex(data['secret_key']),
+    }
+
+
+def sign_header(key: dict, header_hash: bytes, chain_id: bytes) -> bytes:
+    message = proposer_message(chain_id, header_hash)
+    if key['algorithm'] == 'ed25519':
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        return Ed25519PrivateKey.from_private_bytes(key['secret_key']).sign(message)
+    return bytes(slhdsa.SCHEMES[key['algorithm']].sign(key['secret_key'], message))
+
+
+def verify_header(public_key: bytes, algorithm: str, header_hash: bytes,
+                  signature: bytes, chain_id: bytes) -> bool:
+    return _verify_signature(algorithm, public_key,
+                             proposer_message(chain_id, header_hash), signature)
+
+
+ATTESTATION_DOMAIN = b'QSC-POS-ATTESTATION-V1'
+
+
+def attestation_message(chain_id: bytes, height: int, header_hash: bytes) -> bytes:
+    return ATTESTATION_DOMAIN + bytes(chain_id) + int(height).to_bytes(8, 'big') + bytes(header_hash)
+
+
+def sign_attestation(key: dict, height: int, header_hash: bytes, chain_id: bytes) -> bytes:
+    message = attestation_message(chain_id, height, header_hash)
+    if key['algorithm'] == 'ed25519':
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        return Ed25519PrivateKey.from_private_bytes(key['secret_key']).sign(message)
+    return bytes(slhdsa.SCHEMES[key['algorithm']].sign(key['secret_key'], message))
+
+
+def verify_attestation(public_key: bytes, algorithm: str, height: int,
+                       header_hash: bytes, signature: bytes, chain_id: bytes) -> bool:
+    return _verify_signature(algorithm, public_key,
+                             attestation_message(chain_id, height, header_hash),
+                             signature)
+
+
+class PoSState:
+    """Stake-weighted justification, finalization and fork-choice state."""
+
+    def __init__(self):
+        self.justified = (0, b'')
+        self.finalized = (0, b'')
+        self.justified_heights = {}
+        self.latest_votes = {}
+        self.attestations = {}
+
+    def add_attestation(self, validator: Validator, height: int, header_hash: bytes,
+                        signature: bytes, public_key: bytes, algorithm: str,
+                        chain_id: bytes, skip_verify: bool = False) -> bool:
+        if not skip_verify and not verify_attestation(public_key, algorithm, height, header_hash,
+                                                      signature, chain_id):
+            return False
+        previous = self.latest_votes.get(validator.key_id)
+        if previous is not None:
+            if previous[0] > height or (previous[0] == height and previous[1] != header_hash):
+                return False
+        self.latest_votes[validator.key_id] = (height, header_hash)
+        key = (height, header_hash)
+        self.attestations.setdefault(key, set()).add(validator.key_id)
+        return True
+
+    def attempt_justify(self, validators: Mapping[str, Validator], chain_id: bytes = b''):
+        total = total_stake(validators.values())
+        if total <= 0:
+            return
+        for (height, header_hash), signers in list(self.attestations.items()):
+            if height in self.justified_heights:
+                continue
+            stake = signed_stake((validators.get(signer) for signer in signers
+                                  if signer in validators), signers)
+            if stake * 3 >= total * 2:
+                self.justified_heights[height] = header_hash
+        if self.justified_heights:
+            max_height = max(self.justified_heights)
+            self.justified = (max_height, self.justified_heights[max_height])
+            if max_height - 1 in self.justified_heights and max_height - 1 > self.finalized[0]:
+                self.finalized = (max_height - 1, self.justified_heights[max_height - 1])
+
+    def stake_for(self, validators: Mapping[str, Validator], height: int,
+                  header_hash: bytes) -> int:
+        signers = self.attestations.get((height, header_hash), set())
+        return signed_stake((validators.get(signer) for signer in signers
+                             if signer in validators), signers)
+
+    def head(self, validators: Mapping[str, Validator], blocks) -> bytes:
+        """LMD-GHOST head over a ``{header_hash: parent_hash}`` block map."""
+        blocks = dict(blocks)
+        if not blocks:
+            return b''
+        scores = {}
+        for validator in validators.values():
+            vote = self.latest_votes.get(validator.key_id)
+            if vote is None:
+                continue
+            node = bytes(vote[1])
+            while node in blocks:
+                scores[node] = scores.get(node, 0) + validator.stake
+                node = blocks[node]
+        head = next(iter(blocks))
+        while True:
+            children = {child: scores.get(child, 0)
+                        for child, parent in blocks.items() if parent == head}
+            if not children:
+                return head
+            head = max(children, key=lambda child: (children.get(child, 0), child))
+
+
+def split_reward(amount: int, attester_fraction: int = 0) -> tuple:
+    """Split a block reward between the proposer and the attester pool.
+
+    ``attester_fraction`` is expressed in basis points (0..10000).
+    """
+    fraction = max(0, min(10000, int(attester_fraction)))
+    attesters = amount * fraction // 10000
+    return amount - attesters, attesters
+
+
+def distribute_attester_rewards(pool: int, validators: Mapping[str, Validator],
+                                signers: Iterable[str]) -> dict:
+    """Divide an attester reward pool by signed stake."""
+    total = signed_stake((validators.get(signer) for signer in signers
+                          if signer in validators), signers)
+    if total <= 0:
+        return {}
+    return {signer: pool * validators[signer].stake // total
+            for signer in signers if signer in validators}
+
+
+def attester_distribution(validators: Iterable[Validator], pool: int,
+                          pending_lookup, min_stake: int = None) -> list:
+    """Deterministic split of the attester pool over the bonded validator set.
+
+    The distribution is a pure function of committed parent state (registry,
+    stake and pending rewards), so a validating node can recompute it exactly
+    and reject a coinbase that pays a different split. Voting records are
+    deliberately not consulted: they are local P2P state, not chain state, and
+    a reward rule that depends on them cannot be validated by peers.
+
+    Returns ``[(address, amount, payout, stake), ...]`` sorted by address.
+    """
+    if min_stake is None:
+        min_stake = MIN_STAKE
+    pool = int(pool)
+    active = sorted((validator for validator in validators
+                     if int(validator.stake) >= int(min_stake) and int(validator.stake) > 0),
+                    key=lambda validator: bytes(validator.address))
+    total = sum(int(validator.stake) for validator in active)
+    if pool <= 0 or total <= 0:
+        return []
+    distribution = []
+    for validator in active:
+        share = pool * int(validator.stake) // total
+        if share <= 0:
+            continue
+        payout, stake = reward_allocation(validator.stake,
+                                          pending_lookup(validator.address),
+                                          share, min_stake)
+        distribution.append((bytes(validator.address), share, int(payout), int(stake)))
+    return distribution
+
+
+def reward_allocation(staked: int, pending: int, credit: int, min_stake: int) -> tuple:
+    """Return ``(payout, stake)`` for a reward credit under two-mode PoS.
+
+    Mode 1 (``staked >= min_stake``): the reward is paid to the spendable
+    balance immediately (``payout == credit``).
+
+    Mode 2 (``staked < min_stake``): the reward accumulates in the pending pool;
+    once the pending pool reaches ``min_stake`` it is auto-staked in full
+    (``stake == pending + credit``), otherwise nothing is paid out yet.
+    """
+    if int(staked) >= int(min_stake):
+        return int(credit), 0
+    total = int(pending) + int(credit)
+    if total >= int(min_stake):
+        return 0, total
+    return 0, 0
+
+
+def apply_slash(validators: Mapping[str, Validator], offender: str,
+                penalty_fraction: int = 10000) -> dict:
+    """Return a validator map with one validator's stake reduced."""
+    fraction = max(0, min(10000, int(penalty_fraction)))
+    updated = dict(validators)
+    validator = updated.get(offender)
+    if validator is not None:
+        new_stake = validator.stake - (validator.stake * fraction // 10000)
+        updated[offender] = Validator(validator.key_id, validator.address,
+                                      max(0, new_stake))
+    return updated

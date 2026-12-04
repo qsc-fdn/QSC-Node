@@ -1,5 +1,5 @@
-from pyqrllib.pyqrllib import bin2hstr
-from pyqryptonight.pyqryptonight import UInt256ToString
+from qsc.crypto.qrllib_compat import bin2hstr
+from qsc.core.uint256 import uint256_to_string
 
 from qsc.core import config
 from qsc.core.misc import logger
@@ -89,7 +89,7 @@ class P2PChainManager(P2PBaseObserver):
         if not source.factory.master_mr.isRequested(block.headerhash, source, block):
             return
 
-        if not source.factory.pow.pre_block_logic(block):
+        if not source.factory.block_processor.pre_block_logic(block):
             source.peer_manager.record_misbehavior(source, 50, 'invalid block')
             return
         source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, message.block)
@@ -128,7 +128,7 @@ class P2PChainManager(P2PBaseObserver):
             if not source.factory.master_mr.isRequested(block.headerhash, source, block):
                 self._request_full_block(source, compact)
                 return
-            if not source.factory.pow.pre_block_logic(block):
+            if not source.factory.block_processor.pre_block_logic(block):
                 source.peer_manager.record_misbehavior(source, 50, 'invalid compact block')
                 return
             source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata)
@@ -168,7 +168,11 @@ class P2PChainManager(P2PBaseObserver):
             source.peer_manager.record_misbehavior(source, 10, 'malformed finality vote')
             return
         manager = getattr(source.factory._qsc_node, 'finality_manager', None)
-        if manager is not None and not manager.on_vote(vote):
+        if manager is None:
+            return
+        if manager.on_vote(vote):
+            source.factory.broadcast_finality_vote(vote, ignore_peer=source)
+        else:
             logger.debug('Ignored finality vote from %s', source.peer.full_address)
 
     def handle_block_height(self, source, message: qsclegacy_pb2.LegacyMessage):
@@ -192,7 +196,7 @@ class P2PChainManager(P2PBaseObserver):
             return
 
         try:
-            UInt256ToString(message.bhData.cumulative_difficulty)
+            uint256_to_string(message.bhData.cumulative_difficulty)
         except ValueError:
             logger.warning('Invalid Block Height Data')
             source.loseConnection()

@@ -8,8 +8,6 @@ exclude = [
     ".pytest_cache",
     "src/qsc/generated",
     "src/qsc/protos/google",
-    "src/qsc/crypto/xmssmt/xmss-reference",
-    "tests/crypto/test_xmss2.py",
 ]
 
 [lint]

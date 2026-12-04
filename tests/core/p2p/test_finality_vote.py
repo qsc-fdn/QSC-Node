@@ -20,3 +20,18 @@ class TestFinalityVoteMessage(TestCase):
                                               signature=b'sig'))
         P2PChainManager().handle_finality_vote(source, message)
         source.factory._qsc_node.finality_manager.on_vote.assert_called_once()
+        source.factory.broadcast_finality_vote.assert_called_once_with(
+            message.fvData, ignore_peer=source)
+
+    def test_handler_does_not_gossip_rejected_vote(self):
+        source = Mock()
+        source.factory._qsc_node.finality_manager = Mock()
+        source.factory._qsc_node.finality_manager.on_vote.return_value = False
+        message = qsclegacy_pb2.LegacyMessage(
+            func_name=qsclegacy_pb2.LegacyMessage.FV,
+            fvData=qsclegacy_pb2.FinalityVote(height=1, headerhash=b'\x22' * 32,
+                                              key_id='v0', algorithm='ed25519',
+                                              signature=b'sig'))
+        P2PChainManager().handle_finality_vote(source, message)
+        source.factory._qsc_node.finality_manager.on_vote.assert_called_once()
+        source.factory.broadcast_finality_vote.assert_not_called()

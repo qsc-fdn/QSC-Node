@@ -4,7 +4,6 @@
 import hashlib
 from unittest import TestCase
 
-from pyqrllib.pyqrllib import QRLHelper
 
 from qsc.crypto.misc import address_is_well_formed
 from tests.misc.helper import MAINNET_UNKNOWN_HASH_FN_ADDRESS
@@ -44,11 +43,3 @@ class TestAddressIsWellFormed(TestCase):
 
         self.assertFalse(address_is_well_formed(address_with_descriptor(b'\x00\x12\x00')))
 
-    def test_matches_qrllib(self):
-        # The pinned qrllib (>= 1.3.2) implements the same rule; if a future
-        # qrllib drifts, this flags it even though consensus no longer depends on it.
-        for address in (MAINNET_UNKNOWN_HASH_FN_ADDRESS,
-                        address_with_descriptor(b'\x11\x00\x00'),
-                        address_with_descriptor(b'\x00\x02\x01'),
-                        address_with_descriptor(b'\x00\x12\x00')):
-            self.assertEqual(QRLHelper.addressIsValid(address), address_is_well_formed(address), address.hex())

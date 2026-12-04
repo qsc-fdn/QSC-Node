@@ -30,16 +30,17 @@ Compatibility and downgrade
 ---------------------------
 
 The handshake is opportunistic by default. If the peer does not answer with a
-PQ handshake within ``p2p_pq_handshake_timeout`` seconds, the connection falls
-back to the existing plaintext protocol. This keeps older nodes connected, but
-means an active attacker can force a downgrade by blocking the handshake.
+PQ handshake within ``p2p_pq_handshake_timeout`` seconds, the peer is
+disconnected. Required mode is the default, so an active attacker cannot force
+a downgrade by blocking or stripping the handshake.
 
-Set::
+For a mixed-version rollout, set::
 
-    p2p_pq_required: true
+    p2p_pq_required: false
 
-to refuse plaintext fallback. In required mode a peer that cannot negotiate
-post-quantum transport is disconnected.
+to fall back to the plaintext protocol for peers without PQ support. That is a
+compatibility mode, not a secure default, and ``qsc.core.security`` warns when
+it is enabled.
 
 Peer identity pins
 ------------------
@@ -72,7 +73,7 @@ Configuration
      - ``true``
      - Attempt the Falcon/ML-KEM handshake.
    * - ``p2p_pq_required``
-     - ``false``
+     - ``true``
      - Disconnect peers that do not negotiate PQ transport.
    * - ``p2p_pq_handshake_timeout``
      - ``2.0``
@@ -89,7 +90,8 @@ Requirements
 
 The transport requires a ``pqcrypto`` build that exposes ``falcon_1024`` and
 ``ml_kem_1024`` (pinned to ``0.3.4`` here). If Falcon is unavailable, the node
-logs the error and, unless ``p2p_pq_required`` is set, continues with plaintext.
+logs the error and, only when ``p2p_pq_required`` is explicitly disabled,
+continues with plaintext.
 
 Local smoke test
 ----------------

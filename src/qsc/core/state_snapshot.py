@@ -4,7 +4,7 @@
 """
 State snapshot export/import.
 
-A snapshot contains every committed account's canonical V2 value and its raw
+A snapshot contains every committed account's canonical V3 value and its raw
 state-DB entries at a block's state root. Import verifies every value against
 its raw entries and the aggregate Merkle root before writing the state. Snapshots
 are currently taken at a node's tip; chain/header bootstrap is the next phase.
@@ -20,6 +20,8 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
                                        address_key, build_persistent_tree,
                                        is_committed_address)
 from qsc.core.state_tree import SparseMerkleTree
+from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
+                                         registry_value)
 from qsc.generated import qsc_pb2
 
 SNAPSHOT_VERSION = 1
@@ -58,7 +60,25 @@ def read_snapshot_file(path: str) -> dict:
 
 
 def committed_addresses(state) -> list:
-    return sorted(key for key, _ in list(state._db.db) if is_committed_address(key))
+    return sorted(key for key, _ in list(state._db.db) if is_committed_account(key))
+
+
+def is_committed_account(address) -> bool:
+    """True for committed spendable accounts (excludes the registry marker)."""
+    return (is_committed_address(address)
+            and bytes(address) != POS_REGISTRY_ADDRESS)
+
+
+def _registry_snapshot(state) -> dict:
+    """Committed registry value and raw bytes, or None when the registry is empty."""
+    try:
+        raw = bytes(state._db.get_raw(POS_REGISTRY_ADDRESS))
+    except KeyError:
+        return None
+    reg = registry_from_value(raw)
+    if len(reg.entries) == 0:
+        return None
+    return {'raw': raw.hex(), 'value': registry_value(reg).hex()}
 
 
 def snapshot_account(state, address: bytes) -> dict:
@@ -72,24 +92,39 @@ def snapshot_account(state, address: bytes) -> dict:
 
 
 def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
-    addresses = [address for address in committed_addresses(state) if address > bytes(after)]
-    page = addresses[:limit]
-    return {
+    after = bytes(after)
+    page = []
+    # LevelDB keys are ordered. Start at the previous page boundary and stop
+    # after limit+1 committed addresses instead of materializing every account
+    # for every page.
+    for key, _ in state._db.db.iterator(start=after):
+        if key <= after or not is_committed_account(key):
+            continue
+        page.append(key)
+        if len(page) > limit:
+            break
+    done = len(page) <= limit
+    page = page[:limit]
+    result = {
         'header_hash': bytes(block.headerhash),
         'block_number': block.block_number,
         'state_root': bytes(block.blockheader.state_root),
         'total_coin_supply': state.total_coin_supply,
         'accounts': [snapshot_account(state, address) for address in page],
-        'next_after': page[-1] if len(addresses) > limit else b'',
-        'done': len(addresses) <= limit,
+        'next_after': page[-1] if not done and page else b'',
+        'done': done,
     }
+    if not after:
+        registry = _registry_snapshot(state)
+        result['validator_registry'] = registry['raw'] if registry else None
+    return result
 
 
 def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100) -> dict:
     accounts = [account for account in snapshot['accounts']
                 if bytes.fromhex(account['address']) > bytes(after)]
     page = accounts[:limit]
-    return {
+    result = {
         'header_hash': bytes.fromhex(snapshot['header_hash']),
         'block_number': int(snapshot['block_number']),
         'state_root': bytes.fromhex(snapshot['state_root']),
@@ -98,6 +133,9 @@ def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100
         'next_after': bytes.fromhex(page[-1]['address']) if len(accounts) > limit else b'',
         'done': len(accounts) <= limit,
     }
+    if not after and snapshot.get('validator_registry'):
+        result['validator_registry'] = snapshot['validator_registry']['raw']
+    return result
 
 
 def export_snapshot(state, block) -> dict:
@@ -109,18 +147,25 @@ def export_snapshot(state, block) -> dict:
         tree.update(address_key(key), value)
         accounts.append(account)
 
+    registry = _registry_snapshot(state)
+    snapshot = {
+        'version': SNAPSHOT_VERSION,
+        'header_hash': block.headerhash.hex(),
+        'block_number': block.block_number,
+        'state_root': '',
+        'total_coin_supply': state.total_coin_supply,
+        'accounts': accounts,
+    }
+    if registry is not None:
+        tree.update(address_key(POS_REGISTRY_ADDRESS), bytes.fromhex(registry['value']))
+        snapshot['validator_registry'] = registry
+
     root = tree.root
     header_root = bytes(block.blockheader.state_root)
     if root != header_root:
         raise ValueError('state root does not match the block header')
-    return {
-        'version': SNAPSHOT_VERSION,
-        'header_hash': block.headerhash.hex(),
-        'block_number': block.block_number,
-        'state_root': root.hex(),
-        'total_coin_supply': state.total_coin_supply,
-        'accounts': accounts,
-    }
+    snapshot['state_root'] = root.hex()
+    return snapshot
 
 
 def verify_snapshot(snapshot: dict) -> bytes:
@@ -134,6 +179,15 @@ def verify_snapshot(snapshot: dict) -> bytes:
         if account_value_from_entries(address, raw) != value:
             raise ValueError('account value does not match its raw state')
         tree.update(address_key(address), value)
+    registry = snapshot.get('validator_registry')
+    if registry is not None:
+        raw = bytes.fromhex(registry['raw'])
+        reg = registry_from_value(raw)
+        if len(reg.entries) == 0:
+            raise ValueError('empty validator registry in snapshot')
+        if registry_value(reg).hex() != registry['value']:
+            raise ValueError('validator registry value mismatch')
+        tree.update(address_key(POS_REGISTRY_ADDRESS), bytes.fromhex(registry['value']))
     root = tree.root
     if root != bytes.fromhex(snapshot['state_root']):
         raise ValueError('snapshot state root mismatch')
@@ -146,6 +200,9 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     for entry in snapshot['accounts']:
         for key, value in entry['raw']:
             state._db.put_raw(bytes.fromhex(key), bytes.fromhex(value), batch)
+    registry = snapshot.get('validator_registry')
+    if registry is not None:
+        state._db.put_raw(POS_REGISTRY_ADDRESS, bytes.fromhex(registry['raw']), batch)
     state._db.put_raw(b'total_coin_supply',
                       int(snapshot['total_coin_supply']).to_bytes(8, 'big', signed=False),
                       batch)
@@ -158,12 +215,25 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     return root
 
 
+MAX_SNAPSHOT_PAGES = 200_000
+MAX_SNAPSHOT_ACCOUNTS = 20_000_000
+
+
 def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: int = 200) -> dict:
-    """Download and verify a snapshot using a function ``request(req) -> resp``."""
+    """Download and verify a snapshot using a function ``request(req) -> resp``.
+
+    The page loop is bounded: a malicious peer cannot keep the importer
+    allocating pages forever by never setting ``done``.
+    """
     accounts = []
     after = b''
     meta = None
+    registry_raw = None
+    pages = 0
     while True:
+        pages += 1
+        if pages > MAX_SNAPSHOT_PAGES or len(accounts) > MAX_SNAPSHOT_ACCOUNTS:
+            raise ValueError('snapshot exceeds the import limits')
         request = qsc_pb2.GetStateSnapshotReq(
             header_hash=bytes(header_hash or b''), after=after, limit=page_size)
         response = request_fn(request)
@@ -173,6 +243,8 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
             meta = current
         elif current != meta:
             raise ValueError('state changed while downloading the snapshot')
+        if not after and response.validator_registry:
+            registry_raw = bytes(response.validator_registry)
         for account in response.accounts:
             accounts.append({
                 'address': bytes(account.address).hex(),
@@ -193,5 +265,11 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
         'total_coin_supply': meta[3],
         'accounts': accounts,
     }
+    if registry_raw:
+        registry = registry_from_value(registry_raw)
+        snapshot['validator_registry'] = {
+            'raw': registry_raw.hex(),
+            'value': registry_value(registry).hex(),
+        }
     verify_snapshot(snapshot)
     return snapshot

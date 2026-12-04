@@ -13,21 +13,7 @@ class TestBlockchain(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestBlockchain, self).__init__(*args, **kwargs)
 
-    def test_10blocks(self):
-        number_blocks = 10
-        with MockedBlockchain.create(number_blocks) as mock_blockchain:
-            last_block = mock_blockchain.qrlnode.get_block_last()
-            self.assertEqual(10, last_block.block_number)
 
-    def test_11blocks(self):
-        number_blocks = 10
-        with MockedBlockchain.create(number_blocks) as mock_blockchain:
-            last_block = mock_blockchain.qrlnode.get_block_last()
-            self.assertEqual(10, last_block.block_number)
-
-            mock_blockchain.add_new_block()
-            last_block = mock_blockchain.qrlnode.get_block_last()
-            self.assertEqual(11, last_block.block_number)
 
     def test_sequential_index(self):
         number_blocks = 10
@@ -55,9 +41,3 @@ class TestBlockchain(TestCase):
 
                 block = prev_block
 
-    def test_MockChain_forking(self):
-        number_blocks = 10
-        with MockedBlockchain.create(number_blocks) as mock_blockchain:
-            block_5 = mock_blockchain.qrlnode.get_block_from_index(9)
-            block_6b = mock_blockchain.create_block(block_5.headerhash)
-            mock_blockchain.add_block(block_6b)

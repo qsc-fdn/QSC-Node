@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage a two-node local QSC testnet for long-running validation."""
+"""Manage a local QSC testnet for long-running validation."""
 import argparse
 import json
 import os
@@ -15,6 +15,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.expanduser(os.environ.get('QSC_LONGTEST_DIR', '~/.qsc-longtest'))
 NET_CONFIG = os.path.join(REPO, 'src', 'qsc', 'network', 'testnet', 'config.yml')
 MINERS = {'a'}
+EXTRA_PEERS = []
+MINING_PAUSE = int(os.environ.get('QSC_LONGTEST_MINING_PAUSE', '25'))
 
 NODES = {
     'a': {'p2p': 20001, 'api': 20009, 'mining_api': 20007, 'admin': 20008,
@@ -23,7 +25,22 @@ NODES = {
     'b': {'p2p': 20101, 'api': 20109, 'mining_api': 20107, 'admin': 20108,
           'debug': 20106, 'grpc_proxy': 20190, 'wallet_daemon': 20191,
           'wallet_api': 20110, 'peer': 'a', 'mining': False},
+    'c': {'p2p': 20201, 'api': 20209, 'mining_api': 20207, 'admin': 20208,
+          'debug': 20206, 'grpc_proxy': 20290, 'wallet_daemon': 20291,
+          'wallet_api': 20210, 'peer': 'a', 'mining': False},
+    'd': {'p2p': 20301, 'api': 20309, 'mining_api': 20307, 'admin': 20308,
+          'debug': 20306, 'grpc_proxy': 20390, 'wallet_daemon': 20391,
+          'wallet_api': 20310, 'peer': 'a', 'mining': False},
+    'e': {'p2p': 20401, 'api': 20409, 'mining_api': 20407, 'admin': 20408,
+          'debug': 20406, 'grpc_proxy': 20490, 'wallet_daemon': 20491,
+          'wallet_api': 20410, 'peer': 'a', 'mining': False},
+    'f': {'p2p': 20501, 'api': 20509, 'mining_api': 20507, 'admin': 20508,
+          'debug': 20506, 'grpc_proxy': 20590, 'wallet_daemon': 20591,
+          'wallet_api': 20510, 'peer': 'a', 'mining': False},
 }
+ACTIVE_NODES = tuple(name.strip() for name in
+                     os.environ.get('QSC_LONGTEST_NODES', 'a,b').split(',')
+                     if name.strip())
 
 
 def node_dir(name):
@@ -57,7 +74,7 @@ def mining_address(name='a'):
     keys_path = os.path.expanduser('~/.qsc/genesis_keys.json')
     with open(keys_path) as f:
         founders = json.load(f)['founders']
-    index = 0 if name == 'a' else 1
+    index = {'a': 0, 'b': 1, 'c': 2, 'd': 3}.get(name, 0)
     address = founders[index]['qaddress']
     with open(path, 'w') as f:
         f.write(address + '\n')
@@ -86,13 +103,20 @@ def write_config(name):
         'grpc_proxy_port': cfg['grpc_proxy'],
         'wallet_daemon_port': cfg['wallet_daemon'],
         'wallet_api_port': cfg['wallet_api'],
-        'peer_list': ['127.0.0.1:%d' % NODES[cfg['peer']]['p2p']],
+        'peer_list': ['127.0.0.1:%d' % NODES[cfg['peer']]['p2p']] + EXTRA_PEERS,
         'p2p_pq_enabled': True,
         'p2p_pq_required': True,
         'p2p_pq_handshake_timeout': 5.0,
+        'pos_enabled': True,
+        'pos_activation_height': 0,
+        'pos_block_interval': 60,
     })
     with open(config_path, 'w') as f:
         yaml.safe_dump(data, f, sort_keys=False)
+    genesis_path = os.path.join(directory, 'genesis.yml')
+    if not os.path.exists(genesis_path):
+        shutil.copy(os.path.join(REPO, 'src', 'qsc', 'network', 'testnet', 'genesis.yml'),
+                    genesis_path)
 
 
 def read_pid(name):
@@ -146,7 +170,9 @@ def start(name):
     cmd = [python_path(), '-m', 'qsc.main', '--network-type', 'testnet',
            '--qrldir', node_dir(name)]
     if name in MINERS:
-        cmd += ['--miningAddress', mining_address(name), '--mining_thread_count', '2']
+        cmd += ['--miningAddress', mining_address(name)]
+        if MINING_PAUSE:
+            cmd += ['--mining_pause', str(MINING_PAUSE)]
     log = open(log_path(name), 'ab')
     process = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log,
                                stderr=subprocess.STDOUT, start_new_session=True)
@@ -168,7 +194,8 @@ def status():
     except Exception as exc:
         grpc = None
         print('gRPC status unavailable: %s' % exc)
-    for name, cfg in NODES.items():
+    for name in ACTIVE_NODES:
+        cfg = NODES[name]
         pid = read_pid(name)
         if not alive(pid):
             print('%s: stopped  p2p=%d api=%d log=%s' %
@@ -178,7 +205,7 @@ def status():
         if grpc is not None:
             try:
                 stub = qsc_pb2_grpc.PublicAPIStub(
-                    grpc.insecure_channel('127.0.0.1:%d' % cfg['api']))
+                    grpc.insecure_channel('127.0.0.1:%d' % cfg['api'], options=[('grpc.max_receive_message_length', 64 * 1024 * 1024)]))
                 info = stub.GetNodeState(qsc_pb2.GetNodeStateReq(), timeout=2).info
                 detail = ' height=%d finalized=%d state=%s connections=%d uptime=%ds' % (
                     info.block_height, info.finalized_height,
@@ -195,24 +222,28 @@ def main():
     parser.add_argument('command', choices=('start', 'stop', 'restart', 'status'))
     parser.add_argument('--miners', default=os.environ.get('QSC_LONGTEST_MINERS', 'a'),
                         help='comma-separated mining nodes, e.g. a,b')
+    parser.add_argument('--nodes', default=os.environ.get('QSC_LONGTEST_NODES', 'a,b'),
+                        help='comma-separated nodes to start/stop/status')
     args = parser.parse_args()
-    global MINERS
+    global MINERS, EXTRA_PEERS, ACTIVE_NODES
+    ACTIVE_NODES = tuple(name.strip() for name in args.nodes.split(',') if name.strip())
     MINERS = {name.strip() for name in args.miners.split(',') if name.strip()}
-    unknown = MINERS - set(NODES)
+    EXTRA_PEERS = [peer.strip() for peer in os.environ.get('QSC_LONGTEST_EXTRA_PEERS', '').split(',') if peer.strip()]
+    unknown = (MINERS | set(ACTIVE_NODES)) - set(NODES)
     if unknown:
         raise SystemExit('unknown miner(s): %s' % ', '.join(sorted(unknown)))
     os.makedirs(BASE, exist_ok=True)
     if args.command in ('start', 'restart'):
         if args.command == 'restart':
-            for name in NODES:
+            for name in ACTIVE_NODES:
                 stop(name)
-        for name in ('a', 'b'):
+        for name in ACTIVE_NODES:
             pid = start(name)
             print('%s started pid=%d p2p=%d api=%d log=%s' %
                   (name, pid, NODES[name]['p2p'], NODES[name]['api'], log_path(name)))
         print('base=%s' % BASE)
     elif args.command == 'stop':
-        for name in NODES:
+        for name in ACTIVE_NODES:
             stop(name)
     else:
         status()

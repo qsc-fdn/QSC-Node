@@ -70,25 +70,42 @@ binds it to loopback on the host.
 P2P
 ---
 
-Set ``p2p_pq_required: true`` only when every peer runs a PQ-capable release.
-Use ``p2p_pq_pins`` for trusted infrastructure peers. Keep ``19001`` reachable
+PQ transport is required by default. Set ``p2p_pq_required: false`` only during
+a mixed-version rollout: it re-enables the plaintext fallback, which an active
+attacker can force by blocking the handshake. Use ``p2p_pq_pins`` for trusted
+infrastructure peers. Keep ``19001`` reachable
 inbound; keep the APIs private.
 
 APIs
 ----
 
-Expose only the public API through a TLS reverse proxy. Keep the default
+Expose only the public API, preferably through a TLS reverse proxy or the
+native ``public_api_tls_cert``/``public_api_tls_key`` settings. Keep the default
 rate limits and enable request-size limits at the proxy. Admin, mining, debug
 and wallet endpoints are disabled or loopback-only in the production example.
+
+Security checks
+---------------
+
+The node refuses to start if admin, mining or debug APIs are enabled on a
+non-loopback interface. Override only for isolated development::
+
+    QSC_ALLOW_INSECURE_API=1 qsc-node ...
+
+Run the deployment hygiene check before starting::
+
+    PYTHONPATH=src python tools/security_check.py --qrldir /var/lib/qsc
+
+It checks API bindings, mixed plaintext-PQ fallback, and permissions on
+``genesis_keys.json``, ``p2p_identity.json`` and ``wallet.json``.
 
 CPU and mining capacity
 ----------------------
 
-Mining hashes are CPU-intensive and should not compete with consensus, P2P and
-API serving on the same cores.
+Block production is Proof-of-Stake: proposing and attesting are cheap and
+there is no hashing thread pool. A proposer node should still have CPU
+headroom so consensus, P2P and API serving never compete.
 
-* ``mining_thread_count: 0`` means bounded auto: half the available cores,
-  capped at four. Set an explicit count to override it.
 * The systemd unit runs with ``Nice=10``, ``CPUWeight=50`` and best-effort I/O.
 * Docker Compose caps the container at ``QSC_CPUS`` (default ``2.0``) and drops
   all capabilities.
@@ -200,9 +217,7 @@ Known launch blockers
 The following cannot be completed by repository changes alone:
 
 * Public seed nodes and DNS seed infrastructure.
-* Mainnet hashrate measurement and multi-day soak testing.
-* Native legacy Qryptominer test execution on the production Linux target.
-  The macOS ARM64 test is skipped because the legacy backend crashes there;
-  QRandomX is the active production algorithm.
-* Independent security audit, legal review and treasury/key-ceremony approval.
-* Mainnet launch hashrate confirmation for ``genesis_difficulty``.
+* Validator key ceremony (ML-DSA-44 / SLH-DSA) and minimum-stake deposits.
+* Multi-validator public testnet with fault injection (downtime, equivocation).
+* Independent security audit, legal review and treasury approval.
+* Finality and fork-choice vector verification on x86-64 and ARM64.

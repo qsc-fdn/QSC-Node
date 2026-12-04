@@ -9,7 +9,7 @@ import click
 import grpc
 import simplejson as json
 from google.protobuf.json_format import MessageToDict
-from pyqrllib.pyqrllib import mnemonic2bin, hstr2bin, bin2hstr
+from qsc.crypto.qrllib_compat import hstr2bin, bin2hstr
 
 from qsc.core import config
 from qsc.core.Wallet import Wallet, WalletDecryptionError
@@ -21,22 +21,21 @@ from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.StakeTransaction import StakeTransaction
 from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
 from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
+from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
-from qsc.crypto.xmss import XMSS, hash_functions
+from qsc.crypto.misc import address_from_pk
 from qsc.crypto.slhdsa import (is_slhdsa_key, scheme_from_public_key, SCHEMES as SLHDSA_SCHEMES,
-                               SECRET_KEY_SIZE as SLHDSA_SECRET_KEY_SIZE, KeyPair as SLHDSAKey,
-                               XMSS_MT_SCHEME)
+                               SECRET_KEY_SIZE as SLHDSA_SECRET_KEY_SIZE, KeyPair as SLHDSAKey)
 from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
 
-SIGNATURE_SCHEME_CHOICES = ['daily', 'critical'] + list(hash_functions.keys()) + \
-                           list(SLHDSA_SCHEMES) + [XMSS_MT_SCHEME]
+SIGNATURE_SCHEME_CHOICES = ['daily', 'critical'] + list(SLHDSA_SCHEMES)
 
 
 def _daily_signature_scheme():
@@ -61,7 +60,8 @@ class CLIContext(object):
 
     def get_stub_public_api(self):
         node_public_address = '{}:{}'.format(self.host, self.port_public)
-        channel = grpc.insecure_channel(node_public_address)
+        from qsc.core.misc.grpc_config import channel
+        channel = channel(node_public_address)
         return qsc_pb2_grpc.PublicAPIStub(channel)
 
 
@@ -297,6 +297,66 @@ def wallet_ls(ctx):
     _print_addresses(ctx, wallet.address_items, ctx.obj.wallet_dir)
 
 
+@qrl.command(name='address_key_health')
+@click.option('--address', type=str, default='', prompt=True, help='address to inspect')
+@click.option('--scheme', type=str, default='unknown', help='signature scheme of the key')
+@click.option('--num-signatures', type=int, default=None,
+              help='signature budget for a stateful scheme (2 ** tree height)')
+@click.option('--stateless', is_flag=True, default=False,
+              help='the key uses a stateless scheme with no signature budget')
+@click.pass_context
+def address_key_health(ctx, address, scheme, num_signatures, stateless):
+    """
+    Reports how many signatures an address can still produce and whether its
+    key should be rotated.
+
+    The signature scheme and budget are properties of the key, not of the
+    address, so a key that is not described by a built-in scheme is described
+    explicitly with --num-signatures or --stateless.
+    """
+    from qsc.core import key_rotation
+
+    try:
+        parsed = parse_qaddress(address)
+    except Exception as e:
+        click.echo("Invalid address: {}".format(e))
+        quit(1)
+
+    if stateless:
+        profile = key_rotation.KeyProfile(scheme, None, parsed)
+    elif num_signatures is not None:
+        profile = key_rotation.KeyProfile(scheme, num_signatures, parsed)
+    else:
+        click.echo("Describe the key with --num-signatures N or --stateless")
+        quit(1)
+
+    try:
+        address_state = _public_get_address_state(ctx, address)
+        status = key_rotation.ots_status(profile, address_state.ots_bitfield,
+                                         ots_counter=getattr(address_state, 'ots_counter', 0))
+    except Exception as e:
+        click.echo("Could not read the address state: {}".format(e))
+        quit(1)
+
+    plan = key_rotation.rotation_plan(status)
+    if ctx.obj.output_json:
+        print(json.dumps({'status': status, 'rotation': plan}, indent=2, default=str))
+        return
+
+    click.echo("Address:    {}".format(status['address']))
+    click.echo("Scheme:     {}".format(status['scheme']))
+    if status['bounded']:
+        click.echo("Budget:     {}".format(status['budget']))
+        click.echo("Usable:     {}".format(status['usable']))
+        click.echo("Used:       {}".format(status['used']))
+        click.echo("Remaining:  {}".format(status['remaining']))
+    else:
+        click.echo("Remaining:  unbounded")
+    click.echo("Status:     {}".format(status['status']))
+    for step in plan['steps']:
+        click.echo("  - {}".format(step))
+
+
 @qrl.command(name='wallet_gen')
 @click.pass_context
 @click.option('--height', default=config.dev.xmss_tree_height,
@@ -367,22 +427,14 @@ def wallet_recover(ctx, seed_type, public_key):
 
     recovered_stateless = None
     if seed_type == 'mnemonic':
-        words = seed.split()
-        if len(words) != 34:
-            print('You have entered %s words' % (len(words),))
-            print('Mnemonic seed must contain only 34 words')
-            return
-        bin_seed = mnemonic2bin(seed)
-    elif len(seed) == 102:
-        # XMSS / XMSS^MT extended seed (51 bytes)
-        bin_seed = hstr2bin(seed)
-    elif len(seed) == 2 * SLHDSA_SECRET_KEY_SIZE:
+        print('Mnemonic recovery (legacy XMSS) is no longer supported; use a hexseed.')
+        return
+    if len(seed) == 2 * SLHDSA_SECRET_KEY_SIZE:
         try:
             recovered_stateless = SLHDSAKey.from_secret_key(bytes.fromhex(seed), 'slh_dsa_sha2_256s')
         except ValueError as e:
             print('Invalid SLH-DSA hexseed: %s' % e)
             return
-        bin_seed = None
     elif public_key:
         try:
             pk = bytes.fromhex(public_key.lower().strip())
@@ -399,19 +451,18 @@ def wallet_recover(ctx, seed_type, public_key):
             print('Hexseed must be a hex string')
             return
         recovered_stateless = SLHDSAKey.from_keys(pk, sk, scheme)
-        bin_seed = None
     elif len(seed) in (2 * 2560, 2 * 4032, 2 * 4896):
         print('ML-DSA recovery also requires --public_key <hex>')
         print('(an ML-DSA public key cannot be derived from its secret key)')
         return
     else:
         print('You have entered hexseed of %s characters' % (len(seed),))
-        print('Hexseed must be 102 (XMSS), 256 (SLH-DSA) or an ML-DSA length with --public_key.')
+        print('Hexseed must be 256 (SLH-DSA) or an ML-DSA length with --public_key.')
         return
 
     wallet = Wallet(wallet_path=ctx.obj.wallet_path)
 
-    recovered_xmss = recovered_stateless if recovered_stateless is not None else XMSS.from_extended_seed(bin_seed)
+    recovered_xmss = recovered_stateless
     print('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_xmss.address),))
     for addr in wallet.address_items:
         if recovered_xmss.qaddress == addr.qaddress:
@@ -1144,14 +1195,7 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
         click.echo("Error: Max Limit for the number of slaves is 100")
         quit(1)
 
-    for i in range(number_of_slaves):
-        print("Generating Slave #" + str(i + 1))
-        xmss = XMSS.from_height(config.dev.xmss_tree_height)
-        slave_xmss.append(xmss)
-        slave_xmss_seed.append(xmss.extended_seed)
-        slave_pks.append(xmss.pk)
-        access_types.append(access_type)
-        print("Successfully Generated Slave %s/%s" % (str(i + 1), number_of_slaves))
+    raise click.ClickException("XMSS slave keys are no longer supported; use ML-DSA keys")
 
     try:
         tx = SlaveTransaction.create(slave_pks=slave_pks,
@@ -1199,7 +1243,14 @@ def _create_stake_transaction(ctx, src, amount, fee, ots_key_index, tx_class):
         quit(1)
     _resolve_ots_index(ots_key_index, src_xmss)
     address_state = _public_get_address_state(ctx, src_xmss.qaddress)
-    tx = tx_class.create(src_xmss.pk, amount_shor, fee_shor)
+    if tx_class is StakeTransaction:
+        stub = ctx.obj.get_stub_public_api()
+        request = qsc_pb2.GetAddressStateReq(address=parse_qaddress(src_xmss.qaddress))
+        optimized = stub.GetOptimizedAddressState(request, timeout=CONNECTION_TIMEOUT)
+        pending_flush = optimized.state.pending_reward
+        tx = tx_class.create(src_xmss.pk, amount_shor, fee_shor, pending_flush=pending_flush)
+    else:
+        tx = tx_class.create(src_xmss.pk, amount_shor, fee_shor)
     tx._data.nonce = address_state.nonce + 1
     return tx, src_xmss
 
@@ -1248,6 +1299,41 @@ def tx_withdraw_stake(ctx, src, amount, fee, ots_key_index):
         tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  WithdrawStakeTransaction)
         _push_stake_transaction(ctx, tx, src_xmss)
+    except Exception as exc:
+        click.echo("Error {}".format(exc))
+
+
+@qrl.command(name='tx_register_validator')
+@click.option('--proposer-key', type=str, required=True,
+              help='path to the proposer key JSON (pos-*.json)')
+@click.option('--key-id', type=str, required=True, help='validator key id')
+@click.option('--fee', type=Decimal, default=0.0, help='fee in Quanta')
+@click.pass_context
+def tx_register_validator(ctx, proposer_key, key_id, fee):
+    """Register this proposer key in the on-chain validator registry."""
+    try:
+        with open(proposer_key) as key_file:
+            key_data = json.load(key_file)
+        algorithm = key_data['algorithm']
+        public_key = bytes.fromhex(key_data['public_key'])
+        secret_key = bytes.fromhex(key_data['secret_key'])
+        address = address_from_pk(public_key)
+
+        tx = RegisterValidatorTransaction.create(public_key, algorithm, key_id,
+                                                 _quanta_to_shor(fee))
+        stub = ctx.obj.get_stub_public_api()
+        request = qsc_pb2.GetAddressStateReq(address=address)
+        optimized = stub.GetOptimizedAddressState(request, timeout=CONNECTION_TIMEOUT)
+        tx._data.nonce = optimized.state.nonce + 1
+
+        key = SLHDSAKey.from_keys(public_key, secret_key, algorithm)
+        tx.sign(key)
+        if not tx.validate():
+            click.echo("It was not possible to validate the signature")
+            quit(1)
+        push_request = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
+        response = stub.PushTransaction(push_request, timeout=CONNECTION_TIMEOUT)
+        print(response)
     except Exception as exc:
         click.echo("Error {}".format(exc))
 

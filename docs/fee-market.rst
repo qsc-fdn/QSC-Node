@@ -52,7 +52,7 @@ Activation
 
 The field is genesis-active (QSC is pre-launch): genesis ``base_fee = 0`` and
 block 1 inherits 0 for a small genesis block. Regenerating the genesis is
-required, and the new header field changes the PoW/header hash.
+required, and the new header field changes the header hash.
 
 Tests
 -----

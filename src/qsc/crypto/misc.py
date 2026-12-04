@@ -8,7 +8,7 @@ import hashlib
 import itertools
 from functools import lru_cache
 
-from pyqrllib.pyqrllib import sha2_256, bin2hstr, hstr2bin, sha2_256_n, QRLHelper  # noqa
+from qsc.crypto.qrllib_compat import sha2_256, bin2hstr, hstr2bin, sha2_256_n
 from qsc.crypto.address import address_from_pk as _slhdsa_address_from_pk
 
 ADDRESS_DESCRIPTOR_SIZE = 3
@@ -27,10 +27,10 @@ def address_from_pk(pk: bytes) -> bytes:
     """
     Derive a QRL address from an extended public key.
 
-    Standard XMSS keys (descriptor type 0) are handled by pyqrllib. XMSS^MT keys
-    use signature type 1, which the released pyqrllib rejects (it reserves type 1
-    for MULTISIG), so their address is computed with the same rule:
-    descriptor || sha256(extended_pk) || last 4 bytes of sha256(descriptor||hash).
+    Stateless PQ keys (SLH-DSA / ML-DSA) map to a 64-byte Keccak-512 address.
+    Legacy descriptor-bearing keys (including XMSS and XMSS^MT) are derived
+    in-house as descriptor || H(extended_pk) || checksum, using SHA-512 for the
+    SHA-512 address format and SHA-256 otherwise.
     """
     pk = bytes(pk)
     if len(pk) in (64, 1312, 1952, 2592):
@@ -43,7 +43,7 @@ def address_from_pk(pk: bytes) -> bytes:
             return body + hashlib.sha512(body).digest()[-ADDRESS_CHECKSUM_SIZE:]
         body = descr + bytes(sha2_256(pk))
         return body + bytes(sha2_256(body))[-ADDRESS_CHECKSUM_SIZE:]
-    return bytes(QRLHelper.getAddress(pk))
+    raise ValueError('unsupported public key type for address derivation: %d bytes' % len(pk))
 
 def address_is_well_formed(address: bytes) -> bool:
     """
@@ -115,7 +115,7 @@ def merkle_tx_hash(hashes):
     # TODO: Clean this, move to C++
     # FIXME: Review and consider (CVE-2012-2459) and bitcoin source code
     """
-    merkle tree root hash of tx from pool for next POW block
+    merkle tree root hash of tx from pool for the next block
     :param hashes:
     :return:
 

@@ -5,7 +5,7 @@ from unittest import TestCase
 
 import unittest.mock as mock
 from unittest.mock import Mock
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core import config
 from qsc.core.misc import logger
@@ -72,16 +72,10 @@ class TestBlockHeader(TestCase):
     def test_init2(self, time_mock):
         self.assertIsNotNone(self.block_header)  # just to avoid warnings
 
-    def test_blob(self, time_mock):
-        self.assertEqual('008af608834860d667e68dc0011f61138d827b7031bc4f04c7128a31ca801b2bb6d6d645dafacc'
-                          '0000000000000000000000000000000000d8ef0be4c7f0440897eac68f6345b9e049c5d1ee',
-                          bin2hstr(self.block_header.mining_blob(config.dev)))
-        self.assertEqual(config.dev.mining_blob_size_in_bytes, len(self.block_header.mining_blob(config.dev)))
-
     def test_hash(self, time_mock):
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('7b0273dc5aaa287015f703c7e244843b4354f9c3dcc6c13242a5d3e77ebbd574', bin2hstr(header_hash))
+        self.assertEqual('1c08fabffbff9d5d367ffb9afc232601ce8f06e971b8452fb5d6fcb734c76e1a', bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash), bin2hstr(self.block_header.headerhash))
 
@@ -92,7 +86,7 @@ class TestBlockHeader(TestCase):
 
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('3a8825c3be4babe4d47a69ef433dc7cc01d9dc22ef3485c21d20564aa6409a80',
+        self.assertEqual('1c08fabffbff9d5d367ffb9afc232601ce8f06e971b8452fb5d6fcb734c76e1a',
                           bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash),
@@ -177,21 +171,6 @@ class TestBlockHeader(TestCase):
         result = self.block_header.validate_parent_child_relation(self.m_parent_block)
         self.assertFalse(result)
 
-    def test_verify_blob(self, time_mock):
-        # verify_blob() ensures the miner did not tamper with anything other than the mining nonce.
-        blob = bytearray(self.block_header.mining_blob(config.dev))
-        # if we meddle with the bytes between mining_nonce_offset and mining_nonce_offset + 17, the blob should pass
-        for i in range(config.dev.mining_nonce_offset, config.dev.mining_nonce_offset + 17):
-            blob[i] = 6
-        # it should still pass verification
-        result = self.block_header.verify_blob(blob, config.dev)
-        self.assertTrue(result)
-
-        # But if we change the bits outside of this range, verification will fail.
-        blob[56] = 6
-        result = self.block_header.verify_blob(blob, config.dev)
-        self.assertFalse(result)
-
     def test_update_merkle_root(self, time_mock):
         # update_merkle_root() changes the BlockHeader's merkle root,
         # calls set_nonces() to reset the nonces to 0 and
@@ -204,22 +183,3 @@ class TestBlockHeader(TestCase):
         self.assertEqual(self.block_header.mining_nonce, 0)
         self.assertEqual(self.block_header.extra_nonce, 0)
         self.assertNotEqual(old_hash, self.block_header.headerhash)
-
-    def test_set_mining_nonce_from_blob(self, time_mock):
-        # set_mining_nonce_from_blob() takes a binary blob and just copies the nonce, extranonce over.
-        # See BlockHeader.mining_blob for construction details. nonce + extranonce + padding = 4 + 8 + 5
-        mock_blob = bytearray(100)
-        # nonce
-        for i in range(config.dev.mining_nonce_offset, config.dev.mining_nonce_offset + 4):
-            mock_blob[i] = 1
-        # extranonce
-        for i in range(config.dev.extra_nonce_offset, config.dev.extra_nonce_offset + 8):
-            mock_blob[i] = 2
-        # 5 bytes padding, for pool use apparently
-        for i in range(config.dev.extra_nonce_offset + 8, config.dev.extra_nonce_offset + 14):
-            mock_blob[i] = 3
-
-        self.block_header.set_mining_nonce_from_blob(mock_blob, config.dev)
-
-        self.assertEqual(self.block_header.mining_nonce, 16843009)
-        self.assertEqual(self.block_header.extra_nonce, 144680345676153346)

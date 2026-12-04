@@ -4,22 +4,27 @@
 """
 Canonical account values for the state commitment.
 
-The ``QSC-ACCOUNT-V2`` leaf commits the account record (balance, nonce and
-counters) plus the address's auxiliary state: token balances, slaves, lattice
-keys, multisig records, paginated transaction hashes and the OTS bitfield.
-Auxiliary values are read from the state DB and overlaid with the current
-block's in-memory writes (a read-your-writes overlay) so the root is computed
-before the batch is persisted.
+The ``QSC-ACCOUNT-V3`` leaf commits the account record (balance, nonce and
+counters) plus consensus-relevant auxiliary state: token balances, slaves,
+lattice keys, multisig records and the OTS bitfield. Transaction-history and
+inbox indexes remain in the state DB but are deliberately excluded from the
+leaf; otherwise every leaf would grow with the account's full history and a
+retention window would multiply that history many times over. Auxiliary values
+are read from the state DB and overlaid with the current block's in-memory
+writes (a read-your-writes overlay) so the root is computed before the batch is
+persisted.
 """
 from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree, address_key
+from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
+                                         registry_value)
 from qsc.generated import qsc_pb2
 
 ZERO_ADDRESS = b'\x00' * 32
 
-ACCOUNT_VALUE_VERSION = b'QSC-ACCOUNT-V2'
+ACCOUNT_VALUE_VERSION = b'QSC-ACCOUNT-V3'
 
 AUX_PREFIXES = (
     b'p_tx_hash_',
@@ -33,6 +38,13 @@ AUX_PREFIXES = (
     b'token_',
     b'slave_',
     b'lattice_pk_',
+)
+
+# Non-consensus history indexes. They are stored once in the state DB and are
+# excluded from the account leaf to keep leaf size bounded.
+UNCOMMITTED_AUX_PREFIXES = (
+    b'p_tx_hash_',
+    b'p_inbox_message_',
 )
 
 PAGINATED_FIELDS = (
@@ -50,7 +62,7 @@ INDEXER_FIELDS = ('tokens', 'slaves', 'lattice_pk')
 
 
 def account_primary_from_value(value: bytes, address: bytes):
-    """Extract the primary account record from a committed QSC-ACCOUNT-V2 value."""
+    """Extract the primary account record from a committed QSC-ACCOUNT-V3 value."""
     value = bytes(value)
     if not value.startswith(ACCOUNT_VALUE_VERSION):
         return None
@@ -73,6 +85,11 @@ def account_primary_from_value(value: bytes, address: bytes):
 
 def _primary_value(address_state) -> bytes:
     return bytes(address_state.pbdata.SerializeToString(deterministic=True))
+
+
+def _committed_entries(address: bytes, entries: dict) -> dict:
+    return {key: value for key, value in entries.items()
+            if key == address or not any(key.startswith(prefix) for prefix in UNCOMMITTED_AUX_PREFIXES)}
 
 
 def _serialize_entries(entries: dict) -> bytes:
@@ -109,7 +126,7 @@ def account_value_from_entries(address: bytes, entries: dict) -> bytes:
     entries = {bytes(key): bytes(value) for key, value in entries.items()}
     account = _parse_account(address, entries[address])
     entries[address] = _primary_value(account)
-    return _serialize_entries(entries)
+    return _serialize_entries(_committed_entries(address, entries))
 
 
 def _db_entries(db, address: bytes) -> dict:
@@ -137,7 +154,7 @@ def account_value_db(db, address: bytes, address_state) -> bytes:
     address = bytes(address)
     entries = _db_entries(db, address)
     entries[address] = _primary_value(address_state)
-    return _serialize_entries(entries)
+    return _serialize_entries(_committed_entries(address, entries))
 
 
 def account_value_overlay(db, address: bytes, address_state, state_container) -> bytes:
@@ -171,7 +188,7 @@ def account_value_overlay(db, address: bytes, address_state, state_container) ->
                     entries.pop(storage_key, None)
                 else:
                     entries[storage_key] = metadata.SerializeToString()
-    return _serialize_entries(entries)
+    return _serialize_entries(_committed_entries(address, entries))
 
 
 def state_root(address_states: dict) -> bytes:
@@ -192,32 +209,53 @@ def verify_account_proof(address: bytes, value: bytes, siblings: list, root: byt
 
 
 def is_committed_address(address: bytes) -> bool:
-    """Commits normal accounts and the 32-byte max-supply marker."""
+    """Commits normal accounts, the 32-byte max-supply marker and the registry."""
     if not isinstance(address, (bytes, bytearray)):
         return False
     return (bytes(address) == ZERO_ADDRESS
+            or bytes(address) == POS_REGISTRY_ADDRESS
             or AddressState.address_is_valid(address)
             or MultiSigAddressState.address_is_valid(address))
+
+
+def _registry_leaf_value(db):
+    """Return the committed registry leaf value, or None if the registry is empty."""
+    try:
+        raw = db.get_raw(POS_REGISTRY_ADDRESS)
+    except KeyError:
+        return None
+    reg = registry_from_value(bytes(raw))
+    return registry_value(reg) if len(reg.entries) else None
 
 
 def state_root_from_state(state) -> bytes:
     """Compute the root over all committed accounts (including auxiliary state)."""
     tree = SparseMerkleTree()
     for key, _ in list(state._db.db):
+        if bytes(key) == POS_REGISTRY_ADDRESS:
+            continue
         if not is_committed_address(key):
             continue
         account = _load_account(state._db, key)
         tree.update(address_key(key), account_value_db(state._db, key, account))
+    registry_leaf = _registry_leaf_value(state._db)
+    if registry_leaf is not None:
+        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_leaf)
     return tree.root
 
 
 def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
     tree = ContentAddressedStateTree(db, batch=batch)
     for key, _ in list(state._db.db):
+        if bytes(key) == POS_REGISTRY_ADDRESS:
+            continue
         if not is_committed_address(key):
             continue
         account = _load_account(db, key)
         tree.update(address_key(key), account_value_db(db, key, account))
+    registry_leaf = _registry_leaf_value(db)
+    if registry_leaf is not None:
+        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_leaf)
     return tree
 
 
@@ -235,6 +273,9 @@ def root_for_container(db, state_container) -> bytes:
         if is_committed_address(address):
             tree.update(address_key(address),
                         account_value_overlay(db, address, account, state_container))
+    reg = getattr(state_container, 'validator_registry', None)
+    if reg is not None and len(reg.entries):
+        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
     return tree.root
 
 
@@ -244,4 +285,7 @@ def build_persistent_tree_from_container(state, state_container, db, batch=None)
         if is_committed_address(address):
             tree.update(address_key(address),
                         account_value_overlay(db, address, account, state_container))
+    reg = getattr(state_container, 'validator_registry', None)
+    if reg is not None and len(reg.entries):
+        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
     return tree
