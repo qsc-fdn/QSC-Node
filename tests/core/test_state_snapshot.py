@@ -8,7 +8,8 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.State import State
-from qsc.core.state_snapshot import export_snapshot, import_snapshot, verify_snapshot
+from qsc.core.state_snapshot import (export_snapshot, import_snapshot,
+                                     snapshot_page_from_dict, verify_snapshot)
 from qsc.core.state_tree import ContentAddressedStateTree
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from tests.misc.helper import set_qrl_dir
@@ -70,3 +71,19 @@ class TestStateSnapshot(TestCase):
                     verify_snapshot(tampered)
         finally:
             GenesisBlock.instance = None
+
+    def test_snapshot_page_from_dict_serves_registry_on_first_page(self):
+        registry = {'raw': 'abcd', 'value': 'ef01'}
+        snapshot = {
+            'version': 1,
+            'header_hash': '11' * 32,
+            'block_number': 5,
+            'state_root': '22' * 32,
+            'total_coin_supply': 0,
+            'accounts': [{'address': '33' * 32, 'value': '44', 'raw': []}],
+            'validator_registry': registry,
+        }
+        first = snapshot_page_from_dict(snapshot, b'', 100)
+        self.assertEqual(registry['raw'], first['validator_registry'])
+        second = snapshot_page_from_dict(snapshot, bytes.fromhex('33' * 32), 100)
+        self.assertNotIn('validator_registry', second)

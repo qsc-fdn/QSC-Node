@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from qsc.core import config
+from qsc.core import chainid, config, pos
 from qsc.core.Block import Block
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.TransferTransaction import TransferTransaction
@@ -45,10 +45,19 @@ class TestSLHDSABlock(TestCase):
                                  seed_height=0,
                                  seed_hash=None)
 
-            dev_config = chain_manager.get_config_by_block_number(block.block_number)
-            while not chain_manager.validate_mining_nonce(blockheader=block.blockheader,
-                                                          dev_config=dev_config):
-                block.set_nonces(config.dev, block.mining_nonce + 1, 0)
+            # Post-PoW a block carries a PoS proposer signature. This fixture
+            # applies the block directly (without Block.validate), so the signer
+            # is not checked against a registry here.
+            proposer = slhdsa.KeyPair.generate('ml_dsa_44')
+
+            block.pbdata.header.proposer_public_key = proposer.pk
+            block.pbdata.header.proposer_algorithm = 'ml_dsa_44'
+            block.pbdata.header.proposer_signature = pos.sign_header(
+                {'algorithm': 'ml_dsa_44',
+                 'public_key': proposer.pk,
+                 'secret_key': proposer.sk},
+                block.headerhash,
+                chainid.signing_chain_id(block.block_number))
 
             self.assertTrue(mock_blockchain.add_block(block))
 

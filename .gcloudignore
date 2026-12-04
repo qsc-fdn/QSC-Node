@@ -1,0 +1,13 @@
+.git
+.github
+build
+dist
+docs
+htmlcov
+tests
+**/__pycache__
+**/*.pyc
+.env
+*.log
+*.tmp
+.DS_Store

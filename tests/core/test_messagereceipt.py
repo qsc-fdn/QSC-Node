@@ -4,7 +4,7 @@
 import ipaddress
 from unittest import TestCase
 
-from pyqrllib.pyqrllib import str2bin
+from qsc.crypto.qrllib_compat import str2bin
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.messagereceipt import MessageReceipt

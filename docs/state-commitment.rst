@@ -10,12 +10,14 @@ Status:
 * **phase 2a (persistence): done** - ``PersistentStateTree`` stores nodes and
   values lazily in LevelDB with a journal, and ``state_root_from_state`` /
   ``build_persistent_tree`` compute the full account-state root.
-* **phase 2b (consensus): done** - ``state_root`` in headers/PoW hash, genesis
+* **phase 2b (consensus): done** - ``state_root`` in headers/header hash, genesis
   state-root computation and verification, block import validation, miner root
   calculation, reorg/revert handling, and a regenerated genesis.
-* **phase 2c (auxiliary state): done** - the ``QSC-ACCOUNT-V2`` leaf commits
-  token balances, slaves, lattice keys, multisig records, paginated indexes and
-  the OTS bitfield, with a read-your-writes overlay for block-time changes.
+* **phase 2c (auxiliary state): done** - the ``QSC-ACCOUNT-V3`` leaf commits
+  token balances, slaves, lattice keys, multisig records and the OTS bitfield,
+  with a read-your-writes overlay for block-time changes. Non-consensus
+  transaction/inbox history remains in the state DB but is excluded from the
+  leaf so leaf size stays bounded.
 * **phase 3a (proof API): done** - ``PublicAPI.GetAccountProof`` returns the
   canonical account value and 256 siblings, verified by
   ``verify_account_proof``.
@@ -30,7 +32,7 @@ Status:
   ``PublicAPI.GetStateSnapshot`` and a verified client
   (``qsc.core.state_snapshot.fetch_snapshot`` / ``tools/qsc_snapshot.py``).
 * **phase 3e (checkpoint-snapshot sync): done** - signed checkpoint metadata
-  (difficulty/last headers) plus ``ChainManager.bootstrap_from_checkpoint`` and
+  (height/hash) plus ``ChainManager.bootstrap_from_checkpoint`` and
   ``tools/qsc_fastsync.py``. Full P2P headers-first streaming is next.
 
 Design
@@ -39,10 +41,11 @@ Design
 QSC uses a depth-256 **sparse Merkle tree**:
 
 * **Key:** ``SHA-256("QSC-STATE-KEY" || address)``.
-* **Value:** ``b"QSC-ACCOUNT-V2"`` followed by the sorted
+* **Value:** ``b"QSC-ACCOUNT-V3"`` followed by the sorted
   ``(length, key, length, value)`` entries for the primary account record and
-  the address's auxiliary state (tokens/slaves/lattice/multisig, paginated
-  transaction hashes and the OTS bitfield).
+  consensus-relevant auxiliary state (tokens/slaves/lattice/multisig and the
+  OTS bitfield). Paginated transaction/inbox hashes are excluded and remain
+  only in the state DB.
 * **Leaf:** ``SHA-256("QSC-SMT-LEAF" || key || value)``; absence is the empty
   leaf.
 * **Node:** ``SHA-256("QSC-SMT-NODE" || left || right)``.
@@ -69,16 +72,16 @@ Phases
    full-state-root helpers over the committed account set (normal addresses plus
    the 32-byte max-supply marker).
 3. **Consensus integration (done):** maintain the tree over the full account state,
-   add ``state_root`` to ``BlockHeader``, include it in the header/PoW hash,
+   add ``state_root`` to ``BlockHeader``, include it in the header hash,
    validate it during block import and reorg, compute it for mined blocks, and
    regenerate the genesis. It is genesis-active (QSC is pre-launch), so no
-   activation height/migration is needed. The V2 leaf includes auxiliary state,
+   activation height/migration is needed. The V3 leaf includes consensus-relevant auxiliary state,
    overlaid with the current block's in-memory writes.
 4. **Light clients and sync (in progress):** expose account proofs via the public API, add a
    stateless verification path, then snapshot/headers-first sync.
 
 Token metadata (symbol/name/decimals/supply) is immutable and bound to its
-creation transaction; the per-address token balances are committed in the V2
+creation transaction; the per-address token balances are committed in the V3
 leaf. Global chain metadata (blocks/transactions) is covered by the header and
 transaction Merkle roots.
 
@@ -88,7 +91,7 @@ Security notes
 * The state root must be computed deterministically from consensus state; a
   mismatch is a block validation failure.
 * Proofs are only as strong as the header commitment; light clients must also
-  verify the header/PoW (and eventually finality).
+  verify the header signature (and eventually finality).
 * State-root changes are a hard fork: activation height, new genesis hash and a
   state migration are required.
 

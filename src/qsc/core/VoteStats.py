@@ -1,4 +1,4 @@
-from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
 
 from qsc.generated import qsc_pb2

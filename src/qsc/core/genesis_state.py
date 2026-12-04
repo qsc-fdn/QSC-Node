@@ -17,6 +17,7 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.state_commitment import root_for_container
+from qsc.core.validator_registry import registry_from_records
 
 
 def apply_genesis_transactions(state, genesis_block):
@@ -39,6 +40,7 @@ def apply_genesis_transactions(state, genesis_block):
         address = genesis_balance.address
         addresses_state.setdefault(address, OptimizedAddressState.get_default(address))
         addresses_state[address]._data.balance = genesis_balance.balance
+        addresses_state[address]._data.staked_balance = genesis_balance.staked_balance
     for proto_tx in genesis_block.transactions[1:]:
         for address in Transaction.from_pbdata(proto_tx).addrs_to:
             addresses_state.setdefault(address, OptimizedAddressState.get_default(address))
@@ -61,7 +63,15 @@ def apply_genesis_transactions(state, genesis_block):
     )
     if not coinbase_tx.validate_all(state_container):
         return None
+    # The genesis coinbase predates the two-mode PoS reward split: pay the
+    # proposer (treasury) immediately rather than into the pending pool.
+    coinbase_tx._data.coinbase.proposer_payout = coinbase_tx.amount
     coinbase_tx.apply(state, state_container)
+
+    # Seed the on-chain validator registry from the bootstrap config. Empty for
+    # PoW-only chains, so their committed genesis root is unchanged.
+    state_container.validator_registry = registry_from_records(
+        getattr(config.user, 'pos_validators', []))
 
     for proto_tx in genesis_block.transactions[1:]:
         tx = Transaction.from_pbdata(proto_tx)

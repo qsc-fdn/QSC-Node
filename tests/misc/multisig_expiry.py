@@ -52,14 +52,7 @@ class MultiSigExpiryTestCase(TestCase):
         self.broadcast = Mock()
         self.pool.set_broadcast_tx(self.broadcast)
 
-        # Exercise real block assembly and state transitions without performing PoW.
-        stack.enter_context(patch('qsc.core.BlockHeader.BlockHeader._get_qryptonight_hash',
-                                  return_value=b'\x03' * 32))
-        stack.enter_context(patch('qsc.core.Miner.CNv1Miner'))
-        stack.enter_context(patch('qsc.core.Miner.QRandomXMiner'))
-        stack.enter_context(patch('qsc.core.Miner.Qryptonight'))
-        self.miner = Miner(self.chain_manager, Mock(), self.bob.address, 1)
-        self.miner._qn.get_seed_height.return_value = 0
+        self.miner = Miner(self.chain_manager, Mock(), self.bob.address)
 
     def make_spend(self, expiry, fee=1):
         tx = MultiSigSpend.create(multi_sig_address=self.multisig_address,

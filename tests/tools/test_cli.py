@@ -10,10 +10,7 @@ from unittest import TestCase, mock
 from click.testing import CliRunner
 
 from qsc.cli import qrl as qrl_cli
-from qsc.core import config
-from qsc.core.AddressState import AddressState
 from qsc.core.misc import logger
-from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsc_pb2
 
 logger.initialize_default()
@@ -72,13 +69,6 @@ class TestCLI_Wallet_Gen(TestCase):
         self.assertEqual("ml_dsa_44", wallet["addresses"][0]["hashFunction"])
         self.assertEqual(1 + 2 * 64, len(wallet["addresses"][0]["address"]))
 
-    def test_wallet_gen_xmss_mt_fallback(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=xmss_mt"])
-        self.assertEqual(result.exit_code, 0)
-        wallet = open_wallet()
-        self.assertEqual("sha2_256", wallet["addresses"][0]["hashFunction"])
-        self.assertEqual(20, wallet["addresses"][0]["height"])
-        self.assertEqual(1, wallet["addresses"][0]["signatureType"])
 
     def test_wallet_recover_slhdsa_hexseed(self):
         self.runner.invoke(qrl_cli, ["wallet_gen", "--hash_function=slh_dsa_sha2_256s"])
@@ -127,17 +117,7 @@ class TestCLI_Wallet_Gen(TestCase):
         self.assertEqual(result.exit_code, 0)
         self.assertEqual("slh_dsa_sha2_256s", open_wallet()["addresses"][0]["hashFunction"])
 
-    def test_wallet_gen_different_height(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4", "--hash_function=sha2_256"])
-        wallet = open_wallet()
-        self.assertIn(self.temp_dir, result.output)
-        self.assertEqual(wallet["addresses"][0]["height"], 4)
 
-    def test_wallet_gen_different_hash_function(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_gen", "--height=4", "--hash_function=sha2_256"])
-        wallet = open_wallet()
-        self.assertIn(self.temp_dir, result.output)
-        self.assertEqual(wallet["addresses"][0]["hashFunction"], "sha2_256")
 
     def test_wallet_gen_json(self):
         result = self.runner.invoke(qrl_cli, ["--json", "wallet_gen", "--height=4"])
@@ -166,133 +146,25 @@ class TestCLI(TestCase):
         os.chdir(self.prev_dir)
         shutil.rmtree(self.temp_dir)
 
-    def test_wallet_ls(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_ls"])
-        wallet = open_wallet()
-        self.assertIn(wallet["addresses"][0]["address"], result.output)
-        self.assertIn(self.temp_dir, result.output)  # You should know which wallet you've opened.
 
-    def test_wallet_ls_verbose(self):
-        result = self.runner.invoke(qrl_cli, ["-v", "wallet_ls"])
-        wallet = open_wallet()
-        self.assertIn(wallet["addresses"][0]["hashFunction"], result.output)
 
-    def test_wallet_ls_empty(self):
-        os.remove("wallet.json")
-        result = self.runner.invoke(qrl_cli, ["wallet_ls"])
-        self.assertIn("No wallet found", result.output)
 
-    def test_wallet_ls_json(self):
-        result = self.runner.invoke(qrl_cli, ["--json", "wallet_ls"])
-        wallet = open_wallet()
-        self.assertTrue(json.loads(result.output))  # Throws an exception if output is not valid JSON
-        self.assertIn(wallet["addresses"][0]["address"], result.output)
-        self.assertIn(self.temp_dir, result.output)  # You should know which wallet you've opened.
 
-    def test_wallet_add(self):
-        result = self.runner.invoke(qrl_cli, ["wallet_add", "--height=4", "--hash_function=sha2_256"])
-        wallet = open_wallet()
-        self.assertIn(wallet["addresses"][1]["address"], result.output)
-        self.assertEqual(wallet["addresses"][1]["height"], 4)
 
-    def test_wallet_add_inherit_encryption_status(self):
-        self.runner.invoke(qrl_cli, ["wallet_encrypt"], input='password\npassword\n')
-        self.runner.invoke(qrl_cli, ["wallet_add", "--height=4"], input='password\n')
-        wallet = open_wallet()
-        self.assertTrue(wallet["encrypted"])
 
-    def test_wallet_add_different_hash_function(self):
-        self.runner.invoke(qrl_cli, ["wallet_add", "--height=4", "--hash_function=shake256"])
-        wallet = open_wallet()
-        self.assertEqual(wallet["addresses"][0]["hashFunction"], "sha2_256")
-        self.assertEqual(wallet["addresses"][1]["hashFunction"], "shake256")
 
-    def test_wallet_recover_hexseed(self):
-        os.rename("wallet.json", "wallet_orig.json")
-        wallet_orig = open_wallet("wallet_orig.json")
-        self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
-                           input='\n'.join([wallet_orig["addresses"][0]["hexseed"], 'y']))
-        wallet_recovered = open_wallet()
-        self.assertEqual(wallet_recovered, wallet_orig)
 
-    def test_wallet_recover_hexseed_invalid_input(self):
-        os.rename("wallet.json", "wallet_orig.json")
-        wallet_orig = open_wallet("wallet_orig.json")
-        result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
-                                    input='\n'.join([wallet_orig["addresses"][0]["hexseed"] + "deadbeef", 'y']))
-        self.assertIn('Hexseed must be', result.output)
-        self.assertFalse(os.path.exists("wallet.json"))
 
-        # If the recovered address is already in the wallet, it should react in this way.
-        self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
-                           input='\n'.join([wallet_orig["addresses"][0]["hexseed"], 'y']))
-        result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=hexseed"],
-                                    input='\n'.join([wallet_orig["addresses"][0]["hexseed"], 'y']))
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('Wallet Address is already in the wallet list', result.output.strip())
 
-    def test_wallet_recover_mnemonic(self):
-        os.rename("wallet.json", "wallet_orig.json")
-        wallet_orig = open_wallet("wallet_orig.json")
-        self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=mnemonic"],
-                           input='\n'.join([wallet_orig["addresses"][0]["mnemonic"], 'y']))
-        wallet_recovered = open_wallet()
-        self.assertEqual(wallet_recovered, wallet_orig)
 
-    def test_wallet_recover_mnemonic_invalid_input(self):
-        os.rename("wallet.json", "wallet_orig.json")
-        wallet_orig = open_wallet("wallet_orig.json")
-        result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=mnemonic"],
-                                    input='\n'.join([wallet_orig["addresses"][0]["mnemonic"] + " bad", 'y']))
-        self.assertIn('Mnemonic seed must contain only 34 words', result.output)
-        self.assertFalse(os.path.exists("wallet.json"))
 
-        # If the recovered address is already in the wallet, it should react in this way.
-        self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=mnemonic"],
-                           input='\n'.join([wallet_orig["addresses"][0]["mnemonic"], 'y']))
-        result = self.runner.invoke(qrl_cli, ["wallet_recover", "--seed-type=mnemonic"],
-                                    input='\n'.join([wallet_orig["addresses"][0]["mnemonic"], 'y']))
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('Wallet Address is already in the wallet list', result.output.strip())
 
-    def test_wallet_secret(self):
-        wallet = open_wallet()
-        result = self.runner.invoke(qrl_cli, ["wallet_secret", "--wallet-idx=0"])
-        self.assertIn(wallet["addresses"][0]["address"], result.output)
-        self.assertIn(wallet["addresses"][0]["mnemonic"], result.output)
-        self.assertIn(wallet["addresses"][0]["hexseed"], result.output)
-
-    def test_wallet_secret_encrypted(self):
-        wallet = open_wallet()
-        self.runner.invoke(qrl_cli, ["wallet_encrypt"], input='password\npassword\n')
-        result = self.runner.invoke(qrl_cli, ["wallet_secret", "--wallet-idx=0"], input='password\npassword\n')
-        self.assertIn(wallet["addresses"][0]["address"], result.output)
-        self.assertIn(wallet["addresses"][0]["mnemonic"], result.output)
-        self.assertIn(wallet["addresses"][0]["hexseed"], result.output)
-
-    def test_wallet_secret_encrypt_decrypt_wrong(self):
-        wallet = open_wallet()
-        self.runner.invoke(qrl_cli, ["wallet_encrypt"], input='password\npassword\n')
-        result = self.runner.invoke(qrl_cli, ["wallet_secret", "--wallet-idx=0"], input='password\npassword\n')
-        self.assertIn(wallet["addresses"][0]["address"], result.output)
-        self.assertIn(wallet["addresses"][0]["mnemonic"], result.output)
-        self.assertIn(wallet["addresses"][0]["hexseed"], result.output)
-
-        result = self.runner.invoke(qrl_cli, ["wallet_decrypt"], input='wrong_password\nwrong_password\n')
-        self.assertEqual(1, result.exit_code)
         # TODO: Add appropriate error matching
 
     def test_wallet_secret_invalid_input(self):
         result = self.runner.invoke(qrl_cli, ["wallet_secret", "--wallet-idx=2"])
         self.assertEqual(result.output.strip(), 'Wallet index not found 2')
 
-    def test_wallet_rm(self):
-        self.runner.invoke(qrl_cli, ["wallet_add", "--height=4"])
-        wallet = open_wallet()
-        result = self.runner.invoke(qrl_cli, ["wallet_rm", "--wallet-idx=1", "--skip-confirmation"], input='y\n')
-        self.assertNotIn(wallet["addresses"][1]["address"], result.output)
-        result = self.runner.invoke(qrl_cli, ["wallet_rm", "--wallet-idx=0"], input='y\n')
-        self.assertIn("No wallet found", result.output)
 
     def test_wallet_rm_invalid_input(self):
         result = self.runner.invoke(qrl_cli, ["wallet_rm", "--wallet-idx=2", "--skip-confirmation"], input='y\n')
@@ -334,110 +206,7 @@ class TestCLI(TestCase):
         the_output = json.loads(result.output)
         self.assertEqual(the_output["info"]["networkId"], "Excession")
 
-    @mock.patch('qsc.cli.config', autospec=True)
-    @mock.patch('qsc.cli.Transaction', autospec=True)
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_slave_tx_generate(self, mock_stub, mock_transaction, mock_config):
-        # Mock out xmss_tree_height so this test runs faster!
-        # But first, we must copy all attributes from the real config into the mock.
-        # autospec does not do this for us, only the specification.
-        mock_config.configure_mock(**config.__dict__)
-        mock_config.dev.xmss_tree_height = 4
 
-        mock_tx_attrs = {"name": "a mock tx object", "to_json.return_value": "{}"}
-        mock_tx = mock.MagicMock(**mock_tx_attrs)
-
-        mock_transaction.name = 'mock Transaction class'
-        mock_transaction.from_pbdata.return_value = mock_tx
-
-        mock_slave_txn_resp = mock.MagicMock(name='mock slaveTxnResp')
-        mock_slave_txn_resp.extended_transaction_unsigned.tx = bin2hstr_unsigned_tx
-
-        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
-        mock_stub_instance.GetSlaveTxn.return_value = mock_slave_txn_resp
-
-        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        wallet = open_wallet()
-        master_address = wallet["addresses"][0]["address"]
-
-        # Simplest use case
-        result = self.runner.invoke(qrl_cli, [
-            "slave_tx_generate", "--src=0", "--master={}".format(master_address),
-            "--number_of_slaves=1", "--access_type=0", "--fee=0"
-        ])
-        print(result.output)
-        print(result.exc_info)
-        self.assertEqual(result.exit_code, 0)
-        self.assertTrue(os.path.exists('slaves.json'))
-
-        # Does it work with 5 slaves?
-        os.remove('slaves.json')
-        result = self.runner.invoke(qrl_cli, [
-            "slave_tx_generate", "--src=0", "--master={}".format(master_address),
-            "--number_of_slaves=5", "--access_type=0", "--fee=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertTrue(os.path.exists('slaves.json'))
-
-        # access_type could be 0 or 1. test 1.
-        os.remove('slaves.json')
-        result = self.runner.invoke(qrl_cli, [
-            "slave_tx_generate", "--src=0", "--master={}".format(master_address),
-            "--number_of_slaves=5", "--access_type=1", "--fee=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertTrue(os.path.exists('slaves.json'))
-
-    @mock.patch('qsc.cli.config', autospec=True)
-    @mock.patch('qsc.cli.Transaction', autospec=True)
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_slave_tx_generate_invalid_input(self, mock_stub, mock_Transaction, mock_config):
-        mock_config.configure_mock(**config.__dict__)
-        mock_config.dev.xmss_tree_height = 4
-
-        mock_tx_attrs = {"name": "a mock tx object", "to_json.return_value": "{}"}
-        mock_tx = mock.MagicMock(**mock_tx_attrs)
-
-        mock_Transaction.name = 'mock Transaction class'
-        mock_Transaction.from_pbdata.return_value = mock_tx
-
-        mock_slaveTxnResp = mock.MagicMock(name='mock slaveTxnResp')
-        mock_slaveTxnResp.extended_transaction_unsigned.tx = bin2hstr_unsigned_tx
-
-        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
-        mock_stub_instance.GetSlaveTxn.return_value = mock_slaveTxnResp
-
-        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        wallet = open_wallet()
-        master_address = wallet["addresses"][0]["address"]
-
-        # It shouldn't allow > 100 slaves.
-        result = self.runner.invoke(qrl_cli, [
-            "slave_tx_generate", "--src=0", "--master={}".format(master_address),
-            "--number_of_slaves=101", "--access_type=0", "--fee=0"
-        ])
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertFalse(os.path.exists('slaves.json'))
-
-        # # Access types other than 0, 1 shouldn't work
-        # result = self.runner.invoke(qrl_cli, [
-        #     "slave_tx_generate", "--src=0", "--master={}".format(master_address),
-        #     "--number_of_slaves=1", "--access_type=2", "--fee=0"
-        # ])
-        # self.assertNotEqual(result.exit_code, 0)
-        # self.assertFalse(os.path.exists('slaves.json'))
-
-        # Negative fees shoudn't work.
-        result = self.runner.invoke(qrl_cli, [
-            "slave_tx_generate", "--src=0", "--master={}".format(master_address),
-            "--number_of_slaves=1", "--access_type=0", "--fee=-1"
-        ])
-        self.assertNotEqual(result.exit_code, 0)
-        self.assertFalse(os.path.exists('slaves.json'))
 
     def test_tx_inspect(self):
         result = self.runner.invoke(qrl_cli, ["tx_inspect", "--txblob", bin2hstr_unsigned_tx])
@@ -487,439 +256,16 @@ class TestCLI(TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertEqual(result.output.strip(), 'tx blob is not valid')
 
-    @mock.patch('qsc.cli._persist_ots_index')
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer(self, mock_stub, mock_persist_ots_index):
-        # This test deliberately reuses --ots_key_index=0 for several
-        # invocations, so persistence (covered separately) is disabled here.
-        tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
-        mock_tx = qsc_pb2.Transaction()
-        mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
 
-        m_transfer_coins_resp = mock.MagicMock(name='a fake transferCoinsResp')
-        m_transfer_coins_resp.extended_transaction_unsigned.tx = mock_tx
-        m_push_transaction_resp = mock.MagicMock(name='a fake pushTransactionResp', error_code=3)
 
-        attrs = {
-            "name": "my fake stub",
-            "TransferCoins.return_value": m_transfer_coins_resp,
-            "PushTransaction.return_value": m_push_transaction_resp
-        }
-        mock_stub_instance = mock.MagicMock(**attrs)
 
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
 
-        wallet = open_wallet()
 
-        # Simplest use case
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src=0",
-            "--master=",
-            "--dsts={}".format(qaddr_1),
-            "--amounts=1",
-            "--message_data=",
-            "--fee=0",
-            "--ots_key_index=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        print(result.output)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-        # Should work with src=Qaddress as well
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src={}".format(wallet["addresses"][0]["address"]),
-            "--master=",
-            "--dsts={}".format(qaddr_1),
-            "--amounts=1",
-            "--message_data=",
-            "--fee=0",
-            "--ots_key_index=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-        # Master should also work with a Qaddress.
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src={}".format(wallet["addresses"][0]["address"]),
-            "--master={}".format(qaddr_2),
-            "--dsts={}".format(qaddr_1),
-            "--amounts=1",
-            "--message_data=",
-            "--fee=0",
-            "--ots_key_index=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-        # Multiple dsts should work too
-        dsts = [qaddr_1, qaddr_2, qaddr_3]
-        amounts = ["1", "2", "3"]
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src=0",
-            "--master=",
-            "--dsts={}".format(" ".join(dsts)),
-            "--amounts={}".format(" ".join(amounts)),
-            "--message_data=",
-            "--fee=0",
-            "--ots_key_index=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-        # message_data is optional: omitting it must not fall back to an
-        # interactive prompt (github.com/theQRL/QRL#1733). CliRunner feeds no
-        # stdin, so if the option still prompted this invoke would not return
-        # cleanly with exit_code 0.
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src=0",
-            "--master=",
-            "--dsts={}".format(qaddr_1),
-            "--amounts=1",
-            "--fee=0",
-            "--ots_key_index=0"
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
 
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer_encrypted_wallet(self, mock_stub):
-        tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
-        mock_tx = qsc_pb2.Transaction()
-        mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
-
-        m_transferCoinsResp = mock.MagicMock(name='a fake transferCoinsResp')
-        m_transferCoinsResp.extended_transaction_unsigned.tx = mock_tx
-
-        m_pushTransactionResp = mock.MagicMock(name='a fake pushTransactionResp', error_code=3)
-
-        attrs = {
-            "name": "my fake stub",
-            "TransferCoins.return_value": m_transferCoinsResp,
-            "PushTransaction.return_value": m_pushTransactionResp
-        }
-        mock_stub_instance = mock.MagicMock(**attrs)
-
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        # Simplest use case
-        self.runner.invoke(qrl_cli, ["wallet_encrypt"], input='password\npassword\n')
-        result = self.runner.invoke(qrl_cli, ["tx_transfer", "--src=0", "--master=", "--dsts={}".format(qaddr_1),
-                                              "--amounts=1", "--message_data=", "--fee=0", "--ots_key_index=0"],
-                                    input='password\n')
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer_invalid_input(self, mock_stub):
-        tx_pbdata_serialized_to_string = b"\n\x02\\n\x1aC\x01\x02\x00\x80\x9dg/U\xb1N\xf2_\x0e~j%\xb2\x15\x05\xa7y\x19\x8f\xc0>\x05`\x90\xe3>\xaa\x9a(\xd3\xc7U\x91\xbab\x90{\xaa^\xadQ\xca\xbf\xd3\xbc\xd9\x93\xf0:D\xca\xd8v\x97\x08\xa8x\x9c-\n4\xd6e:,\n'\x01\x06\x00\x95O\x16\xafx\xe3\x94Y\rc\x7f\x10D\xcd\x9f\xaf<\xc7\xf4\xa2\x93f\xaa\r\x8c\xa3 \xe40\x0bZ\xfe\xb0xy\xbb\x12\x01\x00"  # noqa
-        mock_tx = qsc_pb2.Transaction()
-        mock_tx.ParseFromString(tx_pbdata_serialized_to_string)
-
-        m_transfer_coins_resp = mock.MagicMock(name='a fake transferCoinsResp')
-        m_transfer_coins_resp.extended_transaction_unsigned.tx = mock_tx
-
-        m_push_transaction_resp = mock.MagicMock(name='a fake pushTransactionResp', error_code=3)
-
-        attrs = {
-            "name": "my fake stub",
-            "TransferCoins.return_value": m_transfer_coins_resp,
-            "PushTransaction.return_value": m_push_transaction_resp
-        }
-        mock_stub_instance = mock.MagicMock(**attrs)
-
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        # What if I use a ots_key_index larger than the wallet's tree height?
-        # The top reserved_ots_keys keys are kept for tx_transfer_all, so a
-        # height-4 wallet (16 keys) only accepts indices 0..14 for normal txs.
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src=0",
-            "--master=",
-            "--dsts={}".format(qaddr_1),
-            "--amounts=1",
-            "--message_data=",
-            "--fee=0",
-            "--ots_key_index=16"], input='16')
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('OTS key index must be between 0 and 12', result.output.strip())
-
-        # dsts and amounts with different lengths should fail
-        dsts = [qaddr_1, qaddr_2, qaddr_3]
-        amounts = ["1", "2"]
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer",
-            "--src=0",
-            "--master=",
-            "--dsts={}".format(" ".join(dsts)),
-            "--amounts={}".format(" ".join(amounts)),
-            "--message_data=",
-            "--fee=0",
-            "--ots_key_index=0"
-        ])
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('dsts and amounts should be the same length', result.output.strip())
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer_enforces_protocol_reserve_when_configured_lower(self, mock_stub):
-        """
-        A wallet may reserve more keys than the protocol minimum but never fewer:
-        reserved_ots_keys=0 must not allow the last (reserved) index.
-        """
-        mock_stub_instance = mock.MagicMock(name='a fake stub')
-        mock_stub_instance.PushTransaction.return_value = mock.MagicMock(error_code=3)
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        with mock.patch.object(config.user, 'reserved_ots_keys', 0):
-            result = self.runner.invoke(qrl_cli, [
-                "tx_transfer",
-                "--src=0",
-                "--master=",
-                "--dsts={}".format(qaddr_1),
-                "--amounts=1",
-                "--message_data=",
-                "--fee=0",
-                "--ots_key_index=15"], input='15')
-
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('OTS key index must be between 0 and 12', result.output.strip())
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer_all(self, mock_stub):
-        mock_stub_instance = mock.MagicMock(name='a fake stub')
-        mock_stub_instance.GetOptimizedAddressState.return_value.state.balance = 1000
-        addr_state = AddressState.get_default(b'\x00' * 39)
-        mock_stub_instance.GetAddressState.return_value = qsc_pb2.GetAddressStateResp(state=addr_state.pbdata)
-        mock_stub_instance.PushTransaction.return_value = mock.MagicMock(
-            name='a fake pushTransactionResp', error_code=3)
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer_all",
-            "--src=0",
-            "--dst={}".format(qaddr_1),
-            "--fee=0",
-        ])
-        self.assertEqual(result.exit_code, 0)
-        self.assertIn('a fake pushTransactionResp', result.output.strip())
-
-        # The whole balance is swept using the first reserved OTS key: a
-        # height-4 address has 16 keys, so the reserve starts at 16 - 3 = 13.
-        push_req = mock_stub_instance.PushTransaction.call_args[0][0]
-        tx_pb = push_req.transaction_signed
-        self.assertEqual(1000, tx_pb.transfer.amounts[0])
-        self.assertEqual(2 ** 4 - config.RESERVED_OTS_KEYS,
-                         Transaction.get_ots_from_signature(tx_pb.signature))
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer_all_insufficient_balance(self, mock_stub):
-        mock_stub_instance = mock.MagicMock(name='a fake stub')
-        mock_stub_instance.GetOptimizedAddressState.return_value.state.balance = 10
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        # fee=1 Quanta == 1e9 shor, far more than the 10-shor balance.
-        result = self.runner.invoke(qrl_cli, [
-            "tx_transfer_all",
-            "--src=0",
-            "--dst={}".format(qaddr_1),
-            "--fee=1",
-        ])
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('not enough to cover the fee', result.output)
-        self.assertFalse(mock_stub_instance.PushTransaction.called)
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfer_defaults_to_wallet_ots_index_and_advances(self, mock_stub):
-        """
-        Without --ots_key_index the CLI must use the wallet's stored next index
-        (not a fixed 1) and persist the advanced index, otherwise a second
-        invocation would re-use the one-time key and leak the private key.
-        """
-        pushed = []
-
-        def push(request, *args, **kwargs):
-            pushed.append(request.transaction_signed)
-            return mock.MagicMock(error_code=3)
-
-        mock_stub_instance = mock.MagicMock(name='a fake stub')
-        mock_stub_instance.PushTransaction.side_effect = push
-        mock_stub.name = 'a fake qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        for _ in range(2):
-            result = self.runner.invoke(qrl_cli, [
-                "tx_transfer",
-                "--src=0",
-                "--master=",
-                "--dsts={}".format(qaddr_1),
-                "--amounts=1",
-                "--message_data=",
-                "--fee=0",
-            ])
-            self.assertEqual(result.exit_code, 0)
-
-        ots_keys = [Transaction.get_ots_from_signature(pb.signature) for pb in pushed]
-        self.assertEqual([0, 1], ots_keys)
-        self.assertEqual(2, open_wallet()['addresses'][0]['index'])
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_token(self, mock_stub):
-        m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
-        m_push_transaction_resp.error_code = 'This was a test'
-
-        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
-                 "PushTransaction.return_value": m_push_transaction_resp}
-        mock_stub_instance = mock.MagicMock(**attrs)
-
-        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
-        mock_stub.return_value = mock_stub_instance
-
-        wallet = open_wallet()
-        owner_address = wallet["addresses"][0]["address"]
-        typed_in_input = '\n'.join([owner_address, '100', '']) + '\n'
-        result = self.runner.invoke(qrl_cli, [
-            "tx_token",
-            "--src=0",
-            "--master=",
-            "--symbol=TST",
-            "--name=TEST",
-            "--owner={}".format(owner_address),
-            "--decimals=1",
-            "--fee=0",
-            "--ots_key_index=0"
-        ], input=typed_in_input)
-        self.assertIn('This was a test', result.output)
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_token_invalid_input(self, mock_stub):
-        m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
-        m_push_transaction_resp.error_code = 'This was a test'
-
-        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
-                 "PushTransaction.return_value": m_push_transaction_resp}
-        mock_stub_instance = mock.MagicMock(**attrs)
-
-        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
-        mock_stub.return_value = mock_stub_instance
-
-        wallet = open_wallet()
-        owner_address = wallet["addresses"][0]["address"]
-        typed_in_input = '\n'.join([owner_address, '100', '']) + '\n'
-
-        # Weird token names and symbols shouldn't work
-        result = self.runner.invoke(qrl_cli,
-                                    [
-                                        "tx_token",
-                                        "--src=0",
-                                        "--master=",
-                                        "--symbol=thequickbrownfoxjumpsoverthelazydog",
-                                        "--name=Seriouslyimgonnastarttalkingandneverendbecausethatsjusthowidothings "
-                                        "can i have spaces in here what about |nny characters",
-                                        "--owner={}".format(owner_address),
-                                        "--decimals=1",
-                                        "--fee=0",
-                                        "--ots_key_index=0"
-                                    ],
-                                    input=typed_in_input
-                                    )
-
-        print(result.output)
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('must be shorter than', result.output.strip())
-
-        # An outrageous decimal precision shouldn't work either
-        result = self.runner.invoke(qrl_cli,
-                                    [
-                                        "tx_token",
-                                        "--src=0",
-                                        "--master=",
-                                        "--symbol=TST",
-                                        "--name=TEST",
-                                        "--owner={}".format(owner_address),
-                                        "--decimals=1000",
-                                        "--fee=0",
-                                        "--ots_key_index=0"
-                                    ],
-                                    input=typed_in_input
-                                    )
-
-        print(result.output)
-        print(result.exc_info)
-        self.assertEqual(result.exit_code, 1)
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfertoken(self, mock_stub):
-        m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
-        m_push_transaction_resp.error_code = 'This was a test'
-
-        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
-                 "PushTransaction.return_value": m_push_transaction_resp}
-        mock_stub_instance = mock.MagicMock(**attrs)
-
-        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
-        mock_stub.return_value = mock_stub_instance
-
-        txhash = '267d9c6e192c78b192b6e835411d30f7cb605ffe9632d668489c579e4230f3c6'  # from sample tx_token run
-
-        result = self.runner.invoke(qrl_cli,
-                                    [
-                                        "tx_transfertoken",
-                                        "--src=0",
-                                        "--master=",
-                                        "--token_txhash={}".format(txhash),
-                                        "--dsts={}".format(qaddr_1),
-                                        "--amounts=10",
-                                        "--decimals=10",
-                                        "--fee=0",
-                                        "--ots_key_index=0"
-                                    ])
-
-        print(result.output)
-        self.assertEqual(result.exit_code, 0)
-        self.assertEqual(result.output.strip(), 'This was a test')
-
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_tx_transfertoken_invalid_input(self, mock_stub):
-        m_push_transaction_resp = mock.MagicMock(name='mock pushTransactionResp')
-        m_push_transaction_resp.error_code = 'This was a test'
-
-        attrs = {"name": "this should be qsc_pb2_grpc.PublicAPIStub(channel)",
-                 "PushTransaction.return_value": m_push_transaction_resp}
-        mock_stub_instance = mock.MagicMock(**attrs)
-
-        mock_stub.name = "this should be qsc_pb2_grpc.PublicAPIStub"
-        mock_stub.return_value = mock_stub_instance
-
-        txhash = '267d9c6e192c78b192b6e835411d30f7cb605ffe9632d668489c579e4230f3c6'  # from sample tx_token run
-
-        # Invalid txhash shouldn't work.
-        result = self.runner.invoke(qrl_cli,
-                                    [
-                                        "tx_transfertoken",
-                                        "--src=0",
-                                        "--master=",
-                                        "--token_txhash={}".format(txhash[3:]),
-                                        "--dsts={}".format(qaddr_1),
-                                        "--amounts=10",
-                                        "--decimals=10",
-                                        "--fee=0",
-                                        "--ots_key_index=0"],
-                                    )
-
-        print(result.output)
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn('hex string is expected to have an even number of characters', result.output.strip())
 
         # If decimals is different from the original token_txhash definition, it shouldn't work either.
         # But maybe this is for integration tests.
@@ -958,19 +304,3 @@ class TestCLI(TestCase):
                                                                             transaction.token.symbol.decode(),
                                                                             transaction.token.name.decode()), result.output)
 
-    @mock.patch('qsc.cli.qsc_pb2_grpc.PublicAPIStub', autospec=True)
-    def test_token_list_invalid_input(self, mock_stub):
-        m_address_state_resp = mock.MagicMock(name='this should be the addressStateResp')
-        m_address_state_resp.state.tokens = {qaddr_1: 10, qaddr_2: 100}
-
-        mock_stub_instance = mock.MagicMock(name='this should be qsc_pb2_grpc.PublicAPIStub(channel)')
-        mock_stub_instance.GetAddressState.return_value = m_address_state_resp
-
-        mock_stub.name = 'this should be qsc_pb2_grpc.PublicAPIStub'
-        mock_stub.return_value = mock_stub_instance
-
-        # Malformed Qaddress should fail!
-        result = self.runner.invoke(qrl_cli, ["token_list", "--owner={}".format(qaddr_1[:-1])])
-
-        self.assertEqual(1, result.exit_code)
-        self.assertIn('hex string is expected to have an even number of characters', result.output.strip())

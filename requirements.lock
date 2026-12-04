@@ -1126,15 +1126,6 @@ pyparsing==3.3.3 \
     --hash=sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36 \
     --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4
     # via httplib2
-pyqrandomx==0.3.4 \
-    --hash=sha256:ecadfeda647b04d5124edeaa6c5398e09297c98340f5e61dc81920a6c268a737
-    # via -r requirements.txt
-pyqrllib==1.3.2 \
-    --hash=sha256:a8f1a7822fcb02cec93050845290a76e8600d5cb985109e5786ee6c805e9194e
-    # via -r requirements.txt
-pyqryptonight==0.99.13 \
-    --hash=sha256:ce239b31f1808d39868828f3b8cbde70e1f1895a9447a880b49a4ae62d839a81
-    # via -r requirements.txt
 python-dotenv==1.2.4 \
     --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc \
     --hash=sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0

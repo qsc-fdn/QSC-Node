@@ -1,13 +1,12 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-import os
 from unittest import TestCase
 
 from qsc.core import state_commitment as sc
 from qsc.core.OptimizedAddressState import OptimizedAddressState
-from qsc.core.state_tree import (DEPTH, EMPTY, ContentAddressedStateTree, PersistentStateTree,
-                                 SparseMerkleTree, address_key)
+from qsc.core.state_tree import (DEPTH, EMPTY, ContentAddressedStateTree, SparseMerkleTree,
+                                 address_key)
 from tests.misc.helper import set_qrl_dir
 
 
@@ -82,7 +81,7 @@ class TestStateCommitment(TestCase):
         state.pbdata.balance = 1000
         state.pbdata.nonce = 3
         value = sc.account_value(state)
-        self.assertTrue(value.startswith(b'QSC-ACCOUNT-V2'))
+        self.assertTrue(value.startswith(b'QSC-ACCOUNT-V3'))
 
         tree = SparseMerkleTree()
         tree.update(address_key(address), value)
@@ -230,9 +229,14 @@ class TestAuxiliaryStateCommitment(TestCase):
                 lattice_pk=Indexer(b'lattice_pk', state._db),
             )
             overlay = sc.account_value_overlay(state._db, address, account, container)
-            self.assertIn(b'txhash', overlay)
+            self.assertNotIn(b'txhash', overlay)
             self.assertIn(b'token-2', overlay)
             self.assertNotEqual(db_value, overlay)
+
+            paginated.key_value[paginated.generate_key(address, 0)] = [b'h' * 32 for _ in range(1000)]
+            bounded = sc.account_value_overlay(state._db, address, account, container)
+            self.assertLess(len(bounded), 1024)
+            self.assertNotIn(b'h' * 32, bounded)
 
 
 class TestContentAddressedStateTree(TestCase):

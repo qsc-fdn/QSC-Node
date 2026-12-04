@@ -4,8 +4,9 @@
 
 import heapq
 import threading
+from collections import Counter
 
-from pyqrllib.pyqrllib import bin2hstr, QRLHelper
+from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
@@ -25,6 +26,7 @@ class TransactionPool:
         self.pending_tx_pool_hash = set()
 
         self.transaction_pool = []  # FIXME: Everyone is touching this
+        self.transaction_pool_hash = Counter()
         self._transaction_pool_size_in_bytes = 0
 
         self.broadcast_tx = broadcast_tx
@@ -154,11 +156,23 @@ class TransactionPool:
             heapq.heappush(self.transaction_pool, [tx_class_obj.fee, TransactionInfo(tx_class_obj,
                                                                                      block_number,
                                                                                      timestamp)])
+            self.transaction_pool_hash[tx_class_obj.txhash] += 1
             self._transaction_pool_size_in_bytes += tx_class_obj.size
             return True
 
+    def _discard_pool_hash(self, txhash):
+        count = self.transaction_pool_hash.get(txhash, 0)
+        if count <= 1:
+            self.transaction_pool_hash.pop(txhash, None)
+        else:
+            self.transaction_pool_hash[txhash] = count - 1
+
     def get_tx_index_from_pool(self, txhash):
         with self._lock:
+            # Most calls are duplicate checks for txs not in the pool; avoid
+            # scanning the whole heap for that common case.
+            if txhash not in self.transaction_pool_hash:
+                return -1
             for i in range(len(self.transaction_pool)):
                 txn = self.transaction_pool[i][1].transaction
                 if txhash == txn.txhash:
@@ -172,6 +186,7 @@ class TransactionPool:
             if idx > -1:
                 tx = self.transaction_pool[idx][1].transaction
                 self._transaction_pool_size_in_bytes -= tx.size
+                self._discard_pool_hash(tx.txhash)
                 del self.transaction_pool[idx]
                 if should_heapify:
                     heapq.heapify(self.transaction_pool)
@@ -186,6 +201,7 @@ class TransactionPool:
                 if idx > -1:
                     tx_obj = self.transaction_pool[idx][1].transaction
                     self._transaction_pool_size_in_bytes -= tx_obj.size
+                    self._discard_pool_hash(tx_obj.txhash)
                     del self.transaction_pool[idx]
 
             heapq.heapify(self.transaction_pool)

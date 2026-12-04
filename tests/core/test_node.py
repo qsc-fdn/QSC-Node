@@ -5,7 +5,7 @@ import contextlib
 from unittest import TestCase
 from unittest.mock import Mock, MagicMock, patch
 
-from pyqryptonight.pyqryptonight import StringToUInt256
+from qsc.core.uint256 import string_to_uint256
 
 from tests.misc.helper import get_alice_xmss, get_random_xmss
 from qsc.core import config
@@ -13,7 +13,7 @@ from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.ESyncState import ESyncState
 from qsc.core.GenesisBlock import GenesisBlock
-from qsc.core.node import POW
+from qsc.core.node import BlockProcessor
 
 from tests.misc.helper import replacement_getTime
 
@@ -41,12 +41,11 @@ class TestNode(TestCase):
         sync_state = Mock()
         time_provider = Mock()
 
-        node = POW(chain_manager=chain_manager,
+        node = BlockProcessor(chain_manager=chain_manager,
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address,
-                   mining_thread_count=0)
+                   mining_address=get_random_xmss().address)
 
         self.assertIsNotNone(node)
 
@@ -56,12 +55,11 @@ class TestNode(TestCase):
         sync_state = Mock()
         time_provider = Mock()
 
-        node = POW(chain_manager=chain_manager,
+        node = BlockProcessor(chain_manager=chain_manager,
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address,
-                   mining_thread_count=0)
+                   mining_address=get_random_xmss().address)
 
         self.assertIsNotNone(node)
         node.update_node_state(ESyncState.unsynced)
@@ -73,12 +71,11 @@ class TestNode(TestCase):
         sync_state = Mock()
         time_provider = Mock()
 
-        node = POW(chain_manager=chain_manager,
+        node = BlockProcessor(chain_manager=chain_manager,
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address,
-                   mining_thread_count=0)
+                   mining_address=get_random_xmss().address)
 
         self.assertIsNotNone(node)
         node.update_node_state(ESyncState.syncing)
@@ -94,7 +91,7 @@ class TestNode(TestCase):
         chain_manager.tx_pool.transactions = chain_manager.tx_pool.transaction_pool
 
         get_block_metadata_response = Mock()
-        get_block_metadata_response.block_difficulty = StringToUInt256('2')
+        get_block_metadata_response.block_difficulty = string_to_uint256('2')
         chain_manager.get_block_metadata = MagicMock(return_value=get_block_metadata_response)
 
         alice_xmss = get_alice_xmss()
@@ -108,12 +105,11 @@ class TestNode(TestCase):
         # Setting mining enabled False, when update_note_state set to synced,
         # starts miner which is not exited properly by unit test
         with set_mining_enabled(False):
-            node = POW(chain_manager=chain_manager,
+            node = BlockProcessor(chain_manager=chain_manager,
                        p2p_factory=p2p_factory,
                        sync_state=sync_state,
                        time_provider=time_provider,
-                       mining_address=get_random_xmss().address,
-                       mining_thread_count=0)
+                       mining_address=get_random_xmss().address)
 
             self.assertIsNotNone(node)
             node.update_node_state(ESyncState.synced)
@@ -125,12 +121,11 @@ class TestNode(TestCase):
         sync_state = Mock()
         time_provider = Mock()
 
-        node = POW(chain_manager=chain_manager,
+        node = BlockProcessor(chain_manager=chain_manager,
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address,
-                   mining_thread_count=0)
+                   mining_address=get_random_xmss().address)
 
         self.assertIsNotNone(node)
         node.update_node_state(ESyncState.forked)

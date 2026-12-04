@@ -1,7 +1,7 @@
 peer_list: [ "18.130.83.207", "209.250.246.234", "136.244.104.146", "95.179.154.132" ]
 genesis_prev_headerhash: 'Final Testnet'
 genesis_timestamp: 1668696491
-genesis_difficulty: 5000
+genesis_difficulty: 600000
 p2p_local_port: 29000
 p2p_public_port: 29000
 admin_api_port: 29008

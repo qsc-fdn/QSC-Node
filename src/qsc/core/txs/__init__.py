@@ -12,6 +12,7 @@ TYPENAME_MAP = {
     'unstake': 'UnstakeTransaction',
     'withdraw_stake': 'WithdrawStakeTransaction',
     'slash': 'SlashTransaction',
+    'register_validator': 'RegisterValidatorTransaction',
 
     'multi_sig_create': 'MultiSigCreate',
     'multi_sig_spend': 'MultiSigSpend',
@@ -30,6 +31,7 @@ TYPENAME_PACKAGE = {
     'unstake': 'qsc.core.txs',
     'withdraw_stake': 'qsc.core.txs',
     'slash': 'qsc.core.txs',
+    'register_validator': 'qsc.core.txs',
 
     'multi_sig_create': 'qsc.core.txs.multisig',
     'multi_sig_spend': 'qsc.core.txs.multisig',

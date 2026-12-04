@@ -72,23 +72,19 @@ class TransactionMetadata:
 
     @staticmethod
     def rollback_tx_metadata(state: State, block, batch):
-        fee_reward = 0
         for protobuf_txn in block.transactions:
             txn = Transaction.from_pbdata(protobuf_txn)
-            fee_reward += txn.fee
             TransactionMetadata.remove_tx_metadata(state, txn, batch)
 
-        txn = Transaction.from_pbdata(block.transactions[0])  # Coinbase Transaction
-        state._update_total_coin_supply(fee_reward - txn.amount, batch)
+        # Supply is maintained once per block by ChainManager so that slashing
+        # burns and block-reward minting cannot overwrite each other's batch
+        # writes.
         LastTransactions._remove_last_tx(state, block, batch)
 
     @staticmethod
     def update_tx_metadata(state: State, block, batch) -> bool:
-        fee_reward = 0
-
         for protobuf_txn in block.transactions:
             txn = Transaction.from_pbdata(protobuf_txn)
-            fee_reward += txn.fee
             if not TransactionMetadata.put_tx_metadata(state,
                                                        txn,
                                                        block.block_number,
@@ -96,8 +92,6 @@ class TransactionMetadata:
                                                        batch):
                 return False
 
-        txn = Transaction.from_pbdata(block.transactions[0])  # Coinbase Transaction
-        state._update_total_coin_supply(txn.amount - fee_reward, batch)
         LastTransactions._update_last_tx(state, block, batch)
 
         return True

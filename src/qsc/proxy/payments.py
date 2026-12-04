@@ -2,12 +2,11 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import simplejson as json
-from pyqrllib.pyqrllib import bin2hstr, hstr2bin
+from qsc.crypto.qrllib_compat import bin2hstr, hstr2bin
 
 from qsc.core import config
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from qsc.crypto.xmss import XMSS
 from qsc.generated import qsc_pb2
 
 
@@ -41,7 +40,7 @@ def valid_payment_permission(public_stub, master_address, payment_xmss, json_sla
 
 
 class PaymentService:
-    """Payment-key rotation and transfer submission for the mining pool proxy."""
+    """Payment-key rotation and transfer submission for the gRPC proxy."""
 
     def __init__(self, public_stub, payment_slaves):
         self.public_stub = public_stub
@@ -62,7 +61,7 @@ class PaymentService:
         if not self.payment_xmss:
             unused_ots_found = False
             for slave_seed in self.slaves[1]:
-                xmss = XMSS.from_extended_seed(slave_seed)
+                raise NotImplementedError('XMSS-based payment slaves are no longer supported')
                 if set_unused_ots_key(self.public_stub, xmss):
                     self.payment_xmss = xmss
                     unused_ots_found = True

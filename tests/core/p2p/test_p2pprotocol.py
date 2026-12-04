@@ -8,7 +8,7 @@ from collections import namedtuple
 from unittest import TestCase
 
 from unittest.mock import Mock, patch, MagicMock
-from pyqrllib.pyqrllib import hstr2bin, bin2hstr
+from qsc.crypto.qrllib_compat import hstr2bin, bin2hstr
 
 from qsc.core import config
 from qsc.core.misc import logger
@@ -63,6 +63,7 @@ class TestP2PProtocol(TestCase):
         """
         self.assertEqual('127.0.0.1:9000', self.channel.host.full_address)
 
+    @patch.object(config.user, 'p2p_pq_required', False)
     @patch('qsc.core.misc.ntp.getTime')
     def test_connectionMade_behavior(self, getTime):
         """
@@ -82,6 +83,16 @@ class TestP2PProtocol(TestCase):
 
         # send_peer_list and send_version_request messages should be in the outgoing queue.
         self.assertEqual(self.channel.outgoing_queue.unfinished_tasks, 2)
+
+    def test_send_next_drops_message_when_secure_channel_is_gone(self):
+        self.channel._pq_secure = True
+        self.channel._pq_channel = None
+        self.channel.out_counter = 0
+        self.channel.bytes_sent = 0
+        message = qsclegacy_pb2.LegacyMessage(
+            func_name=qsclegacy_pb2.LegacyMessage.VE,
+            veData=qsclegacy_pb2.VEData(version='test'))
+        self.channel.send(message)
 
     def test_connectionLost_behavior(self):
         """

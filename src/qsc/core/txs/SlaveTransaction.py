@@ -1,4 +1,4 @@
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer

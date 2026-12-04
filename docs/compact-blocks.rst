@@ -26,7 +26,7 @@ pool:
   block over the existing ``SFM``/``BK`` path.
 
 The reconstructed block must reproduce the header’s transaction merkle root and
-is then validated and applied exactly like a full block (PoW, state transition,
+is then validated and applied exactly like a full block (proposer signature, state transition,
 fees, signatures). Compact blocks are a bandwidth optimisation, never a trust
 shortcut. Syncing old blocks still uses the full-block download window because
 historical transactions are not in the mempool.

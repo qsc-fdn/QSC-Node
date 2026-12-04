@@ -1,4 +1,4 @@
-from pyqrllib.pyqrllib import QRLHelper, bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
 
 from qsc.core.State import State
@@ -23,7 +23,7 @@ class MultiSigCreate(Transaction):
 
     @property
     def max_size_limit(self):
-        return 7917
+        return self._max_size_limit(7917)
 
     @property
     def signatories(self):

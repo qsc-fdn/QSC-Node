@@ -84,14 +84,14 @@ class TestPeerScoring(TestCase):
         source.factory.master_mr.isRequested.return_value = True
         source.factory.chain_height = 1
         source.factory._chain_manager.tx_pool = _EmptyPool()
-        source.factory.pow.future_blocks = {}
+        source.factory.block_processor.future_blocks = {}
         message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CB,
                                               cbData=compact)
 
         P2PChainManager().handle_compact_block(source, message)
 
-        source.factory.pow.pre_block_logic.assert_called_once()
-        processed = source.factory.pow.pre_block_logic.call_args[0][0]
+        source.factory.block_processor.pre_block_logic.assert_called_once()
+        processed = source.factory.block_processor.pre_block_logic.call_args[0][0]
         self.assertEqual(block.headerhash, processed.headerhash)
         source.factory.master_mr.register.assert_called()
         source.peer_manager.record_misbehavior.assert_not_called()
@@ -106,13 +106,13 @@ class TestPeerScoring(TestCase):
         source.factory.master_mr.isRequested.return_value = True
         source.factory.chain_height = 1
         source.factory._chain_manager.tx_pool = _EmptyPool()
-        source.factory.pow.future_blocks = {}
+        source.factory.block_processor.future_blocks = {}
         message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CB,
                                               cbData=compact)
 
         P2PChainManager().handle_compact_block(source, message)
 
-        source.factory.pow.pre_block_logic.assert_not_called()
+        source.factory.block_processor.pre_block_logic.assert_not_called()
         source.factory.request_full_message.assert_called_once()
 
 

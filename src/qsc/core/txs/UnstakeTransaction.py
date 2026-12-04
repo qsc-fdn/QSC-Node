@@ -1,7 +1,6 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsclegacy_pb2
@@ -23,9 +22,13 @@ class UnstakeTransaction(Transaction):
     def amount(self):
         return self._data.unstake.amount
 
-    def get_data_bytes(self):
-        return (UNSTAKE_DOMAIN + config.genesis_header_hash + self.master_addr +
+    def get_data_bytes(self, chain_id=None):
+        return (UNSTAKE_DOMAIN + self._signing_chain_id(chain_id) + self.master_addr +
                 self.amount.to_bytes(8, 'big') + self.fee.to_bytes(8, 'big'))
+
+    def _payload_hash(self, chain_id=None):
+        from qsc.crypto.misc import sha256
+        return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
     def create(xmss_pk, amount: int, fee: int, master_addr: bytes = None):
@@ -70,8 +73,12 @@ class UnstakeTransaction(Transaction):
         address_state.update_balance(state_container, self.fee, subtract=True)
         address_state.update_staked_balance(self.amount, subtract=True)
         address_state.update_unbonding_balance(self.amount)
+        # The unbonding period is a consensus value. Read it from the committed
+        # dev config for this block, never from the local node's config file:
+        # otherwise two nodes could disagree about when a withdrawal matures.
         address_state.set_unbonding_height(
-            state_container.block_number + state_container.current_dev_config.stake_unbonding_blocks)
+            state_container.block_number +
+            int(state_container.current_dev_config.stake_unbonding_blocks))
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 

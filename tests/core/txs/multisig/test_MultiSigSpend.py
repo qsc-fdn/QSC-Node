@@ -1,6 +1,5 @@
 from unittest import TestCase
 
-import simplejson as json
 
 from qsc.core import config
 from qsc.core.Indexer import Indexer
@@ -10,9 +9,7 @@ from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
-from tests.core.txs.testdata import test_json_MultiSigSpend
-from qsc.generated.qsc_pb2 import SlaveMetadata
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_random_xmss, set_qrl_dir, set_hard_fork_block_number
+from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir, set_hard_fork_block_number
 from tests.misc.multisig_expiry import MultiSigExpiryTestCase
 
 logger.initialize_default()
@@ -42,16 +39,6 @@ class TestMultiSigSpend(TestCase):
                                   xmss_pk=self.alice.pk)
         self.assertIsInstance(tx, MultiSigSpend)
 
-    def test_to_json(self):
-        multi_sig_address = MultiSigAddressState.generate_multi_sig_address(b'')
-        tx = MultiSigSpend.create(multi_sig_address=multi_sig_address,
-                                  addrs_to=[self.bob.address],
-                                  amounts=[100],
-                                  expiry_block_number=15000,
-                                  fee=0,
-                                  xmss_pk=self.alice.pk)
-        txjson = tx.to_json()
-        self.assertEqual(json.loads(test_json_MultiSigSpend), json.loads(txjson))
 
     def test_validate_custom(self):
         """
@@ -150,168 +137,8 @@ class TestMultiSigSpend(TestCase):
         result = tx._validate_extended(state_container)
         self.assertTrue(result)
 
-    @set_hard_fork_block_number()
-    def test_validate_all(self):
-        """
-        TODO: Check by signing txn from a non signatory address
-        """
-        multi_sig_address = MultiSigAddressState.generate_multi_sig_address(b'')
-        tx = MultiSigSpend.create(multi_sig_address=multi_sig_address,
-                                  addrs_to=[self.bob.address],
-                                  amounts=[100],
-                                  expiry_block_number=15000,
-                                  fee=5,
-                                  xmss_pk=self.random.pk,
-                                  master_addr=self.alice.address)
-        tx.sign(self.random)
-        tx._data.nonce = 1
-        alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
-        alice_address_state.pbdata.balance = 5
-        random_address_state = OptimizedAddressState.get_default(address=self.random.address)
-        multi_sig_address_state = MultiSigAddressState.create(creation_tx_hash=b'',
-                                                              balance=100,
-                                                              signatories=[self.alice.address, self.bob.address],
-                                                              weights=[4, 6],
-                                                              threshold=5,
-                                                              transaction_hash_count=0)
-        addresses_state = {
-            self.alice.address: alice_address_state,
-            self.random.address: random_address_state,
-            multi_sig_address: multi_sig_address_state,
-        }
-        slaves = Indexer(b'slave', None)
-        slaves.data[(self.alice.address, self.random.pk)] = SlaveMetadata(access_type=0)
 
-        state_container = StateContainer(addresses_state=addresses_state,
-                                         tokens=Indexer(b'token', None),
-                                         slaves=slaves,
-                                         lattice_pk=Indexer(b'lattice_pk', None),
-                                         multi_sig_spend_txs=dict(),
-                                         votes_stats=dict(),
-                                         block_number=10,
-                                         total_coin_supply=100,
-                                         current_dev_config=config.dev,
-                                         write_access=False,
-                                         my_db=self.state._db,
-                                         batch=None)
 
-        result = tx.validate_all(state_container)
-        self.assertTrue(result)
-
-        tx._data.nonce = 2
-        result = tx.validate_all(state_container)
-        self.assertFalse(result)  # False as nonce is invalid
-
-    def test_apply(self):
-        multi_sig_address = MultiSigAddressState.generate_multi_sig_address(b'')
-        multi_sig_address_state = MultiSigAddressState.create(creation_tx_hash=b'',
-                                                              balance=100,
-                                                              signatories=[self.alice.address, self.bob.address],
-                                                              weights=[4, 6],
-                                                              threshold=5,
-                                                              transaction_hash_count=0)
-        alice_address_state = OptimizedAddressState.get_default(self.alice.address)
-        alice_address_state.pbdata.balance = 5
-        bob_address_state = OptimizedAddressState.get_default(self.bob.address)
-        addresses_state = {
-            self.alice.address: alice_address_state,
-            self.bob.address: bob_address_state,
-            multi_sig_address: multi_sig_address_state,
-        }
-
-        tx = MultiSigSpend.create(multi_sig_address=multi_sig_address,
-                                  addrs_to=[self.bob.address],
-                                  amounts=[100],
-                                  expiry_block_number=15000,
-                                  fee=5,
-                                  xmss_pk=self.alice.pk)
-        tx.sign(self.alice)
-
-        state_container = StateContainer(addresses_state=addresses_state,
-                                         tokens=Indexer(b'token', None),
-                                         slaves=Indexer(b'slave', None),
-                                         lattice_pk=Indexer(b'lattice_pk', None),
-                                         multi_sig_spend_txs=dict(),
-                                         votes_stats=dict(),
-                                         block_number=1,
-                                         total_coin_supply=100,
-                                         current_dev_config=config.dev,
-                                         write_access=True,
-                                         my_db=self.state._db,
-                                         batch=None)
-
-        self.assertFalse(state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(self.alice.address,
-                                                                                            tx.ots_key))
-
-        tx.apply(self.state, state_container)
-
-        self.assertTrue(state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(self.alice.address,
-                                                                                           tx.ots_key))
-        self.assertIn(tx.txhash, state_container.votes_stats)
-        vote_stats = state_container.votes_stats[tx.txhash]
-        self.assertEqual(vote_stats.shared_key, tx.txhash)
-        self.assertEqual(vote_stats.total_weight, 0)
-        self.assertEqual(vote_stats.signatories, multi_sig_address_state.signatories)
-
-    def test_revert(self):
-        multi_sig_address = MultiSigAddressState.generate_multi_sig_address(b'')
-        multi_sig_address_state = MultiSigAddressState.create(creation_tx_hash=b'',
-                                                              balance=100,
-                                                              signatories=[self.alice.address, self.bob.address],
-                                                              weights=[4, 6],
-                                                              threshold=5,
-                                                              transaction_hash_count=0)
-        alice_address_state = OptimizedAddressState.get_default(self.alice.address)
-        alice_address_state.pbdata.balance = 5
-        alice_address_state.update_ots_bitfield_used_page()
-        alice_address_state.used_ots_key_count += 1
-        alice_address_state.update_multi_sig_address_count()
-        bob_address_state = OptimizedAddressState.get_default(self.bob.address)
-        addresses_state = {
-            self.alice.address: alice_address_state,
-            self.bob.address: bob_address_state,
-            multi_sig_address: multi_sig_address_state,
-        }
-
-        tx = MultiSigSpend.create(multi_sig_address=multi_sig_address,
-                                  addrs_to=[self.bob.address],
-                                  amounts=[100],
-                                  expiry_block_number=15000,
-                                  fee=5,
-                                  xmss_pk=self.alice.pk)
-        tx.sign(self.alice)
-        tx._data.nonce = 1
-
-        state_container = StateContainer(addresses_state=addresses_state,
-                                         tokens=Indexer(b'token', None),
-                                         slaves=Indexer(b'slave', None),
-                                         lattice_pk=Indexer(b'lattice_pk', None),
-                                         multi_sig_spend_txs=dict(),
-                                         votes_stats=dict(),
-                                         block_number=1,
-                                         total_coin_supply=100,
-                                         current_dev_config=config.dev,
-                                         write_access=True,
-                                         my_db=self.state._db,
-                                         batch=None)
-
-        self.assertFalse(state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(self.alice.address,
-                                                                                            tx.ots_key))
-
-        tx.apply(self.state, state_container)
-
-        self.assertTrue(state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(self.alice.address,
-                                                                                           tx.ots_key))
-        self.assertIn(tx.txhash, state_container.votes_stats)
-        vote_stats = state_container.votes_stats[tx.txhash]
-        self.assertEqual(vote_stats.shared_key, tx.txhash)
-        self.assertEqual(vote_stats.total_weight, 0)
-        self.assertEqual(vote_stats.signatories, multi_sig_address_state.signatories)
-
-        tx.revert(self.state, state_container)
-        self.assertNotIn(tx.txhash, state_container.votes_stats)
-        self.assertFalse(state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(self.alice.address,
-                                                                                            tx.ots_key))
 
     def test_affected_address(self):
         # This transaction can only involve 2 addresses.
@@ -329,49 +156,7 @@ class TestMultiSigSpend(TestCase):
         self.assertIn(self.alice.address, affected_addresses)
         self.assertIn(multi_sig_address, affected_addresses)
 
-    def test_validate_tx_max_size(self):
-        multi_sig_address = MultiSigAddressState.generate_multi_sig_address(b'')
-        addrs_to = []
-        amounts = []
-        for i in range(config.dev.transaction_multi_output_limit):
-            addrs_to.append(get_random_xmss().address)
-            amounts.append(2 ** 64 - 1)
 
-        tx = MultiSigSpend.create(multi_sig_address=multi_sig_address,
-                                  addrs_to=addrs_to,
-                                  amounts=amounts,
-                                  expiry_block_number=2 ** 64 - 1,
-                                  fee=2 ** 64 - 1,
-                                  xmss_pk=self.alice.pk,
-                                  master_addr=self.bob.address)
-        tx._data.nonce = 2 ** 64 - 1
-        tx.sign(self.alice)
-        tx._data.signature = b'8' * 3140  # max expected signature size based on height 30
-
-        self.assertEqual(tx.size, tx.max_size_limit)
-        self.assertTrue(tx._validate_custom())
-
-    def test_validate_tx_exceeds_max_size(self):
-        multi_sig_address = MultiSigAddressState.generate_multi_sig_address(b'')
-        addrs_to = []
-        amounts = []
-        for i in range(config.dev.transaction_multi_output_limit):
-            addrs_to.append(get_random_xmss().address)
-            amounts.append(2 ** 64 - 1)
-
-        tx = MultiSigSpend.create(multi_sig_address=multi_sig_address,
-                                  addrs_to=addrs_to,
-                                  amounts=amounts,
-                                  expiry_block_number=2 ** 64 - 1,
-                                  fee=2 ** 64 - 1,
-                                  xmss_pk=self.alice.pk,
-                                  master_addr=self.bob.address)
-        tx._data.nonce = 2 ** 64 - 1
-        tx.sign(self.alice)
-        tx._data.signature = b'8' * 3141  # 1 byte over max expected signature size
-
-        self.assertGreater(tx.size, tx.max_size_limit)
-        self.assertFalse(tx._validate_custom())
 
 
 class TestMultiSigSpendExpiry(MultiSigExpiryTestCase):

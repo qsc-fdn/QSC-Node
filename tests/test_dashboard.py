@@ -49,6 +49,23 @@ class TestDashboard(TestCase):
             self.assertIn(b'Wallet created', created.data)
             self.assertTrue((__import__('pathlib').Path(directory) / 'wallet.json').exists())
 
+
+    def test_tps_uses_recent_block_transactions(self):
+        stub = self._stub()
+        latest = qsc_pb2.GetLatestDataResp()
+        for index, count in enumerate((11, 21, 31)):
+            block = latest.blockheaders.add()
+            block.header.block_number = index + 1
+            block.header.timestamp_seconds = 1000 + index * 10
+            block.transaction_count.count[0] = count
+        stub.GetLatestData.return_value = latest
+        app = create_app(stub, refresh_seconds=3)
+        app.testing = True
+        data = app.test_client().get('/api/stats').get_json()
+        self.assertEqual('3.00', data['tps'])  # 60 user txs over 20 seconds
+        self.assertEqual('3.00', data['tps_last'])
+        self.assertTrue(data['tps_points'])
+
     def test_page_and_json(self):
         app = create_app(self._stub(), refresh_seconds=3)
         app.testing = True

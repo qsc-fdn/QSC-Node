@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 from collections import namedtuple
 
 from qsc.crypto.misc import address_is_well_formed
@@ -88,6 +88,21 @@ class OptimizedAddressState(object):
     @property
     def unbonding_height(self):
         return self._data.unbonding_height
+
+    @property
+    def pending_reward(self):
+        return self._data.pending_reward
+
+    def update_pending_reward(self, value, subtract=False):
+        if subtract:
+            # pending_reward is an unsigned protobuf field. Subtracting more
+            # than is available would raise deep inside protobuf (or, on some
+            # builds, wrap); reject it as a validation error instead.
+            if int(value) > int(self._data.pending_reward):
+                raise ValueError('pending_reward underflow')
+            self._data.pending_reward -= value
+        else:
+            self._data.pending_reward += value
 
     def update_staked_balance(self, value, subtract=False):
         if subtract:

@@ -10,6 +10,12 @@ Dynamic fee market.
 Changed
 -------
 
+- Consensus upgrades are named and height-gated: ``qsc.core.upgrades`` keeps the
+  activation schedule (``chain_id``, ``bonded_staking``), commits it in the state
+  on first load and refuses to start when ``config.yml`` disagrees with the chain,
+  so a mis-scheduled node fails loudly instead of forking. State migrations are a
+  registered, ordered plan (``StateMigration.migration_steps``) run by target
+  version, instead of an ``if`` ladder inside ``ChainManager.load``.
 - P2P encryption: opportunistic Falcon-1024 identity + ML-KEM-1024 handshake
   with HKDF-SHA256/AES-256-GCM frames, optional required mode and peer identity
   pins. Older peers fall back to the existing plaintext protocol. ``pqcrypto``
@@ -31,6 +37,59 @@ Changed
 - Mainnet ``genesis_difficulty`` is set to 600,000 for a ~10 kH/s launch
   target (60s blocks); the genesis header hash is unchanged. Testnet remains
   at 5,000.
+- Non-loopback public API bindings now require TLS unless explicitly overridden
+  for development.
+- Bound transaction signatures to the chain ID, transaction type and nonce
+  (``tx_signing_domain_enabled``, default true); legacy chains can disable it
+  only during migration.
+- Derive the signing chain ID (proposer headers, attestations/finality votes,
+  transaction and staking payloads) from the genesis block the node loaded
+  instead of the hand-maintained ``config.genesis_header_hash`` constant, which
+  had drifted from the real genesis. The switch is a consensus change gated by
+  ``chain_id_activation_height`` (default ``0`` = from genesis); below it the
+  legacy constant is still signed and accepted. Existing networks must schedule
+  a future height — see ``docs/chain-id.rst``.
+- Added the PoS production activation runbook and configuration template.
+- Added coinbase multi-recipient attester rewards behind
+  ``pos_attester_fraction``, distributed to validators that attested to the
+  previous block.
+- Wired LMD-GHOST fork choice into active PoS reorg decisions via
+  ``ChainManager.set_pos_state`` when a validator set is configured.
+- Wired a PoS longest-branch fork rule into ``ChainManager`` behind
+  ``pos_enabled``; PoW difficulty fork choice remains the default.
+- Added PoS attestation signing/verification, 2/3 justification/finalization,
+  and LMD-GHOST fork choice in ``qsc.core.pos``.
+- Added a chain-stake-backed validator registry and stake-weighted proposer
+  selection primitives for the next PoS activation milestone.
+- Added signed proposer blocks for PoS testnet activation, with chain-bound
+  signature verification and tamper rejection.
+- Added a trusted-proposer testnet PoS path (``pos_enabled``) with a fixed
+  block interval and QRandomX bypass; production PoS remains out of scope.
+- Added ``--mining_pause`` and low-power longtest defaults (one thread,
+  25 ms pause) to reduce local testnet CPU cost without changing consensus.
+- Added recent-window TPS (user transactions/second) to the explorer status page
+  and ``/api/stats``.
+- Added request caps for address-history pages, snapshots and total-balance
+  address lists.
+- Guarded the wallet API against non-loopback exposure.
+- Added optional bearer-token authentication for the public gRPC API;
+  health checks remain exempt.
+- Added optional native TLS for the public gRPC API and independent per-IP
+  rate limits for block and snapshot responses.
+- PushTransaction now verifies the full cryptographic signature before mempool admission.
+- Added opt-in block-body pruning and LevelDB compaction for pruned nodes,
+  plus sync timeout recovery without banning a responsive peer.
+- Raised gRPC send/receive message limits to 32 MiB so nodes and clients can
+  serve blocks containing thousands of post-quantum signatures.
+- Added a live boundary harness (``tools/boundary_test.py``) covering exact
+  balances, one-shor overdraw, zero fees, duplicate nonces, snapshot paging, and
+  follower convergence.
+- Added a live stress harness (``tools/stress_test.py``) covering funded
+  transaction bursts, mempool drain, follower convergence, and state growth.
+- State commitment V3: account leaves no longer embed paginated transaction and
+  inbox history, preventing leaf size from growing with account history and
+  repeated across the retention window. State version is now 4; existing
+  testnet state must be recreated.
 - P2P fallback accounting: PQ hello/ack bytes are included in ``bytes_sent`` so
   plaintext-fallback peers do not get disconnected by an over-subtracted ACK.
 - Test fixes: scoped the global ``Qryptonight`` singleton patch in the mining

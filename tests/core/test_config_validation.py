@@ -43,6 +43,10 @@ class TestConfigValidation(TestCase):
             validate_config_values({'p2p_pq_enabled': False, 'p2p_pq_required': True},
                                    self.defaults)
 
+    def test_pq_transport_is_required_by_default(self):
+        self.assertTrue(self.defaults['p2p_pq_enabled'])
+        self.assertTrue(self.defaults['p2p_pq_required'])
+
     def test_empty_mappings_and_lists_are_normalized(self):
         result = validate_config_values({'p2p_pq_pins': None, 'peer_list': None}, self.defaults)
         self.assertEqual({}, result['p2p_pq_pins'])

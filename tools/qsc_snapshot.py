@@ -15,6 +15,7 @@ import os
 import sys
 
 import grpc
+from qsc.core.misc.grpc_config import channel as grpc_channel
 
 from qsc.core import config
 from qsc.core.ChainManager import ChainManager
@@ -63,7 +64,7 @@ def cmd_import(args):
 
 
 def cmd_download(args):
-    channel = grpc.insecure_channel(args.server)
+    channel = grpc_channel(args.server)
     stub = qsc_pb2_grpc.PublicAPIStub(channel)
     header_hash = bytes.fromhex(args.header_hash) if args.header_hash else None
     snapshot = fetch_snapshot(lambda request: stub.GetStateSnapshot(request),
@@ -77,6 +78,18 @@ def cmd_prune(args):
     _, chain_manager = _open_chain(args.qrldir)
     deleted = chain_manager.prune_state_history(args.keep)
     print('pruned %d state-tree entries' % deleted)
+
+
+def cmd_prune_blocks(args):
+    state, chain_manager = _open_chain(args.qrldir)
+    blocks, txs = chain_manager.prune_block_bodies(args.keep)
+    print('pruned %d block bodies and %d transaction metadata records' % (blocks, txs))
+
+
+def cmd_compact(args):
+    state, _ = _open_chain(args.qrldir)
+    state.compact()
+    print('compacted state database')
 
 
 def main(argv=None):
@@ -108,6 +121,15 @@ def main(argv=None):
     prune.add_argument('--qrldir', required=True)
     prune.add_argument('--keep', type=int, default=None)
     prune.set_defaults(func=cmd_prune)
+
+    prune_blocks = sub.add_parser('prune-blocks', help='replace old block bodies with headers')
+    prune_blocks.add_argument('--qrldir', required=True)
+    prune_blocks.add_argument('--keep', type=int, default=1000)
+    prune_blocks.set_defaults(func=cmd_prune_blocks)
+
+    compact = sub.add_parser('compact', help='compact the LevelDB state database')
+    compact.add_argument('--qrldir', required=True)
+    compact.set_defaults(func=cmd_compact)
 
     args = parser.parse_args(argv)
     return args.func(args) or 0

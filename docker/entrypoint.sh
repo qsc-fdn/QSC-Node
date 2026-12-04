@@ -12,10 +12,6 @@ if [ -n "${QSC_MINING_ADDRESS:-}" ]; then
   set -- "$@" --miningAddress "$QSC_MINING_ADDRESS"
 fi
 
-if [ -n "${QSC_MINING_THREADS:-}" ]; then
-  set -- "$@" --mining_thread_count "$QSC_MINING_THREADS"
-fi
-
 if [ -n "${QSC_METRICS_PORT:-}" ]; then
   set -- "$@" --metrics-port "$QSC_METRICS_PORT" --metrics-bind "${QSC_METRICS_BIND:-0.0.0.0}"
 fi

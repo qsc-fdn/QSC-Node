@@ -4,7 +4,7 @@
 from unittest import TestCase
 
 from unittest.mock import Mock, patch
-from pyqryptonight.pyqryptonight import StringToUInt256
+from qsc.core.uint256 import string_to_uint256
 
 from qsc.core.misc import logger
 from qsc.core.Block import Block
@@ -126,7 +126,7 @@ class TestP2PChainManager(TestCase):
                            )
         self.manager.handle_block(self.channel, msg)
         self.channel.factory.master_mr.register.assert_not_called()
-        self.channel.factory.pow.pre_block_logic.assert_not_called()
+        self.channel.factory.block_processor.pre_block_logic.assert_not_called()
 
     def test_handle_block_height_incoming_request(self, m_logger):
         """
@@ -172,7 +172,7 @@ class TestP2PChainManager(TestCase):
         peer's blockheight.
         """
 
-        some_cumulative_difficulty = bytes(StringToUInt256('0'))
+        some_cumulative_difficulty = bytes(string_to_uint256('0'))
         incoming_info = make_message(func_name=qsclegacy_pb2.LegacyMessage.BH,
                                      bhData=qsc_pb2.BlockHeightData(
                                          block_number=1,

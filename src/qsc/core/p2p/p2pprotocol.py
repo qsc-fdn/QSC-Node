@@ -6,7 +6,7 @@ from queue import PriorityQueue
 from typing import Callable, Optional
 
 from google.protobuf.json_format import MessageToJson
-from pyqrllib.pyqrllib import bin2hstr  # noqa
+from qsc.crypto.qrllib_compat import bin2hstr
 from twisted.internet import reactor
 from twisted.internet.protocol import Protocol, connectionDone
 
@@ -239,8 +239,13 @@ class P2PProtocol(Protocol):
         if not self._pq_pending:
             return
         if getattr(config.user, 'p2p_pq_required', False):
-            logger.warning('Peer %s did not negotiate PQ P2P; disconnecting', self.peer)
-            self.peer_manager.ban_channel(self)
+            # A timeout is not evidence of misbehavior: the peer may simply
+            # still be starting up, and its handshake can only complete once
+            # its process is serving. Drop the connection and let it retry
+            # instead of banning it for ban_minutes, which used to lock a
+            # restarted peer out of the mesh long after it came back.
+            logger.warning('Peer %s did not negotiate PQ P2P in time; disconnecting', self.peer)
+            self.loseConnection()
             return
         logger.info('Peer %s does not support PQ P2P; using plaintext fallback', self.peer)
         self._finish_pq(False)
@@ -318,6 +323,9 @@ class P2PProtocol(Protocol):
             if outgoing_bytes:
                 self.bytes_sent += len(outgoing_bytes)
                 if self._pq_secure:
+                    if self._pq_channel is None:
+                        logger.debug('Dropping outgoing message on a closed secure connection: %s', self.peer)
+                        return
                     outgoing_bytes = self._pq_channel.encrypt(outgoing_bytes)
                 self.transport.write(outgoing_bytes)
 
@@ -389,7 +397,7 @@ class P2PProtocol(Protocol):
     def _parse_buffer(self, total_read):
         # FIXME: This parsing/wire protocol needs to be replaced
         """
-        >>> from pyqrllib.pyqrllib import hstr2bin
+        >>> from qsc.crypto.qrllib_compat import hstr2bin
         >>> p=P2PProtocol()
         >>> p._buffer = bytes(hstr2bin('000000191a170a0776657273696f6e120c67656e657369735f68617368'+ \
                                        '000000191a170a0776657273696f6e120c67656e657369735f68617368'))

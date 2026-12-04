@@ -9,7 +9,7 @@ from ipaddress import IPv4Address
 from typing import Callable, Set, List
 
 import simplejson as json
-from pyqryptonight.pyqryptonight import UInt256ToString
+from qsc.core.uint256 import uint256_to_string
 
 from qsc.core import config
 from qsc.core.misc import logger, ntp
@@ -126,19 +126,27 @@ class P2PPeerManager(P2PBaseObserver):
 
         return answer
 
-    def get_better_difficulty(self, current_cumulative_difficulty):
-        best_cumulative_difficulty = int(UInt256ToString(current_cumulative_difficulty))
-        local_best = best_cumulative_difficulty
+    def get_better_chain(self, local_chain_state):
+        """Return a peer with a better PoS chain.
+
+        A peer is better when it has a higher finalized height, tie-broken by
+        block height. PoS fork choice is LMD-GHOST; this is only the peer
+        selection heuristic used to pick who to sync from.
+        """
+        best = (int(local_chain_state.finalized_height),
+                int(local_chain_state.block_number))
         best_channel = None
 
         for channel in self._peer_node_status:
             node_chain_state = self._peer_node_status[channel]
-            node_cumulative_difficulty = int(UInt256ToString(node_chain_state.cumulative_difficulty))
-            if node_cumulative_difficulty > best_cumulative_difficulty:
-                best_cumulative_difficulty = node_cumulative_difficulty
+            candidate = (int(node_chain_state.finalized_height),
+                         int(node_chain_state.block_number))
+            if candidate > best:
+                best = candidate
                 best_channel = channel
-        logger.debug('Local Best Diff : %s', local_best)
-        logger.debug('Remote Best Diff : %s', best_cumulative_difficulty)
+        logger.debug('Local chain (finalized=%d, height=%d), remote best (finalized=%d, height=%d)',
+                     local_chain_state.finalized_height, local_chain_state.block_number,
+                     best[0], best[1])
         return best_channel
 
     def insert_to_last_connected_peer(self, ip_public_port, connected_peer=False):
@@ -190,6 +198,13 @@ class P2PPeerManager(P2PBaseObserver):
         channel.register(qsclegacy_pb2.LegacyMessage.P2P_ACK, self.handle_p2p_acknowledgement)
 
     def _get_version_compatibility(self, version) -> bool:
+        # A peer running exactly this version is compatible by definition. Without
+        # this, a homogeneous fleet past hard_fork_heights[0] judges every peer
+        # incompatible, disconnects it and bans its IP -- which for a local cluster
+        # (all peers on 127.0.0.1) takes the whole mesh down permanently.
+        if version == config.dev.version:
+            return True
+
         # Ignore compatibility test on Testnet
         if config.dev.hard_fork_heights == config.dev.testnet_hard_fork_heights:
             return True
@@ -349,7 +364,7 @@ class P2PPeerManager(P2PBaseObserver):
         message.chainStateData.timestamp = ntp.getTime()  # Receiving time
 
         try:
-            UInt256ToString(message.chainStateData.cumulative_difficulty)
+            uint256_to_string(message.chainStateData.cumulative_difficulty)
         except ValueError:
             logger.warning('Invalid Cumulative Difficulty sent by peer')
             source.loseConnection()
@@ -363,6 +378,21 @@ class P2PPeerManager(P2PBaseObserver):
             return
 
         self._peer_node_status[source] = message.chainStateData
+
+        # A peer can be a block or two ahead of us while reporting a *lower*
+        # finalized height than ours: it built a block that never reached us
+        # (e.g. we had it banned at that moment). get_better_chain() ranks by
+        # finalized height first, so such a peer is not selected for syncing
+        # and the missing block is never requested. Only the proposer that
+        # pos.proposer_for() selects for that height may build it, so the chain
+        # would stall for every node. Ask for the peer's recent header hashes
+        # instead and let compare_and_sync fetch the gap.
+        try:
+            local_height = int(source.factory.get_last_block().block_number)
+        except Exception:
+            return
+        if int(message.chainStateData.block_number) > local_height:
+            source.send_get_headerhash_list(local_height)
 
     def handle_p2p_acknowledgement(self, source, message: qsclegacy_pb2.LegacyMessage):
         P2PBaseObserver._validate_message(message, qsclegacy_pb2.LegacyMessage.P2P_ACK)

@@ -12,3 +12,4 @@ include src/qsc/core/genesis.yml
 include Dockerfile
 include docker-compose.yml
 recursive-include docker *
+recursive-include src/qsc/dashboard_assets *.js

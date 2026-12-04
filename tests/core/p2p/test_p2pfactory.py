@@ -5,8 +5,8 @@ from collections import OrderedDict
 from unittest import TestCase
 
 from unittest.mock import Mock, patch
-from pyqrllib.pyqrllib import hstr2bin
-from pyqryptonight.pyqryptonight import StringToUInt256
+from qsc.crypto.qrllib_compat import hstr2bin
+from qsc.core.uint256 import string_to_uint256
 from twisted.internet import reactor
 
 from qsc.core import config
@@ -16,7 +16,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.Message import Message
 from qsc.core.MessageRequest import MessageRequest
 from qsc.core.misc import logger
-from qsc.core.node import POW
+from qsc.core.node import BlockProcessor
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.core.p2p.block_download import BlockDownloadWindow
@@ -82,7 +82,7 @@ class TestP2PFactory(TestCase):
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)),
                                   sync_state=None,
                                   qsc_node=self.m_qrlnode)
-        self.factory.pow = Mock(autospec=POW)
+        self.factory.block_processor = Mock(autospec=BlockProcessor)
 
         self.factory.add_connection(self.channel_1)
         self.factory.add_connection(self.channel_2)
@@ -156,19 +156,19 @@ class TestP2PFactory(TestCase):
     def test_is_block_present(self, m_reactor, m_logger):
         """
         is_block_present() returns True if block's headerhash is in our blockchain, or if it is known and will be
-        processed in the future (POW.future_blocks, OrderedDict())
+        processed in the future (block_processor.future_blocks, OrderedDict())
         """
         with patch.object(Block, 'get_block', return_value=False):
-            self.factory.pow.future_blocks = OrderedDict()
+            self.factory.block_processor.future_blocks = OrderedDict()
             result = self.factory.is_block_present(b'1234')
             self.assertFalse(result)
 
-            self.factory.pow.future_blocks = OrderedDict({b'1234': 'Some data'})
+            self.factory.block_processor.future_blocks = OrderedDict({b'1234': 'Some data'})
             result = self.factory.is_block_present(b'1234')
             self.assertTrue(result)
 
         with patch.object(Block, 'get_block', return_value=True):
-            self.factory.pow.future_blocks = OrderedDict()
+            self.factory.block_processor.future_blocks = OrderedDict()
             result = self.factory.is_block_present(b'1234')
             self.assertTrue(result)
 
@@ -464,17 +464,17 @@ class TestP2PFactory(TestCase):
         2. Fills best_connection_ids with peers that have the max_cumulative_difficulty
         3. selected_peer_connections is simply a list of P2PProtocols that correspond to the IPs in best_connection_ids
         """
-        self.factory.update_peer_blockheight(make_address('1.1.1.1'), 5, b'555555', StringToUInt256('5'))
+        self.factory.update_peer_blockheight(make_address('1.1.1.1'), 5, b'555555', string_to_uint256('5'))
         result = self.factory.get_random_peer()
         self.assertEqual(result, self.channel_1)
 
         # Even though block_number is the same, it will pick channel_2 because the difficulty is higher.
-        self.factory.update_peer_blockheight(make_address('2.2.2.2'), 5, b'555555', StringToUInt256('6'))
+        self.factory.update_peer_blockheight(make_address('2.2.2.2'), 5, b'555555', string_to_uint256('6'))
         result = self.factory.get_random_peer()
         self.assertEqual(result, self.channel_2)
 
         # Now it should either return channel_2 or channel_3
-        self.factory.update_peer_blockheight(make_address('3.3.3.3'), 5, b'555555', StringToUInt256('6'))
+        self.factory.update_peer_blockheight(make_address('3.3.3.3'), 5, b'555555', string_to_uint256('6'))
         result = self.factory.get_random_peer()
         self.assertIn(result, [self.channel_2, self.channel_3])
 
@@ -482,9 +482,9 @@ class TestP2PFactory(TestCase):
         """
         If all peers have max cumulative difficulty 0, why bother returning them?
         """
-        self.factory.update_peer_blockheight('1.1.1.1:9000', 5, b'555555', StringToUInt256('0'))
-        self.factory.update_peer_blockheight('2.2.2.2:9000', 5, b'555555', StringToUInt256('0'))
-        self.factory.update_peer_blockheight('3.3.3.3:9000', 5, b'555555', StringToUInt256('0'))
+        self.factory.update_peer_blockheight('1.1.1.1:9000', 5, b'555555', string_to_uint256('0'))
+        self.factory.update_peer_blockheight('2.2.2.2:9000', 5, b'555555', string_to_uint256('0'))
+        self.factory.update_peer_blockheight('3.3.3.3:9000', 5, b'555555', string_to_uint256('0'))
 
         result = self.factory.get_random_peer()
         self.assertIsNone(result)
@@ -660,7 +660,7 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)),
                                   sync_state=None,
                                   qsc_node=self.m_qrlnode)
-        self.factory.pow = Mock(autospec=POW)
+        self.factory.block_processor = Mock(autospec=BlockProcessor)
 
         self.m_qrlnode.is_banned.return_value = False
         self.factory.add_connection(self.channel_1)
@@ -713,14 +713,15 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
 
     def test_peer_fetch_block_block_not_found_and_retry(self, m_reactor, m_logger):
         """
-        If we can't find the blocks that the Peer's NodeHeaderHash indicated, and retry >= 5, ban the peer.
-        Assume we are synced.
+        If we can't find the blocks that the Peer's NodeHeaderHash indicated, and retry >= 5, abandon the
+        download without banning the peer. Assume we are synced.
         """
         self.factory._chain_manager._state.get_block.return_value = None
 
         self.factory.peer_fetch_block(retry=5)
 
         self.factory.is_syncing_finished.assert_called_once_with(force_finish=True)
+        self.factory._qsc_node.peer_manager.ban_channel.assert_not_called()
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
@@ -737,7 +738,7 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.factory = P2PFactory(chain_manager=Mock(autospec=ChainManager),
                                   sync_state=None,
                                   qsc_node=self.m_qrlnode)
-        self.factory.pow = Mock(autospec=POW)
+        self.factory.block_processor = Mock(autospec=BlockProcessor)
 
         self.m_qrlnode.is_banned.return_value = False
         self.factory.add_connection(self.channel_1)
@@ -821,7 +822,7 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.factory._chain_manager.last_block.headerhash = bhstr2bin('123456')
         block = Mock(autospec=Block, block_number=1, headerhash=bhstr2bin('123456'))
         self.factory.block_received(self.channel_1, block)
-        self.assertNotEqual(self.factory.pow.suspend_mining_timestamp, 0)
+        self.assertNotEqual(self.factory.block_processor.suspend_mining_timestamp, 0)
 
     def test_block_received_wrong_peer(self, m_reactor, m_logger):
         """
@@ -879,8 +880,8 @@ class TestP2PFactoryBlockReceived(TestCase):
 
     def test_block_received_adding_block_fails(self, m_reactor, m_logger):
         """
-        If the block couldn't be added to the chain for any reason, don't ask for the next block.
-        In fact, don't even run is_syncing_finished(), for it might mess up our current state.
+        If the block couldn't be added to the chain, abort the sync and disconnect
+        the peer (so it can retry) without banning it.
         """
         m_reactor.download_monitor = Mock()
         block = Mock(autospec=Block, block_number=1, headerhash=bhstr2bin('123456'))
@@ -891,4 +892,5 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.factory.block_received(self.channel_1, block)
 
         self.factory.peer_fetch_block.assert_not_called()
-        self.factory.is_syncing_finished.assert_not_called()
+        self.factory.is_syncing_finished.assert_called_once_with(force_finish=True)
+        self.channel_1.loseConnection.assert_called_once()

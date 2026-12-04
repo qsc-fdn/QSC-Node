@@ -1,4 +1,4 @@
-from pyqrllib.pyqrllib import bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 
 from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
@@ -23,7 +23,7 @@ class MultiSigSpend(Transaction):
 
     @property
     def max_size_limit(self):
-        return 8467
+        return self._max_size_limit(8467)
 
     @property
     def multi_sig_address(self):

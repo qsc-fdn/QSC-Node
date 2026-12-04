@@ -13,8 +13,6 @@ RUN apt-get update \
       swig \
       libssl-dev \
       libffi-dev \
-      libboost-dev \
-      libhwloc-dev \
       libleveldb-dev \
       libsnappy-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -24,16 +22,10 @@ WORKDIR /build
 RUN pip install --upgrade pip setuptools wheel cython setuptools_scm
 
 COPY requirements.txt requirements.lock ./
-RUN pip download --no-deps --no-binary=:all: pyqrllib==1.3.2 -d /tmp/pyqrllib \
- && cd /tmp/pyqrllib \
- && tar -xzf pyqrllib-1.3.2.tar.gz \
- && sed -i "s/'-j2'/'-j1'/" pyqrllib-1.3.2/setup.py \
- && pip install ./pyqrllib-1.3.2
 RUN pip install -r requirements.lock
 
 COPY . .
-RUN pip install ./src/qsc/crypto/xmssmt \
- && pip install --no-deps .
+RUN pip install --no-deps .
 
 
 FROM python:3.12-slim-bookworm
@@ -48,7 +40,6 @@ RUN apt-get update \
       ca-certificates \
       libssl3 \
       libffi8 \
-      libhwloc15 \
       libleveldb1d \
       libsnappy1v5 \
  && rm -rf /var/lib/apt/lists/* \

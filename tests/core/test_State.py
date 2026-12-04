@@ -80,7 +80,7 @@ class TestState(TestCase):
                          config.dev.block_min_size_limit_in_bytes)
 
         # get_block_size_limit() should return None if it couldn't get any blocks from db
-        with patch('qsc.core.Block.Block.get_block', return_value=None):
+        with patch('qsc.core.Block.Block.get_block_number_mapping', return_value=None):
             self.assertIsNone(Block.get_block_size_limit(self.state, blocks[-1], config.dev))
 
     def test_update_mainchain_height(self):

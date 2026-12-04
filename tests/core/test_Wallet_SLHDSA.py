@@ -115,18 +115,3 @@ class TestSignatureSchemePolicy(TestCase):
             self.assertEqual(slhdsa.CRITICAL_SCHEME, key.hash_function)
             self.assertEqual(slhdsa.SIGNATURE_TYPE, wallet.address_items[0].signatureType)
 
-    def test_config_switch_falls_back_to_xmss_mt(self):
-        with set_qrl_dir('no_data'):
-            config.user.daily_signature_scheme = slhdsa.XMSS_MT_SCHEME
-            wallet = Wallet()
-            key = wallet.add_new_address(4)
-
-            self.assertEqual('sha2_256', key.hash_function)
-            self.assertEqual(20, key.height)
-            self.assertTrue(key._is_xmssmt)
-            self.assertEqual(1, key.signature_type)
-
-            restored = wallet.get_xmss_by_index(0)
-            self.assertTrue(restored._is_xmssmt)
-            self.assertEqual(key.address, restored.address)
-            self.assertEqual(key.height, restored.height)

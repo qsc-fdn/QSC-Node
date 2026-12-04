@@ -1,17 +1,28 @@
 header:
-  hashHeader: nn5SUEzhJOo3j3JsZii1sS93TaI6lN1MzPtZgHjRVUw=
+  hashHeader: SujuKHOu1uHroubhJybp8xiNJa8qu2F3D8l1gst6SiE=
   timestampSeconds: '1668696491'
   hashHeaderPrev: RmluYWwgVGVzdG5ldA==
   rewardBlock: '40000000000000000'
-  merkleRoot: 5dXnQm8eV9WbWjeNZG2jYQBGZBoF2AfOTHCdHeUk9rQ=
-  stateRoot: h3CVHlcgjh5D2G9y8/OxMJ/K0gEgm/+IWxXJJ8wmL9E=
+  merkleRoot: 57RI2m0pSC1qe7CHsrJDDzKuSubMwQlM5qrIiVIcYsE=
+  stateRoot: 1d4KnTUXf6JxZwucw3yMXREoz9tgVnYEoHwr0iH/o+I=
 transactions:
 - masterAddr: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   nonce: '1'
-  transactionHash: 5dXnQm8eV9WbWjeNZG2jYQBGZBoF2AfOTHCdHeUk9rQ=
+  transactionHash: 57RI2m0pSC1qe7CHsrJDDzKuSubMwQlM5qrIiVIcYsE=
   coinbase:
-    addrTo: Bj7hOA6SaLDKn/4q+i9v4jp+qEWrMJbg9rIGhSkW7gO+eg/FzAWs6yVlq8EdGIpfFYtS51PiahYN2pgcs/E2cA==
+    addrTo: aOays3XP1BoMD/l+kHhaletpI2LyQ8W2XRAPUvWOoKPTR19g9xE1UrRc1hrQRUZfgH42u60MyIKhBxLJSIkzlg==
     amount: '40000000000000000'
+    proposerPayout: '40000000000000000'
 genesisBalance:
 - address: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   balance: '100000000000000000'
+- address: haSHABbQlcK3qsqNkdbnhF3P3Nteaun1f8+iL2BMt0AVHv1v94kW4IqoznpDsJtOnPN0X5NCt/JgxPuKU97grQ==
+  stakedBalance: '10000000000000'
+- address: ZkBPzx8dK/Ov6e+ZK2IqcNh85sm03RbaneTNmtr4765Q68JDdO+zOkQUT0JpB9cU+djD2n5J+2CcTFLPmgu04w==
+  stakedBalance: '10000000000000'
+- address: bzP96kTNy1+w9ae/cecXzqhiJKtkAMBCf2jQKMK5u78KPALqvrJnyrIRF0ssG/9VVMA1bhrjuroWQ8Dm9LA0mQ==
+  stakedBalance: '10000000000000'
+- address: +Xt1128hnIN0c0Fl2itbghnwXg0F9wdnZUgOXTzCe9SEDc7X6TV4cOQtrPgYAU118Rb0a8a1d35m/A/yxUNTlw==
+  stakedBalance: '10000000000000'
+- address: HDDnQbcnhx0wA9Xf5TzzAqbQyPOxRnROO7xViHUwtuMr4oCRgMH0YLjib1T5pi/xbeJFPNXBCBAEModzMhGmuA==
+  stakedBalance: '10000000000000'

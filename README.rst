@@ -18,7 +18,8 @@ Features
 * Optional Falcon-1024 + ML-KEM-1024 authenticated P2P encryption
 * Tiered post-quantum signing (SLH-DSA critical, ML-DSA-44 daily,
   XMSS/XMSS^MT fallback) with 64-byte stateless addresses
-* Proof-of-Work mining (Qryptonight / QRandomX algorithms)
+* Proof-of-Stake block production: deterministic proposer rotation with signed
+  headers (no Proof-of-Work mining)
 * gRPC-based APIs: Public, Admin, Mining, Debug, Wallet
 * Click-based CLI wallet for addresses, transactions, multi-sig, and tokens
 * Wallet daemon (``walletd``) for wallet-as-a-service
@@ -83,10 +84,9 @@ details.
 Requirements: Python 3.8+
 
 A few dependencies are compiled native extensions
-(``pyqrllib``, ``pyqryptonight``, ``pyqrandomx``, ``plyvel``, and the XMSSMT
-wrapper). Pre-built wheels work on most platforms, but on macOS / Apple Silicon
-they may need to be built from source with specific flags. See
-``docs/development.rst`` for details.
+(``plyvel`` and the mining libraries). Pre-built wheels work on most platforms,
+but on macOS / Apple Silicon they may need to be built from source with
+specific flags. See ``docs/development.rst`` for details.
 
 Testing
 -------

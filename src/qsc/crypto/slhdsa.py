@@ -88,7 +88,7 @@ def verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
         return False
     try:
         result = SCHEMES[scheme].verify(bytes(public_key), bytes(message), bytes(signature))
-        return result is not False
+        return bool(result)
     except Exception:
         return False
 

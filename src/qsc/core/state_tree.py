@@ -432,14 +432,19 @@ class ContentAddressedStateTree:
             stack.append((right, height - 1))
 
         deleted = 0
-        for key, _ in list(self._db.db.iterator(prefix=NODE_TABLE)):
-            if bytes(key[len(NODE_TABLE):]) not in marked_nodes:
-                self._db.delete(key, batch)
-                deleted += 1
-        for key, _ in list(self._db.db.iterator(prefix=LEAF_TABLE)):
-            if bytes(key[len(LEAF_TABLE):]) not in marked_leaves:
-                self._db.delete(key, batch)
-                deleted += 1
+        # Iterate keys only; materializing every key/value pair here can
+        # allocate hundreds of MB during pruning. Deletion is deferred so the
+        # LevelDB iterator remains valid.
+        stale_nodes = [key for key in self._db.db.iterator(prefix=NODE_TABLE, include_value=False)
+                       if bytes(key[len(NODE_TABLE):]) not in marked_nodes]
+        for key in stale_nodes:
+            self._db.delete(key, batch)
+        deleted += len(stale_nodes)
+        stale_leaves = [key for key in self._db.db.iterator(prefix=LEAF_TABLE, include_value=False)
+                        if bytes(key[len(LEAF_TABLE):]) not in marked_leaves]
+        for key in stale_leaves:
+            self._db.delete(key, batch)
+        deleted += len(stale_leaves)
         self._nodes.clear()
         self._leaves.clear()
         return deleted

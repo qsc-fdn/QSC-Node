@@ -11,11 +11,7 @@ from setuptools import setup
 
 if __name__ == "__main__":
     try:
-        setup(use_scm_version={
-            #"version_scheme": "no-guess-dev",
-            "relative_to": __file__,
-            "root": ".",
-            })
+        setup()
     except Exception as e:  # noqa
         print(
             "\n\nAn error occurred while building the project: %s\n"

@@ -116,8 +116,11 @@ Activation of consensus changes
 .. warning::
 
    A remote change to the genesis hash is a **new chain**. A node that adopts
-   it silently partitions from the network. Keep the genesis hash compiled in
-   (``config.genesis_header_hash``) and treat a manifest disagreement as fatal.
+   it silently partitions from the network. The chain identity is taken from the
+   genesis block the node loaded and only compared against the manifest, so
+   treat a manifest disagreement as fatal. The compiled-in
+   ``config.genesis_header_hash`` is legacy: it is used only below
+   ``chain_id_activation_height`` (see :ref:`chain-id`).
 
 Managing the complexity
 -----------------------
@@ -214,8 +217,7 @@ Behaviour:
   API endpoints); a malformed manifest is rejected and the last-known-good is
   kept.
 * Signed ``checkpoints`` (``[{"height": 123, "hash": "<hex>"}]``) are enforced
-  twice (they may also include ``block_difficulty``, ``cumulative_difficulty``
-  and ``last_headers`` for checkpoint-snapshot fast sync): ``ChainManager.add_block`` rejects a block at a checkpoint height whose
+  twice: ``ChainManager.add_block`` rejects a block at a checkpoint height whose
   hash differs, and after sync ``verify_checkpoints`` compares the mainchain.
   A conflict is fail-stop (startup refuses, or a running node stops when a
   refresh reveals the conflict).

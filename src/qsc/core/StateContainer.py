@@ -4,6 +4,8 @@ from qsc.core.Indexer import Indexer
 from qsc.core.PaginatedData import PaginatedData
 from qsc.core.PaginatedBitfield import PaginatedBitfield
 from qsc.core.misc import db, logger
+from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_from_value
+from qsc.generated import qsc_pb2
 
 
 class StateContainer:
@@ -58,6 +60,17 @@ class StateContainer:
         self.last_votes_stats = dict()
 
         self._total_coin_supply = total_coin_supply  # TODO: Coinbase transaction of current block is not included
+
+        self.validator_registry = self._load_validator_registry(my_db)
+
+    def _load_validator_registry(self, my_db) -> qsc_pb2.ValidatorRegistry:
+        try:
+            data = my_db.get_raw(POS_REGISTRY_ADDRESS)
+            return registry_from_value(bytes(data))
+        except KeyError:
+            return qsc_pb2.ValidatorRegistry()
+        except Exception:
+            return qsc_pb2.ValidatorRegistry()
 
     @property
     def total_coin_supply(self):

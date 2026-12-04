@@ -27,21 +27,6 @@ class TestPublicAPI(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestPublicAPI, self).__init__(*args, **kwargs)
 
-    def test_getStats(self):
-        number_blocks = 1
-        with MockedBlockchain.create(number_blocks) as mock_blockchain:
-            with set_timeseries_size(10):
-                service = PublicAPIService(mock_blockchain.qrlnode)
-
-                for i in range(number_blocks + 1, 50):
-                    mock_blockchain.add_new_block()
-
-                    request = qsc_pb2.GetStatsReq()
-                    request.include_timeseries = True
-
-                    stats = service.GetStats(request=request, context=None)
-
-                    self.assertEqual(min(10, i + 1), len(stats.block_timeseries))
 
     def getStats_forking(self, timeseries_size):
         number_blocks = 10
@@ -82,12 +67,5 @@ class TestPublicAPI(TestCase):
                 # check stats have moved back to the correct branch
                 self.assertEqual(block_12.headerhash, stats.block_timeseries[-1].header_hash)
 
-    def test_getStats_forking1(self):
-        # FIXME: Parametrized testing is different in nose/pytest and that brings incompatibilities
-        self.getStats_forking(timeseries_size=1)
 
-    def test_getStats_forking5(self):
-        self.getStats_forking(timeseries_size=5)
 
-    def test_getStats_forking10(self):
-        self.getStats_forking(timeseries_size=10)

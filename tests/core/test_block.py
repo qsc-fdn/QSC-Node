@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 from unittest.mock import patch, Mock, PropertyMock
-from pyqrllib.pyqrllib import sha2_256
+from qsc.crypto.qrllib_compat import sha2_256
 from collections import OrderedDict
 
 from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss
@@ -51,20 +51,6 @@ class TestBlockReal(TestCase):
             hashedtransactions.append(tx.transaction_hash)
         self.assertEqual(self.block.blockheader.tx_merkle_root, merkle_tx_hash(hashedtransactions))
 
-    def test_mining_blob(self):
-        self.block.set_nonces(dev_config=config.dev, mining_nonce=5, extra_nonce=4)
-
-        mining_blob = self.block.mining_blob(config.dev)
-        self.assertEqual(len(mining_blob), config.dev.mining_blob_size_in_bytes)
-        mining_nonce_bytes = mining_blob[config.dev.mining_nonce_offset:config.dev.mining_nonce_offset + 4]
-        extra_nonce_bytes = mining_blob[config.dev.extra_nonce_offset:config.dev.extra_nonce_offset + 8]
-
-        mining_nonce = int.from_bytes(mining_nonce_bytes, byteorder='big', signed=False)
-        extra_nonce = int.from_bytes(extra_nonce_bytes, byteorder='big', signed=False)
-
-        self.assertEqual(mining_nonce, 5)
-        self.assertEqual(extra_nonce, 4)
-
     def test_serialize_deserialize(self):
         output = self.block.serialize()
         block_2 = Block.deserialize(output)
@@ -88,28 +74,12 @@ class TestBlock(TestCase):
                                   seed_hash=None)
         self.block.blockheader = self.blockheader
 
-    def test_set_mining_nonce_from_blob(self):
-        current_mining_nonce = self.block.mining_nonce
-        current_headerhash = self.block.headerhash
-        mining_blob = self.block.mining_blob(config.dev)
-        self.block.blockheader.set_mining_nonce_from_blob(mining_blob)
-        self.assertEqual(self.block.blockheader.mining_nonce, current_mining_nonce)
-        self.assertEqual(self.block.headerhash, current_headerhash)
-        self.assertEqual(self.block.blockheader.mining_blob(config.dev), mining_blob)
-
-    def test_verify_blob(self):
-        m_blockheader = Mock()
-        self.block.blockheader = m_blockheader
-
-        self.block.verify_blob(b'blob', config.dev)
-        m_blockheader.verify_blob.assert_called_once_with(b'blob', config.dev)
-
     def test_validate(self):
         # 1. Set up all the mocking so that Block.validate() should pass
         m_chain_manager = Mock(name='Mock ChainManager')
         attrs_all_pass = {
             'get_block_is_duplicate.return_value': False,
-            'validate_mining_nonce.return_value': True,
+            'validate_block_proposer.return_value': True,
             'get_config_by_block_number.return_value': config.dev,
             'new_state_container.return_value': StateContainer(None, None, None, None, None, None, 5,
                                                                None, config.dev, False, None, None)
@@ -128,10 +98,10 @@ class TestBlock(TestCase):
         m_chain_manager.get_block_is_duplicate.return_value = False
 
         # The mining nonce is invalid
-        m_chain_manager.validate_mining_nonce.return_value = False
+        m_chain_manager.validate_block_proposer.return_value = False
         result = self.block.validate(m_chain_manager, OrderedDict())
         self.assertFalse(result)
-        m_chain_manager.validate_mining_nonce.return_value = True
+        m_chain_manager.validate_block_proposer.return_value = True
 
         # No parent block found, and it's not in future_blocks either
         m_chain_manager.get_block.return_value = None

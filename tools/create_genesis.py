@@ -37,6 +37,7 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.genesis_allocation import (GenesisAllocationError, load_founders,
                                          load_treasury_key)
 from qsc.core.genesis_state import compute_genesis_state_root
+from qsc.core.misc.helper import parse_qaddress
 from qsc.crypto import slhdsa
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -132,6 +133,38 @@ def _set_max_supply_account(block, total_shor):
     entry.balance = int(total_shor)
 
 
+def _add_staked_accounts(block, stake_entries):
+    """Add genesis accounts that are funded and pre-staked (two-mode PoS)."""
+    for entry in (stake_entries or []):
+        address = entry.get('address') or entry.get('qaddress')
+        if isinstance(address, str):
+            address = parse_qaddress(address)
+        g = block._data.genesis_balance.add()
+        g.address = bytes(address)
+        g.balance = int(entry.get('balance', 0))
+        g.staked_balance = int(entry.get('staked_balance', 0))
+
+
+def _load_stake_file(path):
+    if not path:
+        return []
+    with open(path) as f:
+        data = json.load(f)
+    if not isinstance(data, list):
+        raise SystemExit('--stake-file must contain a JSON list')
+    return data
+
+
+def _load_validators_file(path):
+    if not path:
+        return []
+    with open(path) as f:
+        data = json.load(f)
+    if not isinstance(data, list):
+        raise SystemExit('--validators-file must contain a JSON list')
+    return data
+
+
 def _update_config_hash(header_hash: bytes):
     new_b64 = base64.b64encode(header_hash).decode()
     with open(CONFIG_PY) as f:
@@ -171,6 +204,10 @@ def _regenerate_testnet(args):
 
     block = _build_block(prev_headerhash, timestamp, [], treasury.address)
     _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
+    _add_staked_accounts(block, _load_stake_file(args.stake_file))
+    # The committed genesis state root includes the seeded validator registry, so
+    # the genesis tool must seed the same ``pos_validators`` the nodes will use.
+    config.user.pos_validators = _load_validators_file(args.validators_file)
     block.set_state_root(config.dev, compute_genesis_state_root(block))
 
     print('network:     testnet')
@@ -199,6 +236,10 @@ def main():
                         help='Key file for the treasury (it signs the founders transfer)')
     parser.add_argument('--keys-path', default=None,
                         help='where to store the new secret keys (default: ~/.qsc/<network>_genesis_keys.json)')
+    parser.add_argument('--stake-file', default=None,
+                        help='JSON list of {qaddress/address, balance, staked_balance} to pre-stake at genesis')
+    parser.add_argument('--validators-file', default=None,
+                        help='JSON list of {key_id, algorithm, public_key} to seed the on-chain registry')
     parser.add_argument('--force', action='store_true',
                         help='overwrite an existing keys file')
     parser.add_argument('--dry-run', action='store_true',
@@ -265,6 +306,10 @@ def main():
                          [transfer_tx],
                          treasury.address)
     _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
+    _add_staked_accounts(block, _load_stake_file(args.stake_file))
+    # The committed genesis state root includes the seeded validator registry, so
+    # the genesis tool must seed the same ``pos_validators`` the nodes will use.
+    config.user.pos_validators = _load_validators_file(args.validators_file)
     block.set_state_root(config.dev, compute_genesis_state_root(block))
 
     header_hash = block.headerhash

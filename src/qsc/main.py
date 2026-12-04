@@ -3,35 +3,40 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import argparse
 import faulthandler
+import json
 import os
 import shutil
 import sys
 
+import time
 from unittest.mock import MagicMock
 from twisted.internet import reactor, threads
-from pyqrllib.pyqrllib import hstr2bin, bin2hstr
+
+# The Twisted reactor schedules delayed calls against the wall clock
+# (twisted.python.runtime.seconds -> time.time), so an NTP/system-clock step
+# stalls every delayed call (block production included) by the step size. Use a
+# monotonic clock for reactor time so block intervals are immune to clock jumps.
+reactor.seconds = staticmethod(time.monotonic)
+from qsc.crypto.qrllib_compat import hstr2bin, bin2hstr
 
 from qsc.core.AddressState import AddressState
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.finality import FinalityError, load_finality_key
 from qsc.core.manifest_manager import ManifestManager, format_report, log_report
-from qsc.crypto.slhdsa import SCHEMES as PQ_SIGNATURE_SCHEMES, XMSS_MT_SCHEME
-from qsc.crypto.xmss import hash_functions
+from qsc.crypto.slhdsa import SCHEMES as PQ_SIGNATURE_SCHEMES
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.misc import ntp, logger, set_logger
 from qsc.core.qrlnode import QRLNode
 from qsc.services.services import start_services
-from qsc.core import config
+from qsc.core import chainid, config
 from qsc.core.config import ConfigError
 from qsc.core.State import State
-from qsc.core.mining_resources import resolve_mining_thread_count
+from qsc.core.security import validate_api_security, warn_if_mixed_p2p
 
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description='QSC node')
-    parser.add_argument('--mining_thread_count', '-m', dest='mining_thread_count', type=int, required=False,
-                        default=None, help="Number of threads for mining")
     parser.add_argument('--quiet', '-q', dest='quiet', action='store_true', required=False, default=False,
                         help="Avoid writing data to the console")
     parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=None,
@@ -44,6 +49,8 @@ def parse_arguments():
                         default='mainnet', required=False, help="Runs QSC Testnet Node")
     parser.add_argument('--miningAddress', dest='mining_address', required=False, default=None,
                         help="QSC Wallet address on which mining reward has to be credited.")
+    parser.add_argument('--mining_pause', dest='mining_pause', type=int, default=None,
+                        help="Minimum milliseconds to sleep between mining hashes (testnet throttle)")
     parser.add_argument('--mockGetMeasurement', dest='measurement', required=False, type=int, default=-1,
                         help="Warning: Only for integration test, to mock get_measurement")
     parser.add_argument('--debug', dest='debug', action='store_true', default=False,
@@ -130,9 +137,31 @@ def main():
         logger.error('Invalid configuration: %s', exc)
         return False
 
+    violations = validate_api_security(config.user)
+    if violations:
+        for violation in violations:
+            logger.error('Unsafe API configuration: %s', violation)
+        logger.error('Refusing to start; set QSC_ALLOW_INSECURE_API=1 only for local development')
+        return False
+    for warning in warn_if_mixed_p2p(config.user):
+        logger.warning(warning)
+
     GenesisBlock.reset()
 
-    valid_schemes = set(PQ_SIGNATURE_SCHEMES) | set(hash_functions) | {XMSS_MT_SCHEME}
+    # Chain identity for every signed domain (proposer, attestation, transaction).
+    derived_chain_id = chainid.derived_chain_id()
+    legacy_chain_id = chainid.legacy_chain_id()
+    logger.info('Chain ID (derived from genesis %s): %s',
+                chainid.genesis_header_hash().hex(), derived_chain_id.hex())
+    logger.info('Chain ID activation height: %d', chainid.activation_height())
+    if chainid.activation_height() == 0:
+        logger.info('Chain ID fork active from genesis: legacy chain IDs are not accepted')
+    if derived_chain_id != legacy_chain_id:
+        logger.warning('Configured genesis_header_hash constant is stale (%s != derived %s); '
+                       'it is only used for signatures below chain_id_activation_height '
+                       '(see docs/chain-id.rst)', legacy_chain_id.hex(), derived_chain_id.hex())
+
+    valid_schemes = set(PQ_SIGNATURE_SCHEMES)
     for setting in ('daily_signature_scheme', 'critical_signature_scheme'):
         value = getattr(config.user, setting)
         if value not in valid_schemes:
@@ -172,8 +201,6 @@ def main():
             ok = report['status'] in ('verified', 'applied', 'cached') and not report['fatal']
             sys.exit(0 if ok else 1)
 
-    if args.mining_thread_count is None:
-        args.mining_thread_count = config.user.mining_thread_count
     logger.debug("=====================================================================================")
 
     config.create_path(config.user.wallet_dir)
@@ -186,8 +213,6 @@ def main():
     if args.mocknet:
         args.debug = True
         config.user.mining_enabled = True
-        config.user.mining_thread_count = 1
-        args.mining_thread_count = 1
         config.user.mining_pause = 500
         config.dev.pbdata.block.block_timing_in_seconds = 1
         config.user.genesis_difficulty = 2
@@ -198,7 +223,8 @@ def main():
         # 010500dd70f898c2cb4c11ce7fd85aa04554e41dcc46569871d189a3f48d84e2fbedbe176695e291e9b81e619b3625c624cde6
         args.mining_address = 'Q01050058bb3f8cb66fd90d0347478e5bdf3a475e82cfc5fe5dc276500ca21531e6edaf3d2d0f7e'
 
-    args.mining_thread_count = resolve_mining_thread_count(args.mining_thread_count)
+    if args.mining_pause is not None:
+        config.user.mining_pause = max(0, int(args.mining_pause))
 
     if args.debug:
         logger.warning("FAULT HANDLER ENABLED")
@@ -226,15 +252,23 @@ def main():
 
     qrlnode = QRLNode(mining_address=mining_address)
     qrlnode.set_chain_manager(chain_manager)
-    if manifest_manager is not None:
-        qrlnode.set_finality_keyring(manifest_manager.keyring)
-    if args.finality_key:
-        if manifest_manager is None:
-            logger.error('--finality-key requires --manifest/--manifest-keyring')
+    keyring = manifest_manager.keyring if manifest_manager is not None else None
+    if keyring is None and config.user.finality_keyring_file:
+        try:
+            with open(config.user.finality_keyring_file) as keyring_file:
+                keyring = json.load(keyring_file)
+        except (OSError, ValueError) as exc:
+            logger.error('Failed to load finality keyring: %s', exc)
+            return False
+    if keyring is not None:
+        qrlnode.set_finality_keyring(keyring)
+    finality_key_path = args.finality_key or config.user.finality_key_file
+    if finality_key_path:
+        if keyring is None:
+            logger.error('--finality-key requires a manifest or finality keyring')
             return False
         try:
-            qrlnode.set_finality_key(load_finality_key(args.finality_key,
-                                                       manifest_manager.keyring))
+            qrlnode.set_finality_key(load_finality_key(finality_key_path, keyring))
         except (OSError, ValueError, FinalityError) as exc:
             logger.error('Failed to load the finality key: %s', exc)
             return False
@@ -255,7 +289,7 @@ def main():
 
     #######
     # NOTE: Keep assigned to a variable or might get collected
-    admin_service, grpc_service, mining_service, debug_service = start_services(qrlnode)
+    admin_service, grpc_service, debug_service = start_services(qrlnode)
 
     qrlnode.start_listening()
 
@@ -266,13 +300,13 @@ def main():
                           interface=args.metrics_bind)
         logger.info('Metrics endpoint on %s:%d', args.metrics_bind, args.metrics_port)
 
-    qrlnode.start_pow(args.mining_thread_count)
+    qrlnode.start_block_processing()
 
     logger.info('QSC blockchain ledger %s', config.dev.version)
     if config.user.mining_enabled:
-        logger.info('Mining/staking address %s using %s threads (0 = auto)', 'q' + bin2hstr(mining_address), args.mining_thread_count)
+        logger.info('Block production (PoS proposer) address %s', 'q' + bin2hstr(mining_address))
 
-    elif args.mining_address or args.mining_thread_count:
+    elif args.mining_address:
         logger.warning('Mining is not enabled but you sent some "mining related" param via CLI')
 
     if manifest_manager is not None and args.manifest_refresh > 0:
@@ -293,6 +327,10 @@ def main():
             deferred.addCallbacks(_done, _failed)
 
         reactor.callLater(args.manifest_refresh, _refresh_manifest)
+
+    # Watchdog: if the reactor stalls (block production stops for minutes), dump
+    # every thread's traceback so the blocking call can be identified.
+    faulthandler.dump_traceback_later(120, repeat=True)
 
     reactor.run()
 

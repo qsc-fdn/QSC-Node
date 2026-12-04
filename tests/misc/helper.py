@@ -10,9 +10,9 @@ from copy import deepcopy
 
 import simplejson as json
 import unittest.mock as mock
-from pyqrllib.pyqrllib import XmssFast
-from pyqrllib.pyqrllib import bin2hstr, hstr2bin
-from pyqryptonight.pyqryptonight import StringToUInt256
+from functools import lru_cache
+from qsc.crypto.qrllib_compat import bin2hstr, hstr2bin
+from qsc.core.uint256 import string_to_uint256
 
 from qsc.core import config
 from qsc.core.Block import Block
@@ -23,7 +23,7 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
-from qsc.crypto.xmss import XMSS
+from qsc.crypto.slhdsa import KeyPair as SLHDSAKey
 from qsc.generated import qsc_pb2
 
 
@@ -161,11 +161,15 @@ def clean_genesis():
         config.user.qsc_dir = prev_val
 
 
+@lru_cache(maxsize=None)
+def _cached_key(tag):
+    # ML-DSA keygen is not seed-deterministic; cache per tag so repeated calls
+    # inside a test return the same key/address.
+    return SLHDSAKey.generate('ml_dsa_44')
+
+
 def get_some_address(idx=0) -> bytes:
-    seed = bytearray([i for i in range(48)])
-    seed[0] = idx
-    xmss = XMSS(XmssFast(seed, 4))
-    return xmss.address
+    return _cached_key('some:%d' % idx).address
 
 
 # Token holder paid by token tx 7e94193f...22f1 in mainnet block 1796388. Its
@@ -175,24 +179,20 @@ MAINNET_UNKNOWN_HASH_FN_ADDRESS = bytes(hstr2bin('0c0d00e3acde5fa627b3c0f2d72310
                                                  '667a19d811b3c99ac329028ec8abf52fc5cca6'))
 
 
-def get_alice_xmss(xmss_height=6) -> XMSS:
-    seed = bytes([i for i in range(48)])
-    return XMSS(XmssFast(seed, xmss_height))
+def get_alice_xmss(xmss_height=6):
+    return _cached_key('alice')
 
 
-def get_bob_xmss(xmss_height=6) -> XMSS:
-    seed = bytes([i + 5 for i in range(48)])
-    return XMSS(XmssFast(seed, xmss_height))
+def get_bob_xmss(xmss_height=6):
+    return _cached_key('bob')
 
 
-def get_slave_xmss() -> XMSS:
-    xmss_height = 6
-    seed = bytes([i + 10 for i in range(48)])
-    return XMSS(XmssFast(seed, xmss_height))
+def get_slave_xmss():
+    return _cached_key('slave')
 
 
-def get_random_xmss(xmss_height=6) -> XMSS:
-    return XMSS.from_height(xmss_height)
+def get_random_xmss(xmss_height=6):
+    return SLHDSAKey.generate('ml_dsa_44')
 
 
 def get_token_transaction(xmss1, xmss2, amount1=400000000, amount2=200000000, fee=1) -> TokenTransaction:
@@ -290,7 +290,7 @@ def gen_blocks(block_count, state, miner_address):
             blocks.append(block)
 
             metadata = BlockMetadata()
-            metadata.set_block_difficulty(StringToUInt256('256'))
+            metadata.set_block_difficulty(string_to_uint256('256'))
             BlockMetadata.put_block_metadata(state, block.headerhash, metadata, None)
 
             Block.put_block(state, block, None)

@@ -13,7 +13,8 @@ test_json_Simple = """{
 test_json_CoinBase = """{
   "coinbase": {
     "addrTo": "AQMAodonTmjIiwzPRI4LGRb6eJsB6y7U6a1WXOJkyTkHgqnGGsAv",
-    "amount": "90"
+    "amount": "90",
+    "proposerPayout": "90"
   },
   "masterAddr": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
   "nonce": "2",

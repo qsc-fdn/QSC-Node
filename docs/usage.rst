@@ -23,8 +23,8 @@ Native POSIX process (runs at nice priority 10 by default)::
     QSC_NETWORK=testnet ./start.sh
     ./start.sh --miningAddress Q<address>
 
-Set ``QSC_NICE=0`` to run at normal priority. Mining auto mode uses half the
-cores (capped at four); pass ``--mining_thread_count N`` to override.
+Set ``QSC_NICE=0`` to run at normal priority. Block production is
+Proof-of-Stake, so there are no hashing threads to tune.
 
 Running the node
 ----------------
@@ -134,9 +134,12 @@ gRPC API. It is intended for local testing and monitoring::
 
     qsc-dashboard --rpc-port 19009 --port 8080
 
-Open ``http://127.0.0.1:8080``; ``/api/stats`` returns JSON. Tabs provide
+Open ``http://127.0.0.1:8080``; the Status tab reports recent-window TPS
+(user transactions/second) and ``/api/stats`` includes ``tps`` and ``tps_points``. Reverse-tunnel
+peers can be labeled with ``--peer-alias ADDR=LABEL`` and
+``--peer-default-alias LABEL``. Tabs provide
 Status, Blocks, Transactions, Unconfirmed, Rich list, Peers and Wallet lookup.
-The status page includes height, difficulty, hash rate, block time, finality,
+The status page includes height, block time, finality,
 peers, supply and SVG timeseries charts. Rich list reads paginated state
 snapshots; wallet lookup accepts a Q address or hex address. The default bind
 is ``127.0.0.1``. For a container, point ``--rpc-port`` at the published public API
@@ -162,6 +165,8 @@ state snapshot, and prunes content-addressed state history::
     PYTHONPATH=src python tools/qsc_snapshot.py download --server 127.0.0.1:19009 --out state.json
     PYTHONPATH=src python tools/qsc_snapshot.py import --qrldir /tmp/qsc-new --snapshot state.json
     PYTHONPATH=src python tools/qsc_snapshot.py prune --qrldir ~/.qsc --keep 1000
+    PYTHONPATH=src python tools/qsc_snapshot.py prune-blocks --qrldir ~/.qsc --keep 1000
+    PYTHONPATH=src python tools/qsc_snapshot.py compact --qrldir ~/.qsc
 
 Checkpoint fast sync
 --------------------
@@ -194,17 +199,9 @@ Start the wallet-as-a-service daemon::
 
     qsc-walletd
 
-gRPC/JSON-RPC proxy (mining pool bridge)
-----------------------------------------
+gRPC/JSON-RPC proxy
+-------------------
 
-Start the proxy that exposes gRPC APIs as JSON-RPC for mining pool
-integration::
+Start the proxy that exposes gRPC APIs as JSON-RPC::
 
     qsc-grpcproxy
-
-PoW measurement
----------------
-
-Measure hashrate across thread counts::
-
-    qsc-measure

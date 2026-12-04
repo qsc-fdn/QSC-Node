@@ -5,7 +5,7 @@ import os
 from decimal import Decimal
 from typing import Optional, List, Iterator, Tuple
 
-from pyqrllib.pyqrllib import QRLHelper, bin2hstr
+from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
 from twisted.internet import reactor
 
@@ -23,7 +23,7 @@ from qsc.core.state_snapshot import (read_snapshot_file, snapshot_page,
 from qsc.core.metrics import render_metrics
 from qsc.core.misc import ntp
 from qsc.core.misc.logger import logger
-from qsc.core.node import POW, SyncState
+from qsc.core.node import BlockProcessor, SyncState
 from qsc.core.p2p.p2pChainManager import P2PChainManager
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.core.p2p.p2pTxManagement import P2PTxManagement
@@ -57,7 +57,7 @@ class QRLNode:
         self._chain_manager = None  # FIXME: REMOVE. This is temporary
         self._p2pfactory = None  # FIXME: REMOVE. This is temporary
 
-        self._pow = None
+        self._block_processor = None
 
         self.mining_address = mining_address
 
@@ -169,6 +169,13 @@ class QRLNode:
     ####################################################
 
     def monitor_chain_state(self):
+        try:
+            self._monitor_chain_state_once()
+        except Exception as exc:
+            logger.warning('Chain-state monitor failed: %s', exc)
+        reactor.callLater(config.user.chain_state_broadcast_period, self.monitor_chain_state)
+
+    def _monitor_chain_state_once(self):
         self.peer_manager.monitor_chain_state()
 
         last_block = self._chain_manager.last_block
@@ -177,7 +184,8 @@ class QRLNode:
                                                   header_hash=last_block.headerhash,
                                                   cumulative_difficulty=bytes(block_metadata.cumulative_difficulty),
                                                   version=config.dev.version,
-                                                  timestamp=ntp.getTime())
+                                                  timestamp=ntp.getTime(),
+                                                  finalized_height=self._chain_manager.finalized_height())
 
         if self.finality_manager is not None and self.sync_state.state == ESyncState.synced:
             try:
@@ -186,13 +194,14 @@ class QRLNode:
                 logger.warning('Could not broadcast finality vote: %s', exc)
         self._resubmit_persisted_slash()
 
+        if self._p2pfactory is not None:
+            self._p2pfactory.request_peer_blockheight()
         self.peer_manager.broadcast_chain_state(node_chain_state=node_chain_state)
-        channel = self.peer_manager.get_better_difficulty(block_metadata.cumulative_difficulty)
-        logger.debug('Got better difficulty %s', channel)
+        channel = self.peer_manager.get_better_chain(node_chain_state)
+        logger.debug('Got better chain %s', channel)
         if channel:
             logger.debug('Connection id >> %s', channel.peer)
             channel.send_get_headerhash_list(self._chain_manager.height)
-        reactor.callLater(config.user.chain_state_broadcast_period, self.monitor_chain_state)
 
     # FIXME: REMOVE. This is temporary
     def set_chain_manager(self, chain_manager: ChainManager):
@@ -218,6 +227,7 @@ class QRLNode:
                                                 self._finality_key)
         self.finality_manager.set_broadcast(self.broadcast_finality_vote)
         self.finality_manager.set_on_equivocation(self._submit_slash_evidence)
+        self._chain_manager.set_pos_state(self.finality_manager.pos_state)
 
     def broadcast_finality_vote(self, vote):
         if self._p2pfactory is not None:
@@ -305,15 +315,14 @@ class QRLNode:
             ('qsc_sync_state', 'Current sync state', 1, {'sync': sync_state}),
         ))
 
-    def start_pow(self, mining_thread_count):
-        self._pow = POW(chain_manager=self._chain_manager,
+    def start_block_processing(self):
+        self._block_processor = BlockProcessor(chain_manager=self._chain_manager,
                         p2p_factory=self._p2pfactory,
                         sync_state=self._sync_state,
                         time_provider=ntp,
-                        mining_address=self.mining_address,
-                        mining_thread_count=mining_thread_count)
+                        mining_address=self.mining_address)
 
-        self._pow.start()
+        self._block_processor.start()
 
     def start_listening(self):
         self._p2pfactory = P2PFactory(chain_manager=self._chain_manager,
@@ -1159,12 +1168,14 @@ class QRLNode:
             'staked_balance': 0,
             'unbonding_balance': 0,
             'unbonding_height': 0,
+            'pending_reward': 0,
         }
         if address:
             address_state = chain_manager.get_optimized_address_state(bytes(address))
             result.update(staked_balance=int(address_state.staked_balance),
                           unbonding_balance=int(address_state.unbonding_balance),
-                          unbonding_height=int(address_state.unbonding_height))
+                          unbonding_height=int(address_state.unbonding_height),
+                          pending_reward=int(address_state.pending_reward))
         return result
 
     def get_account_proof(self, address, header_hash=None):
@@ -1213,9 +1224,3 @@ class QRLNode:
 
     def get_blockheader_and_metadata(self, block_number=0) -> Tuple:
         return self._chain_manager.get_blockheader_and_metadata(block_number)
-
-    def get_block_to_mine(self, wallet_address) -> list:
-        return self._chain_manager.get_block_to_mine(self._pow.miner, wallet_address)
-
-    def submit_mined_block(self, blob) -> bool:
-        return self._pow.miner.submit_mined_block(blob)

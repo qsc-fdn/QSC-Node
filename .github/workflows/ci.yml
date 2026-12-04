@@ -21,20 +21,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config swig \
-            libssl-dev libffi-dev libboost-dev libhwloc-dev \
+            libssl-dev libffi-dev \
             libleveldb-dev libsnappy-dev
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
-          pip download --no-deps --no-binary=:all: pyqrllib==1.3.2 -d /tmp/pyqrllib
-          cd /tmp/pyqrllib
-          tar -xzf pyqrllib-1.3.2.tar.gz
-          sed -i "s/'-j2'/'-j1'/" pyqrllib-1.3.2/setup.py
-          pip install ./pyqrllib-1.3.2
-          cd "$GITHUB_WORKSPACE"
           pip install -r requirements.lock
-          pip install ./src/qsc/crypto/xmssmt
           pip install --no-deps -e .
           pip install pytest pytest-cov pytest-subtests hypothesis pip-audit
 
@@ -50,6 +43,112 @@ jobs:
 
       - name: Audit dependencies
         run: pip-audit -r requirements.lock
+
+  cross-platform-tests:
+    name: tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Set up MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install native build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake swig openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - name: Install native build dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install -y --no-progress swig openssl ninja
+          echo "OPENSSL_DIR=C:/Program Files/OpenSSL-Win64" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=C:/Program Files/OpenSSL-Win64" >> "$GITHUB_ENV"
+          echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+
+      # plyvel links a *system* libleveldb and ships no macOS or Windows wheels.
+      # LevelDB's own CMakeLists disables RTTI for every compiler (-fno-rtti on
+      # GCC/Clang, /GR- on MSVC), which drops the typeinfo symbol CPython
+      # extensions need at load time (__ZTIN7leveldb10ComparatorE), so the flags
+      # are patched before building.
+      - name: Build LevelDB with RTTI (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/leveldb.tar.gz" \
+            https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz
+          tar -xzf "$RUNNER_TEMP/leveldb.tar.gz" -C "$RUNNER_TEMP"
+          sed -i.bak 's/-fno-rtti/-frtti/' "$RUNNER_TEMP/leveldb-1.23/CMakeLists.txt"
+          cmake -S "$RUNNER_TEMP/leveldb-1.23" -B "$RUNNER_TEMP/leveldb-build" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DLEVELDB_BUILD_TESTS=OFF -DLEVELDB_BUILD_BENCHMARKS=OFF
+          cmake --build "$RUNNER_TEMP/leveldb-build" -j 4
+          echo "CPPFLAGS=-I$RUNNER_TEMP/leveldb-1.23/include" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-L$RUNNER_TEMP/leveldb-build" >> "$GITHUB_ENV"
+
+      - name: Build LevelDB (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/leveldb.tar.gz" \
+            https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz
+          tar -xzf "$RUNNER_TEMP/leveldb.tar.gz" -C "$RUNNER_TEMP"
+          sed -i 's|/GR-|/GR|g' "$RUNNER_TEMP/leveldb-1.23/CMakeLists.txt"
+          cmake -S "$RUNNER_TEMP/leveldb-1.23" -B "$RUNNER_TEMP/leveldb-build" \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLEVELDB_BUILD_TESTS=OFF -DLEVELDB_BUILD_BENCHMARKS=OFF
+          cmake --build "$RUNNER_TEMP/leveldb-build"
+          echo "INCLUDE=$RUNNER_TEMP/leveldb-1.23/include;$INCLUDE" >> "$GITHUB_ENV"
+          echo "LIB=$RUNNER_TEMP/leveldb-build;$LIB" >> "$GITHUB_ENV"
+
+      - name: Install plyvel (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          python -m pip install --no-binary=:all: "plyvel==1.5.1"
+
+      - name: Install plyvel (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          python -m pip download --no-deps --no-binary=:all: "plyvel==1.5.1" \
+            -d "$RUNNER_TEMP/plyvel-src"
+          tar -xzf "$RUNNER_TEMP/plyvel-src/plyvel-1.5.1.tar.gz" -C "$RUNNER_TEMP"
+          # plyvel hardcodes GCC-only flags (-x c++, -std=c++11) that MSVC rejects.
+          sed -i "s/^extra_compile_args = .*/extra_compile_args = []/" \
+            "$RUNNER_TEMP/plyvel-1.5.1/setup.py"
+          python -m pip install --no-build-isolation "$RUNNER_TEMP/plyvel-1.5.1"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          # requirements.lock is resolved for x86_64 Linux with hashes and cannot be
+          # installed off Linux, so macOS/Windows resolve from requirements.txt.
+          python -m pip install -r requirements.txt
+          python -m pip install --no-deps -e .
+          python -m pip install pytest pytest-cov pytest-subtests hypothesis
+
+      - name: Verify node imports
+        run: >-
+          python -c "import sys, qsc.core.node, qsc.main;
+          print('qsc imports ok on ' + sys.platform)"
+
+      - name: Run test suite
+        run: PYTHONPATH=src python -m pytest tests/core tests/services -q -o addopts="" -p no:cacheprovider
 
   docker:
     runs-on: ubuntu-latest

@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest.mock import MagicMock
 from unittest import TestCase
-from pyqrllib.pyqrllib import sha2_256
+from qsc.crypto.qrllib_compat import sha2_256
 
 from tests.misc.helper import get_slave_xmss
 from qsc.core.misc import logger

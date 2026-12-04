@@ -76,3 +76,18 @@ def block_reward(block_number: int, dev_config: DevConfig) -> Decimal:
     """
     reward = remaining_emission(block_number - 1, dev_config) - remaining_emission(block_number, dev_config)
     return reward.quantize(Decimal('1.'), rounding=decimal.ROUND_DOWN)
+
+
+def tail_emission_reward(total_coin_supply: int, dev_config: DevConfig) -> Decimal:
+    """Perpetual tail emission: an annual inflation of the current supply.
+
+    ``tail_emission_rate`` is in basis points (200 = 2% per year) and is applied
+    to ``total_coin_supply`` (in shor), distributed across the blocks of a year.
+    This is additive to, and unbounded by, the main 60M emission decay.
+    """
+    rate_bps = int(getattr(dev_config, 'tail_emission_rate', 0) or 0)
+    if rate_bps <= 0:
+        return Decimal(0)
+    blocks_per_year = get_total_blocks(dev_config) / Decimal(dev_config.complete_emission_time_span_in_years)
+    reward = Decimal(int(total_coin_supply)) * Decimal(rate_bps) / Decimal(10000) / blocks_per_year
+    return reward.quantize(Decimal('1.'), rounding=decimal.ROUND_DOWN)

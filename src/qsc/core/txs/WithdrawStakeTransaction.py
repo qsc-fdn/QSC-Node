@@ -1,7 +1,6 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsclegacy_pb2
@@ -23,9 +22,13 @@ class WithdrawStakeTransaction(Transaction):
     def amount(self):
         return self._data.withdraw_stake.amount
 
-    def get_data_bytes(self):
-        return (WITHDRAW_DOMAIN + config.genesis_header_hash + self.master_addr +
+    def get_data_bytes(self, chain_id=None):
+        return (WITHDRAW_DOMAIN + self._signing_chain_id(chain_id) + self.master_addr +
                 self.amount.to_bytes(8, 'big') + self.fee.to_bytes(8, 'big'))
+
+    def _payload_hash(self, chain_id=None):
+        from qsc.crypto.misc import sha256
+        return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
     def create(xmss_pk, amount: int, fee: int, master_addr: bytes = None):

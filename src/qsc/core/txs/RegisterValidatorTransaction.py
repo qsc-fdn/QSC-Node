@@ -1,0 +1,103 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core.misc import logger
+from qsc.core.txs.Transaction import Transaction
+from qsc.core.validator_registry import add_entry, find_by_key_id, find_by_address
+from qsc.crypto.misc import address_from_pk
+from qsc.crypto import slhdsa
+from qsc.generated import qsclegacy_pb2
+
+REGISTER_VALIDATOR_DOMAIN = b'QSC-REGISTER-VALIDATOR-V1'
+
+
+class RegisterValidatorTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
+
+    def __init__(self, protobuf_transaction=None):
+        super(RegisterValidatorTransaction, self).__init__(protobuf_transaction)
+
+    @property
+    def max_size_limit(self):
+        return self._max_size_limit(10314)
+
+    @property
+    def algorithm(self):
+        return self._data.register_validator.algorithm
+
+    @property
+    def key_id(self):
+        return self._data.register_validator.key_id
+
+    def get_data_bytes(self):
+        return (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
+                self.algorithm.encode() + b'\x00' + self.key_id.encode() +
+                self.fee.to_bytes(8, 'big'))
+
+    @staticmethod
+    def create(xmss_pk, algorithm: str, key_id: str, fee: int = 0,
+               master_addr: bytes = None):
+        transaction = RegisterValidatorTransaction()
+        if master_addr:
+            transaction._data.master_addr = master_addr
+        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.register_validator.algorithm = algorithm
+        transaction._data.register_validator.key_id = key_id
+        transaction._data.fee = int(fee)
+        transaction.validate_or_raise(verify_signature=False)
+        return transaction
+
+    def _validate_custom(self):
+        if not self.validate_size():
+            return False
+        if self.algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+            logger.warning('[RegisterValidatorTransaction] unsupported algorithm')
+            return False
+        if not self.PK:
+            logger.warning('[RegisterValidatorTransaction] empty public key')
+            return False
+        if not self.key_id or len(self.key_id) > 64:
+            logger.warning('[RegisterValidatorTransaction] invalid key_id')
+            return False
+        if self.fee != 0:
+            logger.warning('[RegisterValidatorTransaction] non-zero fee')
+            return False
+        # A validator registers its own proposer key. Slaves cannot register a
+        # key for somebody else's account.
+        if bytes(self.addr_from) != address_from_pk(self.PK):
+            logger.warning('[RegisterValidatorTransaction] key does not belong to sender')
+            return False
+        return True
+
+    def _validate_extended(self, state_container):
+        if (state_container.block_number <
+                state_container.current_dev_config.stake_activation_height):
+            logger.warning('[RegisterValidatorTransaction] staking not activated')
+            return False
+        registry = state_container.validator_registry
+        if find_by_address(registry, self.addr_from) is not None:
+            logger.warning('[RegisterValidatorTransaction] already registered')
+            return False
+        # key_id identifies a signer in the finality keyring, so it must be
+        # unique chain-wide: a duplicate id would shadow an honest validator.
+        if find_by_key_id(registry, self.key_id) is not None:
+            logger.warning('[RegisterValidatorTransaction] duplicate key_id')
+            return False
+        return True
+
+    def apply(self, state, state_container) -> bool:
+        add_entry(state_container.validator_registry, self.addr_from,
+                  self.PK, self.algorithm, self.key_id)
+        address_state = state_container.addresses_state[self.addr_from]
+        state_container.paginated_tx_hash.insert(address_state, self.txhash)
+        return self._apply_state_changes_for_PK(state_container)
+
+    def revert(self, state, state_container) -> bool:
+        registry = state_container.validator_registry
+        for index, entry in enumerate(registry.entries):
+            if bytes(entry.address) == self.addr_from:
+                del registry.entries[index]
+                break
+        address_state = state_container.addresses_state[self.addr_from]
+        state_container.paginated_tx_hash.remove(address_state, self.txhash)
+        return self._revert_state_changes_for_PK(state_container)

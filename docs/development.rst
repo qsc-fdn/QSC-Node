@@ -4,7 +4,7 @@ Development
 ===========
 
 This page covers setting up a development environment, building the native
-cryptography/PoW dependencies, and running the test suite.
+cryptography dependencies, and running the test suite.
 
 Development environment
 -----------------------
@@ -41,12 +41,13 @@ modules. CI runs both plus ``buf lint``.
 Native dependencies
 -------------------
 
-QSC relies on four native/compiled dependencies:
+QSC relies on two native/compiled dependencies:
 
 * ``pyqrllib`` — XMSS signatures, addresses and hashing
-* ``pyqryptonight`` — CryptoNight v1 proof-of-work
-* ``pyqrandomx`` — RandomX proof-of-work
 * ``plyvel`` — LevelDB bindings used for the state store
+
+Difficulty bookkeeping uses ``qsc.core.uint256`` (pure Python), so no
+Proof-of-Work library is needed.
 
 Pre-built wheels are available for most platforms, but on macOS / Apple
 Silicon they frequently need to be built from source with the adjustments
@@ -67,7 +68,7 @@ Build prerequisites (macOS)::
 Build prerequisites (Debian/Ubuntu)::
 
     sudo apt -y install swig python3-dev build-essential cmake ninja-build \
-        pkg-config libhwloc-dev libboost-dev libssl-dev
+        pkg-config libssl-dev
 
 pyqrllib
 ~~~~~~~~
@@ -87,50 +88,27 @@ Build the extension as a bundle with dynamic symbol lookup instead::
 
     pip install --no-build-isolation pyqrllib
 
-pyqryptonight
-~~~~~~~~~~~~~
-
-Two source adjustments are required:
-
-1. Pass ``Python_EXECUTABLE`` through to CMake so it targets the active
-   interpreter (otherwise CMake may discover an unrelated Python and reference
-   symbols such as ``_PyDict_GetItemStringRef`` that do not exist).
-2. Compile with ``-DFORCE_USE_HEAP``. The bundled CryptoNight implementation
-   otherwise declares a 2 MB ``long_state[MEMORY]`` scratchpad **on the worker
-   thread stack**, which overflows the default thread stack and terminates the
-   process with ``SIGBUS`` (``EXC_BAD_ACCESS`` in ``___chkstk_darwin``).
-   ``FORCE_USE_HEAP`` moves that scratchpad to ``malloc``.
-
-Add to the top of ``CMakeLists.txt``::
-
-    add_definitions(-DFORCE_USE_HEAP)
-
-and for Apple, link the module with ``-undefined dynamic_lookup`` as above.
-
-pyqrandomx
-~~~~~~~~~~
-
-Same ``Python_EXECUTABLE`` / ``-undefined dynamic_lookup`` adjustments as
-``pyqryptonight``.
-
-.. note::
-
-    The ``pyqrandomx`` ``PoWHelper.getTarget`` and ``PoWHelper.verifyInput``
-    APIs use opposite byte order for the target. QSC reverses the target before
-    calling ``verifyInput`` (see ``qsc/core/miners/qrandomx/QRXPoWValidator.py``).
-
 plyvel
 ~~~~~~
 
-``plyvel`` bundles LevelDB, whose upstream CMake build compiles with
-``-fno-rtti``. That omits the RTTI symbols (e.g.
-``__ZTIN7leveldb10ComparatorE``) that CPython extension modules require at
-load time. Build LevelDB with RTTI enabled and point ``plyvel`` at it::
+``plyvel`` links a system ``libleveldb`` and publishes no macOS or Windows
+wheels. LevelDB's own CMake build disables RTTI for every compiler
+(``-fno-rtti`` on GCC/Clang, ``/GR-`` on MSVC) and rewrites flags you pass in,
+which omits the RTTI symbols (e.g. ``__ZTIN7leveldb10ComparatorE``) that
+CPython extension modules require at load time. Patch the flag, build a static
+library, then point ``plyvel`` at it::
 
-    # Build LevelDB with -frtti, then:
-    CFLAGS="-I<prefix>/include" \
-    LDFLAGS="-L<prefix>/lib -Wl,-rpath,<prefix>/lib" \
-    pip install --no-build-isolation plyvel
+    sed -i.bak 's/-fno-rtti/-frtti/' leveldb-1.23/CMakeLists.txt  # /GR- -> /GR on MSVC
+    cmake -S leveldb-1.23 -B leveldb-build -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF -DLEVELDB_BUILD_TESTS=OFF \
+        -DLEVELDB_BUILD_BENCHMARKS=OFF
+    cmake --build leveldb-build -j 4
+    CPPFLAGS="-Ileveldb-1.23/include" LDFLAGS="-Lleveldb-build" \
+    pip install --no-binary=:all: plyvel
+
+Use ``CPPFLAGS``, not ``CFLAGS``: ``plyvel``'s extension is C++, and
+setuptools only forwards the C preprocessor flags to those sources. A static
+LevelDB also avoids needing an rpath.
 
 xmssmt wrapper (Cython extension)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -228,7 +206,7 @@ Useful subsets::
 
     pytest tests/core/test_ChainManager.py     # chain/state logic
     pytest tests/blockchain/                    # end-to-end block building
-    pytest tests/crypto/                        # XMSS and PoW
+    pytest tests/crypto/                        # XMSS and SLH-DSA
 
 SLH-DSA and ML-DSA are provided by ``pqcrypto`` (required). Two tests covering
 the optional ``oqs`` bindings are skipped when ``oqs`` is not installed.
@@ -237,16 +215,15 @@ Smoke test (end-to-end)
 -----------------------
 
 The test suite mocks the peer-to-peer network, so it is worth confirming a real
-node boots, mines, and serves its APIs. ``--mocknet`` enables local, low
-difficulty settings and requires no peers::
+node boots and serves its APIs::
 
-    qsc-node --qrldir /tmp/qsc-node --mocknet -l INFO
+    qsc-node --qrldir /tmp/qsc-node -l INFO
 
-The log should show it loading the genesis block and then continuously mining
-and adding blocks::
+The log should show it loading the genesis block and then producing and adding
+blocks when the node is configured as a validator (see
+``docs/pos-production.rst``)::
 
     INFO : Mining Block #6
-    INFO : Block #6 nonce: 18
     INFO : Added Block #6 f83b98c5...
 
 With the node running, query the public API (default ``127.0.0.1:19009``)::
@@ -278,6 +255,3 @@ Troubleshooting
 * **``ValueError: Multi-sig descriptor height must be zero`` /
   ``XMSS height must be even...``** — the genesis key descriptor is invalid, or
   a custom XMSSMT descriptor is being used with the released ``pyqrllib``.
-* **``TypeError: invalid null reference ... std::vector<uint8_t>``** — a
-  ``None`` was passed where a byte vector is expected; seed hash/height default
-  to ``bytes(32)`` / ``0`` in ``qsc/crypto/QRandomX.py``.

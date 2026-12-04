@@ -21,13 +21,13 @@ Features
 * Full blockchain node with peer-to-peer networking (Twisted)
 * Tiered post-quantum signing (SLH-DSA critical, ML-DSA-44 daily,
   XMSS/XMSS^MT fallback) with 64-byte stateless addresses
-* Proof-of-Work mining (Qryptonight / QRandomX algorithms)
-* gRPC-based APIs: Public, Admin, Mining, Debug, Wallet
+* Proof-of-Stake consensus (on-chain validator registry, round-robin proposer
+  selection, attester rewards, 2/3 finality)
+* gRPC-based APIs: Public, Admin, Debug, Wallet
 * Click-based CLI wallet for addresses, transactions, multi-sig, and tokens
 * Wallet daemon (``walletd``) for wallet-as-a-service
-* gRPC/JSON-RPC proxy for mining pool integration
-* State management with LevelDB (``plyvel``), chain management, transaction pool,
-  and difficulty tracking
+* gRPC/JSON-RPC proxy for wallet/API integration
+* State management with LevelDB (``plyvel``), chain management and transaction pool
 
 
 Contents
@@ -41,12 +41,21 @@ Contents
    Configuration <configuration>
    Usage <usage>
    Docker <docker>
+   Deployment <deployment>
    Production deployment <production>
+   Cloud test deployment <cloud-testing>
+   Stress testing <stress-testing>
+   Boundary testing <boundary-testing>
+   Proof-of-Stake production activation <pos-production>
    Development <development>
+   Modular architecture <architecture>
    Tokenomics <tokenomics>
    Fee market <fee-market>
    Finality <finality>
+   Chain identity <chain-id>
+   Upgrade and fork activation <upgrades>
    Bonded staking <staking>
+   PQ key rotation <key-rotation>
    Compact blocks <compact-blocks>
    P2P encryption <p2p-encryption>
    Roadmap <roadmap>

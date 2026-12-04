@@ -1,0 +1,392 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""End-to-end PoS integration tests.
+
+Boots an in-memory PoS chain from a genesis block whose validator registry is
+seeded from ``pos_validators``, then exercises the full lifecycle: deterministic
+proposer rotation, signed block production/validation, mid-chain validator
+registration and the two-mode reward allocation.
+"""
+from unittest import TestCase
+
+from qsc.core import chainid, config, pos
+from qsc.core.Block import Block
+from qsc.core.BlockHeader import BlockHeader
+from qsc.core.ChainManager import ChainManager
+from qsc.core.GenesisBlock import GenesisBlock
+from qsc.core.State import State
+from qsc.core.genesis_state import compute_genesis_state_root
+from qsc.core.state_snapshot import export_snapshot
+from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
+from qsc.core.txs.TransferTransaction import TransferTransaction
+from qsc.crypto import slhdsa
+from qsc.crypto.misc import address_from_pk
+from qsc.core.misc.helper import parse_qaddress
+from tests.misc.helper import set_qrl_dir
+
+SHOR = int(config.dev.shor_per_quanta)
+
+
+class TestPoSIntegration(TestCase):
+    NUM_VALIDATORS = 3
+
+    def setUp(self):
+        GenesisBlock.instance = None
+        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir.__enter__()
+
+        self._save_config()
+        self.validator_keys = [slhdsa.KeyPair.generate('ml_dsa_44')
+                               for _ in range(self.NUM_VALIDATORS)]
+        # Funded but unregistered; test_mid_chain_validator_join registers it.
+        self.joiner = slhdsa.KeyPair.generate('ml_dsa_44')
+        self.pos_validators = [
+            {'key_id': 'v%d' % i,
+             'address': 'Q' + key.address.hex(),
+             'public_key': key.pk.hex(),
+             'algorithm': 'ml_dsa_44'}
+            for i, key in enumerate(self.validator_keys)
+        ]
+        self.key_by_id = {v['key_id']: key
+                          for v, key in zip(self.pos_validators, self.validator_keys)}
+
+        config.user.pos_validators = self.pos_validators
+        config.user.pos_enabled = True
+        config.user.pos_activation_height = 0
+        config.user.pos_signed_activation_height = 0
+        config.user.pos_block_interval = 5
+        config.user.pos_min_stake = pos.MIN_STAKE
+        config.user.pos_attester_fraction = 2000
+        # Many blocks are produced within one wall-clock second, so timestamps
+        # must be derived from the parent instead of NTP.
+        config.user.deterministic_block_timestamp = True
+        previous_lead = config.dev.block_lead_timestamp
+        config.dev.block_lead_timestamp = 3600
+        self.addCleanup(setattr, config.dev, 'block_lead_timestamp', previous_lead)
+
+        self.state = State()
+        self.chain_manager = ChainManager(self.state)
+        self.genesis = self._build_genesis()
+        self.assertTrue(self.chain_manager.load(self.genesis))
+
+    def tearDown(self):
+        self._restore_config()
+        self.qsc_dir.__exit__(None, None, None)
+        GenesisBlock.instance = None
+
+    def _save_config(self):
+        self._prev = {
+            'pos_validators': getattr(config.user, 'pos_validators', []),
+            'pos_enabled': getattr(config.user, 'pos_enabled', False),
+            'pos_activation_height': getattr(config.user, 'pos_activation_height', 0),
+            'pos_signed_activation_height': getattr(config.user, 'pos_signed_activation_height', 0),
+            'pos_block_interval': getattr(config.user, 'pos_block_interval', 60),
+            'pos_min_stake': getattr(config.user, 'pos_min_stake', 0),
+            'pos_attester_fraction': getattr(config.user, 'pos_attester_fraction', 0),
+            'deterministic_block_timestamp': getattr(config.user, 'deterministic_block_timestamp', False),
+        }
+
+    def _restore_config(self):
+        for key, value in self._prev.items():
+            setattr(config.user, key, value)
+
+    def _build_genesis(self):
+        treasury = slhdsa.KeyPair.generate('ml_dsa_44')
+        block = Block.create(config.dev, 0,
+                             config.user.genesis_prev_headerhash,
+                             config.user.genesis_timestamp,
+                             [], treasury.address, None, None)
+        block._data.ClearField('genesis_balance')
+        max_supply = block._data.genesis_balance.add()
+        max_supply.address = b'\x00' * 32
+        max_supply.balance = int(config.dev.max_coin_supply * config.dev.shor_per_quanta)
+        for validator in self.pos_validators + [
+                {'address': 'Q' + self.joiner.address.hex()}]:
+            entry = block._data.genesis_balance.add()
+            entry.address = parse_qaddress(validator['address'])
+            entry.balance = pos.MIN_STAKE + SHOR
+            entry.staked_balance = pos.MIN_STAKE
+        block.set_state_root(config.dev, compute_genesis_state_root(block))
+        return block
+
+    def _key_dict(self, key_id):
+        key = self.key_by_id[key_id]
+        return {'algorithm': 'ml_dsa_44', 'public_key': key.pk, 'secret_key': key.sk}
+
+    def _chain_id(self, height=0):
+        return chainid.signing_chain_id(height)
+
+    def _sign(self, block, proposer):
+        """Sign a block with the chain ID in force at its own height."""
+        block.pbdata.header.proposer_public_key = proposer.public_key
+        block.pbdata.header.proposer_algorithm = proposer.algorithm
+        block.pbdata.header.proposer_signature = pos.sign_header(
+            self._key_dict(proposer.key_id), block.headerhash,
+            self._chain_id(block.block_number))
+
+    def _coinbase_rewards(self, parent):
+        """The protocol-defined reward split for the child of ``parent``."""
+        reward_total = int(BlockHeader.block_reward_calc(
+            parent.block_number + 1, config.dev,
+            self.chain_manager.total_coin_supply))
+        pool = reward_total * pos.ATTESTER_FRACTION_BPS // 10000
+        validators = pos.validators_from_registry(
+            self.chain_manager, parent.block_number,
+            min_stake=pos.MIN_STAKE, parent_hash=parent.headerhash)
+        return pos.attester_distribution(
+            validators, pool, self.chain_manager.get_pending_reward, pos.MIN_STAKE)
+
+    def _produce_block(self, block_number, parent):
+        proposer = pos.proposer_for(self.chain_manager, block_number,
+                                    parent.headerhash)
+        self.assertIsNotNone(proposer)
+        block = Block.create(config.dev, block_number, parent.headerhash,
+                             parent.timestamp, [], proposer.address, None, None,
+                             base_fee=0,
+                             coinbase_rewards=self._coinbase_rewards(parent),
+                             total_coin_supply=self.chain_manager.total_coin_supply)
+        block.set_state_root(config.dev,
+                             self.chain_manager.compute_block_state_root(block))
+        self._sign(block, proposer)
+        self.assertTrue(block.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(block))
+        return block, proposer
+
+    def _produce_block_with_txs(self, block_number, parent, transactions):
+        proposer = pos.proposer_for(self.chain_manager, block_number,
+                                    parent.headerhash)
+        self.assertIsNotNone(proposer)
+        block = Block.create(config.dev, block_number, parent.headerhash,
+                             parent.timestamp, transactions, proposer.address,
+                             None, None, base_fee=0,
+                             coinbase_rewards=self._coinbase_rewards(parent),
+                             total_coin_supply=self.chain_manager.total_coin_supply)
+        root = self.chain_manager.compute_block_state_root(block)
+        block.set_state_root(config.dev, root if root is not None else b'\x00' * 32)
+        self._sign(block, proposer)
+        return block
+
+    def test_genesis_seeds_registry(self):
+        registry = self.chain_manager.get_validator_registry()
+        self.assertEqual(self.NUM_VALIDATORS, len(registry.entries))
+        addresses = {bytes(entry.address) for entry in registry.entries}
+        for validator in self.pos_validators:
+            self.assertIn(parse_qaddress(validator['address']), addresses)
+
+    def test_genesis_prestake_is_locked_from_transfers(self):
+        # Validators are pre-staked at genesis with balance=11 QSC and
+        # staked_balance=10 QSC. A 15 QSC transfer fits within balance+stake
+        # (21 QSC) but exceeds the spendable balance (11 QSC), so the locked
+        # stake must not cover the shortfall and the block is rejected.
+        sender = self.validator_keys[0]
+        recipient = self.validator_keys[1]
+        transfer = TransferTransaction.create(addrs_to=[recipient.address],
+                                              amounts=[15 * SHOR],
+                                              message_data=None, fee=0,
+                                              xmss_pk=sender.pk)
+        transfer.sign(sender)
+        block = self._produce_block_with_txs(1, self.genesis, [transfer])
+        self.assertFalse(self.chain_manager.add_block(block))
+
+    def test_proposer_selection_is_deterministic_and_stake_weighted(self):
+        parent = self.genesis
+        seen = []
+        for height in range(1, 25):
+            expected = pos.proposer_for(self.chain_manager, height,
+                                        parent.headerhash)
+            block, proposer = self._produce_block(height, parent)
+            self.assertEqual(expected.key_id, proposer.key_id)
+            seen.append(proposer.key_id)
+            parent = block
+        # Every bonded, registered validator is eligible under stake weighting.
+        self.assertEqual({'v0', 'v1', 'v2'}, set(seen))
+        self.assertEqual(24, self.chain_manager.height)
+
+    def test_snapshot_export_includes_registry(self):
+        parent = self.genesis
+        for height in range(1, 4):
+            block, _ = self._produce_block(height, parent)
+            parent = block
+
+        from qsc.core.state_snapshot import export_snapshot, verify_snapshot
+        snapshot = export_snapshot(self.state, parent)
+        self.assertIn('validator_registry', snapshot)
+        self.assertEqual(bytes(parent.blockheader.state_root), verify_snapshot(snapshot))
+
+    def test_block_reward_mints_supply_exactly_once(self):
+        before = self.chain_manager.total_coin_supply
+        block, _ = self._produce_block(1, self.genesis)
+        self.assertEqual(before + int(block.blockheader.block_reward),
+                         self.chain_manager.total_coin_supply)
+
+    def test_coinbase_must_pay_the_protocol_distribution(self):
+        parent = self.genesis
+        proposer = pos.proposer_for(self.chain_manager, 1, parent.headerhash)
+        block = Block.create(config.dev, 1, parent.headerhash, parent.timestamp,
+                             [], proposer.address, None, None, base_fee=0,
+                             coinbase_rewards=[],
+                             total_coin_supply=self.chain_manager.total_coin_supply)
+        block.set_state_root(config.dev,
+                             self.chain_manager.compute_block_state_root(block))
+        self._sign(block, proposer)
+        # Paying the whole reward to the proposer would divert the attester pool.
+        self.assertFalse(self.chain_manager.validate_coinbase_rewards(block, parent, 0))
+        self.assertFalse(block.validate(self.chain_manager, {}))
+
+    def test_wrong_proposer_is_rejected(self):
+        parent = self.genesis
+        expected = pos.proposer_for(self.chain_manager, 1, parent.headerhash)
+        wrong_index = (int(expected.key_id[1:]) + 1) % self.NUM_VALIDATORS
+        wrong = self.pos_validators[wrong_index]
+        block = Block.create(config.dev, 1, parent.headerhash, parent.timestamp,
+                             [], parse_qaddress(wrong['address']), None, None,
+                             base_fee=0)
+        block.set_state_root(config.dev,
+                             self.chain_manager.compute_block_state_root(block))
+        block.pbdata.header.proposer_public_key = bytes.fromhex(wrong['public_key'])
+        block.pbdata.header.proposer_algorithm = wrong['algorithm']
+        block.pbdata.header.proposer_signature = pos.sign_header(
+            self._key_dict(wrong['key_id']), block.headerhash, self._chain_id())
+        self.assertFalse(block.validate(self.chain_manager, {}))
+
+    def test_mid_chain_validator_join(self):
+        parent = self.genesis
+        for height in range(1, self.NUM_VALIDATORS + 1):
+            block, _ = self._produce_block(height, parent)
+            parent = block
+
+        joiner = self.joiner
+        self.key_by_id['v9'] = joiner
+        tx = RegisterValidatorTransaction.create(joiner.pk, 'ml_dsa_44', 'v9', 0)
+        tx._data.nonce = 1
+        tx.sign(joiner)
+
+        join_height = self.NUM_VALIDATORS + 1
+        proposer = pos.proposer_for(self.chain_manager, join_height,
+                                    parent.headerhash)
+        join_block = Block.create(config.dev, join_height, parent.headerhash,
+                                  parent.timestamp, [tx], proposer.address,
+                                  None, None, base_fee=0,
+                                  coinbase_rewards=self._coinbase_rewards(parent),
+                                  total_coin_supply=self.chain_manager.total_coin_supply)
+        join_block.set_state_root(config.dev,
+                                  self.chain_manager.compute_block_state_root(join_block))
+        self._sign(join_block, proposer)
+        self.assertTrue(join_block.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(join_block))
+
+        registry = self.chain_manager.get_validator_registry()
+        self.assertEqual(self.NUM_VALIDATORS + 1, len(registry.entries))
+        self.assertIn(address_from_pk(joiner.pk),
+                      {bytes(entry.address) for entry in registry.entries})
+
+        # Produce the next round of blocks; the new validator must appear.
+        producers = []
+        parent = join_block
+        for height in range(join_height + 1, join_height + 41):
+            block, proposer = self._produce_block(height, parent)
+            producers.append(proposer.key_id)
+            parent = block
+        self.assertIn('v9', producers)
+
+
+class TestPoSCheckpointBootstrap(TestCase):
+    """Fast-sync checkpoint bootstrap preserves the PoS validator registry."""
+
+    NUM_VALIDATORS = 2
+
+    def setUp(self):
+        self._prev = {
+            'pos_validators': getattr(config.user, 'pos_validators', []),
+            'pos_enabled': getattr(config.user, 'pos_enabled', False),
+            'pos_activation_height': getattr(config.user, 'pos_activation_height', 0),
+            'pos_signed_activation_height': getattr(config.user, 'pos_signed_activation_height', 0),
+            'pos_min_stake': getattr(config.user, 'pos_min_stake', 0),
+            'pos_attester_fraction': getattr(config.user, 'pos_attester_fraction', 0),
+            'deterministic_block_timestamp': getattr(config.user, 'deterministic_block_timestamp', False),
+        }
+
+    def tearDown(self):
+        for key, value in self._prev.items():
+            setattr(config.user, key, value)
+        GenesisBlock.instance = None
+
+    def _config(self, keys, validators):
+        config.user.pos_validators = validators
+        config.user.pos_enabled = True
+        config.user.pos_activation_height = 0
+        config.user.pos_signed_activation_height = 0
+        config.user.pos_min_stake = pos.MIN_STAKE
+        config.user.pos_attester_fraction = 2000
+
+    def test_bootstrap_preserves_registry(self):
+        GenesisBlock.instance = None
+        try:
+            block_one = None
+            snapshot = None
+            record = None
+            keys = None
+            validators = None
+
+            with set_qrl_dir('no_data'):
+                keys = [slhdsa.KeyPair.generate('ml_dsa_44')
+                        for _ in range(self.NUM_VALIDATORS)]
+                validators = [{'key_id': 'v%d' % i,
+                               'address': 'Q' + k.address.hex(),
+                               'public_key': k.pk.hex(),
+                               'algorithm': 'ml_dsa_44'}
+                              for i, k in enumerate(keys)]
+                self._config(keys, validators)
+
+                state = State()
+                chain_manager = ChainManager(state)
+                treasury = slhdsa.KeyPair.generate('ml_dsa_44')
+                genesis = Block.create(config.dev, 0,
+                                       config.user.genesis_prev_headerhash,
+                                       config.user.genesis_timestamp,
+                                       [], treasury.address, None, None)
+                genesis._data.ClearField('genesis_balance')
+                max_supply = genesis._data.genesis_balance.add()
+                max_supply.address = b'\x00' * 32
+                max_supply.balance = int(config.dev.max_coin_supply * SHOR)
+                for validator in validators:
+                    entry = genesis._data.genesis_balance.add()
+                    entry.address = parse_qaddress(validator['address'])
+                    entry.balance = pos.MIN_STAKE + SHOR
+                    entry.staked_balance = pos.MIN_STAKE
+                genesis.set_state_root(config.dev, compute_genesis_state_root(genesis))
+                self.assertTrue(chain_manager.load(genesis))
+
+                proposer = pos.proposer_for(chain_manager, 1, genesis.headerhash)
+                block_one = Block.create(config.dev, 1, genesis.headerhash,
+                                         genesis.timestamp, [], proposer.address,
+                                         None, None, base_fee=0)
+                block_one.set_state_root(config.dev, chain_manager.compute_block_state_root(block_one))
+                block_one.pbdata.header.proposer_public_key = proposer.public_key
+                block_one.pbdata.header.proposer_algorithm = proposer.algorithm
+                block_one.pbdata.header.proposer_signature = pos.sign_header(
+                    {'algorithm': 'ml_dsa_44',
+                     'public_key': keys[int(proposer.key_id[1:])].pk,
+                     'secret_key': keys[int(proposer.key_id[1:])].sk},
+                    block_one.headerhash,
+                    chainid.signing_chain_id(block_one.block_number))
+                self.assertTrue(chain_manager.add_block(block_one))
+
+                snapshot = export_snapshot(state, block_one)
+                # PoS checkpoint needs only {height, hash} - no difficulty metadata.
+                record = {'hash': block_one.headerhash}
+                self.assertIn('validator_registry', snapshot)
+
+            GenesisBlock.instance = None
+            with set_qrl_dir('no_data'):
+                self._config(keys, validators)
+                fresh = State()
+                bootstrapped = ChainManager(fresh)
+                self.assertTrue(bootstrapped.bootstrap_from_checkpoint(
+                    block_one, snapshot, record, prior_blocks=None))
+                self.assertEqual(1, bootstrapped.height)
+                registry = bootstrapped.get_validator_registry()
+                self.assertEqual(self.NUM_VALIDATORS, len(registry.entries))
+        finally:
+            GenesisBlock.instance = None
