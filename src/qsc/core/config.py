@@ -836,6 +836,17 @@ hex_string = byte_data.hex()
 
 # Hard coded Genesis Header Hash, must be updated if any change is made to genesis block
 genesis_header_hash = bytes(hstr2bin(hex_string)) 
+
+# Testnet genesis is pinned separately. Rebuilding or editing the testnet
+# genesis must update this constant, otherwise nodes refuse to start.
+testnet_base64_string = "SujuKHOu1uHroubhJybp8xiNJa8qu2F3D8l1gst6SiE=" # NOTE: needs change if testnet genesis.yml changed!
+testnet_byte_data = base64.b64decode(testnet_base64_string)
+testnet_hex_string = testnet_byte_data.hex()
+testnet_genesis_header_hash = bytes(hstr2bin(testnet_hex_string))
+genesis_header_hashes = {
+    'mainnet': genesis_header_hash,
+    'testnet': testnet_genesis_header_hash,
+}
 dev = DevConfig.getInstance(None,
                             DevConfig.get_state_key(genesis_header_hash),
                             genesis_header_hash,

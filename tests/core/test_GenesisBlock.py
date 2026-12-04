@@ -51,3 +51,19 @@ class TestGenesisBlock(TestCase):
         GenesisBlock.allow_custom_genesis(True)
         genesis = GenesisBlock()
         self.assertTrue(genesis.headerhash)
+
+    def test_packaged_genesis_matches_pinned_hash(self):
+        config.user.network_type = 'mainnet'
+        genesis = GenesisBlock()
+        self.assertEqual(bytes(genesis.headerhash),
+                         config.genesis_header_hashes['mainnet'])
+
+    def test_pinned_hash_mismatch_is_rejected(self):
+        config.user.network_type = 'mainnet'
+        previous = config.genesis_header_hashes['mainnet']
+        config.genesis_header_hashes['mainnet'] = b'\x00' * 32
+        try:
+            with self.assertRaises(ValueError):
+                GenesisBlock()
+        finally:
+            config.genesis_header_hashes['mainnet'] = previous

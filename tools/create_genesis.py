@@ -180,6 +180,23 @@ def _update_config_hash(header_hash: bytes):
     return new_b64
 
 
+def _update_testnet_config_hash(header_hash: bytes):
+    new_b64 = base64.b64encode(header_hash).decode()
+    with open(CONFIG_PY) as f:
+        source = f.read()
+    pattern = re.compile(
+        r'^testnet_base64_string = ".*?" # NOTE: needs change if testnet genesis\.yml changed!$',
+        re.MULTILINE)
+    replacement = ('testnet_base64_string = "%s" '
+                   '# NOTE: needs change if testnet genesis.yml changed!' % new_b64)
+    updated, count = pattern.subn(replacement, source)
+    if count != 1:
+        raise RuntimeError('Could not find the testnet genesis base64_string in config.py')
+    with open(CONFIG_PY, 'w') as f:
+        f.write(updated)
+    return new_b64
+
+
 def _regenerate_testnet(args):
     with open(TESTNET_GENESIS) as f:
         existing = yaml.safe_load(f)
@@ -220,8 +237,10 @@ def _regenerate_testnet(args):
         return
 
     _write_yaml(TESTNET_GENESIS, block)
+    new_b64 = _update_testnet_config_hash(block.headerhash)
     _dump_keys(treasury, [], args.keys_path, treasury_imported=treasury_imported)
     print('wrote:       ', TESTNET_GENESIS)
+    print('updated:     ', CONFIG_PY, '(testnet_base64_string = %s)' % new_b64)
     print('keys:        ', args.keys_path)
 
 

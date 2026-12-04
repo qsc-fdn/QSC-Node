@@ -28,6 +28,14 @@ to start. Test and benchmark fixtures opt in explicitly through
 ``GenesisBlock.allow_custom_genesis(True)``; there is no user-facing
 configuration option to override genesis data.
 
+On mainnet and testnet the loaded genesis must also match the compiled-in
+``genesis_header_hashes`` pin. The pin is checked against both the stored header
+hash and a recomputation from the header fields, so an edited packaged
+``genesis.yml`` cannot run as the official network even if its stored hash field
+is left unchanged. Tools and benchmarks that need a different genesis must opt
+in through ``GenesisBlock.allow_custom_genesis(True)`` and do not claim to be
+the release network.
+
 Changing the genesis allocation, validator set or emission curve is a new chain,
 not a configuration update. It changes the genesis header hash and therefore the
 chain ID, which every peer and signed domain verifies.
