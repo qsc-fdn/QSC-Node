@@ -71,6 +71,8 @@ def set_wallet_dir(wallet_name):
 def set_qrl_dir(data_name):
     dst_dir = tempfile.mkdtemp()
     prev_val = config.user.qsc_dir
+    prev_custom_genesis = GenesisBlock.custom_genesis_allowed()
+    GenesisBlock.allow_custom_genesis(True)
     try:
         test_path = os.path.dirname(os.path.abspath(__file__))
         data_dir = os.path.join(test_path, "..", "data")
@@ -84,6 +86,7 @@ def set_qrl_dir(data_name):
     finally:
         shutil.rmtree(dst_dir)
         config.user.qsc_dir = prev_val
+        GenesisBlock.allow_custom_genesis(prev_custom_genesis)
 
 
 def setup_qsc_dir_without_ctx(data_name):
@@ -99,6 +102,7 @@ def setup_qsc_dir_without_ctx(data_name):
     shutil.copy(os.path.join(data_dir, 'core', 'genesis.yml'), dst_dir)
     shutil.copy(os.path.join(data_dir, 'core', 'config.yml'), dst_dir)
     config.user.qsc_dir = dst_dir
+    GenesisBlock.allow_custom_genesis(True)
 
     return dst_dir, prev_val
 
@@ -107,6 +111,7 @@ def cleanup_qsc_dir(dst_dir, prev_val):
     """Cleanup QRL directory created by setup_qsc_dir"""
     shutil.rmtree(dst_dir)
     config.user.qsc_dir = prev_val
+    GenesisBlock.allow_custom_genesis(False)
 
 
 def get_genesis_with_only_coin_base_txn(coin_base_reward_addr, dev_config):

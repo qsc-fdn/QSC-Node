@@ -21,6 +21,7 @@ import time
 
 from qsc.core import config
 from qsc.core.Block import Block
+from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.Indexer import Indexer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.State import State
@@ -111,6 +112,8 @@ def make_container(state, sender, recipient, balance=10 ** 15):
 
 
 def setup_state():
+    GenesisBlock.allow_custom_genesis(True)
+    GenesisBlock.instance = None
     qsc_dir = tempfile.mkdtemp(prefix='qsc-benchmark-')
     shutil.copy(os.path.join(REPO_ROOT, 'tests', 'data', 'core', 'config.yml'), qsc_dir)
     shutil.copy(os.path.join(REPO_ROOT, 'tests', 'data', 'core', 'genesis.yml'), qsc_dir)
