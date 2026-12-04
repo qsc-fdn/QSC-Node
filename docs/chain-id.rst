@@ -18,6 +18,20 @@ The chain ID is part of three signed domains:
 * transaction and staking-transaction signatures (``QSC-TX-V2``; the staking
   transactions also commit the chain ID in their payload).
 
+Genesis data is release data
+----------------------------
+
+The node loads the packaged genesis for the selected network (``--network-type``).
+A ``<qsc_dir>/genesis.yml`` supplied by the operator is accepted only when its
+canonical YAML matches the packaged file; a modified file makes the node refuse
+to start. Test and benchmark fixtures opt in explicitly through
+``GenesisBlock.allow_custom_genesis(True)``; there is no user-facing
+configuration option to override genesis data.
+
+Changing the genesis allocation, validator set or emission curve is a new chain,
+not a configuration update. It changes the genesis header hash and therefore the
+chain ID, which every peer and signed domain verifies.
+
 Where the chain ID comes from
 -----------------------------
 
