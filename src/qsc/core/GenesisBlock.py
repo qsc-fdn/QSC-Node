@@ -46,7 +46,6 @@ class GenesisBlock(Block, metaclass=Singleton):
         package_directory = os.path.dirname(os.path.abspath(__file__))
         user_path = os.path.join(config.user.qsc_dir, 'genesis.yml')
         testnet_path = _packaged_path(package_directory, 'testnet')
-        mainnet_path = _packaged_path(package_directory, 'mainnet')
 
         network_type = getattr(config.user, 'network_type', None)
         if network_type not in ('mainnet', 'testnet'):
