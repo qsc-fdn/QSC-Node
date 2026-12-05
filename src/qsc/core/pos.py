@@ -37,6 +37,25 @@ LIVE_WINDOW_BLOCKS = 288
 # the whole fleet, never on its own.
 LIVE_SET_ACTIVATION_HEIGHT = 100_000
 
+# Proposal rounds: liveness fallback for when the scheduled proposer is down.
+#
+# Each height has a round-0 proposer as before. If it has not produced a block
+# one interval after the parent, the right to propose moves to the round-1
+# signer, then round 2, and so on. The round travels in the header's
+# ``extra_nonce`` field: it is already part of the header hash, so no wire format
+# change is needed and every historical block (all round 0) still validates
+# exactly as it did. Round 0 selection is unchanged, so no past block changes
+# hands.
+#
+# A validating node accepts any round up to ``MAX_PROPOSAL_ROUND`` as long as the
+# round's own signer signed it; the ordering between two blocks at the same
+# height is left to fork choice (attestations), not to validity. The point is
+# only that a missing proposer no longer halts the chain.
+MAX_PROPOSAL_ROUND = 8
+# Activation is a protocol constant for the same reason as the others: a node
+# that applied the fallback early would accept blocks its peers reject.
+PROPOSAL_ROUND_ACTIVATION_HEIGHT = 6000
+
 # Share of the block reward reserved for the bonded validator set, in basis
 # points. The coinbase is checked against this value, so it is a consensus
 # constant rather than a local setting: changing it is a hard fork.
@@ -133,7 +152,27 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
     return validators
 
 
-def proposer_for(chain_manager, height: int, parent_hash: bytes = b''):
+def proposal_round(blockheader) -> int:
+    """Round claimed by a block header, or 0 where the rule does not apply.
+
+    Before the activation height, any non-zero value is a header the old rule
+    would not have produced: the round is not a free field there, so it is
+    rejected rather than silently read as round 0.
+    """
+    height = int(getattr(blockheader, 'block_number', 0) or 0)
+    if height < PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+        return 0
+    try:
+        round_number = int(getattr(blockheader, 'extra_nonce', 0) or 0)
+    except (TypeError, ValueError):
+        return -1
+    if round_number < 0 or round_number > MAX_PROPOSAL_ROUND:
+        return -1
+    return round_number
+
+
+def proposer_for(chain_manager, height: int, parent_hash: bytes = b'',
+                 round_number: int = 0):
     """Stake-weighted proposer for ``height`` using the registry at its parent.
 
     Validators below ``MIN_STAKE`` are not eligible: registering a key is free,
@@ -157,7 +196,7 @@ def proposer_for(chain_manager, height: int, parent_hash: bytes = b''):
                                           parent_hash=parent_hash)
     if not validators:
         return None
-    return select_proposer(validators, height, parent_hash)
+    return select_proposer(validators, height, parent_hash, round_number)
 
 
 def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
@@ -229,7 +268,8 @@ def threshold_stake(validators: Iterable[Validator]) -> int:
 
 
 def select_proposer(validators: Iterable[Validator], height: int,
-                    parent_hash: bytes, epoch_seed: bytes = b'') -> Validator:
+                    parent_hash: bytes, epoch_seed: bytes = b'',
+                    round_number: int = 0) -> Validator:
     """Select a proposer with probability proportional to active stake.
 
     The seed must come from a value the proposer cannot freely grind, such as
@@ -241,6 +281,10 @@ def select_proposer(validators: Iterable[Validator], height: int,
         raise ValueError('no active validators')
     seed = (PROPOSER_DOMAIN + bytes(epoch_seed) + int(height).to_bytes(8, 'big') +
             bytes(parent_hash))
+    if int(round_number):
+        # Only appended for later rounds: round 0 must keep selecting exactly
+        # the validator it selected before this rule existed.
+        seed += int(round_number).to_bytes(4, 'big')
     for validator in ordered:
         seed += validator.key_id.encode() + validator.stake.to_bytes(16, 'big')
     draw = int.from_bytes(sha256(seed), 'big') % total

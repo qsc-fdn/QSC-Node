@@ -40,10 +40,28 @@ class Miner:
                          'this node cannot sign or validate PoS blocks. Set '
                          'pos_proposer_key (and register the validator) before mining.')
 
-    def _select_pos_proposer(self, parent_block):
+    def _select_pos_proposer(self, parent_block, round_number: int = 0):
         return pos.proposer_for(self._chain_manager,
                                 parent_block.block_number + 1,
-                                parent_block.headerhash)
+                                parent_block.headerhash,
+                                round_number)
+
+    def _current_round(self, parent_block) -> int:
+        """Round the next height has reached, from the parent's timestamp only.
+
+        Deterministic in the clock a miner needs anyway (the parent's timestamp
+        plus the block interval), so two nodes that are both eligible for the
+        same round build the same header. Nothing here is consensus: validity
+        accepts any round whose own signer signed it.
+        """
+        height = parent_block.block_number + 1
+        if height < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+            return 0
+        interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+        overdue = ntp.getTime() - (parent_block.timestamp + interval)
+        if overdue < 0:
+            return 0
+        return min(pos.MAX_PROPOSAL_ROUND, int(overdue // interval) + 1)
 
     def _pos_mode(self, block_number=None):
         # ``pos_enabled`` only says whether this node tries to produce blocks;
@@ -78,7 +96,11 @@ class Miner:
                         ntp.getTime() >= self._mining_block.timestamp + interval:
                     self._submit_pos_block(self._mining_block)
                 return
-            selected = self._select_pos_proposer(parent_block)
+            # Fall forward through the rounds while the height stays empty: the
+            # scheduled proposer may be offline, and that must not stop the
+            # chain.
+            round_number = self._current_round(parent_block)
+            selected = self._select_pos_proposer(parent_block, round_number)
             local_id = getattr(config.user, 'pos_proposer_id', '')
             # Only the validator the registry selects may propose. A local
             # bootstrap fallback would let two nodes with different configs
@@ -98,7 +120,8 @@ class Miner:
                     self._mining_block = self.create_block(last_block=parent_block,
                                                            mining_nonce=0,
                                                            tx_pool=tx_pool,
-                                                           miner_address=reward_address)
+                                                           miner_address=reward_address,
+                                                           proposal_round=round_number)
                     if parent_block.block_number + 1 >= pos.SIGNED_ACTIVATION_HEIGHT:
                         if self._pos_key is None:
                             raise ValueError('PoS signed block requires pos_proposer_key')
@@ -121,7 +144,8 @@ class Miner:
                      last_block,
                      mining_nonce,
                      tx_pool: TransactionPool,
-                     miner_address) -> Optional[Block]:
+                     miner_address,
+                     proposal_round: int = 0) -> Optional[Block]:
         dev_config = self._chain_manager.get_config_by_block_number(block_number=last_block.block_number + 1)
         base_fee = self._chain_manager.next_base_fee(last_block)
 
@@ -232,6 +256,12 @@ class Miner:
                              proposer_payout=proposer_payout,
                              proposer_stake=proposer_stake,
                              total_coin_supply=total_coin_supply)
+
+        if proposal_round:
+            # The round rides in extra_nonce, which Block.create() resets with
+            # the merkle root, so it has to be set once the block is complete and
+            # before anything hashes or signs the header.
+            block.set_nonces(dev_config, 0, int(proposal_round))
 
         # Re-apply the complete block in canonical order (coinbase first, then
         # transactions). Applying the transfer before the coinbase can reorder
