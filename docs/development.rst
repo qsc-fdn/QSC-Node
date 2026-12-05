@@ -173,7 +173,7 @@ default (ML-DSA-44). The genesis allocation is 40M QRL (30M founders/investors
 :ref:`tokenomics`). Development signing tools write key files with mode
 ``0600`` and refuse to put them inside the repository.
 
-The tool rewrites ``src/qsc/core/genesis.yml`` and
+The tool rewrites ``src/qsc/core/genesis.pb`` (a serialized block, not YAML) and
 ``tests/data/core/genesis.yml`` (or ``src/qsc/network/testnet/genesis.yml``),
 updates the hardcoded ``base64_string`` in
 ``src/qsc/core/config.py``, and writes the ``treasury`` and ``founders``

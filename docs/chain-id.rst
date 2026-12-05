@@ -21,20 +21,28 @@ The chain ID is part of three signed domains:
 Genesis data is release data
 ----------------------------
 
-The node loads the packaged genesis for the selected network (``--network-type``).
-A ``<qsc_dir>/genesis.yml`` supplied by the operator is accepted only when its
-canonical YAML matches the packaged file; a modified file makes the node refuse
-to start. Test and benchmark fixtures opt in explicitly through
-``GenesisBlock.allow_custom_genesis(True)``; there is no user-facing
-configuration option to override genesis data.
+Genesis is identified by the compiled-in pin, not by whichever copy of the block
+a node happens to hold. Genesis data is not distributed with the node: a data
+directory without a genesis file fetches block 0 from a peer (``genesis_peers``,
+defaulting to ``peer_list``) and accepts it only when its stored and recomputed
+header hash equal the pin, its ``hash_header_prev`` matches
+``genesis_prev_headerhash``, and the state root recomputed from the block's own
+transactions matches the header. The verified block is cached as
+``<qsc_dir>/genesis.pb``, so later starts do not need the network.
+
+Set ``genesis_from_peers: false`` to require a locally supplied file. A
+``<qsc_dir>/genesis.pb`` or ``genesis.yml`` provided by the operator is used
+when no packaged copy exists and is still subject to the same pin. Test and
+benchmark fixtures opt in explicitly through
+``GenesisBlock.allow_custom_genesis(True)``.
 
 On mainnet and testnet the loaded genesis must also match the compiled-in
 ``genesis_header_hashes`` pin. The pin is checked against both the stored header
-hash and a recomputation from the header fields, so an edited packaged
-``genesis.yml`` cannot run as the official network even if its stored hash field
-is left unchanged. Tools and benchmarks that need a different genesis must opt
-in through ``GenesisBlock.allow_custom_genesis(True)`` and do not claim to be
-the release network.
+hash and a recomputation from the header fields, so an edited genesis file or a
+peer that serves a different block cannot run as the official network even if
+its stored hash field is left unchanged. Tools and benchmarks that need a
+different genesis must opt in through ``GenesisBlock.allow_custom_genesis(True)``
+and do not claim to be the release network.
 
 Changing the genesis allocation, validator set or emission curve is a new chain,
 not a configuration update. It changes the genesis header hash and therefore the

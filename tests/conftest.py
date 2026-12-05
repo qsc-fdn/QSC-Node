@@ -9,10 +9,38 @@
 """
 
 # noinspection PyUnresolvedReferences,PyPackageRequirements
+import os
+
 import pytest  # noqa
+
+
+@pytest.fixture(autouse=True, scope='session')
+def _packaged_genesis_fixture():
+    """Tests supply the genesis block; release builds ship none.
+
+    The production path bootstraps block 0 from a peer, which a hermetic test
+    run cannot do, so the packaged mainnet genesis is pointed at the checked-in
+    fixture for the duration of the session.
+    """
+    from qsc.core import GenesisBlock as genesis_block_module
+
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           'data', 'core', 'genesis.yml')
+    original = genesis_block_module._packaged_path
+
+    def patched(package_directory, network_type):
+        if network_type == 'mainnet':
+            return fixture
+        return original(package_directory, network_type)
+
+    genesis_block_module._packaged_path = patched
+    yield
+    genesis_block_module._packaged_path = original
+
 
 @pytest.fixture(autouse=True)
 def _legacy_tx_signing_for_existing_vectors():
+    """Existing transaction test vectors predate the signing-domain change."""
     from qsc.core import config
     previous = getattr(config.user, 'tx_signing_domain_enabled', True)
     config.user.tx_signing_domain_enabled = False

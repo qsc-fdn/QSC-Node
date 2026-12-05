@@ -35,7 +35,9 @@ class P2PChainManager(P2PBaseObserver):
         block_number = message.fbData.index
 
         logger.info(' Request for %s by %s', block_number, source.peer)
-        if 0 < block_number <= source.factory.chain_height:
+        # Block 0 is served too: a fresh node bootstraps its genesis from a peer
+        # and authenticates it against the pinned header hash.
+        if 0 <= block_number <= source.factory.chain_height:
             block = source.factory.get_block_by_number(block_number)
             if block is None:
                 return

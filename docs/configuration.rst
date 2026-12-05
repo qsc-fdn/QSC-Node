@@ -156,6 +156,23 @@ LevelDB uses the user-level ``db_cache_size`` (default 64 MiB),
 ``--metrics-port`` (default 0, disabled) and ``--metrics-bind`` (default
 127.0.0.1) expose a Prometheus-format text endpoint.
 
+Genesis bootstrap
+-----------------
+
+Genesis data is not shipped with the node. A data directory without a genesis
+file fetches block 0 from a peer, authenticates it against the compiled-in
+``genesis_header_hashes`` pin and its own transaction state root, and caches it
+as ``<qsc_dir>/genesis.pb``.
+
+.. code-block:: yaml
+
+    genesis_from_peers: true          # false = require a local genesis file
+    genesis_peers: ["seed.example:19001"]   # default: peer_list
+    genesis_fetch_timeout: 30.0
+
+The serving peer must be running a node version that serves block 0; older
+nodes reject the request. Later starts read the cached file and need no peers.
+
 Proof-of-Stake proposer
 -----------------------
 

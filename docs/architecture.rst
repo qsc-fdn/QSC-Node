@@ -334,7 +334,7 @@ Mapping of the remaining flat files:
      - ``foundation/`` (settings), ``consensus/identity``, ``domain/formulas``
    * - ``metrics``
      - ``foundation/metrics.py``
-   * - ``genesis.yml``
+   * - ``genesis.pb``
      - ``qsc/network/`` (data only)
 
 ``qsc.core`` then disappears; a compatibility package re-exporting the moved
