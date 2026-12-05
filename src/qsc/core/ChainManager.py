@@ -644,10 +644,6 @@ class ChainManager:
     def _pos_branch_should_win(self, block) -> bool:
         if self._pos_state is None or self._last_block is None:
             return block.block_number > self.height
-        validators = pos.validators_from_registry(self, self.height,
-                                                  min_stake=pos.MIN_STAKE)
-        if not validators:
-            return block.block_number > self.height
 
         blocks = {}
         node = self._last_block.headerhash
@@ -673,6 +669,21 @@ class ChainManager:
 
         if not side:
             return True
+
+        # Weights come from the common ancestor's committed registry, not from
+        # the tip: a side branch has to be judged by the validator set that was
+        # in force where the two chains diverge. Reading the tip's set made the
+        # comparison wrong as soon as a validator registered or restaked.
+        ancestor_height = 0
+        if node in blocks:
+            ancestor = self.get_block(node)
+            if ancestor is not None:
+                ancestor_height = ancestor.block_number
+        validators = pos.validators_from_registry(self, ancestor_height,
+                                                  min_stake=pos.MIN_STAKE)
+        if not validators:
+            return block.block_number > self.height
+
         combined = dict(blocks)
         combined.update(side)
         try:
