@@ -47,6 +47,8 @@ def parse_arguments():
                         help="Set the logging level")
     parser.add_argument('--network-type', dest='network_type', choices=['mainnet', 'testnet'],
                         default='mainnet', required=False, help="Runs QSC Testnet Node")
+    parser.add_argument('--mining', dest='mining', action='store_true', default=False,
+                        help="Produce blocks (requires pos_enabled and a staked proposer key).")
     parser.add_argument('--miningAddress', dest='mining_address', required=False, default=None,
                         help="QSC Wallet address on which mining reward has to be credited.")
     parser.add_argument('--mining_pause', dest='mining_pause', type=int, default=None,
@@ -233,7 +235,7 @@ def main():
         logger.warning("FAULT HANDLER ENABLED")
         faulthandler.enable()
 
-    if args.mining_address is not None:
+    if args.mining or args.mining_address is not None:
         config.user.mining_enabled = True
 
     if config.user.mining_enabled:
@@ -309,6 +311,8 @@ def main():
     if config.user.mining_enabled:
         logger.info('Block reward address %s (proposer key is the staked validator)',
                     'q' + bin2hstr(mining_address))
+        if not config.user.pos_enabled:
+            logger.warning('Mining is enabled but pos_enabled is false: this node will not produce blocks')
 
     elif args.mining_address:
         logger.warning('Mining is not enabled but you sent some "mining related" param via CLI')
