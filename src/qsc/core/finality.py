@@ -135,6 +135,53 @@ def certificate_bytes(cert: dict) -> bytes:
     return body
 
 
+def encode_certificate(cert: dict) -> bytes:
+    """Wire form of a certificate, as committed in a block header."""
+    return certificate_bytes(cert)
+
+
+def decode_certificate(raw: bytes):
+    """Parse the header form of a certificate, or return ``None``.
+
+    Strict: a trailing byte, a bad length or a missing domain tag is a
+    malformed certificate, not something to be repaired.
+    """
+    try:
+        raw = bytes(raw)
+    except (TypeError, ValueError):
+        return None
+    if not raw.startswith(CERTIFICATE_DOMAIN):
+        return None
+    offset = len(CERTIFICATE_DOMAIN)
+
+    def take(size):
+        nonlocal offset
+        if offset + size > len(raw):
+            raise ValueError('truncated certificate')
+        chunk = raw[offset:offset + size]
+        offset += size
+        return chunk
+
+    try:
+        height = struct.unpack('>Q', take(8))[0]
+        headerhash = take(32)
+        count = struct.unpack('>I', take(4))[0]
+        if count == 0 or count > MAX_CERTIFICATE_SIGNERS:
+            return None
+        signers = []
+        for _ in range(count):
+            key_id = take(struct.unpack('>H', take(2))[0]).decode('utf-8')
+            algorithm = take(struct.unpack('>B', take(1))[0]).decode('utf-8')
+            signature = take(struct.unpack('>I', take(4))[0])
+            signers.append({'key_id': key_id, 'algorithm': algorithm,
+                            'signature': signature})
+    except (ValueError, struct.error, UnicodeDecodeError):
+        return None
+    if offset != len(raw):
+        return None
+    return {'height': int(height), 'headerhash': bytes(headerhash), 'signers': signers}
+
+
 def certificate_size(cert: dict) -> int:
     """Wire size of the certificate in bytes."""
     return len(certificate_bytes(cert))

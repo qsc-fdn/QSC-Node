@@ -141,6 +141,21 @@ def validate_config_values(data, defaults):
     if not isinstance(pins, dict):
         raise ConfigError('p2p_pq_pins must be a mapping')
 
+    trusted = normalized.get('p2p_pq_trusted_identities',
+                              defaults.get('p2p_pq_trusted_identities', []))
+    if not isinstance(trusted, list):
+        raise ConfigError('p2p_pq_trusted_identities must be a list of fingerprints')
+    for fingerprint in trusted:
+        if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+            raise ConfigError('p2p_pq_trusted_identities entries must be sha256 hex')
+        try:
+            bytes.fromhex(fingerprint)
+        except ValueError:
+            raise ConfigError('p2p_pq_trusted_identities entries must be sha256 hex')
+    if normalized.get('p2p_pq_require_trusted',
+                      defaults.get('p2p_pq_require_trusted', False)) and not trusted:
+        raise ConfigError('p2p_pq_require_trusted needs p2p_pq_trusted_identities')
+
     required = normalized.get('p2p_pq_required', defaults.get('p2p_pq_required', True))
     enabled = normalized.get('p2p_pq_enabled', defaults.get('p2p_pq_enabled', True))
     if required and not enabled:
@@ -242,6 +257,12 @@ class UserConfig(object):
         self.p2p_pq_handshake_timeout = 2.0
         self.p2p_pq_identity_path = None
         self.p2p_pq_pins = {}
+        # Fingerprints (sha256 of the Falcon public key) of peers whose channel
+        # is authenticated, not merely confidential. An empty set leaves the
+        # channel unauthenticated; a non-empty set is the trust anchor, and
+        # requiring it drops any peer that is not in it.
+        self.p2p_pq_trusted_identities = []
+        self.p2p_pq_require_trusted = False
         self.max_ignore_tx_ip_limit = 10000  # Number of peer ip to be maintained to ignore tx
         self.ignore_tx_duration_seconds = 60 * 60  # 3600 seconds = 1 hour
         self.chance_trigger_tx_validation_before_pending_pool = 0.1  # 10% chance to trigger the validation

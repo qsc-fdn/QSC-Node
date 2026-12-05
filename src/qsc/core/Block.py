@@ -253,6 +253,16 @@ class Block(object):
             logger.warning('Failed proposer signature validation')
             return False
 
+        try:
+            certificate = bytes(getattr(self.blockheader.pbdata, 'pos_certificate', b'') or b'')
+        except (TypeError, ValueError):
+            certificate = b''
+        if not chain_manager.validate_pos_certificate(parent_block, certificate,
+                                                      self.block_number):
+            logger.warning('Invalid finality certificate for the parent of block #%s',
+                           self.block_number)
+            return False
+
         if len(self.transactions) == 0:
             return False
 

@@ -106,6 +106,14 @@ class P2PFactory(ServerFactory):
         self.pq_identity = None
         self._pq_identity_loaded = False
         self.pq_pins = dict(getattr(config.user, 'p2p_pq_pins', {}) or {})
+        # Identity-level trust anchor. Address pins only cover outbound dials
+        # (an inbound peer's full address is its ephemeral source port), so the
+        # authenticated set is keyed by the peer's own Falcon fingerprint.
+        self.pq_trusted_identities = {str(fingerprint).lower()
+                                       for fingerprint in
+                                       (getattr(config.user, 'p2p_pq_trusted_identities', None) or [])}
+        self.pq_require_trusted = bool(
+            getattr(config.user, 'p2p_pq_require_trusted', False))
 
     def get_pq_identity(self):
         if self._pq_identity_loaded:

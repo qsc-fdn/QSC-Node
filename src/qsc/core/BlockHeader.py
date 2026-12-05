@@ -72,6 +72,10 @@ class BlockHeader(object):
         return self._data.extra_nonce
 
     @property
+    def pos_certificate(self):
+        return self._data.pos_certificate
+
+    @property
     def mining_nonce(self):
         return self._data.mining_nonce
 
@@ -89,6 +93,12 @@ class BlockHeader(object):
                    self.tx_merkle_root +
                    (self.state_root or bytes(32)) +
                    self.base_fee.to_bytes(8, byteorder='big', signed=False))
+        # The finality certificate is committed by its digest, and only when one
+        # is present. Every historical header has an empty certificate, so the
+        # payload is byte-identical to what it was before this field existed.
+        certificate = bytes(self.pos_certificate or b'')
+        if certificate:
+            payload += sha256(b'QSC-POS-CERT-V1' + certificate)
         return sha256(payload)
 
     @staticmethod

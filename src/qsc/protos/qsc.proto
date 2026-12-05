@@ -1003,6 +1003,10 @@ message BlockHeader {
     bytes proposer_public_key = 12;
     string proposer_algorithm = 13;
     bytes proposer_signature = 14;
+    // Quorum certificate for the parent block: the finality votes that made
+    // the parent final, committed by the child so finality is an object in the
+    // chain instead of a node-local opinion. Empty before activation.
+    bytes pos_certificate = 15;
 }
 
 message BlockHeaderExtended {
