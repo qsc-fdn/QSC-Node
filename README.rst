@@ -119,14 +119,12 @@ Start the wallet daemon::
 Node explorer
 -------------
 
-The read-only web explorer is a separate project (``QSC_explorer``)::
-
-    qsc-explorer --rpc-port 19009 --port 8080
-
-It reads the public gRPC API and shows status, blocks, transactions,
-unconfirmed transactions, the rich list, peers and wallet lookup, plus a JSON
-view at ``/api/stats``. See ``QSC_explorer/README.md`` for its inventory,
-wallet-creation and deployment options.
+The read-only web explorer is a separate project (``QSC_explorer``). It reads
+the public gRPC API and shows status, blocks, transactions, unconfirmed
+transactions, the rich list, peers and address lookup, plus a JSON view at
+``/api/stats``. Running it and its ``--nodes`` inventory are documented in
+``QSC_explorer/README.md``; its cloud deployment is in the ``QSC_deploy``
+project (``docs/explorer-deployment.md``).
 
 Tokenomics
 ----------
