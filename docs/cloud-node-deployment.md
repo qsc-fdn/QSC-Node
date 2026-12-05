@@ -4,8 +4,8 @@ Two cloud validators extend the local PoS cluster:
 
 | Node | Provider | Shape | Region | Public P2P | Runtime |
 |---|---|---|---|---|---|
-| `validator-e` | Google Cloud (GCP) | `e2-micro` | `us-central1-a` | `203.0.113.20:19001` | Docker |
-| `validator-f` | Oracle Cloud (OCI) | `VM.Standard.E2.1.Micro` | `ca-montreal-1` (home) | `203.0.113.30:19001` | Podman |
+| `validator-e` | Google Cloud (GCP) | `e2-micro` | `us-central1-a` | `$QSC_GCP_VM_IP:19001` | Docker |
+| `validator-f` | Oracle Cloud (OCI) | `VM.Standard.E2.1.Micro` | `ca-montreal-1` (home) | `$QSC_ORACLE_HOST:19001` | Podman |
 
 The explorer runs on the Oracle VM and queries `validator-f` locally.
 
@@ -19,7 +19,7 @@ The explorer runs on the Oracle VM and queries `validator-f` locally.
       ┌──────────┴───────────┐
       ▼                      ▼
  validator-e (GCP)      validator-f (Oracle)
- 203.0.113.20:19001       203.0.113.30:19001
+ $QSC_GCP_VM_IP:19001       $QSC_ORACLE_HOST:19001
                         └─ qsc-explorer :8080
 ```
 
@@ -73,18 +73,23 @@ prune_state_history_on_load: false
 
 ## Prerequisites
 
+Account values (`$QSC_*`) are read from `deploy/host.env`, which is untracked so
+no project id, host or key path is committed; `deploy/host.env.example` shows the
+shape. The tools print a clear error when a required value is missing.
+
 - **GCP**: `gcloud` authenticated to the project, with Compute, Cloud Build and
   Artifact Registry permissions.
-  - Project: `your-gcp-project-id`
-  - Image: `us-central1-docker.pkg.dev/your-gcp-project-id/qsc/qsc-node:mainnet`
-- **Oracle**: SSH access as `opc` to `203.0.113.30`.
-  - Key: `$HOME/.ssh/your-oracle-key` (override with `QSC_ORACLE_KEY`)
+  - Project: `$QSC_GCP_PROJECT`
+  - Image: `us-central1-docker.pkg.dev/$QSC_GCP_PROJECT/qsc/qsc-node:mainnet`
+- **Oracle**: SSH access as `opc` to `$QSC_ORACLE_HOST`.
+  - Key: `$QSC_ORACLE_KEY` (full path; override with `QSC_ORACLE_KEY`)
   - OCI instance: `your-oracle-instance` (`VM.Standard.E2.1.Micro`, `ca-montreal-1`)
 - **Container runtimes**: Docker on GCP, Podman on Oracle.
 - **Firewall**: TCP `19001` (P2P) from `0.0.0.0/0`; `8080` (explorer) on Oracle.
   The node API stays on `127.0.0.1:19009`.
 - **SELinux** on Oracle: bind mounts must use `:Z`.
-- Local tooling: `tools/update_nodes.sh`, `tools/qsc_network.py`, `deploy/nodes.yml`.
+- Local tooling: `tools/update_nodes.sh`, `tools/qsc_network.py`; the explorer and its
+  node inventory live in the `QSC_explorer` project.
 
 ---
 
@@ -95,7 +100,7 @@ prune_state_history_on_load: false
 ```sh
 # e2-micro, 30 GB pd-standard, ephemeral external IP
 gcloud compute instances create your-vm-name \
-  --project your-gcp-project-id \
+  --project $QSC_GCP_PROJECT \
   --zone us-central1-a --machine-type e2-micro \
   --boot-disk-size=30GB --boot-disk-type=pd-standard \
   --tags=qsc-node --image-family=debian-12 --image-project=debian-cloud
@@ -145,10 +150,10 @@ sudo docker run -d --name qsc-node --restart unless-stopped \
 
 ```sh
 gcloud auth print-access-token |
-  ssh -i "$QSC_ORACLE_KEY" opc@203.0.113.30 \
+  ssh -i "$QSC_ORACLE_KEY" opc@$QSC_ORACLE_HOST \
     'sudo podman login -u oauth2accesstoken --password-stdin us-central1-docker.pkg.dev'
 
-ssh -i "$QSC_ORACLE_KEY" opc@203.0.113.30 '
+ssh -i "$QSC_ORACLE_KEY" opc@$QSC_ORACLE_HOST '
   sudo podman pull IMAGE
   sudo podman rm -f qsc-node
   sudo podman run -d --name qsc-node --restart unless-stopped \
@@ -179,8 +184,8 @@ peer_list:
   - 127.0.0.1:19001
   - 127.0.0.1:19201
   - 127.0.0.1:19301
-  - 203.0.113.20:19001      # validator-e (GCP)
-  - 203.0.113.30:19001  # validator-f (Oracle)
+  - $QSC_GCP_VM_IP:19001      # validator-e (GCP)
+  - $QSC_ORACLE_HOST:19001  # validator-f (Oracle)
 ```
 
 Also add the endpoints to `node-b/data/known_peers.json`, then restart node-b
@@ -190,10 +195,10 @@ Also add the endpoints to `node-b/data/known_peers.json`, then restart node-b
 tools/qsc_network.py restart
 ```
 
-`validator-f` may also dial `validator-e` (`203.0.113.20:19001`) as a direct peer.
+`validator-f` may also dial `validator-e` (`$QSC_GCP_VM_IP:19001`) as a direct peer.
 
 **If a cloud peer is rejected:** after a cloud-node outage, node-b may log
-`did not negotiate PQ P2P` and ban the address. Clear `203.0.113.30` from
+`did not negotiate PQ P2P` and ban the address. Clear `$QSC_ORACLE_HOST` from
 `~/.qsc-mainnet-validators/node-b/banned_peers.qrl` (or write `{}`) and restart
 node-b.
 
@@ -202,29 +207,19 @@ node-b.
 ## Explorer (on Oracle `validator-f`)
 
 The node API is bound to `127.0.0.1:19009` **inside** its container, so a
-host/bridge-networked explorer cannot reach it. Run the dashboard as a
-**network-namespace sidecar** sharing the node container, and expose `8080`
-through the node container’s published port:
+host/bridge-networked explorer cannot reach it. The explorer is a separate
+project (`QSC_explorer`); its container shares the node's network namespace and
+exposes `8080` through the node container's published port:
 
 ```sh
-# inventory of all validators (a–f) shown on the Peers page
-scp deploy/nodes.yml opc@203.0.113.30:/tmp/nodes.yml
-ssh -i "$QSC_ORACLE_KEY" opc@203.0.113.30 '
-  sudo cp /var/lib/qsc/config.yml /etc/qsc-explorer-config.yml
-  sudo chmod 644 /etc/qsc-explorer-config.yml
-  sudo mv /tmp/nodes.yml /etc/qsc-nodes.yml
-  sudo podman rm -f qsc-explorer
-  sudo podman run -d --name qsc-explorer --restart unless-stopped \
-    --network container:qsc-node \
-    -e PYTHONUNBUFFERED=1 \
-    -v /etc/qsc-explorer-config.yml:/config.yml:ro,Z \
-    -v /etc/qsc-nodes.yml:/nodes.yml:ro,Z \
-    --entrypoint /usr/local/bin/python IMAGE \
-    -m qsc.dashboard --rpc-host 127.0.0.1 --rpc-port 19009 \
-      --config /config.yml --nodes /nodes.yml \
-      --allow-wallet-create \
-      --bind 0.0.0.0 --port 8080'
+QSC_explorer/tools/deploy_explorer.sh
 ```
+
+The script syncs `src/qsc_explorer` to `/opt/qsc-explorer/src`, recreates
+`qsc-explorer` from the running node's image with that source mounted read-only,
+refreshes the inventory from `QSC_explorer/deploy/nodes.yml`, installs the netns
+watchdog in cron, and waits for `/api/stats` to answer. No image build is
+involved, so nothing is pushed to Artifact Registry.
 
 Open OCI security-list TCP `8080` and the host firewall:
 
@@ -233,23 +228,20 @@ sudo firewall-cmd --permanent --add-port=8080/tcp
 sudo firewall-cmd --reload
 ```
 
-URL: `http://203.0.113.30:8080`.
+URL: `http://$QSC_ORACLE_HOST:8080`.
 
 Important:
-- `--config` is what puts the dashboard in **PoS mode**; without it the explorer
-  falls back to showing PoW panels (Difficulty / Network hash rate).
-- `--nodes` lists all validators from `deploy/nodes.yml`. Nodes behind NAT are
-  listed with a status but have no live height from the cloud’s view.
-- `--nodes` (and the PoS-aware `--config` behavior) requires the current
-  dashboard code. Build the image with `tools/update_nodes.sh build` first; the
-  currently running container was hot-patched with this code. An older image
-  rejects the `--nodes` flag.
-- The sidecar shares the node’s network namespace. **If `qsc-node` is recreated,
-  recreate `qsc-explorer` afterwards.**
-- The transfer signer asset is served at `/assets/qsc_pq.js` and is bundled into
-  the image (`dashboard_assets/qsc_pq.js`, included via `package_data`). A fresh
-  `tools/update_nodes.sh build` includes it; the currently running container was
-  hot-patched.
+- `--config` is what labels the explorer's consensus mode; without it the field
+  reads `unknown`.
+- `--nodes` lists all validators from `QSC_explorer/deploy/nodes.yml`. Nodes
+  behind NAT are listed with a status but have no live height from the cloud's
+  view.
+- The sidecar shares the node's network namespace. **If `qsc-node` is recreated,
+  recreate `qsc-explorer` afterwards**; `qsc_explorer_reconcile.sh` (installed in
+  cron by the deploy script) does that automatically when it detects the stale
+  namespace.
+- The transfer signer asset is served at `/assets/qsc_pq.js` from
+  `src/qsc_explorer/assets/` in the explorer project.
 - The explorer is read-only except for wallet creation and local wallet import;
   it can query accounts, blocks and transactions but never signs or sends.
 
@@ -298,7 +290,8 @@ Transfer form:
 3. **Sign & send**.
 
 Signing happens entirely in the browser using the bundled noble ML-DSA signer
-served at `/assets/qsc_pq.js` (`src/qsc/dashboard_assets/qsc_pq.js`); the secret
+served at `/assets/qsc_pq.js` (`src/qsc_explorer/assets/qsc_pq.js` in the explorer
+project); the secret
 key never leaves the browser. The explorer server only:
 
 - builds the unsigned transaction through the node’s `TransferCoins` RPC
@@ -369,8 +362,8 @@ i=s.GetNodeState(qsc_pb2.GetNodeStateReq(),timeout=5).info
 print(i.block_height, i.finalized_height, i.num_connections)"
 
 # Explorer
-curl -fsS http://203.0.113.30:8080/ | grep -o 'PoS (validator)'
-curl -fsS http://203.0.113.30:8080/peers
+curl -fsS http://$QSC_ORACLE_HOST:8080/ | grep -o 'PoS (validator)'
+curl -fsS http://$QSC_ORACLE_HOST:8080/peers
 ```
 
 A healthy network shows a rising height with `finalized` tracking it.
@@ -397,9 +390,8 @@ A healthy network shows a rising height with `finalized` tracking it.
 | Explorer shows all `-` / `RPC unavailable` | API is loopback-only inside the node container. Run the explorer with `--network container:qsc-node`, not host/bridge networking. |
 | `cannot create /data/config.yml: Permission denied` | SELinux on Oracle. Mount `/var/lib/qsc:/data:Z`. |
 | Node hangs after a hard restart, huge disk I/O | State DB needs recovery/corruption. Stop the container, move `/var/lib/qsc/data` aside (keep config/keys/genesis), start and resync from a peer. |
-| `Banned 203.0.113.30` / `did not negotiate PQ P2P` | Cloud node was down during handshake. Clear `node-b/banned_peers.qrl` and restart node-b. |
-| Explorer shows Difficulty / Network hash rate | Dashboard launched without `--config`; it defaults to “unknown” consensus. Pass `--config /config.yml`. |
-| Explorer lists only 1–2 peers | The explorer reflects `validator-f`’s peers only. Cloud nodes see peers that connect to them; use `deploy/nodes.yml` to list the full validator set, or query the local hub `node-b`. |
+| `Banned $QSC_ORACLE_HOST` / `did not negotiate PQ P2P` | Cloud node was down during handshake. Clear `node-b/banned_peers.qrl` and restart node-b. |
+| Explorer lists only 1–2 peers | The explorer reflects `validator-f`’s peers only. Cloud nodes see peers that connect to them; use `QSC_explorer/deploy/nodes.yml` to list the full validator set, or query the local hub `node-b`. |
 
 ---
 
@@ -407,17 +399,17 @@ A healthy network shows a rising height with `finalized` tracking it.
 
 | Item | Value |
 |---|---|
-| GCP project | `your-gcp-project-id` |
+| GCP project | `$QSC_GCP_PROJECT` |
 | GCP VM / zone | `your-vm-name` / `us-central1-a` |
-| GCP P2P | `203.0.113.20:19001` |
-| Oracle host | `203.0.113.30` (`opc`) |
+| GCP P2P | `$QSC_GCP_VM_IP:19001` |
+| Oracle host | `$QSC_ORACLE_HOST` (`opc`) |
 | Oracle instance | `your-oracle-instance` |
 | Oracle shape / region | `VM.Standard.E2.1.Micro` / `ca-montreal-1` |
-| Oracle P2P | `203.0.113.30:19001` |
-| Explorer | `http://203.0.113.30:8080` |
-| Image | `us-central1-docker.pkg.dev/your-gcp-project-id/qsc/qsc-node:mainnet` |
+| Oracle P2P | `$QSC_ORACLE_HOST:19001` |
+| Explorer | `http://$QSC_ORACLE_HOST:8080` |
+| Image | `us-central1-docker.pkg.dev/$QSC_GCP_PROJECT/qsc/qsc-node:mainnet` |
 | Node data dir | `/var/lib/qsc` (mounted as `/data`) |
 | Node API | `127.0.0.1:19009` (loopback) |
 | Node P2P port | `19001` |
 | Updater | `tools/update_nodes.sh` |
-| Node inventory | `deploy/nodes.yml` |
+| Node inventory | `QSC_explorer/deploy/nodes.yml` |

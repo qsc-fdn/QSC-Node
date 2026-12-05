@@ -13,7 +13,12 @@
 # cloud node never dials in to the locals, so home NAT is not a problem.
 set -euo pipefail
 
-PROJECT="${QSC_GCP_PROJECT:-your-gcp-project-id}"
+# Account-specific values live in deploy/host.env (untracked).
+if [ -f "$(dirname "${BASH_SOURCE[0]}")/../deploy/host.env" ]; then
+  set -a; . "$(dirname "${BASH_SOURCE[0]}")/../deploy/host.env"; set +a
+fi
+PROJECT="${QSC_GCP_PROJECT:-}"
+[ -n "$PROJECT" ] || { echo 'ERROR: set QSC_GCP_PROJECT in deploy/host.env' >&2; exit 1; }
 ZONE="${QSC_GCP_ZONE:-us-central1-a}"
 INSTANCE="${QSC_GCP_INSTANCE:-qsc-node}"
 MACHINE="${QSC_GCP_MACHINE:-e2-small}"

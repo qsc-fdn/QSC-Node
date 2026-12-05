@@ -4,8 +4,9 @@
 # Bakes in the fixes learned the hard way:
 #   * P2P firewall rule created on the VM's actual VPC (default network rule was
 #     silently ignored when the VM lived on qsc-net).
-#   * Uses the CURRENT genesis (the container's packaged genesis can be stale),
-#     by mounting src/qsc/core/genesis.yml into the node dir.
+#   * Seeds the genesis from the operator's cached block (~/.qsc/genesis.pb);
+#     the image ships no genesis and would otherwise have to fetch it over P2P,
+#     which it cannot do because the local cluster is behind NAT.
 #   * Finality keyring + (optional) signing key so the node tracks / casts votes.
 #   * Secret key files forced to mode 0600 (load_signing_key rejects otherwise).
 #   * Public API bound to 0.0.0.0 (container default is loopback-only).
@@ -18,12 +19,19 @@
 #   tools/deploy_cloud_node.sh validator   # also load signing key (must be registered)
 #
 # Env overrides: PROJECT ZONE VM NETWORK IMAGE CLUSTER VALIDATORS_DIR API_HOST
+#                GENESIS_PB (default: ${QSC_DIR:-$HOME/.qsc}/genesis.pb)
 set -euo pipefail
 
 MODE="${1:-follower}"
-PROJECT="${PROJECT:-your-gcp-project-id}"
-ZONE="${ZONE:-us-central1-a}"
-VM="${VM:-your-vm-name}"
+# Account-specific values live in deploy/host.env (untracked).
+if [ -f "$(dirname "$0")/../deploy/host.env" ]; then
+  set -a; . "$(dirname "$0")/../deploy/host.env"; set +a
+fi
+PROJECT="${PROJECT:-${QSC_GCP_PROJECT:-}}"
+ZONE="${ZONE:-${QSC_GCP_ZONE:-us-central1-a}}"
+VM="${VM:-${QSC_GCP_VM:-}}"
+[ -n "$PROJECT" ] && [ -n "$VM" ] ||
+  { echo 'ERROR: set QSC_GCP_PROJECT and QSC_GCP_VM in deploy/host.env' >&2; exit 1; }
 NETWORK="${NETWORK:-qsc-net}"
 IMAGE="${IMAGE:-us-central1-docker.pkg.dev/${PROJECT}/qsc/qsc-node:mainnet}"
 CLUSTER="${CLUSTER:-$HOME/.qsc}"
@@ -80,9 +88,20 @@ yaml.safe_dump(node_cfg, open(work + '/config.yml', 'w'), sort_keys=False)
 print('   registry:', [v['key_id'] for v in validators])
 PY
 
+GENESIS_PB="${GENESIS_PB:-${QSC_DIR:-$HOME/.qsc}/genesis.pb}"
+if [[ ! -f "$GENESIS_PB" ]]; then
+  echo ">> no genesis at $GENESIS_PB; the node will try to bootstrap it from peer_list" >&2
+  GENESIS_PB=""
+fi
+
 echo ">> copying genesis + config + keyring to $VM"
-gcloud compute scp "$REPO/src/qsc/core/genesis.yml" "$WORK/config.yml" \
-  "$WORK/finality_keyring.json" "$VM:/tmp/" --zone="$ZONE" >/dev/null
+if [[ -n "$GENESIS_PB" ]]; then
+  gcloud compute scp "$GENESIS_PB" "$WORK/config.yml" \
+    "$WORK/finality_keyring.json" "$VM:/tmp/" --zone="$ZONE" >/dev/null
+else
+  gcloud compute scp "$WORK/config.yml" \
+    "$WORK/finality_keyring.json" "$VM:/tmp/" --zone="$ZONE" >/dev/null
+fi
 
 if [[ "$MODE" == validator ]]; then
   echo "   validator mode: selecting an unregistered zero-balance key is expected"
@@ -94,7 +113,7 @@ echo ">> installing files + running container on $VM"
 gcloud compute ssh "$VM" --zone="$ZONE" --command="
 set -e
 sudo mkdir -p /var/lib/qsc
-sudo cp /tmp/genesis.yml /var/lib/qsc/genesis.yml
+if [ -f /tmp/genesis.pb ]; then sudo cp /tmp/genesis.pb /var/lib/qsc/genesis.pb; fi
 sudo cp /tmp/config.yml /var/lib/qsc/config.yml
 sudo cp /tmp/finality_keyring.json /var/lib/qsc/finality_keyring.json
 sudo chown -R 999:999 /var/lib/qsc
