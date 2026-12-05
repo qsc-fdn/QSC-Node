@@ -503,6 +503,22 @@ class ChainManager:
             return True
         return tx.fee >= int(block.blockheader.base_fee) * tx.size
 
+    @staticmethod
+    def transaction_pays_base_fee(block, tx) -> bool:
+        """Whether ``tx`` pays for the block space it occupies."""
+        return int(tx.fee) >= int(block.blockheader.base_fee) * int(tx.size)
+
+    @staticmethod
+    def free_tx_budget(height: int) -> int:
+        """How many zero-fee transactions a block may carry.
+
+        Before the activation height the rule does not exist, so the budget is
+        unlimited and the old behaviour is reproduced exactly.
+        """
+        if int(height) < pos.HARDENING_ACTIVATION_HEIGHT:
+            return 1 << 30
+        return int(pos.MAX_FREE_TXS_PER_BLOCK)
+
     def next_base_fee(self, parent_block) -> int:
         """EIP-1559-lite per-byte base fee for the child of ``parent_block``."""
         if parent_block is None:
@@ -592,7 +608,7 @@ class ChainManager:
             return False
         for chain_id in chainid.verification_chain_ids(blockheader.block_number):
             if pos.verify_header(expected, algorithm, blockheader.headerhash,
-                                 signature, chain_id):
+                                 signature, chain_id, round_number):
                 return True
         logger.warning('PoS proposer signature verification failed for block #%s '
                        '(chain ID fork height %s; see docs/chain-id.rst)',
@@ -1629,6 +1645,7 @@ class ChainManager:
                 return False
 
         # Processing Rest of the Transaction
+        free_txs = 0
         for index, proto_tx in enumerate(block.transactions):
             if index > 0 and not allows_duplicate_coinbase(block.block_number):
                 if proto_tx.WhichOneof('transactionType') == 'coinbase':
@@ -1647,6 +1664,17 @@ class ChainManager:
                                    bin2hstr(tx.txhash), tx.fee, tx.size,
                                    block.blockheader.base_fee)
                     return False
+
+                if index > 0 and not self.transaction_pays_base_fee(block, tx):
+                    # Zero-fee block space is capped: a proposer must not be able
+                    # to fill a block with free transactions and crowd out the
+                    # ones that pay. Coinbase is never charged.
+                    free_txs += 1
+                    if free_txs > self.free_tx_budget(block.block_number):
+                        logger.warning('Block #%s carries more than %d zero-fee '
+                                       'transactions', block.block_number,
+                                       self.free_tx_budget(block.block_number))
+                        return False
 
                 if not tx.apply(self._state, state_container):
                     logger.warning('Transaction %s failed to apply', bin2hstr(tx.txhash))
@@ -1671,7 +1699,20 @@ class ChainManager:
             + int(coinbase_tx_obj.amount) - int(fee_reward))
         supply_delta = int(getattr(state_container, 'total_supply_delta', 0))
         if supply_delta:
-            supply = max(0, int(self._state.total_coin_supply) + supply_delta)
+            supply = int(self._state.total_coin_supply) + supply_delta
+            if supply < 0:
+                # A negative supply is an accounting bug or a transaction that
+                # minted value it never held. Clamping it to zero hides the
+                # error and commits a counter nobody can reconcile, so fail the
+                # block. Gated: nodes on the old rule must still agree on
+                # pre-activation history.
+                if block.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
+                    logger.error('Supply would go negative at block #%s (%s)',
+                                 block.block_number, supply)
+                    return False
+                logger.warning('Clamping negative supply at block #%s (%s)',
+                               block.block_number, supply)
+                supply = 0
             self._state._db.put_raw(b'total_coin_supply', supply.to_bytes(8, 'big'), batch)
 
         # This should be done before put_addresses_state & paginated_tx_hash

@@ -235,6 +235,20 @@ class Block(object):
             logger.warning('Failed to validate blocks parent child relation')
             return False
 
+        # Median-time-past: a block's timestamp must be later than the median of
+        # its last 11 ancestors, not merely later than its parent. Without it a
+        # proposer can walk the clock backwards one header at a time (and shift
+        # the clock bounds that other rules rely on).
+        # Imported here: pos imports state modules that import Block at module
+        # level, so a top-level import would be circular.
+        from qsc.core import pos
+        if self.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
+            median_time = pos.median_time_past(chain_manager, parent_block)
+            if median_time is not None and int(self.timestamp) <= int(median_time):
+                logger.warning('Block #%s timestamp %s is not after median-time-past %s',
+                               self.block_number, self.timestamp, median_time)
+                return False
+
         if not chain_manager.validate_block_proposer(self.blockheader, dev_config):
             logger.warning('Failed proposer signature validation')
             return False
@@ -256,6 +270,7 @@ class Block(object):
             if not coinbase_txn.validate_all(state_container):
                 return False
 
+            free_txs = 0
             if not allows_duplicate_coinbase(self.block_number):
                 for proto_tx in self.transactions[1:]:
                     if proto_tx.WhichOneof('transactionType') == 'coinbase':
@@ -278,6 +293,13 @@ class Block(object):
                     if not chain_manager.transaction_meets_base_fee(self, tx):
                         logger.warning('Base fee not met for tx in block #%s', self.block_number)
                         return False
+                    if not chain_manager.transaction_pays_base_fee(self, tx):
+                        free_txs += 1
+                        if free_txs > chain_manager.free_tx_budget(self.block_number):
+                            logger.warning('Block #%s carries more than %d zero-fee '
+                                           'transactions', self.block_number,
+                                           chain_manager.free_tx_budget(self.block_number))
+                            return False
 
         except Exception as e:
             logger.warning('Exception %s', e)

@@ -1235,6 +1235,12 @@ message Transaction {
         uint64 staked_amount = 8;
         uint64 unbonding_amount = 9;
         uint64 unbonding_height = 10;
+        // 0 = two conflicting finality votes (the historical evidence), 1 = two
+        // conflicting block headers signed by the same proposer at one height.
+        uint32 evidence_kind = 11;
+        // Serialized BlockHeader evidence for kind 1; empty for vote evidence.
+        bytes header_a = 12;
+        bytes header_b = 13;
     }
 
     message RegisterValidator {
@@ -1351,6 +1357,9 @@ message ValidatorRegistryEntry {
     bytes public_key = 2;
     string algorithm = 3;
     string key_id = 4;
+    // Permanent tombstone: a slashed key may never propose or sign finality
+    // again, even if the same account stakes enough to clear MIN_STAKE.
+    bool slashed = 5;
 }
 
 message ValidatorRegistry {

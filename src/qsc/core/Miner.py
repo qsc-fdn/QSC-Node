@@ -11,6 +11,7 @@ from qsc.core.Block import Block
 from qsc.core.TransactionPool import TransactionPool
 from qsc.core.misc import logger, ntp
 from qsc.core.txs.Transaction import Transaction
+from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core import chainid, pos
 from qsc.core.formulas import block_reward, tail_emission_reward
@@ -128,7 +129,8 @@ class Miner:
                         chain_id = chainid.signing_chain_id(
                             self._mining_block.block_number)
                         signature = pos.sign_header(self._pos_key,
-                                                    self._mining_block.headerhash, chain_id)
+                                                    self._mining_block.headerhash, chain_id,
+                                                    round_number)
                         self._mining_block.pbdata.header.proposer_public_key = \
                             self._pos_key['public_key']
                         self._mining_block.pbdata.header.proposer_algorithm = \
@@ -173,6 +175,11 @@ class Miner:
         block_size_limit = self._chain_manager.get_block_size_limit(last_block, dev_config)
 
         transactions = []
+        # Zero-fee transactions get a fixed slice of the block, and only the
+        # self-authenticating kinds (evidence and key registration) may use it.
+        # Without the cap a proposer can fill a block with free traffic.
+        free_txs = 0
+        free_budget = self._chain_manager.free_tx_budget(last_block.block_number + 1)
         state_container = self._chain_manager.new_state_container(set(),
                                                                   last_block.block_number + 1,
                                                                   True,
@@ -183,8 +190,12 @@ class Miner:
             # Skip Transactions for later, which doesn't fit into block
             if block_size + tx.size + dev_config.tx_extra_overhead > block_size_limit:
                 continue
-            if not isinstance(tx, SlashTransaction) and tx.fee < base_fee * tx.size:
-                continue
+            is_free = tx.fee < base_fee * tx.size
+            if is_free:
+                if not isinstance(tx, (SlashTransaction, RegisterValidatorTransaction)):
+                    continue
+                if free_txs >= free_budget:
+                    continue
 
             if not self._chain_manager.update_state_container(tx, state_container):
                 logger.error("[create_block] Error updating state_container")
@@ -208,6 +219,8 @@ class Miner:
 
             if not signing_domain:
                 tx._data.nonce = addr_from_pk_state.nonce
+            if is_free:
+                free_txs += 1
             block_size += tx.size + dev_config.tx_extra_overhead
             transactions.append(tx)
 
