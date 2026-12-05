@@ -206,6 +206,15 @@ def main():
             ok = report['status'] in ('verified', 'applied', 'cached') and not report['fatal']
             sys.exit(0 if ok else 1)
 
+    if manifest_manager is None and args.network_type == 'mainnet':
+        # Without a signed manifest the node has no checkpoint anchor: its only
+        # reorg floor is whatever finality it happens to observe locally. That
+        # is a legitimate mode for development, not for a mainnet validator, so
+        # say so at error level rather than silently running unanchored.
+        logger.error('No signed network manifest configured (--manifest/--manifest-keyring): '
+                     'this node has no checkpoint anchor and will trust only the finality '
+                     'it observes itself')
+
     logger.debug("=====================================================================================")
 
     config.create_path(config.user.wallet_dir)
