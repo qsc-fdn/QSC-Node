@@ -18,21 +18,20 @@ SRC = Path(__file__).resolve().parents[1] / 'src'
 # (importer prefix, forbidden prefixes, why)
 LAYER_RULES = [
     ('qsc.generated', ['qsc.core', 'qsc.crypto', 'qsc.services', 'qsc.daemon',
-                       'qsc.proxy', 'qsc.network_manifest', 'qsc.cli', 'qsc.main',
-                       'qsc.dashboard'],
+                       'qsc.proxy', 'qsc.network_manifest', 'qsc.cli', 'qsc.main'],
      'generated protobuf stubs are a leaf; they must not depend on project code'),
     ('qsc.crypto', ['qsc.core', 'qsc.services', 'qsc.daemon', 'qsc.proxy', 'qsc.cli',
-                    'qsc.main', 'qsc.dashboard'],
+                    'qsc.main'],
      'cryptography primitives must not depend on node, storage or API code'),
-    ('qsc.core', ['qsc.cli', 'qsc.daemon', 'qsc.dashboard', 'qsc.services', 'qsc.proxy',
+    ('qsc.core', ['qsc.cli', 'qsc.daemon', 'qsc.services', 'qsc.proxy',
                   'qsc.main', 'qsc.deploy'],
      'the core package must never import the application layer'),
     ('qsc.core.txs', ['qsc.core.p2p', 'qsc.core.processors', 'qsc.services',
-                      'qsc.daemon', 'qsc.proxy', 'qsc.cli', 'qsc.dashboard'],
+                      'qsc.daemon', 'qsc.proxy', 'qsc.cli'],
      'transaction types must stay independent of networking, services and the app'),
-    ('qsc.daemon', ['qsc.cli', 'qsc.dashboard', 'qsc.main'],
+    ('qsc.daemon', ['qsc.cli', 'qsc.main'],
      'the wallet daemon is a standalone entry point'),
-    ('qsc.proxy', ['qsc.daemon', 'qsc.cli', 'qsc.dashboard', 'qsc.main', 'qsc.services'],
+    ('qsc.proxy', ['qsc.daemon', 'qsc.cli', 'qsc.main', 'qsc.services'],
      'the proxy only speaks gRPC/core, not other entry points'),
 ]
 

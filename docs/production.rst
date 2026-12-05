@@ -131,10 +131,11 @@ All gRPC servers expose the standard ``grpc.health.v1`` health service.
 The Compose healthcheck probes ``qsc.PublicAPI``; use the same service name
 for load balancers and orchestration checks.
 
-For local testing, ``qsc-dashboard`` serves a read-only HTML/JSON view of the
-public API. Keep it bound to loopback and do not use it as a public status page.
-Wallet creation is disabled by default; use ``--allow-wallet-create`` only on a
-trusted local machine and back up the generated wallet file offline.
+For local testing, the separate ``QSC_explorer`` project serves a read-only
+HTML/JSON view of the public API. Keep it bound to loopback and do not use it as
+a public status page. Wallet creation is disabled by default; use
+``--allow-wallet-create`` only on a trusted local machine and back up the
+generated wallet file offline.
 
 Enable metrics with::
 

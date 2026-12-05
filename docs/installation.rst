@@ -22,7 +22,6 @@ This installs the following console scripts:
 * ``qsc-walletd`` — wallet daemon (wallet-as-a-service)
 * ``qsc-grpcproxy`` — gRPC/JSON-RPC proxy
 * ``qsc-deploy`` — cross-platform Docker node lifecycle helper
-* ``qsc-dashboard`` — read-only local web dashboard for node statistics
 
 Installing dependencies manually
 --------------------------------

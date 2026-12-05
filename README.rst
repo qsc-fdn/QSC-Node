@@ -116,23 +116,17 @@ Start the wallet daemon::
 
     qsc-walletd
 
-Node dashboard
---------------
+Node explorer
+-------------
 
-For testing, start the read-only web dashboard against a running node::
+The read-only web explorer is a separate project (``QSC_explorer``)::
 
-    qsc-dashboard --rpc-port 19009 --port 8080
+    qsc-explorer --rpc-port 19009 --port 8080
 
-Open ``http://127.0.0.1:8080``. Tabs show Status, Blocks, Transactions,
-Unconfirmed, Rich list, Peers and Wallet lookup. The status view includes
-height, difficulty, hash rate, block time, finality, supply and SVG charts;
-``/api/stats`` returns JSON. Wallet creation is opt-in:
-
-    qsc-dashboard --allow-wallet-create --wallet-dir ~/.qsc-dashboard-wallets
-
-Secrets are never displayed in the browser; back up the wallet file and
-passphrase offline. The dashboard binds to loopback by default; do not expose it
-publicly without authentication and TLS.
+It reads the public gRPC API and shows status, blocks, transactions,
+unconfirmed transactions, the rich list, peers and wallet lookup, plus a JSON
+view at ``/api/stats``. See ``QSC_explorer/README.md`` for its inventory,
+wallet-creation and deployment options.
 
 Tokenomics
 ----------

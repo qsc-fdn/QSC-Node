@@ -108,7 +108,7 @@ direction are a defect.
 
 .. code-block:: text
 
-    app        qsc.app            composition root: node, miner, main, cli, dashboard, walletd
+    app        qsc.app            composition root: node, miner, main, cli, walletd
     rpc        qsc.rpc            gRPC services + proxy (protobuf <-> use cases)
     query      qsc.query          read models for APIs (address/tx/block/token views)
     net        qsc.net            p2p protocol, peers, handshake, sync, compact blocks, manifest
@@ -170,7 +170,7 @@ Package contracts
      - foundation, domain, query, consensus (submit only), mempool
      - generated services
    * - ``qsc.app``
-     - process lifecycle, wiring, mining loop, CLI, dashboard, walletd
+     - process lifecycle, wiring, mining loop, CLI, walletd
      - everything
      - entry points only
 
