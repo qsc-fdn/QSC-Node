@@ -307,7 +307,8 @@ def main():
 
     logger.info('QSC blockchain ledger %s', config.dev.version)
     if config.user.mining_enabled:
-        logger.info('Block production (PoS proposer) address %s', 'q' + bin2hstr(mining_address))
+        logger.info('Block reward address %s (proposer key is the staked validator)',
+                    'q' + bin2hstr(mining_address))
 
     elif args.mining_address:
         logger.warning('Mining is not enabled but you sent some "mining related" param via CLI')

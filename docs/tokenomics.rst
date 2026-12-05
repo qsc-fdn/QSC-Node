@@ -140,6 +140,13 @@ proposal eligibility always requires ``MIN_STAKE``. Genesis
 ``staked_balance`` entries (``--stake-file``) pre-stake a Mode-1 set from block
 0.
 
+The coinbase pays the node's configured mining/reward address
+(``--miningAddress``), which may be different from the staked proposer. If that
+address holds less than ``MIN_STAKE``, its proposer share is added to its
+``pending_reward`` pool and auto-staked when the pool reaches ``MIN_STAKE``
+(Mode 2). The proposer node still needs a staked validator key to produce
+blocks; only the reward destination may be below the bond.
+
 Staking economics
 ~~~~~~~~~~~~~~~~~
 
