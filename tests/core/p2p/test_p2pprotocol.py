@@ -156,11 +156,23 @@ class TestP2PProtocol(TestCase):
         self.channel.transport.write.assert_called_with(b'ciphertext')
 
     @patch('qsc.core.p2p.p2pprotocol.logger', autospec=True)
-    def test_pq_fallback_required_bans_channel(self, _logger):
+    def test_pq_fallback_required_drops_channel_without_plaintext(self, _logger):
+        """A peer that does not negotiate PQ must not get a plaintext session.
+
+        The connection is dropped rather than banned: a ban lasts ban_minutes,
+        which used to lock a restarted peer out of the mesh long after it was
+        healthy again. What matters is that no plaintext fallback happens.
+        """
         self.channel._pq_pending = True
-        with patch.object(config.user, 'p2p_pq_required', True):
+        self.channel._pq_secure = False
+        with patch.object(config.user, 'p2p_pq_required', True), \
+                patch.object(self.channel, 'loseConnection') as lose_connection:
             self.channel._pq_fallback()
-        self.channel.peer_manager.ban_channel.assert_called_once_with(self.channel)
+        lose_connection.assert_called_once_with()
+        self.channel.peer_manager.ban_channel.assert_not_called()
+        # Still pending and still insecure: _finish_pq(False) was never reached.
+        self.assertTrue(self.channel._pq_pending)
+        self.assertFalse(self.channel._pq_secure)
 
     @patch('qsc.core.p2p.p2pprotocol.logger', autospec=True)
     def test_pq_fallback_optional_switches_to_plaintext(self, _logger):
