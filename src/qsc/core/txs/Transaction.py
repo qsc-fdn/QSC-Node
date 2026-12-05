@@ -8,7 +8,9 @@ from math import log, floor
 from google.protobuf.json_format import MessageToJson, Parse
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
-from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature as slhdsa_validate_signature, SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE
+from qsc.crypto.slhdsa import (is_slhdsa_pk, scheme_from_public_key,
+                               validate_signature as slhdsa_validate_signature,
+                               SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE)
 
 from qsc.core import chainid, config, key_rotation
 from qsc.core.State import State
@@ -35,6 +37,7 @@ CODEMAP = {
     'withdraw_stake': 13,
     'slash': 14,
     'register_validator': 15,
+    'policy_update': 16,
 }
 
 
@@ -400,6 +403,31 @@ class Transaction(object, metaclass=ABCMeta):
                 logger.warning('subtype: %s', self.type)
                 return False
 
+        if not self._scheme_allowed(state_container):
+            return False
+
+        return True
+
+    def _scheme_allowed(self, state_container: StateContainer) -> bool:
+        """False when the transaction's scheme is disabled at this height (§5).
+
+        Checked here rather than in ``validate_or_raise`` because the lookup needs
+        the block height and the parent-root record, which only ``validate_all``
+        has. Historical blocks keep validating forever: the value is read at the
+        height being validated.
+        """
+        scheme = scheme_from_public_key(self.PK)
+        if scheme is None:
+            return True
+        record = getattr(state_container, 'policy_record', None)
+        if record is None:
+            return True
+        from qsc.core import policy
+        if policy.is_scheme_disabled(record, scheme, state_container.block_number):
+            logger.warning('signature scheme %s is disabled at height %s',
+                           scheme, state_container.block_number)
+            logger.warning('invalid tx %s', bin2hstr(self.txhash))
+            return False
         return True
 
     def _is_final_sweep(self, state_container: StateContainer) -> bool:

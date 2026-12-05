@@ -44,6 +44,7 @@ from qsc.core.state_commitment import (account_value_overlay, address_key, build
                                         root_for_container)
 from qsc.core.network_history import allows_duplicate_coinbase
 from qsc.core.state_tree import ContentAddressedStateTree
+from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value, record_rule
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_value
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core import pos
@@ -200,6 +201,41 @@ class ChainManager:
             self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), None)
         else:
             self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
+
+    def get_policy(self):
+        """Policy record from the live state DB (empty record = defaults in force)."""
+        return self._state.get_policy()
+
+    def get_policy_at(self, height: int):
+        """Policy record as committed at the canonical block ``height``."""
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            return policy_from_value(b'')
+        return self.get_policy_at_hash(block.headerhash)
+
+    def get_policy_at_hash(self, headerhash: bytes):
+        """Policy record as committed at a specific block's state root."""
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return policy_from_value(b'')
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(POLICY_ADDRESS))
+        except (KeyError, ValueError):
+            return policy_from_value(b'')
+        return policy_from_value(proof.get('value'))
+
+    def _commit_policy(self, state_container):
+        record = getattr(state_container, 'policy_record', None)
+        if record is None or not (record.revision or len(record.active) or len(record.scheduled)):
+            self._state_tree.update(address_key(POLICY_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(POLICY_ADDRESS), policy_value(record))
+
+    def approval_rule_in_force(self, state_container):
+        """Rule a policy update is judged by: the record's, else the bootstrap."""
+        record = getattr(state_container, 'policy_record', None)
+        return record_rule(record, int(pos.MIN_STAKE))
 
     def get_unbonding_height(self, address: bytes) -> int:
         with self.lock:
@@ -711,6 +747,7 @@ class ChainManager:
             state_container.paginated_tx_hash.put_paginated_data(None)
             AddressState.put_addresses_state(self._state, state_container.addresses_state)
             self._state.put_validator_registry(state_container.validator_registry)
+            self._state.put_policy(state_container.policy_record)
             state_container.paginated_bitfield.put_addresses_bitfield(None)
             TransactionMetadata.update_tx_metadata(self._state, genesis_block, None)
             # Supply is written from the per-block accounting, not from the
@@ -1447,18 +1484,26 @@ class ChainManager:
             logger.warning("Failed to get state mainchain for coinbase_tx")
             return None
 
-        return StateContainer(addresses_state,
-                              tokens,
-                              slaves,
-                              lattice_pk,
-                              multi_sig_spend_txs,
-                              votes_stats,
-                              block_number,
-                              self._state.total_coin_supply,
-                              dev_config,
-                              write_access,
-                              self._state._db,
-                              batch)
+        container = StateContainer(addresses_state,
+                                   tokens,
+                                   slaves,
+                                   lattice_pk,
+                                   multi_sig_spend_txs,
+                                   votes_stats,
+                                   block_number,
+                                   self._state.total_coin_supply,
+                                   dev_config,
+                                   write_access,
+                                   self._state._db,
+                                   batch)
+        # Approval weight is read at the parent's committed root, never from the
+        # live DB, so a fork is judged against its own parent (design §4.3).
+        parent = self._last_block
+        parent_hash = bytes(parent.headerhash) if parent is not None else None
+        if parent_hash is not None and self._state_tree is not None:
+            container.stake_lookup = (
+                lambda address: self.get_staked_balance_at_hash(parent_hash, address))
+        return container
 
     def update_state_container(self,
                                tx: Transaction,
@@ -1615,6 +1660,7 @@ class ChainManager:
             if is_committed_address(address):
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
+        self._commit_policy(state_container)
         computed_root = self._state_tree.root
         if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
             self._state_tree.rollback()
@@ -1625,6 +1671,7 @@ class ChainManager:
         self._state_tree.commit()
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
+        self._state.put_policy(state_container.policy_record, batch)
         state_container.paginated_tx_hash.put_paginated_data(batch)
 
         state_container.paginated_lattice_pk.put_paginated_data(batch)
@@ -1767,6 +1814,7 @@ class ChainManager:
             if is_committed_address(address):
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
+        self._commit_policy(state_container)
         computed_root = self._state_tree.root
         parent = Block.get_block(self._state, block.prev_headerhash)
         parent_root = bytes(parent.blockheader.state_root) if parent else None
@@ -1778,6 +1826,7 @@ class ChainManager:
         self._state_tree.commit()
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
+        self._state.put_policy(state_container.policy_record, batch)
         if not state_container.paginated_tx_hash.put_paginated_data(batch):
             logger.warning("Failed Revert Addresses Transaction Hashes")
             return False

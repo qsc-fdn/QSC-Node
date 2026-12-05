@@ -479,6 +479,28 @@ class PublicAPIService(PublicAPIServicer):
         return answer
 
     @GrpcExceptionWrapper(qsc_pb2.GetLatestDataResp)
+    def GetPolicy(self, request: qsc_pb2.GetPolicyReq, context) -> qsc_pb2.GetPolicyResp:
+        """Read-only view of the committed policy record (governance §6).
+
+        An absent record is reported as ``present=false`` with an empty record:
+        the compiled defaults are in force, and that is not an error.
+        """
+        height = int(getattr(request, 'height', 0) or 0)
+        response = qsc_pb2.GetPolicyResp()
+        if height:
+            response.height = height
+            record = self.qrlnode.get_policy_at(height)
+        else:
+            response.height = self.qrlnode.block_height
+            record = self.qrlnode.get_policy()
+        if record.revision or len(record.active) or len(record.scheduled):
+            response.present = True
+            response.policy.CopyFrom(record)
+        from qsc.core import policy as policy_module, pos
+        response.rule_in_force.CopyFrom(
+            policy_module.record_rule(record, int(pos.MIN_STAKE)))
+        return response
+
     def GetLatestData(self, request: qsc_pb2.GetLatestDataReq, context) -> qsc_pb2.GetLatestDataResp:
         logger.debug("[PublicAPI] GetLatestData")
         if self._block_rate_limited(context):
@@ -721,6 +743,8 @@ class PublicAPIService(PublicAPIServicer):
         response.done = page['done']
         if page.get('validator_registry'):
             response.validator_registry = bytes.fromhex(page['validator_registry'])
+        if page.get('policy'):
+            response.policy = bytes.fromhex(page['policy'])
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetTotalBalanceResp)

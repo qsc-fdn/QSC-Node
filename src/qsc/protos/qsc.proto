@@ -95,6 +95,14 @@ service PublicAPI
       };
     };
 
+    // Read-only view of the committed policy record (governance design §6).
+    // An absent record means the compiled defaults are in force.
+    rpc GetPolicy(GetPolicyReq) returns (GetPolicyResp) {
+      option (google.api.http) = {
+        get: "/policy"
+      };
+    };
+
     rpc GetLatestData(GetLatestDataReq) returns (GetLatestDataResp) {
       option (google.api.http) = {
         get: "/latest-data"
@@ -731,6 +739,7 @@ message GetStateSnapshotResp {
     bytes next_after = 6;
     bool done = 7;
     bytes validator_registry = 8;  // raw on-chain validator registry (first page only)
+    bytes policy = 9;              // raw committed policy leaf (first page only)
 }
 
 message GetBalanceReq {
@@ -1070,6 +1079,7 @@ message Transaction {
         WithdrawStake withdraw_stake = 21;
         Slash slash = 22;
         RegisterValidator register_validator = 23;
+        PolicyUpdate policy_update = 24;
     }
 
     //////////
@@ -1345,6 +1355,75 @@ message ValidatorRegistryEntry {
 
 message ValidatorRegistry {
     repeated ValidatorRegistryEntry entries = 1;
+}
+
+//////////
+// On-chain governance policy (docs/governance-design.md).
+//
+// The record is committed verbatim under one reserved address, so the whole
+// policy is atomic in the state root. Values are opaque to the node: each
+// namespace's reader decodes them next to its enforcement point.
+//////////
+
+message PolicyEntry {
+    string namespace = 1;       // 'consensus.signature_schemes'
+    string key = 2;             // 'ml_dsa_44'
+    bytes value = 3;            // opaque; decoded by the namespace reader
+    uint64 effective_height = 4;
+    uint64 expiry_height = 5;   // 0 = no expiry
+    bytes tx_hash = 6;          // provenance: the update that scheduled it
+}
+
+message ApprovalRule {
+    string kind = 1;            // 'stake_weighted'
+    uint64 threshold_num = 2;   // 2
+    uint64 threshold_den = 3;   // 3 => strictly more than 2/3 of weight
+    uint64 min_stake = 4;       // approver eligibility floor
+    repeated bytes extra_approvers = 5;
+    // Addresses allowed to submit a policy_update. Empty = any payer (the
+    // bootstrap default); validators still supply the approval weight.
+    repeated bytes proposers = 6;
+}
+
+message PolicyRecord {
+    uint64 revision = 1;               // increments on every accepted update
+    repeated PolicyEntry active = 2;    // value in force now
+    repeated PolicyEntry scheduled = 3; // changes waiting for their height
+    ApprovalRule approval = 4;          // bootstrap rule when absent
+}
+
+message PolicyChange {
+    string key = 1;
+    bytes value = 2;
+}
+
+message PolicyApproval {
+    bytes public_key = 1;   // a registered validator's proposer key
+    string algorithm = 2;   // must match the registry entry
+    bytes signature = 3;    // over the canonical approval digest
+}
+
+message PolicyUpdate {
+    string namespace = 1;
+    repeated PolicyChange changes = 2;   // at most 16
+    uint64 effective_height = 3;
+    uint64 expiry_height = 4;
+    string description = 5;              // audit string, not interpreted
+    repeated PolicyApproval approvals = 6;
+}
+
+message GetPolicyReq {
+    uint64 height = 1;  // 0 = the tip
+}
+
+message GetPolicyResp {
+    uint64 height = 1;  // height the record was read at
+    bool present = 2;
+    PolicyRecord policy = 3;
+    // The rule actually enforced at that height: the record's, else the compiled
+    // bootstrap (including any configured proposer allowlist). Clients need this
+    // to answer "may this account propose?" before a record exists.
+    ApprovalRule rule_in_force = 4;
 }
 
 message NodeHeaderHash {

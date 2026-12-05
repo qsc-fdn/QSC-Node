@@ -5,6 +5,7 @@ from typing import Optional
 
 from qsc.core import config
 from qsc.core.misc import logger, db
+from qsc.core.policy import POLICY_ADDRESS, empty_record, policy_from_value, policy_value
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS
 from qsc.generated import qsc_pb2, qscstateinfo_pb2
 
@@ -190,6 +191,47 @@ class State:
         else:
             self._db.put_raw(POS_REGISTRY_ADDRESS,
                              pbdata.SerializeToString(deterministic=True), batch)
+
+    def get_policy(self) -> qsc_pb2.PolicyRecord:
+        """The committed policy record, or an empty one when none was ever written."""
+        try:
+            return policy_from_value(bytes(self._db.get_raw(POLICY_ADDRESS)))
+        except KeyError:
+            return empty_record()
+        except Exception as e:
+            logger.error('Exception in get_policy')
+            logger.exception(e)
+            return empty_record()
+
+    def put_policy(self, record, batch=None):
+        if record is None or not (record.revision or len(record.active) or len(record.scheduled)):
+            self._db.delete(POLICY_ADDRESS, batch)
+        else:
+            self._db.put_raw(POLICY_ADDRESS, policy_value(record), batch)
+
+    # Undo journal for policy updates: the previous record bytes, keyed by the
+    # updating transaction. Non-consensus auxiliary state (it is never committed
+    # to the tree), written in the same batch as the update so a reorg can restore
+    # the exact prior record.
+    @staticmethod
+    def policy_undo_key(tx_hash: bytes) -> bytes:
+        return b'policy_undo_' + bytes(tx_hash)
+
+    def get_policy_undo(self, tx_hash: bytes) -> Optional[bytes]:
+        try:
+            return bytes(self._db.get_raw(self.policy_undo_key(tx_hash)))
+        except KeyError:
+            return None
+
+    def put_policy_undo(self, tx_hash: bytes, raw: Optional[bytes], batch=None):
+        key = self.policy_undo_key(tx_hash)
+        if raw:
+            self._db.put_raw(key, bytes(raw), batch)
+        else:
+            self._db.delete(key, batch)
+
+    def delete_policy_undo(self, tx_hash: bytes, batch=None):
+        self._db.delete(self.policy_undo_key(tx_hash), batch)
 
     def get_fork_state(self) -> Optional[qscstateinfo_pb2.ForkState]:
         try:
