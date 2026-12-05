@@ -113,6 +113,67 @@ class TestLiveStakeWeights(TestCase):
         self.assertIsNone(live_stake_weights(chain, pos.LIVE_SET_ACTIVATION_HEIGHT + 1, weights))
 
 
+class TestProposalRounds(TestCase):
+    """Fallback proposer rounds: one offline validator must not stop the chain."""
+
+    def setUp(self):
+        self.stakes = {'a': 100, 'b': 100, 'c': 100, 'd': 100}
+        self.addresses = {key: bytes([index + 1]) * 32
+                          for index, key in enumerate(self.stakes)}
+        self.validators = active_validators(self.stakes, self.addresses, min_stake=1)
+        self.parent = bytes([9]) * 32
+
+    def test_round_zero_is_unchanged(self):
+        # Every block produced before the rule existed is round 0; its proposer
+        # must still be the same validator, or history stops validating.
+        for height in (1, 100, 5999, 6000, 20000):
+            self.assertEqual(select_proposer(self.validators, height, self.parent, b'e'),
+                             select_proposer(self.validators, height, self.parent, b'e',
+                                             round_number=0))
+
+    def test_each_round_selects_deterministically(self):
+        for height in (6000, 6001, 6010):
+            for round_number in range(0, pos.MAX_PROPOSAL_ROUND + 1):
+                first = select_proposer(self.validators, height, self.parent, b'e',
+                                        round_number=round_number)
+                second = select_proposer(self.validators, height, self.parent, b'e',
+                                         round_number=round_number)
+                self.assertEqual(first, second)
+
+    def test_fallback_reaches_a_different_validator(self):
+        # The whole point: when the round-0 signer is silent, later rounds give
+        # the height to someone else instead of nobody.
+        fallbacks = 0
+        heights = range(6000, 6060)
+        for height in heights:
+            scheduled = select_proposer(self.validators, height, self.parent, b'e')
+            substitues = {select_proposer(self.validators, height, self.parent, b'e',
+                                          round_number=round_number).key_id
+                          for round_number in range(1, pos.MAX_PROPOSAL_ROUND + 1)}
+            if substitues - {scheduled.key_id}:
+                fallbacks += 1
+        self.assertGreaterEqual(fallbacks, len(heights) - 2)
+
+    def test_round_is_ignored_before_activation(self):
+        header = types.SimpleNamespace(block_number=pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT - 1,
+                                       extra_nonce=3)
+        self.assertEqual(pos.proposal_round(header), 0)
+
+    def test_round_read_from_header_after_activation(self):
+        header = types.SimpleNamespace(block_number=pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT,
+                                       extra_nonce=2)
+        self.assertEqual(pos.proposal_round(header), 2)
+        header.extra_nonce = 0
+        self.assertEqual(pos.proposal_round(header), 0)
+
+    def test_out_of_range_round_is_rejected(self):
+        header = types.SimpleNamespace(block_number=pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT + 1,
+                                       extra_nonce=pos.MAX_PROPOSAL_ROUND + 1)
+        self.assertEqual(pos.proposal_round(header), -1)
+        header.extra_nonce = 'not-a-number'
+        self.assertEqual(pos.proposal_round(header), -1)
+
+
 class TestProposerSignature(TestCase):
     def test_sign_and_verify_and_tamper(self):
         from qsc.core import pos
