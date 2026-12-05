@@ -153,3 +153,116 @@ class TestFinalityVotes(TestCase):
         replacement.headerhash = b'\x99' * 32
         self.assertIsNone(manager.vote_tip(replacement))
         callback.assert_not_called()
+
+
+class _FakeHeader(object):
+    def __init__(self, state_root=b'', proposer_public_key=b''):
+        self.state_root = state_root
+        self.proposer_public_key = proposer_public_key
+
+
+class _FakeBlock(object):
+    def __init__(self, number, headerhash, prev_headerhash=b'', state_root=b'',
+                 proposer_public_key=b''):
+        self.block_number = number
+        self.headerhash = headerhash
+        self.prev_headerhash = prev_headerhash
+        self.blockheader = _FakeHeader(state_root, proposer_public_key)
+
+
+class _FakeChain(object):
+    """Just enough of ChainManager for FinalityManager._try_finalize."""
+
+    def __init__(self, registry, stakes, blocks, height):
+        self.height = height
+        self._registry = registry
+        self._stakes = stakes
+        self._blocks = blocks
+        self.finalized = (0, b'')
+
+    def get_validator_registry(self):
+        return self._registry
+
+    def get_validator_registry_at(self, height):
+        return self._registry
+
+    def get_validator_registry_at_hash(self, headerhash):
+        return self._registry
+
+    def get_staked_balance_at(self, height, address):
+        return self._stakes.get(bytes(address), 0)
+
+    def get_block_by_number(self, number):
+        return self._blocks.get(int(number))
+
+    def finalized_height(self):
+        return self.finalized[0]
+
+    def set_finalized(self, height, headerhash):
+        self.finalized = (int(height), bytes(headerhash))
+        return True
+
+
+class TestLiveSetSafetyFloor(TestCase):
+    """The live set may relax the denominator, never the >1/3-of-total floor."""
+
+    STAKE = 10_000 * 10 ** 9
+    VALIDATORS = 6
+
+    def _fixture(self, live_key_ids, signer_key_ids):
+        from qsc.core import pos
+        from qsc.crypto.misc import address_from_pk as pk_to_address
+        from qsc.generated import qsc_pb2
+
+        registry = qsc_pb2.ValidatorRegistry()
+        keys = {}
+        stakes = {}
+        for index in range(self.VALIDATORS):
+            key_id = 'v%d' % index
+            # 64 bytes is the SLH-DSA public-key size, which is what
+            # address_from_pk accepts for a stateless PQ key.
+            public_key = bytes([index + 1]) * 64
+            keys[key_id] = public_key
+            entry = registry.entries.add()
+            entry.address = pk_to_address(public_key)
+            entry.public_key = public_key
+            entry.algorithm = 'ed25519'
+            entry.key_id = key_id
+            stakes[bytes(entry.address)] = self.STAKE
+
+        height = pos.LIVE_SET_ACTIVATION_HEIGHT + pos.LIVE_WINDOW_BLOCKS
+        target_hash = b'\xaa' * 32
+        blocks = {}
+        for number in range(height - pos.LIVE_WINDOW_BLOCKS, height):
+            proposer = keys[live_key_ids[(number - height) % len(live_key_ids)]]
+            blocks[number] = _FakeBlock(number, b'\x01' * 32,
+                                        proposer_public_key=proposer)
+        blocks[height] = _FakeBlock(height, target_hash, b'\x02' * 32,
+                                    b'\x03' * 32,
+                                    proposer_public_key=keys[live_key_ids[0]])
+
+        chain = _FakeChain(registry, stakes, blocks, height)
+        manager = FinalityManager(chain, {})
+        # Votes arrive through on_vote in production; the quorum arithmetic is
+        # what this test exercises, so seed the tallies directly.
+        manager._votes[(height, target_hash)] = set(signer_key_ids)
+        return manager, chain, height, target_hash
+
+    def test_minority_of_bonded_stake_cannot_finalize_on_the_live_set(self):
+        # Two of six bonded validators are live and vote: 20k of 60k stake.
+        manager, chain, height, target_hash = self._fixture(['v0', 'v1'], ['v0', 'v1'])
+        self.assertFalse(manager._try_finalize(height, target_hash))
+        self.assertEqual((0, b''), chain.finalized)
+
+    def test_quorum_above_one_third_of_bonded_stake_still_finalizes(self):
+        # A third validator that is not in the live set also signs: 30k of 60k.
+        manager, chain, height, target_hash = self._fixture(['v0', 'v1'],
+                                                           ['v0', 'v1', 'v2'])
+        self.assertTrue(manager._try_finalize(height, target_hash))
+        self.assertEqual((height, target_hash), chain.finalized)
+
+    def test_full_bonded_quorum_finalizes_without_the_live_set(self):
+        manager, chain, height, target_hash = self._fixture(
+            ['v0', 'v1'], ['v0', 'v1', 'v2', 'v3'])
+        self.assertTrue(manager._try_finalize(height, target_hash))
+        self.assertEqual((height, target_hash), chain.finalized)

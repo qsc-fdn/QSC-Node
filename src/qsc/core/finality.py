@@ -583,11 +583,25 @@ class FinalityManager:
                 if live_weights is None:
                     return False
                 live_stake = sum(live_weights.values())
-                if (sum(live_weights.get(signer, 0) for signer in signers) <
-                        (2 * live_stake + 2) // 3):
+                signed_live = sum(live_weights.get(signer, 0) for signer in signers)
+                if signed_live < (2 * live_stake + 2) // 3:
+                    return False
+                # Safety floor. The live set may only relax the *denominator* so
+                # that running validators can still finalize; it must never let a
+                # minority of the total bonded stake finalize. Without this a
+                # small cartel could shrink the set by suppressing other
+                # validators' blocks (or by exploiting a stalled proposer) and
+                # then finalize on its own. Votes from validators outside the
+                # live set still count towards this floor, so a partition that
+                # leaves a genuine supermajority voting is unaffected.
+                if signed_stake * 3 <= total_stake:
+                    logger.warning('Refusing to finalize #%s on the live set: %d of %d '
+                                   'bonded stake signed (needs more than one third)',
+                                   height, signed_stake, total_stake)
                     return False
                 logger.info('Finalizing #%s against the live set: %d of %d bonded '
-                            'validators active', height, len(live_weights), len(weights))
+                            'validators active, %d of %d bonded stake signing',
+                            height, len(live_weights), len(weights), signed_stake, total_stake)
         elif self._uses_registry_keyring:
             # Registered validators with no bond can never finalize: a count
             # quorum over an open registry lets unbacked keys take the chain.
