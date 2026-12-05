@@ -22,22 +22,29 @@
 # After a successful rollout the image is pruned from Artifact Registry so
 # free-tier storage stays at $0. Use --keep-image to retain it.
 #
+# The explorer is its own project (QSC_explorer, tools/deploy_explorer.sh); this
+# script only builds and rolls out node containers.
+#
 # Everything is overridable via the environment (see usage).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT="${QSC_GCP_PROJECT:-your-gcp-project-id}"
+# Account-specific values (project, VM, hosts, key path) live in deploy/host.env,
+# which is untracked: nothing that identifies the account is committed.
+if [ -f "$REPO/deploy/host.env" ]; then
+  set -a; . "$REPO/deploy/host.env"; set +a
+fi
+PROJECT="${QSC_GCP_PROJECT:-}"
 ZONE="${QSC_GCP_ZONE:-us-central1-a}"
-GCP_VM="${QSC_GCP_VM:-your-vm-name}"
-GCP_VM_IP="${QSC_GCP_VM_IP:-203.0.113.20}"
+GCP_VM="${QSC_GCP_VM:-}"
+GCP_VM_IP="${QSC_GCP_VM_IP:-}"
 IMAGE="${QSC_IMAGE:-us-central1-docker.pkg.dev/$PROJECT/qsc/qsc-node:mainnet}"
-ORACLE_HOST="${QSC_ORACLE_HOST:-203.0.113.30}"
+ORACLE_HOST="${QSC_ORACLE_HOST:-}"
 ORACLE_USER="${QSC_ORACLE_USER:-opc}"
-ORACLE_KEY="${QSC_ORACLE_KEY:-$HOME/.ssh/your-oracle-key}"
+ORACLE_KEY="${QSC_ORACLE_KEY:-}"
 NET_DIR="${QSC_NET_DIR:-$HOME/.qsc-mainnet-validators}"
 DIALER="${QSC_DIALER:-node-b}"
 PY="${QSC_NET_PYTHON:-$HOME/.qsc-longtest/venv/bin/python}"
-NODES_FILE="${QSC_NODES_FILE:-$REPO/deploy/nodes.yml}"
 
 # Cloud P2P endpoints added to the local dialer's peer_list.
 CLOUD_ENDPOINTS=("$GCP_VM_IP:19001" "$ORACLE_HOST:19001")
@@ -46,6 +53,11 @@ RUN_ENV=(-e QSC_NETWORK=mainnet -e QSC_DIR=/data -e QSC_LOG_JSON=1 -e QSC_METRIC
 
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+if [ -z "$PROJECT" ] || [ -z "$GCP_VM" ] || [ -z "$GCP_VM_IP" ] || \
+   [ -z "$ORACLE_HOST" ] || [ -z "$ORACLE_KEY" ]; then
+  die "missing account values: write $REPO/deploy/host.env (see docs/cloud-node-deployment.md)"
+fi
 
 usage() { awk 'NR>1 && /^set -euo/{exit} NR>1{sub(/^# ?/,""); print}' "${BASH_SOURCE[0]}"; }
 
@@ -100,49 +112,19 @@ update_oracle() {
     "sudo -n podman login -u oauth2accesstoken --password-stdin us-central1-docker.pkg.dev" >/dev/null
   oracle_ssh "set -e
 sudo -n podman pull $IMAGE >/dev/null
+# The explorer shares the old network namespace and this image no longer carries
+# it; QSC_explorer/tools/deploy_explorer.sh recreates it after a node update.
 sudo -n podman rm -f qsc-explorer >/dev/null 2>&1 || true
 sudo -n podman rm -f qsc-node >/dev/null 2>&1 || true
 sudo -n sh -c 'printf \"{}\n\" > /var/lib/qsc/banned_peers.qrl' || true
-# 8080 is published here because the explorer shares this container's network
-# namespace (the node's gRPC only listens on 127.0.0.1 inside it).
+# 8080 is published here because the explorer sidecar (QSC_explorer project)
+# shares this container's network namespace (the node's gRPC only listens on
+# 127.0.0.1 inside it).
 sudo -n podman run -d --name qsc-node --restart unless-stopped ${RUN_ENV[*]} \
   -v /var/lib/qsc:/data:Z -p 19001:19001 -p 19009:19009 -p 8080:8080 $IMAGE >/dev/null
 sleep 5
 sudo -n podman ps --format '{{.Image}} {{.Status}}'"
-}
-
-update_explorer() {
-  [ -f "$NODES_FILE" ] || { log "no node inventory ($NODES_FILE); skipping explorer"; return 0; }
-  log "update Oracle explorer"
-  scp -i "$ORACLE_KEY" -o BatchMode=yes "$NODES_FILE" \
-    "$ORACLE_USER@$ORACLE_HOST:/tmp/qsc-nodes.yml" >/dev/null
-  scp -i "$ORACLE_KEY" -o BatchMode=yes "$REPO/tools/qsc_explorer_reconcile.sh" \
-    "$ORACLE_USER@$ORACLE_HOST:/tmp/qsc-explorer-reconcile" >/dev/null
-  oracle_ssh "set -e
-sudo -n install -m 755 /tmp/qsc-explorer-reconcile /usr/local/bin/qsc-explorer-reconcile
-printf '%s\n' '* * * * * root /usr/local/bin/qsc-explorer-reconcile' | sudo -n tee /etc/cron.d/qsc-explorer-reconcile >/dev/null
-sudo -n chmod 644 /etc/cron.d/qsc-explorer-reconcile
-sudo -n systemctl enable --now crond >/dev/null 2>&1 || true
-sudo -n cp /var/lib/qsc/config.yml /etc/qsc-explorer-config.yml
-sudo -n chmod 644 /etc/qsc-explorer-config.yml
-sudo -n mv /tmp/qsc-nodes.yml /etc/qsc-nodes.yml
-sudo -n podman rm -f qsc-explorer >/dev/null 2>&1 || true
-# The explorer must share the node's netns (gRPC is loopback-only there), so a
-# node restart that recreates the namespace strands it; qsc_explorer_reconcile.sh
-# (installed into cron below) restarts the explorer when that happens.
-# k8s-file keeps stdout so a dashboard crash leaves a traceback.
-sudo -n podman run -d --name qsc-explorer --restart unless-stopped \
-  --network container:qsc-node --log-driver k8s-file \
-  -e PYTHONUNBUFFERED=1 \
-  -e QSC_NODES_PUSH_TOKEN="${QSC_NODES_PUSH_TOKEN:-}" \
-  -v /etc/qsc-explorer-config.yml:/config.yml:ro,Z \
-  -v /etc/qsc-nodes.yml:/nodes.yml:ro,Z \
-  --entrypoint /usr/local/bin/python $IMAGE \
-  -m qsc.dashboard --rpc-host 127.0.0.1 --rpc-port 19009 \
-    --config /config.yml --nodes /nodes.yml --allow-wallet-create \
-    --bind 0.0.0.0 --port 8080 >/dev/null
-sleep 4
-sudo -n podman ps --format '{{.Names}} {{.Status}}' | grep qsc-explorer || true"
+  log "explorer: redeploy with QSC_explorer/tools/deploy_explorer.sh (it shares the node's netns)"
 }
 
 ensure_cloud_peers() {
@@ -189,9 +171,6 @@ show_status() {
   log "cloud nodes"
   gcp_ssh "sudo docker ps --format '  e {{.Image}} {{.Status}}'; sudo docker logs --tail 60 qsc-node 2>&1 | grep -a 'Finalized block' | tail -1 || true" || true
   oracle_ssh "sudo -n podman ps --format '  f {{.Image}} {{.Status}}'; sudo -n grep -a 'Finalized block' /var/lib/qsc/qsc.log | tail -1 || true" || true
-  log "cloud explorer"
-  curl -s --max-time 10 -o /dev/null -w '  http://%{remote_ip}:8080/ -> %{http_code}\n' \
-    "http://$ORACLE_HOST:8080/" || log "  explorer not answering on $ORACLE_HOST:8080"
 }
 
 cmd="${1:-help}"; shift || true
@@ -212,10 +191,10 @@ case "$cmd" in
   restart-local) restart_local; show_status ;;
   update)
     case "$target" in
-      all)    [ "$do_build" = 1 ] && build_image; update_gcp; update_oracle; update_explorer; ensure_cloud_peers; restart_local; prune_image ;;
-      cloud)  [ "$do_build" = 1 ] && build_image; update_gcp; update_oracle; update_explorer; prune_image ;;
+      all)    [ "$do_build" = 1 ] && build_image; update_gcp; update_oracle; ensure_cloud_peers; restart_local; prune_image ;;
+      cloud)  [ "$do_build" = 1 ] && build_image; update_gcp; update_oracle; prune_image ;;
       gcp)    [ "$do_build" = 1 ] && build_image; update_gcp; prune_image ;;
-      oracle) [ "$do_build" = 1 ] && build_image; update_oracle; update_explorer; prune_image ;;
+      oracle) [ "$do_build" = 1 ] && build_image; update_oracle; prune_image ;;
       local)  restart_local ;;
       *) die "invalid --target: $target" ;;
     esac

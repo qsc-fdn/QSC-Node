@@ -73,9 +73,9 @@ The script:
 * creates the P2P firewall rule ``qsc-p2p-net`` (tcp ``19001``) on the VM's
   **actual** VPC — a rule created on the default network is silently ignored when
   the VM lives on another network such as ``qsc-net``;
-* mounts the **current** ``src/qsc/core/genesis.yml`` into the node dir, because
-  the genesis packaged in a prebuilt image can be stale and then fails with a
-  genesis state-root mismatch;
+* copies the operator's cached genesis (``~/.qsc/genesis.pb``, override with
+  ``GENESIS_PB``) into the node dir: the image ships no genesis, and a cloud
+  node cannot fetch one because the local cluster is behind NAT;
 * ships the validator keyring so a follower tracks finality;
 * forces secret key files to mode ``0600`` (``load_signing_key`` rejects anything
   group/other readable);
@@ -93,7 +93,7 @@ running local validator's ``peer_list`` and restarting that validator:
 
     peer_list:
       - 127.0.0.1:19101
-      - 203.0.113.20:19001   # cloud node
+      - $QSC_GCP_VM_IP:19001   # cloud node
 
 Environment overrides: ``PROJECT``, ``ZONE``, ``VM``, ``NETWORK``, ``IMAGE``,
 ``CLUSTER``, ``VALIDATORS_DIR``, ``API_HOST``.

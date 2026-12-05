@@ -9,7 +9,7 @@ SHA2-256s simple while the browser signer is FIPS-205 SLH-DSA).
 Example:
   python tools/slh_transfer.py --wallet ~/wallet.json \
       --to Qrecipient... --amount 0.5 \
-      --dashboard http://203.0.113.30:8080
+      --dashboard http://$QSC_ORACLE_HOST:8080
 """
 import argparse
 import getpass
