@@ -223,6 +223,23 @@ class P2PFactory(ServerFactory):
     def get_connected_peer_addrs(self):
         return set([peer.peer.full_address for peer in self._peer_connections])
 
+    def get_connected_peer_endpoints(self):
+        """Every address a connected peer is reachable on.
+
+        peer.full_address carries the inbound socket's ephemeral source port, so
+        a peer that dialled us never matches its configured host:public_port in
+        peer_list. Including the announced listening address keeps
+        monitor_connections from re-dialling a peer it is already connected to on
+        every tick, where each redundant handshake competed with the healthy
+        channel and kept replacing it.
+        """
+        endpoints = set()
+        for peer in self._peer_connections:
+            endpoints.add(peer.peer.full_address)
+            if peer.public_port:
+                endpoints.add(peer.ip_public_port)
+        return endpoints
+
     ###################################################
     ###################################################
     ###################################################
@@ -659,20 +676,36 @@ class P2PFactory(ServerFactory):
         logger.debug('Started connecting: %s', connector)
 
 
-    def register_secure_connection(self, channel, fingerprint, connection_key):
+    def register_secure_connection(self, channel, fingerprint, connection_key,
+                                   preferred=True):
+        """Register a completed PQ channel, resolving duplicates per identity.
+
+        ``preferred`` marks the duplicate both ends should keep: the one where
+        the identity with the smaller fingerprint holds the client role. Both
+        ends derive the same answer, so the pair converges on one channel.
+        Comparing per-handshake connection keys alone did not: the key is a hash
+        of that handshake, so a fresh dial could evict a healthy channel at
+        random and the two ends thrashed.
+        """
         existing = self._secured_peers.get(fingerprint)
         if existing is not None and existing[0] is channel:
-            self._secured_peers[fingerprint] = (channel, connection_key)
+            self._secured_peers[fingerprint] = (channel, connection_key, existing[2])
             return True
         if existing is not None and existing[0] not in self._peer_connections:
             del self._secured_peers[fingerprint]
             existing = None
         if existing is None:
-            self._secured_peers[fingerprint] = (channel, connection_key)
+            self._secured_peers[fingerprint] = (channel, connection_key, preferred)
             return True
-        if connection_key < existing[1]:
+        if preferred != existing[2]:
+            keep_new = preferred
+        else:
+            # Same role on both: fall back to the shared handshake hash, which
+            # both ends compute identically.
+            keep_new = connection_key < existing[1]
+        if keep_new:
             logger.info('Replacing duplicate P2P connection from %s', channel.peer)
-            self._secured_peers[fingerprint] = (channel, connection_key)
+            self._secured_peers[fingerprint] = (channel, connection_key, preferred)
             existing[0].loseConnection()
             return True
         logger.info('Closing duplicate P2P connection from %s', channel.peer)
@@ -680,7 +713,7 @@ class P2PFactory(ServerFactory):
         return False
 
     def unregister_secure_connection(self, channel):
-        for fingerprint, (secured_channel, _) in list(self._secured_peers.items()):
+        for fingerprint, (secured_channel, _, _) in list(self._secured_peers.items()):
             if secured_channel is channel:
                 del self._secured_peers[fingerprint]
 
@@ -733,9 +766,7 @@ class P2PFactory(ServerFactory):
             known_peers = self._qsc_node.peer_manager.load_known_peers()
             self._peer_q.extend(known_peers)
 
-        connected_peers_set = set()
-        for conn_protocol in self._peer_connections:
-            connected_peers_set.add(conn_protocol.peer.full_address)
+        connected_peers_set = self.get_connected_peer_endpoints()
 
         for peer_item in config.user.peer_list:
             peer_metadata = IPMetadata.from_full_address(peer_item)
@@ -762,7 +793,7 @@ class P2PFactory(ServerFactory):
             try:
                 addr = IPMetadata.from_full_address(full_address)
 
-                connected_peers = self.get_connected_peer_addrs()
+                connected_peers = self.get_connected_peer_endpoints()
                 should_connect = addr.full_address not in connected_peers
 
                 if should_connect:

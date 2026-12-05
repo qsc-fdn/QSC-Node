@@ -189,7 +189,13 @@ class PublicAPIService(PublicAPIServicer):
         for (path, dirs, files) in os.walk(config.user.data_dir + "/state"):
             for f in files:
                 filename = os.path.join(path, f)
-                response.state_size += os.path.getsize(filename)
+                try:
+                    response.state_size += os.path.getsize(filename)
+                except OSError:
+                    # LevelDB compacts and removes table files while this walk is
+                    # in progress; a file that vanished is not an error and must
+                    # not fail the whole request.
+                    continue
 
         response.state_size_mb = str(response.state_size / (1024 * 1024))
         response.state_size_gb = str(response.state_size / (1024 * 1024 * 1024))

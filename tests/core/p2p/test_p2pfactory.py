@@ -422,6 +422,45 @@ class TestP2PFactory(TestCase):
         self.factory.remove_connection(self.channel_3)
         self.assertNotIn(fingerprint, self.factory._secured_peers)
 
+    def test_duplicate_connections_resolve_on_the_shared_client_role(self, m_reactor, m_logger):
+        """Both ends keep the same duplicate instead of each dropping the other's."""
+        fingerprint = b'peer-fingerprint'
+        self.assertTrue(self.factory.register_secure_connection(
+            self.channel_1, fingerprint, b'9', preferred=True))
+
+        # A duplicate in the losing role is closed even with a smaller hash.
+        self.assertFalse(self.factory.register_secure_connection(
+            self.channel_2, fingerprint, b'1', preferred=False))
+        self.channel_2.loseConnection.assert_called_once_with()
+        self.assertIs(self.factory._secured_peers[fingerprint][0], self.channel_1)
+
+        # Two channels in the same role fall back to the shared handshake hash.
+        self.assertTrue(self.factory.register_secure_connection(
+            self.channel_3, fingerprint, b'8', preferred=True))
+        self.channel_1.loseConnection.assert_called_once_with()
+        self.assertIs(self.factory._secured_peers[fingerprint][0], self.channel_3)
+
+        # And the preferred role still wins over a later dial in the other role.
+        self.assertFalse(self.factory.register_secure_connection(
+            self.channel_1, fingerprint, b'0', preferred=False))
+        self.assertIs(self.factory._secured_peers[fingerprint][0], self.channel_3)
+
+    def test_monitor_connections_does_not_redial_a_peer_on_its_announced_port(self, m_reactor, m_logger):
+        """A peer that dialled us from an ephemeral port is still connected."""
+        for channel, ip, port in ((self.channel_1, '1.1.1.1', 19001),
+                                  (self.channel_2, '2.2.2.2', 19002),
+                                  (self.channel_3, '3.3.3.3', 19003)):
+            channel.public_port = port
+            channel.ip_public_port = '{}:{}'.format(ip, port)
+
+        self.factory.connect_peer = Mock(autospec=P2PFactory.connect_peer)
+        with patch('qsc.core.p2p.p2pfactory.config', autospec=True) as m_config:
+            m_config.user.peer_list = ['1.1.1.1:19001', '2.2.2.2:19002', '3.3.3.3:19003']
+            m_config.user.max_peers_limit = 100
+            self.factory.monitor_connections()
+
+        self.factory.connect_peer.assert_not_called()
+
     def test_broadcast(self, m_reactor, m_logger):
         # broadcast msg_type is qsclegacy_pb2.LegacyMessage
         self.factory.broadcast(qsclegacy_pb2.LegacyMessage.TX, b'1234')

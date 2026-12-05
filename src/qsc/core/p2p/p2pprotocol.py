@@ -292,7 +292,8 @@ class P2PProtocol(Protocol):
             fingerprint = identity_fingerprint(
                 bytes(self._pq_handshake._peer_hello.falcon_pk))
             if not self.factory.register_secure_connection(
-                    self, fingerprint, self._pq_handshake.connection_key()):
+                    self, fingerprint, self._pq_handshake.connection_key(),
+                    preferred=self._preferred_duplicate(fingerprint)):
                 return
             self._pq_channel = PQChannel(self._pq_handshake._send_key,
                                          self._pq_handshake._receive_key,
@@ -307,6 +308,18 @@ class P2PProtocol(Protocol):
         self.send_peer_list()
         self.send_version_request()
         self.send_next()
+
+    def _preferred_duplicate(self, peer_fingerprint: str) -> bool:
+        """Whether this channel is the duplicate both ends should keep.
+
+        Both ends agree on which side holds the client role (the smaller
+        handshake nonce), so they also agree that a channel where the identity
+        with the smaller fingerprint is the client wins. Without a shared
+        preference each end keeps its own duplicate and drops the other's,
+        leaving the pair thrashing.
+        """
+        local = identity_fingerprint(bytes(self._pq_handshake._hello.falcon_pk))
+        return (local < peer_fingerprint) == bool(self._pq_handshake.is_client)
 
     def _send_pq_message(self, func_name, payload):
         if func_name == qsclegacy_pb2.LegacyMessage.PQH:
