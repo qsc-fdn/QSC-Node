@@ -171,6 +171,10 @@ class UserConfig(object):
         self.mining_address = ''
         self.mining_pause = 0  # this will force a sleep (ms) while mining to reduce cpu usage. Only for mocknet
         self.pos_enabled = False
+        # Addresses allowed to submit a policy_update (q-address or hex).
+        # Empty keeps the design bootstrap: any payer may propose; validators
+        # still supply the approval weight.
+        self.foundation_proposer_addresses = []
         # Deprecated and ignored: PoS activation is the protocol constant
         # pos.SIGNED_ACTIVATION_HEIGHT so every node agrees on it.
         self.pos_activation_height = 0

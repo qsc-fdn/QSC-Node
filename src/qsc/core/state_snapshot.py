@@ -20,6 +20,7 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
                                        address_key, build_persistent_tree,
                                        is_committed_address)
 from qsc.core.state_tree import SparseMerkleTree
+from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value
 from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
                                          registry_value)
 from qsc.generated import qsc_pb2
@@ -64,9 +65,9 @@ def committed_addresses(state) -> list:
 
 
 def is_committed_account(address) -> bool:
-    """True for committed spendable accounts (excludes the registry marker)."""
+    """True for committed spendable accounts (excludes reserved markers)."""
     return (is_committed_address(address)
-            and bytes(address) != POS_REGISTRY_ADDRESS)
+            and bytes(address) not in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS))
 
 
 def _registry_snapshot(state) -> dict:
@@ -79,6 +80,18 @@ def _registry_snapshot(state) -> dict:
     if len(reg.entries) == 0:
         return None
     return {'raw': raw.hex(), 'value': registry_value(reg).hex()}
+
+
+def _policy_snapshot(state) -> dict:
+    """Committed policy leaf, or None when no record has ever been written."""
+    try:
+        raw = bytes(state._db.get_raw(POLICY_ADDRESS))
+    except KeyError:
+        return None
+    record = policy_from_value(raw)
+    if not (record.revision or len(record.active) or len(record.scheduled)):
+        return None
+    return {'raw': raw.hex(), 'value': policy_value(record).hex()}
 
 
 def snapshot_account(state, address: bytes) -> dict:
@@ -117,6 +130,8 @@ def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
     if not after:
         registry = _registry_snapshot(state)
         result['validator_registry'] = registry['raw'] if registry else None
+        policy_snapshot = _policy_snapshot(state)
+        result['policy'] = policy_snapshot['raw'] if policy_snapshot else None
     return result
 
 
@@ -135,6 +150,8 @@ def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100
     }
     if not after and snapshot.get('validator_registry'):
         result['validator_registry'] = snapshot['validator_registry']['raw']
+    if not after and snapshot.get('policy'):
+        result['policy'] = snapshot['policy']['raw']
     return result
 
 
@@ -159,6 +176,11 @@ def export_snapshot(state, block) -> dict:
     if registry is not None:
         tree.update(address_key(POS_REGISTRY_ADDRESS), bytes.fromhex(registry['value']))
         snapshot['validator_registry'] = registry
+
+    policy_snapshot = _policy_snapshot(state)
+    if policy_snapshot is not None:
+        tree.update(address_key(POLICY_ADDRESS), bytes.fromhex(policy_snapshot['value']))
+        snapshot['policy'] = policy_snapshot
 
     root = tree.root
     header_root = bytes(block.blockheader.state_root)
@@ -188,6 +210,14 @@ def verify_snapshot(snapshot: dict) -> bytes:
         if registry_value(reg).hex() != registry['value']:
             raise ValueError('validator registry value mismatch')
         tree.update(address_key(POS_REGISTRY_ADDRESS), bytes.fromhex(registry['value']))
+    policy_snapshot = snapshot.get('policy')
+    if policy_snapshot is not None:
+        record = policy_from_value(bytes.fromhex(policy_snapshot['raw']))
+        if not (record.revision or len(record.active) or len(record.scheduled)):
+            raise ValueError('empty policy record in snapshot')
+        if policy_value(record).hex() != policy_snapshot['value']:
+            raise ValueError('policy value mismatch')
+        tree.update(address_key(POLICY_ADDRESS), bytes.fromhex(policy_snapshot['value']))
     root = tree.root
     if root != bytes.fromhex(snapshot['state_root']):
         raise ValueError('snapshot state root mismatch')
@@ -203,6 +233,9 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     registry = snapshot.get('validator_registry')
     if registry is not None:
         state._db.put_raw(POS_REGISTRY_ADDRESS, bytes.fromhex(registry['raw']), batch)
+    policy_snapshot = snapshot.get('policy')
+    if policy_snapshot is not None:
+        state._db.put_raw(POLICY_ADDRESS, bytes.fromhex(policy_snapshot['raw']), batch)
     state._db.put_raw(b'total_coin_supply',
                       int(snapshot['total_coin_supply']).to_bytes(8, 'big', signed=False),
                       batch)
@@ -229,6 +262,7 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
     after = b''
     meta = None
     registry_raw = None
+    policy_raw = None
     pages = 0
     while True:
         pages += 1
@@ -245,6 +279,8 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
             raise ValueError('state changed while downloading the snapshot')
         if not after and response.validator_registry:
             registry_raw = bytes(response.validator_registry)
+        if not after and getattr(response, 'policy', b''):
+            policy_raw = bytes(response.policy)
         for account in response.accounts:
             accounts.append({
                 'address': bytes(account.address).hex(),
@@ -270,6 +306,12 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
         snapshot['validator_registry'] = {
             'raw': registry_raw.hex(),
             'value': registry_value(registry).hex(),
+        }
+    if policy_raw:
+        record = policy_from_value(policy_raw)
+        snapshot['policy'] = {
+            'raw': policy_raw.hex(),
+            'value': policy_value(record).hex(),
         }
     verify_snapshot(snapshot)
     return snapshot

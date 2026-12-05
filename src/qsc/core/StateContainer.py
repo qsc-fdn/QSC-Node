@@ -4,6 +4,9 @@ from qsc.core.Indexer import Indexer
 from qsc.core.PaginatedData import PaginatedData
 from qsc.core.PaginatedBitfield import PaginatedBitfield
 from qsc.core.misc import db, logger
+from qsc.core.policy import POLICY_ADDRESS, policy_from_value
+from qsc.core.policy import empty_record as policy_record_empty
+from qsc.core.policy import value_at as policy_value_at
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_from_value
 from qsc.generated import qsc_pb2
 
@@ -62,6 +65,25 @@ class StateContainer:
         self._total_coin_supply = total_coin_supply  # TODO: Coinbase transaction of current block is not included
 
         self.validator_registry = self._load_validator_registry(my_db)
+
+        # Governance policy (design §3). The record is read from the committed
+        # leaf; an absent record means the compiled defaults are in force.
+        self.policy_record = self._load_policy_record(my_db)
+        # Approval weight must come from the parent state root, not from the
+        # live DB: ChainManager injects a reader here so a fork is judged against
+        # its own parent.
+        self.stake_lookup = None
+
+    def _load_policy_record(self, my_db) -> qsc_pb2.PolicyRecord:
+        try:
+            return policy_from_value(bytes(my_db.get_raw(POLICY_ADDRESS)))
+        except KeyError:
+            return policy_record_empty()
+        except Exception:
+            return policy_record_empty()
+
+    def policy_value_at(self, namespace: str, key: str, height: int, default: bytes = None):
+        return policy_value_at(self.policy_record, namespace, key, height, default)
 
     def _load_validator_registry(self, my_db) -> qsc_pb2.ValidatorRegistry:
         try:

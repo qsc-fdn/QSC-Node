@@ -1159,6 +1159,16 @@ class QRLNode:
                       state_root=bytes(block.blockheader.state_root))
         return result
 
+    def get_policy(self):
+        """Committed governance policy record (empty = compiled defaults)."""
+        return self._chain_manager.get_policy()
+
+    def get_policy_at(self, height: int = 0):
+        """Policy record as committed at ``height`` (0 = the tip)."""
+        if not height or int(height) >= self.block_height:
+            return self.get_policy()
+        return self._chain_manager.get_policy_at(int(height))
+
     def get_staking_info(self, address=b''):
         chain_manager = self._chain_manager
         result = {

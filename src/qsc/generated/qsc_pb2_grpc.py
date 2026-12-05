@@ -108,6 +108,11 @@ class PublicAPIStub:
                 request_serializer=qsc__pb2.GetStateSnapshotReq.SerializeToString,
                 response_deserializer=qsc__pb2.GetStateSnapshotResp.FromString,
                 _registered_method=True)
+        self.GetPolicy = channel.unary_unary(
+                '/qsc.PublicAPI/GetPolicy',
+                request_serializer=qsc__pb2.GetPolicyReq.SerializeToString,
+                response_deserializer=qsc__pb2.GetPolicyResp.FromString,
+                _registered_method=True)
         self.GetLatestData = channel.unary_unary(
                 '/qsc.PublicAPI/GetLatestData',
                 request_serializer=qsc__pb2.GetLatestDataReq.SerializeToString,
@@ -346,6 +351,14 @@ class PublicAPIServicer:
 
     def GetStateSnapshot(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetPolicy(self, request, context):
+        """Read-only view of the committed policy record (governance design §6).
+        An absent record means the compiled defaults are in force.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -597,6 +610,11 @@ def add_PublicAPIServicer_to_server(servicer, server):
                     servicer.GetStateSnapshot,
                     request_deserializer=qsc__pb2.GetStateSnapshotReq.FromString,
                     response_serializer=qsc__pb2.GetStateSnapshotResp.SerializeToString,
+            ),
+            'GetPolicy': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetPolicy,
+                    request_deserializer=qsc__pb2.GetPolicyReq.FromString,
+                    response_serializer=qsc__pb2.GetPolicyResp.SerializeToString,
             ),
             'GetLatestData': grpc.unary_unary_rpc_method_handler(
                     servicer.GetLatestData,
@@ -1109,6 +1127,33 @@ class PublicAPI:
             '/qsc.PublicAPI/GetStateSnapshot',
             qsc__pb2.GetStateSnapshotReq.SerializeToString,
             qsc__pb2.GetStateSnapshotResp.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetPolicy(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/qsc.PublicAPI/GetPolicy',
+            qsc__pb2.GetPolicyReq.SerializeToString,
+            qsc__pb2.GetPolicyResp.FromString,
             options,
             channel_credentials,
             insecure,

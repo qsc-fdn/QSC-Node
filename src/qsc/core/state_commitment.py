@@ -18,6 +18,7 @@ from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree, address_key
+from qsc.core.policy import (POLICY_ADDRESS, policy_from_value, policy_value)
 from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
                                          registry_value)
 from qsc.generated import qsc_pb2
@@ -214,6 +215,7 @@ def is_committed_address(address: bytes) -> bool:
         return False
     return (bytes(address) == ZERO_ADDRESS
             or bytes(address) == POS_REGISTRY_ADDRESS
+            or bytes(address) == POLICY_ADDRESS
             or AddressState.address_is_valid(address)
             or MultiSigAddressState.address_is_valid(address))
 
@@ -228,11 +230,27 @@ def _registry_leaf_value(db):
     return registry_value(reg) if len(reg.entries) else None
 
 
+def _policy_leaf_value(db):
+    """Committed policy leaf, or None when no record has ever been written.
+
+    Absent record means the compiled defaults are in force; committing nothing is
+    what keeps a chain without policy byte-for-byte identical to before.
+    """
+    try:
+        raw = bytes(db.get_raw(POLICY_ADDRESS))
+    except KeyError:
+        return None
+    record = policy_from_value(raw)
+    if not record.active and not record.scheduled and not record.revision:
+        return None
+    return policy_value(record)
+
+
 def state_root_from_state(state) -> bytes:
     """Compute the root over all committed accounts (including auxiliary state)."""
     tree = SparseMerkleTree()
     for key, _ in list(state._db.db):
-        if bytes(key) == POS_REGISTRY_ADDRESS:
+        if bytes(key) in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS):
             continue
         if not is_committed_address(key):
             continue
@@ -241,13 +259,16 @@ def state_root_from_state(state) -> bytes:
     registry_leaf = _registry_leaf_value(state._db)
     if registry_leaf is not None:
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_leaf)
+    policy_leaf = _policy_leaf_value(state._db)
+    if policy_leaf is not None:
+        tree.update(address_key(POLICY_ADDRESS), policy_leaf)
     return tree.root
 
 
 def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
     tree = ContentAddressedStateTree(db, batch=batch)
     for key, _ in list(state._db.db):
-        if bytes(key) == POS_REGISTRY_ADDRESS:
+        if bytes(key) in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS):
             continue
         if not is_committed_address(key):
             continue
@@ -256,6 +277,9 @@ def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
     registry_leaf = _registry_leaf_value(db)
     if registry_leaf is not None:
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_leaf)
+    policy_leaf = _policy_leaf_value(db)
+    if policy_leaf is not None:
+        tree.update(address_key(POLICY_ADDRESS), policy_leaf)
     return tree
 
 
@@ -276,6 +300,7 @@ def root_for_container(db, state_container) -> bytes:
     reg = getattr(state_container, 'validator_registry', None)
     if reg is not None and len(reg.entries):
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
+    _update_policy_leaf(tree, state_container)
     return tree.root
 
 
@@ -288,4 +313,14 @@ def build_persistent_tree_from_container(state, state_container, db, batch=None)
     reg = getattr(state_container, 'validator_registry', None)
     if reg is not None and len(reg.entries):
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
+    _update_policy_leaf(tree, state_container)
     return tree
+
+
+def _update_policy_leaf(tree, state_container) -> None:
+    """Commit the container's record, or clear the leaf when there is none."""
+    record = getattr(state_container, 'policy_record', None)
+    if record is not None and (record.revision or record.active or record.scheduled):
+        tree.update(address_key(POLICY_ADDRESS), policy_value(record))
+    else:
+        tree.update(address_key(POLICY_ADDRESS), None)
