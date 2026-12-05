@@ -338,6 +338,9 @@ class FinalityManager:
         for entry in registry.entries:
             if not entry.key_id or not entry.public_key:
                 continue
+            # A slashed key is tombstoned and its votes stop counting.
+            if bool(getattr(entry, 'slashed', False)):
+                continue
             # Registry entries are unique by key_id, but a malformed or legacy
             # registry must not let a later entry shadow an earlier signer.
             if str(entry.key_id) in keyring:
@@ -361,6 +364,8 @@ class FinalityManager:
         keyring = {}
         for entry in registry.entries:
             if not entry.key_id or not entry.public_key:
+                continue
+            if bool(getattr(entry, 'slashed', False)):
                 continue
             if str(entry.key_id) in keyring:
                 continue

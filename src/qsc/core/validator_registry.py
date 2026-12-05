@@ -107,6 +107,22 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     return True
 
 
+def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
+    """Tombstone the registry entry for ``address`` after a proven offence."""
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return False
+    if entry.slashed:
+        return False
+    entry.slashed = True
+    return True
+
+
+def is_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
+    entry = find_by_address(pbdata, bytes(address))
+    return bool(entry is not None and getattr(entry, 'slashed', False))
+
+
 def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
                   min_stake: int = 0, staked_lookup=None):
     """Convert a registry into a sorted list of ``pos.Validator`` objects.
@@ -119,6 +135,11 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
         staked_lookup = chain_manager.get_staked_balance_at
     validators = []
     for entry in pbdata.entries:
+        # A slashed key is tombstoned: it stays in the registry (so it cannot be
+        # registered again) but never returns to the proposer or finality set,
+        # however much stake the account later accumulates.
+        if bool(getattr(entry, 'slashed', False)):
+            continue
         address = bytes(entry.address)
         try:
             stake = int(staked_lookup(int(height), address))

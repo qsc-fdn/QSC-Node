@@ -56,6 +56,40 @@ MAX_PROPOSAL_ROUND = 8
 # that applied the fallback early would accept blocks its peers reject.
 PROPOSAL_ROUND_ACTIVATION_HEIGHT = 6000
 
+# Batch activation for the hardening rules that change block or transaction
+# validity (committed proposer randomness, the registration bond, median-time-
+# past, the free-transaction budget and the slashed-key tombstone). They share
+# one height so the fleet upgrade that carries C-1 carries all of them: a rule
+# that activates early is a fork, and several heights would mean several
+# windows in which part of the fleet is on the wrong side.
+HARDENING_ACTIVATION_HEIGHT = 6000
+
+# Epoch seed. The proposer draw used only ``parent_hash`` for entropy, and the
+# parent is assembled by the previous proposer, who can build many candidates
+# and keep the one that makes itself (or a chosen validator) next. From the
+# activation height the draw is instead seeded by a hash buried at least
+# ``EPOCH_SEED_DELAY`` blocks deep and shared by every height of an epoch, so a
+# proposer cannot vary it, and ``parent_hash`` is dropped from the seed: two
+# blocks at the same height with different parents now select the same signer.
+EPOCH_LENGTH = 288
+EPOCH_SEED_DELAY = 8
+EPOCH_SEED_DOMAIN = b'QSC-POS-EPOCH-SEED-V1'
+
+# Block space that zero-fee transactions may take: at most this many per block.
+# Slash and validator-registration transactions must carry ``fee == 0`` (their
+# evidence and key are self-authenticating), so before this rule anyone willing
+# to sign could fill a 16 MB block for free and force every node through several
+# extra signature verifications. The cap keeps them possible without letting
+# them displace paying traffic.
+MAX_FREE_TXS_PER_BLOCK = 2
+
+# Refundable bond required to register a proposer key. Registration used to be
+# free, so an attacker could fill the 1024-entry registry with keys generated
+# offline and make every validator read thousands of state proofs per block.
+# The bond is credited to the registrant's staked balance, so it is refundable
+# through the normal unbonding path and counts toward consensus weight.
+REGISTRATION_BOND = MIN_STAKE
+
 # Share of the block reward reserved for the bonded validator set, in basis
 # points. The coinbase is checked against this value, so it is a consensus
 # constant rather than a local setting: changing it is a hard fork.
@@ -172,7 +206,7 @@ def proposal_round(blockheader) -> int:
 
 
 def proposer_for(chain_manager, height: int, parent_hash: bytes = b'',
-                 round_number: int = 0):
+                 round_number: int = 0, epoch_seed: bytes = None):
     """Stake-weighted proposer for ``height`` using the registry at its parent.
 
     Validators below ``MIN_STAKE`` are not eligible: registering a key is free,
@@ -196,7 +230,11 @@ def proposer_for(chain_manager, height: int, parent_hash: bytes = b'',
                                           parent_hash=parent_hash)
     if not validators:
         return None
-    return select_proposer(validators, height, parent_hash, round_number)
+    if epoch_seed is None:
+        epoch_seed = epoch_seed_for(chain_manager, height, parent_hash)
+    return select_proposer(validators, height, parent_hash,
+                           epoch_seed=epoch_seed,
+                           round_number=round_number)
 
 
 def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
@@ -267,20 +305,106 @@ def threshold_stake(validators: Iterable[Validator]) -> int:
     return (2 * total + 2) // 3 if total else 0
 
 
+def epoch_seed_for(chain_manager, height: int, parent_hash: bytes = b'') -> bytes:
+    """Committed randomness for the proposer draw at ``height``.
+
+    Returns a hash of the block at the last epoch boundary at least
+    ``EPOCH_SEED_DELAY`` blocks below ``height``, read along the branch the block
+    is being built on. Because the seed anchor is buried that deep and is fixed
+    by the height alone, no proposer can vary it by choosing among candidate
+    parents: the ancestor it commits to is identical no matter which parent they
+    pick. Before the activation height it returns ``b''`` so selection keeps
+    reproducing history exactly.
+    """
+    height = int(height)
+    if height < HARDENING_ACTIVATION_HEIGHT:
+        return b''
+    anchor_height = ((height - EPOCH_SEED_DELAY) // EPOCH_LENGTH) * EPOCH_LENGTH
+    if anchor_height < 0:
+        return b''
+    cache = getattr(chain_manager, '_epoch_seed_cache', None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            chain_manager._epoch_seed_cache = cache
+        except AttributeError:
+            pass
+    block = None
+    parent_hash = bytes(parent_hash or b'')
+    if parent_hash:
+        try:
+            block = chain_manager.get_block(parent_hash)
+        except Exception:
+            block = None
+        steps = 0
+        while block is not None and block.block_number > anchor_height and steps < EPOCH_LENGTH:
+            try:
+                block = chain_manager.get_block(block.prev_headerhash)
+            except Exception:
+                block = None
+            steps += 1
+        if block is None or int(block.block_number) != anchor_height:
+            block = None
+    if block is None:
+        try:
+            block = chain_manager.get_block_by_number(anchor_height)
+        except Exception:
+            block = None
+    if block is None:
+        return b''
+    headerhash = bytes(block.headerhash)
+    key = (anchor_height, headerhash)
+    if key not in cache:
+        cache[key] = sha256(EPOCH_SEED_DOMAIN +
+                            anchor_height.to_bytes(8, 'big') + headerhash)
+        while len(cache) > 64:
+            cache.pop(next(iter(cache)))
+    return cache[key]
+
+
+def median_time_past(chain_manager, parent_block, window: int = 11):
+    """Median timestamp of the last ``window`` headers up to the parent.
+
+    A timestamp below this is not something an honest clock produces, and it
+    stops a proposer from walking the clock backwards to make a block look older
+    than its ancestors (which also removes timestamp grinding from the proposer
+    draw). Returns ``None`` when history is too short to be meaningful.
+    """
+    if parent_block is None:
+        return None
+    times = []
+    block = parent_block
+    while block is not None and len(times) < int(window):
+        times.append(int(block.timestamp))
+        if int(block.block_number) == 0:
+            break
+        try:
+            block = chain_manager.get_block(block.prev_headerhash)
+        except Exception:
+            block = None
+    if len(times) < int(window):
+        return None
+    times.sort()
+    return times[len(times) // 2]
+
+
 def select_proposer(validators: Iterable[Validator], height: int,
                     parent_hash: bytes, epoch_seed: bytes = b'',
                     round_number: int = 0) -> Validator:
     """Select a proposer with probability proportional to active stake.
 
-    The seed must come from a value the proposer cannot freely grind, such as
-    the finalized epoch seed and the parent block hash.
+    When an ``epoch_seed`` is supplied the draw no longer reads the parent hash:
+    that is what makes the selection ungrindable, at the cost of every fork at a
+    height sharing one proposer (which is also what a slot means). Without a
+    seed the historical draw is reproduced byte for byte.
     """
     ordered = sorted(validators, key=lambda validator: validator.key_id)
     total = total_stake(ordered)
     if not ordered or total <= 0:
         raise ValueError('no active validators')
-    seed = (PROPOSER_DOMAIN + bytes(epoch_seed) + int(height).to_bytes(8, 'big') +
-            bytes(parent_hash))
+    seed = PROPOSER_DOMAIN + bytes(epoch_seed) + int(height).to_bytes(8, 'big')
+    if not epoch_seed:
+        seed += bytes(parent_hash)
     if int(round_number):
         # Only appended for later rounds: round 0 must keep selecting exactly
         # the validator it selected before this rule existed.
@@ -310,8 +434,20 @@ def has_stake_quorum(validators: Iterable[Validator], signers: Iterable[str]) ->
 PROPOSER_SIGNING_DOMAIN = b'QSC-POS-PROPOSER-V1'
 
 
-def proposer_message(chain_id: bytes, header_hash: bytes) -> bytes:
-    return PROPOSER_SIGNING_DOMAIN + bytes(chain_id) + bytes(header_hash)
+def proposer_message(chain_id: bytes, header_hash: bytes, round_number: int = 0) -> bytes:
+    """Proposer signature payload.
+
+    ``extra_nonce`` is not part of ``generate_headerhash`` (adding it would
+    change every historical hash), so a header hash alone does not commit to the
+    proposal round. Appending it to the *signed* message does: a relaying node
+    can no longer relabel a round-0 block as a round it favours, because the
+    signature no longer verifies. Round 0 keeps the historical payload, so every
+    existing block still verifies byte for byte.
+    """
+    message = PROPOSER_SIGNING_DOMAIN + bytes(chain_id) + bytes(header_hash)
+    if int(round_number):
+        message += int(round_number).to_bytes(4, 'big')
+    return message
 
 
 def _verify_signature(algorithm: str, public_key: bytes, message: bytes,
@@ -347,8 +483,9 @@ def load_signing_key(path: str) -> dict:
     }
 
 
-def sign_header(key: dict, header_hash: bytes, chain_id: bytes) -> bytes:
-    message = proposer_message(chain_id, header_hash)
+def sign_header(key: dict, header_hash: bytes, chain_id: bytes,
+                round_number: int = 0) -> bytes:
+    message = proposer_message(chain_id, header_hash, round_number)
     if key['algorithm'] == 'ed25519':
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         return Ed25519PrivateKey.from_private_bytes(key['secret_key']).sign(message)
@@ -356,9 +493,10 @@ def sign_header(key: dict, header_hash: bytes, chain_id: bytes) -> bytes:
 
 
 def verify_header(public_key: bytes, algorithm: str, header_hash: bytes,
-                  signature: bytes, chain_id: bytes) -> bool:
+                  signature: bytes, chain_id: bytes, round_number: int = 0) -> bool:
     return _verify_signature(algorithm, public_key,
-                             proposer_message(chain_id, header_hash), signature)
+                             proposer_message(chain_id, header_hash, round_number),
+                             signature)
 
 
 ATTESTATION_DOMAIN = b'QSC-POS-ATTESTATION-V1'

@@ -1,14 +1,26 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core import chainid, pos
+from qsc.core.BlockHeader import BlockHeader
 from qsc.core.finality import verify_vote_signature
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
+from qsc.core.validator_registry import mark_slashed
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk, sha256
-from qsc.generated import qsclegacy_pb2
+from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 SLASH_DOMAIN = b'QSC-SLASH-V1'
+
+# Evidence kinds. 0 is the historical one (two conflicting finality votes for a
+# height); 1 is two conflicting block headers signed by the same proposer at one
+# height. Header equivocation was not slashable at all before kind 1, so a
+# validator could fork a height and only pay if some node happened to see both
+# headers and somebody paid to publish them.
+EVIDENCE_VOTES = 0
+EVIDENCE_HEADERS = 1
+MAX_EVIDENCE_HEADER_BYTES = 65536
 
 
 class SlashTransaction(Transaction):
@@ -25,9 +37,13 @@ class SlashTransaction(Transaction):
     def height(self):
         return self._data.slash.height
 
+    @property
+    def evidence_kind(self):
+        return int(self._data.slash.evidence_kind)
+
     def get_data_bytes(self):
         slash = self._data.slash
-        return (SLASH_DOMAIN + slash.public_key + slash.algorithm.encode() +
+        data = (SLASH_DOMAIN + slash.public_key + slash.algorithm.encode() +
                 bytes(self.master_addr) +
                 slash.height.to_bytes(8, 'big') + slash.hash_a + slash.signature_a +
                 slash.hash_b + slash.signature_b +
@@ -35,6 +51,13 @@ class SlashTransaction(Transaction):
                 slash.unbonding_amount.to_bytes(8, 'big') +
                 slash.unbonding_height.to_bytes(8, 'big') +
                 self.fee.to_bytes(8, 'big'))
+        # Vote evidence keeps its historical hash: only a non-zero kind and the
+        # header payloads it introduces are appended, so every existing slash
+        # transaction still hashes exactly as it did.
+        if int(slash.evidence_kind):
+            data += (int(slash.evidence_kind).to_bytes(4, 'big') +
+                     slash.header_a + slash.header_b)
+        return data
 
     def generate_txhash(self, chain_id=None):
         # Slash evidence is chain-independent: the votes it carries are bound to
@@ -63,6 +86,34 @@ class SlashTransaction(Transaction):
         transaction.validate_or_raise(verify_signature=False)
         return transaction
 
+    @staticmethod
+    def create_header_evidence(public_key, algorithm, header_a: bytes, header_b: bytes,
+                               staked_amount, unbonding_amount, unbonding_height=0, fee=0):
+        """Build evidence of one proposer signing two headers at the same height."""
+        parsed = []
+        for raw in (header_a, header_b):
+            header = qsc_pb2.BlockHeader()
+            header.ParseFromString(bytes(raw))
+            parsed.append(header)
+        transaction = SlashTransaction()
+        slash = transaction._data.slash
+        slash.public_key = bytes(public_key)
+        transaction._data.public_key = bytes(public_key)
+        slash.algorithm = algorithm
+        slash.height = int(parsed[0].block_number)
+        slash.evidence_kind = EVIDENCE_HEADERS
+        slash.header_a = bytes(header_a)
+        slash.header_b = bytes(header_b)
+        slash.hash_a = bytes(parsed[0].hash_header)
+        slash.hash_b = bytes(parsed[1].hash_header)
+        slash.staked_amount = int(staked_amount)
+        slash.unbonding_amount = int(unbonding_amount)
+        slash.unbonding_height = int(unbonding_height)
+        transaction._data.fee = int(fee)
+        transaction._data.transaction_hash = transaction.generate_txhash()
+        transaction.validate_or_raise(verify_signature=False)
+        return transaction
+
     def _validate_custom(self):
         slash = self._data.slash
         if not self.validate_size():
@@ -71,6 +122,8 @@ class SlashTransaction(Transaction):
             return False
         if not slash.public_key:
             return False
+        if self.evidence_kind == EVIDENCE_HEADERS:
+            return self._validate_header_evidence_fields()
         # The transaction's signing key and the evidence key must be the same
         # key. Otherwise a slashing transaction could carry a victim's address
         # (via master_addr) while presenting unrelated, self-generated evidence.
@@ -88,8 +141,66 @@ class SlashTransaction(Transaction):
             return False
         return True
 
+    def _validate_header_evidence_fields(self) -> bool:
+        slash = self._data.slash
+        if not slash.header_a or not slash.header_b:
+            return False
+        if len(slash.header_a) > MAX_EVIDENCE_HEADER_BYTES or \
+                len(slash.header_b) > MAX_EVIDENCE_HEADER_BYTES:
+            return False
+        if len(slash.hash_a) != 32 or len(slash.hash_b) != 32:
+            return False
+        if slash.hash_a == slash.hash_b:
+            return False
+        if self.fee != 0:
+            return False
+        return True
+
+    def _verified_header(self, raw: bytes):
+        """Parse and authenticate one header, or return ``None``.
+
+        The header must hash to the value the evidence claims, must have been
+        signed by the offender's key in the proposer domain, and must carry a
+        round the offender was entitled to propose. Nothing else about the header
+        needs to be true: two conflicting signatures from one key at one height
+        are the offence.
+        """
+        slash = self._data.slash
+        try:
+            header = BlockHeader(qsc_pb2.BlockHeader.FromString(bytes(raw)))
+        except Exception:
+            return None
+        if len(bytes(header.headerhash)) != 32:
+            return None
+        if int(header.block_number) != int(slash.height):
+            return None
+        if bytes(header.pbdata.proposer_public_key) != bytes(slash.public_key):
+            return None
+        if header.generate_headerhash(None) != bytes(header.headerhash):
+            return None
+        round_number = pos.proposal_round(header)
+        if round_number < 0:
+            return None
+        signature = bytes(header.pbdata.proposer_signature)
+        if not signature:
+            return None
+        for chain_id in chainid.verification_chain_ids(int(header.block_number)):
+            if pos.verify_header(bytes(slash.public_key), slash.algorithm,
+                                 bytes(header.headerhash), signature, chain_id,
+                                 round_number):
+                return header
+        return None
+
     def verify_evidence(self):
         slash = self._data.slash
+        if self.evidence_kind == EVIDENCE_HEADERS:
+            first = self._verified_header(slash.header_a)
+            second = self._verified_header(slash.header_b)
+            if first is None or second is None:
+                return False
+            return (bytes(first.headerhash) != bytes(second.headerhash) and
+                    bytes(first.headerhash) == bytes(slash.hash_a) and
+                    bytes(second.headerhash) == bytes(slash.hash_b))
         return (verify_vote_signature(slash.public_key, slash.algorithm,
                                       slash.height, slash.hash_a, slash.signature_a) and
                 verify_vote_signature(slash.public_key, slash.algorithm,
@@ -146,6 +257,15 @@ class SlashTransaction(Transaction):
         address_state.update_staked_balance(address_state.staked_balance, subtract=True)
         address_state.update_unbonding_balance(address_state.unbonding_balance, subtract=True)
         address_state.set_unbonding_height(0)
+        # Tombstone the key. Burning the stake alone left the registry entry in
+        # place, so the same key could stake again and rejoin the proposer set;
+        # the offence now follows the key for the life of the chain.
+        was_slashed = mark_slashed(state_container.validator_registry, self.addr_from)
+        recorded = getattr(state_container, 'slashed_registry_entries', None)
+        if not isinstance(recorded, list):
+            recorded = []
+        state_container.slashed_registry_entries = (
+            recorded + ([(bytes(self.addr_from),)] if was_slashed else []))
         self._adjust_supply(state, state_container, -burned)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return True
@@ -155,6 +275,16 @@ class SlashTransaction(Transaction):
         address_state.update_staked_balance(self._data.slash.staked_amount)
         address_state.update_unbonding_balance(self._data.slash.unbonding_amount)
         address_state.set_unbonding_height(self._data.slash.unbonding_height)
+        slashed = getattr(state_container, 'slashed_registry_entries', None)
+        if not isinstance(slashed, list):
+            slashed = []
+        if slashed and slashed[-1][0] == bytes(self.addr_from):
+            from qsc.core.validator_registry import find_by_address
+            entry = find_by_address(state_container.validator_registry, self.addr_from)
+            if entry is not None:
+                entry.slashed = False
+            slashed.pop()
+            state_container.slashed_registry_entries = slashed
         self._adjust_supply(state, state_container,
                             int(self._data.slash.staked_amount) +
                             int(self._data.slash.unbonding_amount))

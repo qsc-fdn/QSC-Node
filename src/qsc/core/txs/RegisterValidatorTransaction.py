@@ -1,9 +1,11 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import add_entry, find_by_key_id, find_by_address
+from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, find_by_address,
+                                         find_by_key_id)
 from qsc.crypto.misc import address_from_pk
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
@@ -83,12 +85,43 @@ class RegisterValidatorTransaction(Transaction):
         if find_by_key_id(registry, self.key_id) is not None:
             logger.warning('[RegisterValidatorTransaction] duplicate key_id')
             return False
+        if state_container.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
+            # A full registry must reject the transaction rather than consume a
+            # nonce and silently not register (L-3).
+            if len(registry.entries) >= MAX_VALIDATORS:
+                logger.warning('[RegisterValidatorTransaction] registry is full')
+                return False
+            # Registration bond (H-1). Free registration let an attacker fill
+            # the registry with keys generated offline, and every validator then
+            # pays a state proof per entry on every block. The bond is credited
+            # to the registrant's staked balance, so it is refundable through the
+            # normal unbonding path and counts toward consensus weight.
+            if state_container.addresses_state[self.addr_from].balance < \
+                    int(pos.REGISTRATION_BOND):
+                logger.warning('[RegisterValidatorTransaction] registration bond not met')
+                return False
         return True
 
+    def _bond_active(self, state_container) -> bool:
+        try:
+            height = int(state_container.block_number)
+        except (AttributeError, TypeError, ValueError):
+            return False
+        return height >= int(pos.HARDENING_ACTIVATION_HEIGHT)
+
     def apply(self, state, state_container) -> bool:
-        add_entry(state_container.validator_registry, self.addr_from,
-                  self.PK, self.algorithm, self.key_id)
+        added = add_entry(state_container.validator_registry, self.addr_from,
+                          self.PK, self.algorithm, self.key_id)
+        if not added and self._bond_active(state_container):
+            # Validation already rejected a full or duplicate registry, so this
+            # can only be an inconsistent batch: fail closed.
+            logger.warning('[RegisterValidatorTransaction] registry rejected the entry')
+            return False
         address_state = state_container.addresses_state[self.addr_from]
+        if added and self._bond_active(state_container):
+            bond = int(pos.REGISTRATION_BOND)
+            address_state.update_balance(state_container, bond, subtract=True)
+            address_state.update_staked_balance(bond)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
@@ -99,5 +132,9 @@ class RegisterValidatorTransaction(Transaction):
                 del registry.entries[index]
                 break
         address_state = state_container.addresses_state[self.addr_from]
+        if self._bond_active(state_container):
+            bond = int(pos.REGISTRATION_BOND)
+            address_state.update_staked_balance(bond, subtract=True)
+            address_state.update_balance(state_container, bond)
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)
