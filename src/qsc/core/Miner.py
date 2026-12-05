@@ -30,6 +30,11 @@ class Miner:
         self._mining_address = bytes(mining_address) if mining_address else None
 
         self._pos_scheduled = False
+        # Supplied by the node: builds the quorum certificate for a parent block
+        # from the finality votes it has seen. A miner with no provider cannot
+        # propose once certificates are required, and says so rather than
+        # producing a block every peer would reject.
+        self._certificate_provider = None
         self._pos_key = None
         if getattr(config.user, 'pos_proposer_key', ''):
             self._pos_key = pos.load_signing_key(config.user.pos_proposer_key)
@@ -40,6 +45,42 @@ class Miner:
             logger.error('pos_enabled is true but pos_proposer_key is not configured: '
                          'this node cannot sign or validate PoS blocks. Set '
                          'pos_proposer_key (and register the validator) before mining.')
+
+    def set_certificate_provider(self, provider):
+        self._certificate_provider = provider
+
+    def _certificate_for(self, parent_block):
+        """Encoded, quorum-checked certificate for ``parent_block``, or None."""
+        from qsc.core import finality
+        provider = self._certificate_provider
+        if provider is None:
+            logger.error('No finality certificate provider is configured; this node '
+                         'cannot propose blocks at height %s and above',
+                         pos.CERTIFICATE_ACTIVATION_HEIGHT)
+            return None
+        try:
+            cert = provider(int(parent_block.block_number),
+                            bytes(parent_block.headerhash))
+        except Exception as exc:
+            logger.warning('Could not assemble a finality certificate for #%s: %s',
+                           parent_block.block_number, exc)
+            return None
+        if not cert:
+            logger.info('No finality votes for block #%s yet; not proposing on top of it',
+                        parent_block.block_number)
+            return None
+        try:
+            encoded = finality.encode_certificate(cert)
+        except Exception as exc:
+            logger.warning('Could not encode the finality certificate: %s', exc)
+            return None
+        # Check it against the rule peers will apply before spending the slot.
+        if not self._chain_manager.validate_pos_certificate(
+                parent_block, encoded, int(parent_block.block_number) + 1):
+            logger.info('Finality certificate for #%s is short of the quorum; not proposing',
+                        parent_block.block_number)
+            return None
+        return encoded
 
     def _select_pos_proposer(self, parent_block, round_number: int = 0):
         return pos.proposer_for(self._chain_manager,
@@ -270,7 +311,21 @@ class Miner:
                              proposer_stake=proposer_stake,
                              total_coin_supply=total_coin_supply)
 
-        if proposal_round:
+        certificate = None
+        if int(last_block.block_number) + 1 >= pos.CERTIFICATE_ACTIVATION_HEIGHT:
+            # The certificate covers the parent and is committed by the child's
+            # header hash, so it must be in place before the header is hashed
+            # and signed. No quorum, no block: proposing on top of an
+            # unfinalised parent is exactly the local-only finality this rule
+            # replaces.
+            certificate = self._certificate_for(last_block)
+            if certificate is None:
+                return None
+            # blockheader wraps this same protobuf header, so this is the one
+            # write; set_nonces() below then hashes it into the header hash.
+            block.pbdata.header.pos_certificate = certificate
+
+        if proposal_round or certificate:
             # The round rides in extra_nonce, which Block.create() resets with
             # the merkle root, so it has to be set once the block is complete and
             # before anything hashes or signs the header.

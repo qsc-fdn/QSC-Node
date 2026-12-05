@@ -228,6 +228,7 @@ class QRLNode:
         self.finality_manager.set_broadcast(self.broadcast_finality_vote)
         self.finality_manager.set_on_equivocation(self._submit_slash_evidence)
         self._chain_manager.set_pos_state(self.finality_manager.pos_state)
+        self._wire_certificate_provider()
 
     def broadcast_finality_vote(self, vote):
         if self._p2pfactory is not None:
@@ -315,6 +316,13 @@ class QRLNode:
             ('qsc_sync_state', 'Current sync state', 1, {'sync': sync_state}),
         ))
 
+    def _wire_certificate_provider(self):
+        """Let the miner commit the quorum certificate for the parent block."""
+        miner = getattr(self._block_processor, 'miner', None)
+        if miner is None or self.finality_manager is None:
+            return
+        miner.set_certificate_provider(self.finality_manager.certificate)
+
     def start_block_processing(self):
         self._block_processor = BlockProcessor(chain_manager=self._chain_manager,
                         p2p_factory=self._p2pfactory,
@@ -322,6 +330,7 @@ class QRLNode:
                         time_provider=ntp,
                         mining_address=self.mining_address)
 
+        self._wire_certificate_provider()
         self._block_processor.start()
 
     def start_listening(self):

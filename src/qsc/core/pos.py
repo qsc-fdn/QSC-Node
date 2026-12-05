@@ -83,6 +83,15 @@ EPOCH_SEED_DOMAIN = b'QSC-POS-EPOCH-SEED-V1'
 # them displace paying traffic.
 MAX_FREE_TXS_PER_BLOCK = 2
 
+# Finality certificates (C-2). From this height every block commits the quorum
+# certificate that finalised its parent, and every node verifies it against the
+# validator set and stake the parent's parent committed. Before it, finality was
+# a node-local opinion: two groups could finalise different blocks at one height
+# with no object anyone else ever saw. The height is deliberately far out: a
+# proposer can only build once two thirds of bonded stake has voted for the
+# parent, so the release needs time on the fleet before it binds.
+CERTIFICATE_ACTIVATION_HEIGHT = 12_000
+
 # Refundable bond required to register a proposer key. Registration used to be
 # free, so an attacker could fill the 1024-entry registry with keys generated
 # offline and make every validator read thousands of state proofs per block.

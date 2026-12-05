@@ -262,6 +262,31 @@ class P2PProtocol(Protocol):
         if self._pq_timer is not None and self._pq_timer.active():
             self._pq_timer.cancel()
         self._pq_timer = None
+        if secure:
+            # The transcript is signed by the Falcon key it carries, which makes
+            # the channel tamper-evident but, on its own, authenticates nothing:
+            # an on-path attacker can terminate the handshake on both sides and
+            # relay. The trust anchor is an explicit set of known peer
+            # fingerprints; without one, say so instead of implying the channel
+            # is authenticated.
+            fingerprint = identity_fingerprint(
+                bytes(self._pq_handshake._peer_hello.falcon_pk)).lower()
+            trusted = getattr(self.factory, 'pq_trusted_identities', None)
+            if not isinstance(trusted, (set, frozenset, list, tuple)):
+                trusted = set()
+            else:
+                trusted = {str(entry).lower() for entry in trusted}
+            if trusted and fingerprint not in trusted:
+                if getattr(self.factory, 'pq_require_trusted', False):
+                    logger.warning('Rejecting peer %s: PQ identity %s is not trusted',
+                                   self.peer, fingerprint)
+                    self.loseConnection()
+                    return
+                logger.warning('Peer %s presented an untrusted PQ identity %s: '
+                               'encrypted, not authenticated', self.peer, fingerprint)
+            elif not trusted:
+                logger.warning('PQ identity of %s is unauthenticated: no trusted '
+                               'identities are configured', self.peer)
         self._pq_secure = bool(secure)
         if self._pq_secure:
             fingerprint = identity_fingerprint(

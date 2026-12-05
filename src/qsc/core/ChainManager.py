@@ -561,6 +561,95 @@ class ChainManager:
                 dev_config = config.DevConfig(dev_config_pb_data, True, True)
             return dev_config
 
+    def _certificate_signers(self, state_hash: bytes):
+        """Keyring and stake weights a certificate for that state must satisfy.
+
+        Read from the parent's parent state, which is committed: a validator
+        that registered in the parent block cannot vote on the parent, and two
+        nodes validating the same block see the same set on every branch.
+        """
+        from qsc.crypto.misc import address_from_pk
+        state_hash = bytes(state_hash)
+        cache = getattr(self, '_certificate_signer_cache', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                self._certificate_signer_cache = cache
+            except AttributeError:
+                pass
+        if state_hash in cache:
+            return cache[state_hash]
+        keyring = {}
+        weights = {}
+        try:
+            registry = self.get_validator_registry_at_hash(state_hash)
+        except Exception:
+            registry = None
+        for entry in getattr(registry, 'entries', []) or []:
+            key_id = str(getattr(entry, 'key_id', '') or '')
+            if not key_id or key_id in keyring:
+                continue
+            if bool(getattr(entry, 'slashed', False)):
+                continue
+            try:
+                public_key = bytes(entry.public_key)
+            except (TypeError, ValueError):
+                continue
+            if not public_key:
+                continue
+            keyring[key_id] = {'algorithm': str(entry.algorithm),
+                               'public_key': public_key.hex()}
+            try:
+                stake = int(self.get_staked_balance_at_hash(state_hash,
+                                                            address_from_pk(public_key)))
+            except Exception:
+                stake = 0
+            if stake > 0:
+                weights[key_id] = stake
+        cache[state_hash] = (keyring, weights)
+        while len(cache) > 16:
+            cache.pop(next(iter(cache)))
+        return keyring, weights
+
+    def validate_pos_certificate(self, parent_block, certificate: bytes,
+                                 child_height: int = None) -> bool:
+        """Check the quorum certificate a child block commits for its parent.
+
+        Before activation there is no certificate and nothing to check. After
+        it, a block is invalid unless it carries a certificate that two thirds
+        of the parent's bonded stake signed for exactly the parent hash: the
+        same object every other node can read, which is what makes a conflicting
+        finalisation attributable rather than invisible.
+        """
+        from qsc.core import finality
+        if parent_block is None:
+            return False
+        height = int(child_height if child_height is not None
+                     else parent_block.block_number + 1)
+        if height < pos.CERTIFICATE_ACTIVATION_HEIGHT:
+            return True
+        certificate = bytes(certificate or b'')
+        if not certificate:
+            logger.warning('Block #%s has no finality certificate for its parent', height)
+            return False
+        cert = finality.decode_certificate(certificate)
+        if cert is None:
+            logger.warning('Block #%s carries a malformed finality certificate', height)
+            return False
+        if int(cert['height']) != int(parent_block.block_number):
+            logger.warning('Finality certificate at block #%s is for height %s',
+                           height, cert['height'])
+            return False
+        if bytes(cert['headerhash']) != bytes(parent_block.headerhash):
+            logger.warning('Finality certificate at block #%s is for another hash', height)
+            return False
+        keyring, weights = self._certificate_signers(parent_block.prev_headerhash)
+        if not finality.verify_certificate(cert, keyring, stake_weights=weights):
+            logger.warning('Finality certificate at block #%s does not meet the quorum',
+                           height)
+            return False
+        return True
+
     def _validate_pos_proposer(self, blockheader: BlockHeader) -> bool:
         # Protocol constant, not a local setting: every node must agree on
         # which blocks require a proposer signature.

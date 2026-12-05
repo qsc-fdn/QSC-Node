@@ -5,7 +5,7 @@
 from unittest import TestCase
 from unittest.mock import Mock
 
-from qsc.core import chainid, config, pos
+from qsc.core import chainid, config, finality, pos
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.SlashTransaction import (EVIDENCE_HEADERS, SlashTransaction,
@@ -307,6 +307,162 @@ class TestMedianTimePast(TestCase):
     def test_short_history_has_no_median(self):
         chain = _FakeChain(4)
         self.assertIsNone(pos.median_time_past(chain, chain.blocks[-1]))
+
+
+class _CertificateChain(object):
+    """State reads a certificate check needs, without a real chain."""
+
+    def __init__(self, entries):
+        self.registry = qsc_pb2.ValidatorRegistry()
+        self.stakes = {}
+        for key_id, public_key, stake in entries:
+            entry = self.registry.entries.add()
+            entry.address = address_from_pk(public_key)
+            entry.public_key = public_key
+            entry.algorithm = 'ml_dsa_44'
+            entry.key_id = key_id
+            self.stakes[address_from_pk(public_key)] = stake
+
+    def get_validator_registry_at_hash(self, headerhash):
+        return self.registry
+
+    def get_staked_balance_at_hash(self, headerhash, address):
+        return self.stakes.get(bytes(address), 0)
+
+
+def _validator_key():
+    """A key address derivation accepts (ed25519 keys are too short)."""
+    pair = slhdsa.KeyPair.generate('ml_dsa_44')
+    return pair.sk, pair.pk
+
+
+class TestFinalityCertificate(TestCase):
+    """C-2: finality is committed in the chain, not a local opinion."""
+
+    HEIGHT = pos.CERTIFICATE_ACTIVATION_HEIGHT + 1
+
+    def _setup(self, signers=4, total=4):
+        from qsc.core.ChainManager import ChainManager
+        from qsc.core import finality
+        keys = [_validator_key() for _ in range(total)]
+        entries = [('v%d' % index, keys[index][1], 10 ** 13) for index in range(total)]
+        chain = _CertificateChain(entries)
+        manager = ChainManager.__new__(ChainManager)
+        manager.get_validator_registry_at_hash = chain.get_validator_registry_at_hash
+        manager.get_staked_balance_at_hash = chain.get_staked_balance_at_hash
+        parent = Mock()
+        parent.block_number = self.HEIGHT - 1
+        parent.headerhash = b'\x11' * 32
+        parent.prev_headerhash = b'\x22' * 32
+        keyring = {'v%d' % index: {'algorithm': 'ml_dsa_44',
+                                   'public_key': keys[index][1].hex()}
+                   for index in range(total)}
+        votes = [finality.make_vote('v%d' % index, 'ml_dsa_44', keys[index][0],
+                                    parent.block_number, parent.headerhash)
+                 for index in range(signers)]
+        return manager, parent, keyring, votes, finality
+
+    def test_certificate_round_trip(self):
+        manager, parent, keyring, votes, finality = self._setup()
+        cert = finality.build_certificate(parent.block_number, parent.headerhash,
+                                          votes, keyring)
+        decoded = finality.decode_certificate(finality.encode_certificate(cert))
+        self.assertEqual(cert['height'], decoded['height'])
+        self.assertEqual(cert['headerhash'], decoded['headerhash'])
+        self.assertEqual([entry['key_id'] for entry in cert['signers']],
+                         [entry['key_id'] for entry in decoded['signers']])
+        self.assertIsNone(finality.decode_certificate(
+            finality.encode_certificate(cert) + b'\x00'))
+        self.assertIsNone(finality.decode_certificate(b'garbage'))
+
+    def test_quorum_certificate_is_accepted(self):
+        manager, parent, keyring, votes, finality = self._setup()
+        cert = finality.build_certificate(parent.block_number, parent.headerhash,
+                                          votes, keyring)
+        self.assertTrue(manager.validate_pos_certificate(
+            parent, finality.encode_certificate(cert), self.HEIGHT))
+
+    def test_short_certificate_is_rejected(self):
+        manager, parent, keyring, votes, finality = self._setup(signers=2, total=4)
+        cert = finality.build_certificate(parent.block_number, parent.headerhash,
+                                          votes, keyring)
+        self.assertFalse(manager.validate_pos_certificate(
+            parent, finality.encode_certificate(cert), self.HEIGHT))
+
+    def test_missing_certificate_is_rejected(self):
+        manager, parent, keyring, votes, finality = self._setup()
+        self.assertFalse(manager.validate_pos_certificate(parent, b'', self.HEIGHT))
+
+    def test_certificate_for_another_hash_is_rejected(self):
+        manager, parent, keyring, votes, finality = self._setup()
+        foreign_hash = b'\x33' * 32
+        # Votes signed for another hash do not form a certificate at all...
+        self.assertRaises(finality.FinalityError, finality.build_certificate,
+                          parent.block_number, foreign_hash, votes, keyring)
+        # ...and a well-formed certificate re-pointed at another hash is
+        # rejected by the signature check.
+        switched = finality.build_certificate(
+            parent.block_number, parent.headerhash, votes, keyring)
+        switched['headerhash'] = foreign_hash
+        self.assertFalse(manager.validate_pos_certificate(
+            parent, finality.encode_certificate(switched), self.HEIGHT))
+
+    def test_not_required_before_activation(self):
+        manager, parent, keyring, votes, finality = self._setup()
+        self.assertTrue(manager.validate_pos_certificate(
+            parent, b'', pos.CERTIFICATE_ACTIVATION_HEIGHT - 1))
+
+    def test_header_hash_commits_to_the_certificate(self):
+        header = BlockHeader.create(config.dev, self.HEIGHT, bytes(32),
+                                    1_700_000_000, bytes(32), 0, None, None)
+        before = header.headerhash
+        header.pbdata.pos_certificate = b'certificate-bytes'
+        header.set_nonces(config.dev, 0, 0)
+        self.assertNotEqual(before, header.headerhash)
+        header.pbdata.pos_certificate = b''
+        header.set_nonces(config.dev, 0, 0)
+        self.assertEqual(before, header.headerhash)
+
+    def test_empty_certificate_keeps_the_historical_hash(self):
+        header = BlockHeader.create(config.dev, 3000, bytes(32),
+                                    1_700_000_000, bytes(32), 0, None, None)
+        import hashlib
+        payload = (BlockHeader.HEADERHASH_DOMAIN +
+                   header.block_number.to_bytes(8, 'big') +
+                   header.timestamp.to_bytes(8, 'big') +
+                   header.prev_headerhash +
+                   header.block_reward.to_bytes(8, 'big') +
+                   header.fee_reward.to_bytes(8, 'big') +
+                   header.tx_merkle_root + bytes(header.state_root) +
+                   header.base_fee.to_bytes(8, 'big'))
+        self.assertEqual(hashlib.sha256(payload).digest(), header.headerhash)
+
+
+class TestTrustedP2PIdentities(TestCase):
+    """M-2: the PQ channel has a trust anchor, not just a key."""
+
+    DEFAULTS = {'p2p_pq_trusted_identities': [], 'p2p_pq_require_trusted': False}
+
+    def test_config_rejects_malformed_fingerprints(self):
+        from qsc.core.config import ConfigError, validate_config_values
+        with self.assertRaises(ConfigError):
+            validate_config_values({'p2p_pq_trusted_identities': ['not-a-fingerprint']},
+                                   dict(self.DEFAULTS))
+
+    def test_requiring_trust_needs_a_trust_anchor(self):
+        from qsc.core.config import ConfigError, validate_config_values
+        with self.assertRaises(ConfigError):
+            validate_config_values({'p2p_pq_require_trusted': True,
+                                    'p2p_pq_trusted_identities': []},
+                                   dict(self.DEFAULTS))
+
+    def test_valid_trust_anchor_is_accepted(self):
+        from qsc.core.config import validate_config_values
+        fingerprint = 'a' * 64
+        result = validate_config_values({'p2p_pq_trusted_identities': [fingerprint],
+                                         'p2p_pq_require_trusted': True},
+                                        dict(self.DEFAULTS))
+        self.assertEqual([fingerprint], result['p2p_pq_trusted_identities'])
 
 
 class TestFreeTransactionBudget(TestCase):
