@@ -29,8 +29,13 @@ SIGNED_ACTIVATION_HEIGHT = 0
 LIVE_WINDOW_BLOCKS = 288
 # Protocol constant, not a local setting: nodes that disagree about when the
 # rule starts would compute different thresholds for the same certificate.
-# Set ahead of the rollout so every node can be upgraded before it applies.
-LIVE_SET_ACTIVATION_HEIGHT = 3500
+#
+# Deliberately inert until a coordinated release lowers it. The relaxation only
+# helps liveness when every node applies it; lowering it while part of the set
+# still runs an older binary just means those nodes finalize on a minority set
+# while the upgraded ones do not. Lower this in the same release that upgrades
+# the whole fleet, never on its own.
+LIVE_SET_ACTIVATION_HEIGHT = 100_000
 
 # Share of the block reward reserved for the bonded validator set, in basis
 # points. The coinbase is checked against this value, so it is a consensus
