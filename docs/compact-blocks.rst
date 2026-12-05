@@ -34,6 +34,9 @@ historical transactions are not in the mempool.
 Peer scoring
 ------------
 Malformed blocks and compact blocks add to a per-connection misbehavior score.
+A block the node already holds, or one at or below the re-org limit, is **not**
+scored: re-announcing it is ordinary flood behaviour, and scoring it banned
+honest validators after two duplicates of a valid block.
 At ``config.user.peer_misbehavior_limit`` (default 100) the peer is banned for
 ``ban_minutes``. Scores decay by half every
 ``config.user.peer_misbehavior_decay_seconds`` (default 600), so a transient
