@@ -135,13 +135,10 @@ Node explorer
 -------------
 
 The read-only web explorer is no longer part of this repository; it lives in
-the ``QSC_explorer`` project and reads the node through its public gRPC API::
-
-    qsc-explorer --rpc-port 19009 --port 8080
-
-Open ``http://127.0.0.1:8080``. ``QSC_explorer/README.md`` documents the tabs,
-the ``--nodes`` inventory and the wallet-creation flags; keep the bind address
-on loopback and never expose a wallet-enabled explorer to an untrusted network.
+the ``QSC_explorer`` project and reads the node through its public gRPC API.
+``QSC_explorer/README.md`` documents running it locally and the ``--nodes``
+inventory; ``QSC_deploy/docs/explorer-deployment.md`` covers deploying it to a
+cloud node.
 
 State snapshots
 ---------------
