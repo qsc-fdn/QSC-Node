@@ -2,13 +2,16 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import contextlib
+import os
 from unittest import TestCase
+from unittest.mock import Mock, patch
 
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 from tests.blockchain.MockedBlockchain import MockedBlockchain
+from tests.misc.helper import set_qrl_dir
 
 logger.initialize_default()
 
@@ -66,6 +69,32 @@ class TestPublicAPI(TestCase):
                 self.assertEqual(timeseries_size, len(stats.block_timeseries))
                 # check stats have moved back to the correct branch
                 self.assertEqual(block_12.headerhash, stats.block_timeseries[-1].header_hash)
+
+
+class TestChainStats(TestCase):
+    def test_state_size_survives_a_table_removed_during_the_walk(self):
+        """LevelDB compacts while GetChainStats walks the state directory."""
+        with set_qrl_dir('no_data'):
+            state_dir = os.path.join(config.user.data_dir, 'state')
+            os.makedirs(state_dir, exist_ok=True)
+            for name, size in (('000001.ldb', 5), ('000002.ldb', 10)):
+                with open(os.path.join(state_dir, name), 'wb') as handle:
+                    handle.write(b'x' * size)
+
+            real_getsize = os.path.getsize
+
+            def flaky_getsize(path):
+                if os.path.basename(path) == '000001.ldb':
+                    raise FileNotFoundError(path)
+                return real_getsize(path)
+
+            service = PublicAPIService(Mock())
+            with patch('qsc.services.PublicAPIService.os.path.getsize',
+                       side_effect=flaky_getsize):
+                stats = service.GetChainStats(request=qsc_pb2.GetChainStatsReq(),
+                                              context=None)
+
+        self.assertEqual(10, stats.state_size)
 
 
 

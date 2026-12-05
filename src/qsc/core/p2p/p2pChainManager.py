@@ -15,6 +15,24 @@ class P2PChainManager(P2PBaseObserver):
     def __init__(self):
         super().__init__()
 
+    def _penalise_rejected_block(self, source, block, reason):
+        """Score a peer only for a block that is genuinely bad.
+
+        pre_block_logic also refuses blocks we already have and blocks below the
+        re-org limit, which peers re-announce constantly while flooding or
+        syncing. Scoring those banned our own validators after two duplicates of
+        a block that was perfectly valid.
+        """
+        chain_manager = getattr(source.factory, '_chain_manager', None)
+        if chain_manager is not None:
+            if chain_manager.get_block_is_duplicate(block):
+                logger.debug('Duplicate block from %s is not misbehaviour', source.peer)
+                return
+            if block.block_number <= chain_manager.re_org_limit:
+                logger.debug('Stale block from %s is not misbehaviour', source.peer)
+                return
+        source.peer_manager.record_misbehavior(source, 50, reason)
+
     def new_channel(self, channel):
         channel.register(qsclegacy_pb2.LegacyMessage.BK, self.handle_block)
         channel.register(qsclegacy_pb2.LegacyMessage.CB, self.handle_compact_block)
@@ -92,7 +110,7 @@ class P2PChainManager(P2PBaseObserver):
             return
 
         if not source.factory.block_processor.pre_block_logic(block):
-            source.peer_manager.record_misbehavior(source, 50, 'invalid block')
+            self._penalise_rejected_block(source, block, 'invalid block')
             return
         source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, message.block)
 
@@ -131,7 +149,7 @@ class P2PChainManager(P2PBaseObserver):
                 self._request_full_block(source, compact)
                 return
             if not source.factory.block_processor.pre_block_logic(block):
-                source.peer_manager.record_misbehavior(source, 50, 'invalid compact block')
+                self._penalise_rejected_block(source, block, 'invalid compact block')
                 return
             source.factory.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata)
         except Exception as exc:

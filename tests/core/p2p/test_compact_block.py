@@ -126,3 +126,37 @@ class TestPeerScoring(TestCase):
             manager.record_misbehavior(channel, 10, 'bad message')
             self.assertEqual(35, channel.misbehavior_score)
             channel.loseConnection.assert_not_called()
+
+
+class TestRejectedBlockScoring(TestCase):
+    """Only a genuinely bad block costs a peer misbehaviour points."""
+
+    def _rejected_compact(self, duplicate, re_org_limit):
+        alice = get_alice_xmss(4)
+        block = Block.create(config.dev, 1, b'\x55' * 32, 0, [], alice.address,
+                             None, None, base_fee=0)
+        source = Mock()
+        source.factory.master_mr.isRequested.return_value = True
+        source.factory.chain_height = 1
+        source.factory._chain_manager.tx_pool = _EmptyPool()
+        source.factory._chain_manager.get_block_is_duplicate.return_value = duplicate
+        source.factory._chain_manager.re_org_limit = re_org_limit
+        source.factory.block_processor.future_blocks = {}
+        source.factory.block_processor.pre_block_logic.return_value = False
+        message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CB,
+                                              cbData=build_compact(block))
+        P2PChainManager().handle_compact_block(source, message)
+        return source
+
+    def test_a_duplicate_block_is_not_misbehaviour(self):
+        source = self._rejected_compact(duplicate=True, re_org_limit=0)
+        source.peer_manager.record_misbehavior.assert_not_called()
+
+    def test_a_stale_block_is_not_misbehaviour(self):
+        source = self._rejected_compact(duplicate=False, re_org_limit=5)
+        source.peer_manager.record_misbehavior.assert_not_called()
+
+    def test_an_invalid_block_still_scores_the_peer(self):
+        source = self._rejected_compact(duplicate=False, re_org_limit=0)
+        source.peer_manager.record_misbehavior.assert_called_once_with(
+            source, 50, 'invalid compact block')
