@@ -33,6 +33,11 @@ Start a mining node::
 
     qsc-node --mining --miningAddress Q<your-address>
 
+``--miningAddress`` is the coinbase reward address and may be separate from the
+staked proposer. If it holds less than the 10,000 QSC bond, its proposer share
+accumulates in ``pending_reward`` and auto-stakes when it reaches the bond
+(Mode 2). The proposer key itself must still be staked.
+
 Start a non-mining node::
 
     qsc-node
@@ -126,33 +131,17 @@ selection)::
 The nodes use ``~/.qsc-longtest`` by default and expose APIs on ports
 ``20009`` and ``20109``. Set ``QSC_LONGTEST_DIR`` to use another directory.
 
-Node dashboard
---------------
+Node explorer
+-------------
 
-``qsc-dashboard`` serves a read-only HTML page and JSON endpoint from the public
-gRPC API. It is intended for local testing and monitoring::
+The read-only web explorer is no longer part of this repository; it lives in
+the ``QSC_explorer`` project and reads the node through its public gRPC API::
 
-    qsc-dashboard --rpc-port 19009 --port 8080
+    qsc-explorer --rpc-port 19009 --port 8080
 
-Open ``http://127.0.0.1:8080``; the Status tab reports recent-window TPS
-(user transactions/second) and ``/api/stats`` includes ``tps`` and ``tps_points``. Reverse-tunnel
-peers can be labeled with ``--peer-alias ADDR=LABEL`` and
-``--peer-default-alias LABEL``. Tabs provide
-Status, Blocks, Transactions, Unconfirmed, Rich list, Peers and Wallet lookup.
-The status page includes height, block time, finality,
-peers, supply and SVG timeseries charts. Rich list reads paginated state
-snapshots; wallet lookup accepts a Q address or hex address. The default bind
-is ``127.0.0.1``. For a container, point ``--rpc-port`` at the published public API
-port. Do not expose the dashboard publicly without authentication and TLS.
-
-Wallet creation is disabled by default. Enable it explicitly for local testing::
-
-    qsc-dashboard --allow-wallet-create --wallet-dir ~/.qsc-dashboard-wallets
-
-The Wallet tab exposes a CSRF-protected creation form. It writes
-``wallet.json`` into the selected directory. Secret keys are never displayed in
-the browser; back up the file and passphrase offline. Never expose a dashboard
-with wallet creation enabled to an untrusted network.
+Open ``http://127.0.0.1:8080``. ``QSC_explorer/README.md`` documents the tabs,
+the ``--nodes`` inventory and the wallet-creation flags; keep the bind address
+on loopback and never expose a wallet-enabled explorer to an untrusted network.
 
 State snapshots
 ---------------

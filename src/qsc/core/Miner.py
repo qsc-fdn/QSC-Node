@@ -26,6 +26,7 @@ class Miner:
         self._chain_manager = chain_manager
         self._pre_block_logic = pre_block_logic
         self._mining_block = None
+        self._mining_address = bytes(mining_address) if mining_address else None
 
         self._pos_scheduled = False
         self._pos_key = None
@@ -87,11 +88,17 @@ class Miner:
             is_proposer = bool(local_id and selected.key_id == local_id)
             if is_proposer:
                 proposer_address = selected.address
+                # The coinbase pays the configured mining/reward address. It may
+                # be a separate, under-staked address: its proposer share then
+                # accumulates in pending_reward and auto-stakes (Mode 2) until
+                # it reaches MIN_STAKE. Proposal itself still requires the
+                # staked validator above.
+                reward_address = mining_address or self._mining_address or proposer_address
                 with self.lock:
                     self._mining_block = self.create_block(last_block=parent_block,
                                                            mining_nonce=0,
                                                            tx_pool=tx_pool,
-                                                           miner_address=proposer_address)
+                                                           miner_address=reward_address)
                     if parent_block.block_number + 1 >= pos.SIGNED_ACTIVATION_HEIGHT:
                         if self._pos_key is None:
                             raise ValueError('PoS signed block requires pos_proposer_key')
