@@ -41,7 +41,7 @@ from qsc.core.misc.helper import parse_qaddress
 from qsc.crypto import slhdsa
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAIN_GENESIS = os.path.join(REPO_ROOT, 'src', 'qsc', 'core', 'genesis.yml')
+MAIN_GENESIS = os.path.join(REPO_ROOT, 'src', 'qsc', 'core', 'genesis.pb')
 TEST_GENESIS = os.path.join(REPO_ROOT, 'tests', 'data', 'core', 'genesis.yml')
 TESTNET_GENESIS = os.path.join(REPO_ROOT, 'src', 'qsc', 'network', 'testnet', 'genesis.yml')
 CONFIG_PY = os.path.join(REPO_ROOT, 'src', 'qsc', 'core', 'config.py')
@@ -108,6 +108,12 @@ def _write_yaml(path, block):
         yaml.safe_dump(data, f, sort_keys=False)
 
 
+def _write_pb(path, block):
+    """Write the serialized block: the packaged mainnet genesis is not YAML."""
+    with open(path, 'wb') as f:
+        f.write(block.pbdata.SerializeToString(deterministic=True))
+
+
 def _build_block(prev_headerhash, timestamp, transactions, coinbase_address, supplied_coins=None):
     previous = config.dev.supplied_coins
     if supplied_coins is not None:
@@ -169,9 +175,10 @@ def _update_config_hash(header_hash: bytes):
     new_b64 = base64.b64encode(header_hash).decode()
     with open(CONFIG_PY) as f:
         source = f.read()
-    pattern = re.compile(r'^base64_string = ".*?" # NOTE: needs change if genesis\.yml changed!$',
-                         re.MULTILINE)
-    replacement = 'base64_string = "%s" # NOTE: needs change if genesis.yml changed!' % new_b64
+        pattern = re.compile(
+        r'^base64_string = ".*?" # NOTE: needs change if genesis\.pb changed!$',
+        re.MULTILINE)
+    replacement = 'base64_string = "%s" # NOTE: needs change if genesis.pb changed!' % new_b64
     updated, count = pattern.subn(replacement, source)
     if count != 1:
         raise RuntimeError('Could not find the genesis base64_string in config.py')
@@ -348,7 +355,7 @@ def main():
         print('dry run: nothing written')
         return
 
-    _write_yaml(MAIN_GENESIS, block)
+    _write_pb(MAIN_GENESIS, block)
     _write_yaml(TEST_GENESIS, block)
     new_b64 = _update_config_hash(header_hash)
     _dump_keys(treasury, founders, args.keys_path,

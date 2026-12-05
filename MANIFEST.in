@@ -8,7 +8,6 @@ include .coveragerc
 recursive-include src/qsc/protos *.proto
 recursive-include docs *
 recursive-include src/qsc/network *
-include src/qsc/core/genesis.yml
 include Dockerfile
 include docker-compose.yml
 recursive-include docker *

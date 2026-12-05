@@ -186,6 +186,12 @@ class UserConfig(object):
         self.pos_proposer_public_key = ''
         self.pos_proposer_algorithm = ''
         self.pos_validators = []
+        # Genesis is not shipped with the node: a data directory without a
+        # genesis file fetches block 0 from a peer and verifies it against the
+        # pinned header hash before caching it as <qsc_dir>/genesis.pb.
+        self.genesis_from_peers = True
+        self.genesis_peers = []
+        self.genesis_fetch_timeout = 30.0
         self.pos_proposer_id = ''
         # Deprecated and ignored: only a registry-selected validator may propose.
         self.pos_bootstrap_id = ''
@@ -830,7 +836,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "aaDp3KCounS2GB84DQkJ3t2aZyBSXc6yKz6sZBCkwwY=" # NOTE: needs change if genesis.yml changed!
+base64_string = "aaDp3KCounS2GB84DQkJ3t2aZyBSXc6yKz6sZBCkwwY=" # NOTE: needs change if genesis.pb changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string
