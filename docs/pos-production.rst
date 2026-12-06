@@ -108,6 +108,28 @@ To bootstrap a Mode-1 validator set from block 0, genesis accounts can carry a
 ``{"qaddress": "...", "balance": ..., "staked_balance": ...}`` and regenerates
 the genesis with those accounts pre-staked.
 
+Validator exit
+--------------
+
+A registered validator leaves the set by signing a ``DeregisterValidator``
+transaction with its proposer key. The exit is effective
+``pos.EXIT_DELAY_BLOCKS`` (288) blocks after the block that carries it, and the
+transaction is accepted from ``pos.DEREGISTRATION_ACTIVATION_HEIGHT`` (20 000).
+
+* The delay is a protocol constant, not a transaction field: the sender cannot
+  choose when the set shrinks, and every node derives the same effective height
+  from the same block.
+* The registry entry stays committed with a ``deregistered_height`` tombstone.
+  The key cannot be registered again, so rejoining requires a new proposer key;
+  the registry remains append-only and every historical proposer set stays
+  reproducible from the state root.
+* Staked funds are untouched. Unbonding stays on the normal
+  ``Unstake``/``WithdrawStake`` path, so an exit cannot be used to skip the
+  unbonding delay.
+* Proposer selection, fork choice and the finality quorum all read the registry
+  at a historical state root, so the exit takes effect for every node at exactly
+  the same height, and the validator keeps proposing until it does.
+
 Checklist
 ---------
 
@@ -116,6 +138,8 @@ Checklist
 * The activation parameters are identical on every node.
 * Every node runs the pure-PoS consensus; no proof-of-work path remains.
 * Validators are monitored for downtime and equivocation.
+* A departing validator signs an exit transaction instead of simply being
+  stopped, so the set never loses a slot that nothing on chain records.
 * Slashing evidence is broadcast and included in blocks.
 * Finality and fork-choice vectors pass on x86-64 and ARM64.
 

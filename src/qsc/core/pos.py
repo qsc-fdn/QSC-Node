@@ -52,6 +52,19 @@ LIVE_SET_ACTIVATION_HEIGHT = 100_000
 # height is left to fork choice (attestations), not to validity. The point is
 # only that a missing proposer no longer halts the chain.
 MAX_PROPOSAL_ROUND = 8
+
+# Validator exit. A registered validator signs a deregistration transaction and
+# leaves the proposer and finality sets ``EXIT_DELAY_BLOCKS`` later. The delay is
+# a protocol constant rather than a transaction field: the sender must not be
+# able to choose when the set changes, and every node has to derive the same
+# effective height from the same block. It is long enough that an exit is seen
+# by the rest of the set before it bites (roughly five hours at 60 s blocks) and
+# short enough that an operator can leave in a maintenance window.
+EXIT_DELAY_BLOCKS = 288
+# Separate activation boundary from the hardening batch and from finality
+# certificates: a node that applied exits early would compute a different
+# proposer set for the same height than its peers.
+DEREGISTRATION_ACTIVATION_HEIGHT = 20_000
 # Activation is a protocol constant for the same reason as the others: a node
 # that applied the fallback early would accept blocks its peers reject.
 PROPOSAL_ROUND_ACTIVATION_HEIGHT = 6000

@@ -5,8 +5,10 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from qsc.core import pos
+from qsc.core.txs.DeregisterValidatorTransaction import DeregisterValidatorTransaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
-from qsc.core.validator_registry import (add_entry, registry_from_records,
+from qsc.core.validator_registry import (add_entry, deregistered_height,
+                                         find_by_address, registry_from_records,
                                          registry_from_value, registry_value,
                                          to_validators)
 from qsc.crypto import slhdsa
@@ -123,3 +125,84 @@ class TestValidatorRegistry(TestCase):
 
         self.assertTrue(tx.revert(state, state_container))
         self.assertEqual(0, len(registry.entries))
+
+    def _registered(self, key, key_id='v0'):
+        registry = registry_from_records([{'key_id': key_id, 'algorithm': 'ml_dsa_44',
+                                           'public_key': key.pk.hex()}])
+        return registry
+
+    def _exit_tx(self, key, block_number):
+        tx = DeregisterValidatorTransaction.create(key.pk, 0)
+        tx._data.nonce = 0
+        tx.sign(key)
+        state_container = Mock()
+        state_container.block_number = block_number
+        state_container.validator_registry = self._registered(key)
+        state_container.addresses_state = {tx.addr_from: Mock()}
+        state_container.paginated_tx_hash = Mock()
+        return tx, state_container
+
+    def test_deregister_validator_create_and_custom_validate(self):
+        key = self._key('v0')
+        tx = DeregisterValidatorTransaction.create(key.pk, 0)
+        self.assertEqual('deregister_validator', tx.type)
+        self.assertTrue(tx._validate_custom())
+
+    def test_deregister_rejects_fee_and_foreign_key(self):
+        key = self._key('v0')
+        other = self._key('v1')
+        tx = DeregisterValidatorTransaction.create(key.pk, 0)
+        tx._data.fee = 1
+        self.assertFalse(tx._validate_custom())
+        tx._data.fee = 0
+        tx._data.master_addr = address_from_pk(other.pk)
+        self.assertFalse(tx._validate_custom())
+
+    def test_deregister_apply_sets_tombstone_and_revert_clears_it(self):
+        key = self._key('v0')
+        tx, state_container = self._exit_tx(key, block_number=25_000)
+
+        self.assertTrue(tx._validate_extended(state_container))
+        self.assertTrue(tx.apply(Mock(), state_container))
+        self.assertEqual(25_000 + pos.EXIT_DELAY_BLOCKS,
+                         deregistered_height(state_container.validator_registry,
+                                             tx.addr_from))
+        # The entry stays committed: the key must not be registrable again.
+        self.assertIsNotNone(find_by_address(state_container.validator_registry,
+                                             tx.addr_from))
+
+        self.assertTrue(tx.revert(Mock(), state_container))
+        self.assertEqual(0, deregistered_height(state_container.validator_registry,
+                                                tx.addr_from))
+
+    def test_deregister_requires_activation_and_registration(self):
+        key = self._key('v0')
+        tx, state_container = self._exit_tx(key, block_number=10)
+        self.assertFalse(tx._validate_extended(state_container))
+
+        tx, state_container = self._exit_tx(key, block_number=25_000)
+        state_container.validator_registry = qsc_pb2.ValidatorRegistry()
+        self.assertFalse(tx._validate_extended(state_container))
+
+    def test_deregister_rejects_a_second_exit(self):
+        key = self._key('v0')
+        tx, state_container = self._exit_tx(key, block_number=25_000)
+        self.assertTrue(tx.apply(Mock(), state_container))
+        self.assertFalse(tx._validate_extended(state_container))
+
+    def test_to_validators_drops_exited_validator_from_effective_height(self):
+        key = self._key('v0')
+        reg = self._registered(key)
+        cm = Mock()
+        cm.get_staked_balance_at.return_value = pos.MIN_STAKE
+
+        self.assertEqual(['v0'], [v.key_id for v in
+                                  to_validators(reg, cm, 29_999)])
+        entry = find_by_address(reg, address_from_pk(key.pk))
+        entry.deregistered_height = 30_000
+        # The validator keeps proposing until the delay expires, then leaves
+        # the set without its entry being removed.
+        self.assertEqual(['v0'], [v.key_id for v in
+                                  to_validators(reg, cm, 29_999)])
+        self.assertEqual([], [v.key_id for v in to_validators(reg, cm, 30_000)])
+        self.assertEqual([], [v.key_id for v in to_validators(reg, cm, 40_000)])

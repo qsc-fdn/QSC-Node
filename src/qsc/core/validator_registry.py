@@ -10,8 +10,12 @@ the state tree under a reserved address. Because the tree is content-addressed,
 the registry can be read at any historical state root, which makes proposer
 selection deterministic across the chain even as validators join and leave.
 
-The registry is append-only for now; deregistration (voluntary exit / slashing)
-is a follow-up that will add a ``deregistered_height`` tombstone to each entry.
+The registry is append-only for membership: an entry is never removed, so a
+key that has exited cannot be re-registered and rejoining requires a new
+proposer key. A voluntary exit writes a ``deregistered_height`` tombstone that
+takes the entry out of the proposer and finality sets from that height, while
+the entry itself stays committed so the decision is reproducible at every
+historical state root.
 """
 import hashlib
 
@@ -123,6 +127,39 @@ def is_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
     return bool(entry is not None and getattr(entry, 'slashed', False))
 
 
+def mark_deregistered(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+                      effective_height: int) -> bool:
+    """Record a voluntary exit that takes effect at ``effective_height``.
+
+    The entry is kept: removing it would let the same key register again in a
+    later block and re-enter the set between two heights of the exit window.
+    """
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return False
+    if bool(getattr(entry, 'slashed', False)):
+        return False
+    if int(getattr(entry, 'deregistered_height', 0)) > 0:
+        return False
+    entry.deregistered_height = int(effective_height)
+    return True
+
+
+def deregistered_height(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> int:
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return 0
+    return int(getattr(entry, 'deregistered_height', 0))
+
+
+def entry_is_active(entry, height: int) -> bool:
+    """Whether ``entry`` may propose or sign finality at ``height``."""
+    if bool(getattr(entry, 'slashed', False)):
+        return False
+    exit_height = int(getattr(entry, 'deregistered_height', 0))
+    return exit_height == 0 or int(height) < exit_height
+
+
 def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
                   min_stake: int = 0, staked_lookup=None):
     """Convert a registry into a sorted list of ``pos.Validator`` objects.
@@ -137,8 +174,10 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
     for entry in pbdata.entries:
         # A slashed key is tombstoned: it stays in the registry (so it cannot be
         # registered again) but never returns to the proposer or finality set,
-        # however much stake the account later accumulates.
-        if bool(getattr(entry, 'slashed', False)):
+        # however much stake the account later accumulates. A voluntary exit is
+        # the same idea with a height: the validator keeps proposing until the
+        # exit takes effect, then leaves the set for good.
+        if not entry_is_active(entry, height):
             continue
         address = bytes(entry.address)
         try:
