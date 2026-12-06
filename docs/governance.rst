@@ -21,6 +21,13 @@ Governed today, in two namespaces:
 * ``consensus.signature_schemes`` — ``enabled`` / ``disabled`` per algorithm.
 * ``governance.approval`` — the approval rule itself (``rule``).
 
+Both live in one registry, ``policy.NAMESPACES``, which maps a namespace name to
+a reader (and, where the record caches the value, an apply hook). Adding a
+governed knob later is one entry there — validation, the known-namespace set and
+``apply_update`` all read the registry — instead of three code paths that can
+disagree. The namespace names are wire vocabulary: renaming one is a format
+change, and a node rejects a namespace it does not know rather than ignoring it.
+
 Not governed: rewards, fees, supply, the address format, the state layout, or
 anything that would need a state migration. Those are fork territory
 (:ref:`upgrades`), and putting them in a record would let a vote silently

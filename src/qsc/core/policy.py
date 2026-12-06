@@ -14,6 +14,7 @@ is well formed. It never interprets why a change was made, who proposed it, or
 whether it was discussed.
 """
 import hashlib
+from typing import Callable, NamedTuple
 
 from qsc.generated import qsc_pb2
 
@@ -23,10 +24,11 @@ POLICY_ADDRESS = hashlib.sha256(b'QSC-POLICY-REGISTRY').digest()
 POLICY_VALUE_VERSION = b'QSC-POLICY-V1'
 
 # Namespaces this binary understands. An unknown namespace is rejected, not
-# ignored: a node that cannot interpret a policy must not commit it.
+# ignored: a node that cannot interpret a policy must not commit it. Adding a
+# governed knob is one entry in ``NAMESPACES`` below (a reader, plus a hook when
+# the record caches the value), never an edit to validation and apply.
 NS_SIGNATURE_SCHEMES = 'consensus.signature_schemes'
 NS_APPROVAL = 'governance.approval'
-KNOWN_NAMESPACES = (NS_SIGNATURE_SCHEMES, NS_APPROVAL)
 
 # Every algorithm that can author a signature consensus accepts: the four PQ
 # transaction schemes plus ed25519, which is allowed as a validator key
@@ -97,38 +99,71 @@ def scheme_key(scheme: str) -> str:
     return scheme if scheme in SIGNATURE_SCHEME_KEYS else ''
 
 
+class Namespace(NamedTuple):
+    """One governed namespace.
+
+    ``read`` validates a value before it enters the record; ``apply`` runs on the
+    namespace after an update is promoted, for namespaces whose value the record
+    caches (the approval rule does; the scheme map is read from the entries).
+    """
+
+    read: Callable[[str, bytes], None]
+    apply: Callable = None
+
+
+def _read_scheme(key: str, value: bytes) -> None:
+    if key not in SIGNATURE_SCHEME_KEYS:
+        raise PolicyError('unknown signature scheme key %r' % (key,))
+    if bytes(value) not in (SCHEME_ENABLED, SCHEME_DISABLED):
+        raise PolicyError('scheme state for %r must be enabled/disabled' % (key,))
+
+
+def _read_approval(key: str, value: bytes) -> None:
+    if key != APPROVAL_RULE_KEY:
+        raise PolicyError('the approval namespace only carries %r' % (APPROVAL_RULE_KEY,))
+    rule = qsc_pb2.ApprovalRule()
+    try:
+        rule.ParseFromString(bytes(value))
+    except Exception:
+        raise PolicyError('approval rule does not decode') from None
+    if not rule.kind:
+        raise PolicyError('approval rule has no kind')
+    if rule.threshold_den == 0:
+        raise PolicyError('approval rule threshold_den must be positive')
+    if rule.threshold_num == 0 or rule.threshold_num > rule.threshold_den:
+        raise PolicyError('approval rule threshold must be a fraction in (0, 1]')
+    for proposer in rule.proposers:
+        if not proposer:
+            raise PolicyError('empty proposer address in the approval rule')
+        if len(proposer) > 128:
+            raise PolicyError('proposer address is implausibly long')
+
+
+def _apply_approval(record: qsc_pb2.PolicyRecord, changes) -> None:
+    for change in changes:
+        if change.key == APPROVAL_RULE_KEY:
+            record.approval.CopyFrom(decode_approval_rule(change.value))
+
+
+#: The one list of what this binary can commit. Key order is irrelevant; the
+#: names are the wire vocabulary, so renaming one is a format change.
+NAMESPACES = {
+    NS_SIGNATURE_SCHEMES: Namespace(read=_read_scheme),
+    NS_APPROVAL: Namespace(read=_read_approval, apply=_apply_approval),
+}
+KNOWN_NAMESPACES = tuple(NAMESPACES)
+
+
 def read_value(namespace: str, key: str, value: bytes) -> None:
     """Validate an opaque value under its namespace reader.
 
-    Raises :class:`PolicyError` if the value would be undecodable in the record.
+    Raises :class:`PolicyError` if the namespace is unknown (a node must not
+    commit a policy it cannot interpret) or the value would be undecodable.
     """
-    if namespace == NS_SIGNATURE_SCHEMES:
-        if key not in SIGNATURE_SCHEME_KEYS:
-            raise PolicyError('unknown signature scheme key %r' % (key,))
-        if bytes(value) not in (SCHEME_ENABLED, SCHEME_DISABLED):
-            raise PolicyError('scheme state for %r must be enabled/disabled' % (key,))
-        return
-    if namespace == NS_APPROVAL:
-        if key != APPROVAL_RULE_KEY:
-            raise PolicyError('the approval namespace only carries %r' % (APPROVAL_RULE_KEY,))
-        rule = qsc_pb2.ApprovalRule()
-        try:
-            rule.ParseFromString(bytes(value))
-        except Exception:
-            raise PolicyError('approval rule does not decode') from None
-        if not rule.kind:
-            raise PolicyError('approval rule has no kind')
-        if rule.threshold_den == 0:
-            raise PolicyError('approval rule threshold_den must be positive')
-        if rule.threshold_num == 0 or rule.threshold_num > rule.threshold_den:
-            raise PolicyError('approval rule threshold must be a fraction in (0, 1]')
-        for proposer in rule.proposers:
-            if not proposer:
-                raise PolicyError('empty proposer address in the approval rule')
-            if len(proposer) > 128:
-                raise PolicyError('proposer address is implausibly long')
-        return
-    raise PolicyError('unknown policy namespace %r' % (namespace,))
+    reader = NAMESPACES.get(namespace)
+    if reader is None:
+        raise PolicyError('unknown policy namespace %r' % (namespace,))
+    reader.read(key, value)
 
 
 def decode_approval_rule(value: bytes) -> qsc_pb2.ApprovalRule:
@@ -381,7 +416,7 @@ def validate_update(namespace: str, changes, effective_height: int, expiry_heigh
                     description: str, block_number: int,
                     min_delay: int = POLICY_MIN_DELAY, record=None) -> None:
     """Shape and schedule checks for one update (§3.5, §4.5)."""
-    if namespace not in KNOWN_NAMESPACES:
+    if namespace not in NAMESPACES:
         raise PolicyError('unknown policy namespace %r' % (namespace,))
 
     seen = set()
@@ -476,10 +511,12 @@ def apply_update(record: qsc_pb2.PolicyRecord, namespace: str, changes, effectiv
     for entry in still_scheduled.scheduled:
         updated.scheduled.add().CopyFrom(entry)
 
-    if namespace == NS_APPROVAL:
-        for change in changes:
-            if change.key == APPROVAL_RULE_KEY:
-                updated.approval.CopyFrom(decode_approval_rule(change.value))
+    config = NAMESPACES.get(namespace)
+    if config is None:
+        # Same rule as validation: a node never commits a policy it cannot read.
+        raise PolicyError('unknown policy namespace %r' % (namespace,))
+    if config.apply is not None:
+        config.apply(updated, changes)
 
     updated.revision = int(updated.revision) + 1
     check_caps(updated)
