@@ -54,6 +54,7 @@ Contents
    Finality <finality>
    Wire format <wire-format>
    Chain identity <chain-id>
+   Governance <governance>
    Upgrade and fork activation <upgrades>
    Bonded staking <staking>
    PQ key rotation <key-rotation>

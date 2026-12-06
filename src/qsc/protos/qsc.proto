@@ -1574,7 +1574,7 @@ message ValidatorRegistry {
 }
 
 //////////
-// On-chain governance policy (docs/governance-design.md).
+// On-chain governance policy (docs/governance.rst).
 //
 // The record is committed verbatim under one reserved address, so the whole
 // policy is atomic in the state root. Values are opaque to the node: each

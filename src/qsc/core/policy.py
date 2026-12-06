@@ -1,7 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-"""On-chain governance policy record (docs/governance-design.md §3, §4).
+"""On-chain governance policy record (docs/governance.rst §3, §4).
 
 One reserved 32-byte address holds a deterministic protobuf record, committed
 verbatim as a single state-tree leaf. Absent record means "compiled defaults", so

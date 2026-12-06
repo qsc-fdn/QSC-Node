@@ -1,7 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-"""The ``policy_update`` transaction (docs/governance-design.md §4).
+"""The ``policy_update`` transaction (docs/governance.rst §4).
 
 One transaction type changes consensus policy. The node validates it against the
 rule *already in the record*, with approval weights read from the parent state
