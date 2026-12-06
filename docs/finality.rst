@@ -64,8 +64,14 @@ finalized height into a canonical quorum certificate with
 
 * signers are de-duplicated by ``key_id`` and sorted, so the encoding is
   deterministic;
+* the wire form is a ``FinalityCertificate`` protobuf (``version``, ``height``,
+  ``headerhash``, then one ``{key_id, signature}`` per signer) behind the
+  ``QSC-FINALITY-CERT-V1`` domain tag. The signer's algorithm is not carried: it
+  is the validator registry entry for ``key_id``, which a verifier reads anyway
+  to get the public key;
 * ``certificate_bytes`` / ``certificate_size`` / ``certificate_id`` give that
-  encoding, its wire size and a stable digest over it;
+  encoding, its wire size and a stable digest over it, and decoding accepts only
+  the canonical encoding, so a certificate has exactly one byte string;
 * ``verify_certificate(..., early_exit=True)`` stops as soon as a count or
   stake quorum is reached instead of checking every signature;
 * every entry still carries one post-quantum signature. Aggregating them into a

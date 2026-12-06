@@ -41,11 +41,9 @@ LIVE_SET_ACTIVATION_HEIGHT = 0
 #
 # Each height has a round-0 proposer as before. If it has not produced a block
 # one interval after the parent, the right to propose moves to the round-1
-# signer, then round 2, and so on. The round travels in the header's
-# ``extra_nonce`` field: it is already part of the header hash, so no wire format
-# change is needed and every historical block (all round 0) still validates
-# exactly as it did. Round 0 selection is unchanged, so no past block changes
-# hands.
+# signer, then round 2, and so on. The round is a header field
+# (``BlockHeader.round``) committed in the header hash, so two proposals at one
+# height can never share a block identity by differing only in their round.
 #
 # A validating node accepts any round up to ``MAX_PROPOSAL_ROUND`` as long as the
 # round's own signer signed it; the ordering between two blocks at the same
@@ -335,15 +333,16 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
 def proposal_round(blockheader) -> int:
     """Round claimed by a block header, or 0 where the rule does not apply.
 
-    Before the activation height, any non-zero value is a header the old rule
-    would not have produced: the round is not a free field there, so it is
-    rejected rather than silently read as round 0.
+    Accepts either the ``BlockHeader`` wrapper or the protobuf header.
     """
     height = int(getattr(blockheader, 'block_number', 0) or 0)
     if height < PROPOSAL_ROUND_ACTIVATION_HEIGHT:
         return 0
+    round_number = getattr(blockheader, 'round_number', None)
+    if round_number is None:
+        round_number = getattr(blockheader, 'round', 0)
     try:
-        round_number = int(getattr(blockheader, 'extra_nonce', 0) or 0)
+        round_number = int(round_number or 0)
     except (TypeError, ValueError):
         return -1
     if round_number < 0 or round_number > MAX_PROPOSAL_ROUND:
@@ -632,12 +631,10 @@ PROPOSER_SIGNING_DOMAIN = b'QSC-POS-PROPOSER-V1'
 def proposer_message(chain_id: bytes, header_hash: bytes, round_number: int = 0) -> bytes:
     """Proposer signature payload.
 
-    ``extra_nonce`` is not part of ``generate_headerhash`` (adding it would
-    change every historical hash), so a header hash alone does not commit to the
-    proposal round. Appending it to the *signed* message does: a relaying node
-    can no longer relabel a round-0 block as a round it favours, because the
-    signature no longer verifies. Round 0 keeps the historical payload, so every
-    existing block still verifies byte for byte.
+    The header hash commits the round itself, so the suffix below is a second
+    binding rather than the only one: a signature cannot be presented under a
+    different round even if a header hash were ever reused. Round 0 appends
+    nothing, so the shortest payload is the plain ``domain || chain_id || hash``.
     """
     message = PROPOSER_SIGNING_DOMAIN + bytes(chain_id) + bytes(header_hash)
     if int(round_number):

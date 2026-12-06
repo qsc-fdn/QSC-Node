@@ -75,23 +75,26 @@ class TestBlockHeader(TestCase):
     def test_hash(self, time_mock):
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('1c08fabffbff9d5d367ffb9afc232601ce8f06e971b8452fb5d6fcb734c76e1a', bin2hstr(header_hash))
+        self.assertEqual('8e24e4595fc4287931fc1015a19aa3fbf6c72d1810b4aef04cd535ae96e264ce', bin2hstr(header_hash))
 
         self.assertEqual(bin2hstr(header_hash), bin2hstr(self.block_header.headerhash))
 
         self.assertEqual(32, len(self.block_header.headerhash))
 
-    def test_hash_nonce(self, time_mock):
-        self.block_header.set_nonces(config.dev, 100, 0)
+        self.assertEqual(BlockHeader.HEADER_VERSION, self.block_header.version)
+
+    def test_round_is_committed(self, time_mock):
+        # The round used to ride in extra_nonce, which the header hash did not
+        # cover. It is a header field in the preimage now, so two rounds at one
+        # height are two different blocks.
+        self.block_header.update_header_hash(config.dev, 3)
 
         header_hash = self.block_header.generate_headerhash(config.dev)
 
-        self.assertEqual('1c08fabffbff9d5d367ffb9afc232601ce8f06e971b8452fb5d6fcb734c76e1a',
-                          bin2hstr(header_hash))
-
-        self.assertEqual(bin2hstr(header_hash),
-                          bin2hstr(self.block_header.headerhash))
-
+        self.assertEqual('bd9bd13fe1aee03c7108c8206b8450bde014365a99931d71b52e66f98f12eeac',
+                         bin2hstr(header_hash))
+        self.assertEqual(3, self.block_header.round_number)
+        self.assertEqual(bin2hstr(header_hash), bin2hstr(self.block_header.headerhash))
         self.assertEqual(32, len(self.block_header.headerhash))
 
     def test_validate_pass(self, time_mock):
@@ -172,14 +175,14 @@ class TestBlockHeader(TestCase):
         self.assertFalse(result)
 
     def test_update_merkle_root(self, time_mock):
-        # update_merkle_root() changes the BlockHeader's merkle root,
-        # calls set_nonces() to reset the nonces to 0 and
-        # recalculates the blockhash.
-        self.block_header.set_nonces(config.dev, 1, 1)
+        # update_merkle_root() changes the BlockHeader's merkle root and
+        # recalculates the block hash, keeping the round it was proposed in.
+        self.block_header.update_header_hash(config.dev, 2)
         old_hash = self.block_header.headerhash
 
         self.block_header.update_merkle_root(config.dev, b'new merkle root')
 
-        self.assertEqual(self.block_header.mining_nonce, 0)
-        self.assertEqual(self.block_header.extra_nonce, 0)
+        self.assertEqual(2, self.block_header.round_number)
         self.assertNotEqual(old_hash, self.block_header.headerhash)
+        self.assertEqual(bin2hstr(self.block_header.generate_headerhash(config.dev)),
+                         bin2hstr(self.block_header.headerhash))

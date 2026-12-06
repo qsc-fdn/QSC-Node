@@ -161,7 +161,6 @@ class Miner:
                 reward_address = mining_address or self._mining_address or proposer_address
                 with self.lock:
                     self._mining_block = self.create_block(last_block=parent_block,
-                                                           mining_nonce=0,
                                                            tx_pool=tx_pool,
                                                            miner_address=reward_address,
                                                            proposal_round=round_number)
@@ -175,8 +174,6 @@ class Miner:
                                                     round_number)
                         self._mining_block.pbdata.header.proposer_public_key = \
                             self._pos_key['public_key']
-                        self._mining_block.pbdata.header.proposer_algorithm = \
-                            self._pos_key['algorithm']
                         self._mining_block.pbdata.header.proposer_signature = signature
                     self._pos_scheduled = True
                     reactor.callLater(max(1, int(getattr(config.user, 'pos_block_interval', 5))),
@@ -186,7 +183,6 @@ class Miner:
 
     def create_block(self,
                      last_block,
-                     mining_nonce,
                      tx_pool: TransactionPool,
                      miner_address,
                      proposal_round: int = 0) -> Optional[Block]:
@@ -202,7 +198,7 @@ class Miner:
                                    seed_height=None,
                                    seed_hash=None,
                                    base_fee=base_fee)
-        dummy_block.set_nonces(dev_config, mining_nonce, 0)
+        dummy_block.update_header_hash(dev_config)
 
         t_pool2 = tx_pool.transactions
         signing_domain = getattr(config.user, 'tx_signing_domain_enabled', True)
@@ -334,16 +330,17 @@ class Miner:
             # also the digest activation height, so the header never carries the
             # bytes: it commits the digest and the certificate rides in the block
             # body, where a node may drop it later. blockheader wraps this same
-            # protobuf header, so this is the one write; set_nonces() below then
-            # hashes the digest into the header hash.
+            # protobuf header, so this is the one write; set_state_root() below
+            # then hashes the digest into the header hash.
             block.pbdata.pos_certificate = certificate
             block.pbdata.header.certificate_digest = certificate_digest(certificate)
 
-        if proposal_round or certificate:
-            # The round rides in extra_nonce, which Block.create() resets with
-            # the merkle root, so it has to be set once the block is complete and
-            # before anything hashes or signs the header.
-            block.set_nonces(dev_config, 0, int(proposal_round))
+        if proposal_round:
+            # The round is a header field, so it has to be set once the block is
+            # complete and before anything hashes or signs the header. Carrying
+            # it in the header (rather than in a nonce nothing committed) is what
+            # makes two rounds at one height two different blocks.
+            block.update_header_hash(dev_config, int(proposal_round))
 
         # Re-apply the complete block in canonical order (coinbase first, then
         # transactions). Applying the transfer before the coinbase can reorder

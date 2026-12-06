@@ -793,18 +793,11 @@ class ChainManager:
         # configured key: two nodes with different keys would then disagree
         # about whether the same bootstrap block is valid.
         # The proposal round decides *which* validator may sign this height. It
-        # rides in extra_nonce (committed in the header hash), and is 0 for every
-        # block produced before the fallback rule activates.
+        # is a header field committed in the header hash, so a relabelled round
+        # changes the block's identity and the signature no longer verifies.
         round_number = pos.proposal_round(blockheader)
         if round_number < 0:
             logger.warning('PoS proposal round out of range on block #%s',
-                           blockheader.block_number)
-            return False
-        if blockheader.block_number < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT and \
-                int(getattr(blockheader, 'extra_nonce', 0) or 0) != 0:
-            # Inside the header hash but not yet meaningful: accepting it would
-            # let a proposer vary a free field and sign several distinct blocks.
-            logger.warning('PoS proposal round set before activation on block #%s',
                            blockheader.block_number)
             return False
         selected = pos.proposer_for(self, blockheader.block_number,

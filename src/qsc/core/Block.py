@@ -35,7 +35,7 @@ class Block(object):
     def __eq__(self, other):
         equality = (self.block_number == other.block_number) and (self.headerhash == other.headerhash) and (
                 self.prev_headerhash == other.prev_headerhash) and (self.timestamp == other.timestamp) and (
-                           self.mining_nonce == other.mining_nonce)
+                           self.round_number == other.round_number)
         return equality
 
     @property
@@ -68,8 +68,8 @@ class Block(object):
         return self._data.transactions
 
     @property
-    def mining_nonce(self):
-        return self.blockheader.mining_nonce
+    def round_number(self):
+        return self.blockheader.round_number
 
     @property
     def block_reward(self):
@@ -89,8 +89,8 @@ class Block(object):
         Parse(json_data, pbdata)
         return Block(pbdata)
 
-    def set_nonces(self, dev_config: DevConfig, mining_nonce: int, extra_nonce: int = 0):
-        self.blockheader.set_nonces(dev_config, mining_nonce, extra_nonce)
+    def update_header_hash(self, dev_config: DevConfig, round_number: int = None):
+        self.blockheader.update_header_hash(dev_config, round_number)
         self._data.header.MergeFrom(self.blockheader.pbdata)
 
     def to_json(self) -> str:
@@ -173,7 +173,7 @@ class Block(object):
 
         block._data.header.MergeFrom(tmp_blockheader.pbdata)
 
-        block.set_nonces(dev_config, 0, 0)
+        block.update_header_hash(dev_config)
 
         return block
 
@@ -185,8 +185,7 @@ class Block(object):
         self.blockheader = BlockHeader(self._data.header)
         self.blockheader._seed_height = seed_height
         self.blockheader._seed_hash = seed_hash
-        self.blockheader.set_nonces(dev_config, self.blockheader.mining_nonce,
-                                    self.blockheader.extra_nonce)
+        self.blockheader.update_header_hash(dev_config, self.blockheader.round_number)
         self._data.header.MergeFrom(self.blockheader.pbdata)
 
     def update_mining_address(self, dev_config: DevConfig, mining_address: bytes):

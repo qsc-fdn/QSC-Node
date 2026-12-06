@@ -51,7 +51,6 @@ class TestSLHDSABlock(TestCase):
             proposer = slhdsa.KeyPair.generate('ml_dsa_44')
 
             block.pbdata.header.proposer_public_key = proposer.pk
-            block.pbdata.header.proposer_algorithm = 'ml_dsa_44'
             block.pbdata.header.proposer_signature = pos.sign_header(
                 {'algorithm': 'ml_dsa_44',
                  'public_key': proposer.pk,

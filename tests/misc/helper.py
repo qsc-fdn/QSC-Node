@@ -291,7 +291,7 @@ def gen_blocks(block_count, state, miner_address):
                         return False
                     tx.apply(state, state_container)
 
-                block.set_nonces(dev_config=config.dev, mining_nonce=10, extra_nonce=0)
+                block.update_header_hash(config.dev)
             blocks.append(block)
 
             metadata = BlockMetadata()

@@ -10,6 +10,8 @@
 
 # noinspection PyUnresolvedReferences,PyPackageRequirements
 import os
+import shutil
+import tempfile
 
 import pytest  # noqa
 
@@ -20,9 +22,12 @@ def _packaged_genesis_fixture():
 
     The production path bootstraps block 0 from a peer, which a hermetic test
     run cannot do, so the packaged mainnet genesis is pointed at the checked-in
-    fixture for the duration of the session.
+    fixture for the duration of the session. The data directory is redirected to
+    an empty temporary one too: otherwise a developer's own ``~/.qsc`` genesis
+    decides whether the suite loads a block at all.
     """
     from qsc.core import GenesisBlock as genesis_block_module
+    from qsc.core import config
 
     fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            'data', 'core', 'genesis.yml')
@@ -34,8 +39,15 @@ def _packaged_genesis_fixture():
         return original(package_directory, network_type)
 
     genesis_block_module._packaged_path = patched
-    yield
-    genesis_block_module._packaged_path = original
+    home_dir = tempfile.mkdtemp(prefix='qsc-test-home-')
+    previous_qsc_dir = config.user.qsc_dir
+    config.user.qsc_dir = home_dir
+    try:
+        yield
+    finally:
+        config.user.qsc_dir = previous_qsc_dir
+        genesis_block_module._packaged_path = original
+        shutil.rmtree(home_dir, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +58,9 @@ def _legacy_tx_signing_for_existing_vectors():
     config.user.tx_signing_domain_enabled = False
     yield
     config.user.tx_signing_domain_enabled = previous
+
+
+
 
 
 @pytest.fixture(autouse=True)

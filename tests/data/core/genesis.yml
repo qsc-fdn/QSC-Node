@@ -1,10 +1,11 @@
 header:
-  hashHeader: aaDp3KCounS2GB84DQkJ3t2aZyBSXc6yKz6sZBCkwwY=
+  hashHeader: q/HI3qqP+oA/HCjPODVz1TQDrK/sCmYez2fUrC+/3eY=
   timestampSeconds: '1728271369'
   hashHeaderPrev: aW4gdGhlIG1pZGRsZSBvZiBldmVyeSBkaWZmaWN1bHR5IGxpZXMgb3Bwb3J0dW5pdHk=
   rewardBlock: '40000000000000000'
   merkleRoot: +2O3cwjUll/eeH+kEABEG94CEZZidRGtS0K48HsCDhs=
   stateRoot: HnivgDElHwHEG7c2kEu/MsYNztU8YM2Ty8oFV0amthU=
+  version: 1
 transactions:
 - masterAddr: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   nonce: '1'

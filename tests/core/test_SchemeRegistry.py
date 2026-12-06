@@ -16,7 +16,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from qsc.core import chainid, config, pos
-from qsc.core.txs.Transaction import (CODEMAP, TX_SIGNING_DOMAIN,
+from qsc.core.txs.Transaction import (CODEMAP, TX_SIGNING_DOMAIN, TX_VERSION,
                                       scheme_tag_activation_height)
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.crypto import slhdsa
@@ -159,12 +159,14 @@ class TestBelowTheGate(TestCase):
         self.assertEqual(0, tx.signature_scheme)
         self.assertTrue(tx.validate_or_raise(height=FUTURE_GATE - 1))
 
-    def test_the_signed_payload_has_the_historical_shape(self, _gate):
+    def test_the_signed_payload_has_the_envelope_shape(self, _gate):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
-        # Unnamed: domain, chain id, type, nonce, payload hash -- and nothing else.
+        # Unnamed: domain, chain id, type, version, nonce, payload hash -- and no
+        # scheme id. The version is always present, so an unlucky local switch
+        # cannot remove it from the signed bytes.
         expected = (TX_SIGNING_DOMAIN + CHAIN + bytes([CODEMAP[tx.type]]) +
-                    bytes(8) + tx._payload_hash(CHAIN))
+                    TX_VERSION.to_bytes(4, 'big') + bytes(8) + tx._payload_hash(CHAIN))
         self.assertEqual(expected, tx.get_signable_bytes(CHAIN))
 
     def test_a_tag_is_rejected_before_the_gate(self, _gate):

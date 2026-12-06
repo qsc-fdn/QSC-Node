@@ -68,8 +68,12 @@ class BlockHeader(object):
         return self._data.base_fee
 
     @property
-    def extra_nonce(self):
-        return self._data.extra_nonce
+    def version(self):
+        return int(self._data.version)
+
+    @property
+    def round_number(self):
+        return int(self._data.round)
 
     @property
     def pos_certificate(self):
@@ -84,16 +88,20 @@ class BlockHeader(object):
         """
         return self._data.certificate_digest
 
-    @property
-    def mining_nonce(self):
-        return self._data.mining_nonce
-
-    HEADERHASH_DOMAIN = b'QSC-HEADER-V1'
+    HEADERHASH_DOMAIN = b'QSC-HEADER-V2'
+    HEADER_VERSION = 1
 
     def generate_headerhash(self, dev_config: DevConfig):
-        # PoS block hash: a plain SHA-256 over the consensus header fields.
-        # PoW nonce/seed/Qryptonight are gone.
+        """PoS block hash: SHA-256 over every consensus header field.
+
+        Every field is fixed width, so appending one cannot collide with a
+        payload that happens to end in the same bytes. ``version`` and ``round``
+        are part of the preimage: the version names the header layout, and the
+        round has to be committed or a block's identity would not include which
+        proposer signed it.
+        """
         payload = (self.HEADERHASH_DOMAIN +
+                   int(self.version).to_bytes(4, byteorder='big', signed=False) +
                    self.block_number.to_bytes(8, byteorder='big', signed=False) +
                    self.timestamp.to_bytes(8, byteorder='big', signed=False) +
                    self.prev_headerhash +
@@ -101,13 +109,12 @@ class BlockHeader(object):
                    self.fee_reward.to_bytes(8, byteorder='big', signed=False) +
                    self.tx_merkle_root +
                    (self.state_root or bytes(32)) +
-                   self.base_fee.to_bytes(8, byteorder='big', signed=False))
+                   self.base_fee.to_bytes(8, byteorder='big', signed=False) +
+                   int(self.round_number).to_bytes(4, byteorder='big', signed=False))
         # The finality certificate is committed by its digest, and only when one
-        # is present. Every historical header has an empty certificate, so the
-        # payload is byte-identical to what it was before this field existed.
-        # From CERTIFICATE_DIGEST_ACTIVATION_HEIGHT the digest arrives on its own
-        # and the certificate bytes live in the block body; the payload bytes are
-        # the same either way, so the header hash does not change with storage.
+        # is present. The certificate bytes live in the block body, so the header
+        # hash does not depend on how the certificate is stored or on whether a
+        # node still holds it after pruning.
         certificate = bytes(self.pos_certificate or b'')
         digest = bytes(self.certificate_digest or b'')
         if certificate:
@@ -129,6 +136,7 @@ class BlockHeader(object):
                base_fee: int = 0,
                total_coin_supply: int = None):
         bh = BlockHeader()
+        bh._data.version = BlockHeader.HEADER_VERSION
         bh._data.block_number = blocknumber
 
         if bh._data.block_number != 0:
@@ -161,16 +169,21 @@ class BlockHeader(object):
 
         bh._seed_hash = seed_hash
         bh._seed_height = seed_height
-        bh.set_nonces(dev_config, 0, 0)
+        bh.update_header_hash(dev_config)
         return bh
 
     def update_merkle_root(self, dev_config: DevConfig, hashedtransactions: bytes):
         self._data.merkle_root = hashedtransactions
-        self.set_nonces(dev_config, 0, 0)
+        self.update_header_hash(dev_config)
 
-    def set_nonces(self, dev_config: DevConfig, mining_nonce, extra_nonce=0):
-        self._data.mining_nonce = mining_nonce
-        self._data.extra_nonce = extra_nonce
+    def update_header_hash(self, dev_config: DevConfig, round_number=None):
+        """Recompute the header hash after a field changed.
+
+        ``round_number`` is set only when the caller is choosing a round; the
+        default keeps the one already on the header.
+        """
+        if round_number is not None:
+            self._data.round = int(round_number)
         self._data.hash_header = self.generate_headerhash(dev_config)
 
     @staticmethod
@@ -205,6 +218,10 @@ class BlockHeader(object):
             logger.warning('Timestamp lower than genesis timestamp')
             logger.warning('Genesis Timestamp %s', genesis_timestamp)
             logger.warning('Block Timestamp %s', self.timestamp)
+            return False
+
+        if int(self._data.version) != BlockHeader.HEADER_VERSION:
+            logger.warning('Unsupported block header version %s', self._data.version)
             return False
 
         generated_hash = self.generate_headerhash(dev_config)

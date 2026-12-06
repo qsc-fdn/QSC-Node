@@ -72,9 +72,8 @@ class WalletD:
         pheader.reward_block = block.header.reward_block
         pheader.reward_fee = block.header.reward_fee
         pheader.merkle_root = bin2hstr(block.header.merkle_root)
-
-        pheader.mining_nonce = block.header.mining_nonce
-        pheader.extra_nonce = block.header.extra_nonce
+        pheader.version = block.header.version
+        pheader.round = block.header.round
 
         pblock = qscwallet_pb2.PlainBlock()
         pblock.header.MergeFrom(pheader)

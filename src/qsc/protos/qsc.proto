@@ -1008,12 +1008,20 @@ message BlockHeader {
     uint64 reward_fee = 6;
     bytes merkle_root = 7;
 
-    uint32 mining_nonce = 8;
-    uint64 extra_nonce = 9;
+    // PoW leftovers. The round used to ride in extra_nonce and mining_nonce was
+    // never hashed at all; both are gone, see ``round`` below.
+    reserved 8, 9;
+
     bytes state_root = 10;
     uint64 base_fee = 11;
     bytes proposer_public_key = 12;
-    string proposer_algorithm = 13;
+
+    // Was ``proposer_algorithm``, a string that nothing committed: it is not in
+    // the header hash and not in the proposer's signed message, and the signer's
+    // scheme is already fixed by the validator registry entry for the key that
+    // signed. Removed rather than left as a second source of truth.
+    reserved 13;
+
     bytes proposer_signature = 14;
     // Quorum certificate for the parent block: the finality votes that made
     // the parent final, committed by the child so finality is an object in the
@@ -1027,6 +1035,16 @@ message BlockHeader {
     // invalidating a header hash.
     bytes pos_certificate = 15;
     bytes certificate_digest = 16;
+
+    // Header format version, committed in the header hash. A new header shape
+    // arrives as a new version rather than as another activation-height gate.
+    uint32 version = 17;
+
+    // Proposal round for this height (0 = the scheduled proposer). Committed in
+    // the header hash, unlike the extra_nonce it used to travel in, so two
+    // blocks at one height can never share a header hash by differing only in
+    // round.
+    uint32 round = 18;
 }
 
 message BlockHeaderExtended {
@@ -1070,6 +1088,24 @@ message Block {
     bytes pos_certificate = 4;
 }
 
+// One validator's signature over a finality certificate. The algorithm is not
+// carried: it is the registry entry for ``key_id``, which is what the verifier
+// already has to look up to get the public key.
+message CertificateSigner {
+    bytes key_id = 1;
+    bytes signature = 2;
+}
+
+// Canonical wire form of a quorum certificate (encoded with the
+// CERTIFICATE_DOMAIN prefix, see qsc.core.finality). Versioned so a certificate
+// shape can change without changing what a header digest means.
+message FinalityCertificate {
+    uint32 version = 1;
+    uint64 height = 2;
+    bytes headerhash = 3;
+    repeated CertificateSigner signers = 4;
+}
+
 message GenesisBalance
 {
     bytes address = 1;                     // Address is string only here to increase visibility
@@ -1079,6 +1115,17 @@ message GenesisBalance
 
 message BlockMetaDataList {
     repeated BlockMetaData block_number_hashes = 1;
+}
+
+// On-chain signature scheme ids. The numbers are the wire ids and the values in
+// qsc.crypto.slhdsa.SIGNATURE_TYPES; an id is never reused for a different
+// scheme (retire a scheme through policy instead).
+enum SignatureScheme {
+    SIGNATURE_SCHEME_UNSPECIFIED = 0;
+    SIGNATURE_SCHEME_SLH_DSA_SHA2_256S = 2;
+    SIGNATURE_SCHEME_ML_DSA_44 = 3;
+    SIGNATURE_SCHEME_ML_DSA_65 = 4;
+    SIGNATURE_SCHEME_ML_DSA_87 = 5;
 }
 
 message Transaction {
@@ -1120,12 +1167,17 @@ message Transaction {
         RefundTimelock refund_timelock = 31;
     }
 
-    // Signature scheme id (see qsc.crypto.slhdsa.SIGNATURE_TYPES). 0 means
-    // unnamed, which is every transaction before
-    // pos.SCHEME_TAG_ACTIVATION_HEIGHT; from that height the id is required and
-    // is bound into the signed digest and the transaction hash, so a signature
-    // cannot be re-read under a different scheme.
-    uint32 signature_scheme = 32;
+    // Transaction envelope version, bound into the signed digest and the
+    // transaction hash. From genesis every transaction is version 1; a future
+    // envelope is version 2 rather than another activation-height gate.
+    uint32 version = 33;
+
+    // Signature scheme id. 0 means unnamed; from
+    // pos.SCHEME_TAG_ACTIVATION_HEIGHT the id is required and is bound into the
+    // signed digest and the transaction hash, so a signature cannot be re-read
+    // under a different scheme. The enum values are the on-chain ids in
+    // qsc.crypto.slhdsa.SIGNATURE_TYPES and must never be re-pointed.
+    SignatureScheme signature_scheme = 32;
 
     //////////
     message Transfer {

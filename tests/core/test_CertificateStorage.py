@@ -26,6 +26,7 @@ def _header(number):
 def _payload(header):
     """The header hash payload without any certificate commitment."""
     return (BlockHeader.HEADERHASH_DOMAIN +
+            header.version.to_bytes(4, 'big', signed=False) +
             header.block_number.to_bytes(8, 'big', signed=False) +
             header.timestamp.to_bytes(8, 'big', signed=False) +
             header.prev_headerhash +
@@ -33,7 +34,8 @@ def _payload(header):
             header.fee_reward.to_bytes(8, 'big', signed=False) +
             header.tx_merkle_root +
             (header.state_root or bytes(32)) +
-            header.base_fee.to_bytes(8, 'big', signed=False))
+            header.base_fee.to_bytes(8, 'big', signed=False) +
+            header.round_number.to_bytes(4, 'big', signed=False))
 
 
 def _block(number, certificate=b'', digest=b'', header_certificate=b''):
@@ -65,18 +67,15 @@ class TestCertificateCommitment(TestCase):
         self.assertEqual(in_header.generate_headerhash(config.dev),
                          by_digest.generate_headerhash(config.dev))
 
-    def test_certificate_header_matches_the_original_formula(self):
-        # Byte compatibility with the pre-activation header hash: a header that
-        # carries the certificate must hash exactly as it did before the digest
-        # field existed.
+    def test_certificate_header_commits_the_digest_at_the_end(self):
+        # A header that carries the certificate commits its digest after the
+        # fixed-width consensus fields.
         header = _header(1000)
         header.pbdata.pos_certificate = CERTIFICATE
         expected = sha256(_payload(header) + sha256(b'QSC-POS-CERT-V1' + CERTIFICATE))
         self.assertEqual(header.generate_headerhash(config.dev), expected)
 
-    def test_header_without_certificate_is_unchanged(self):
-        # Blocks below the certificate activation commit nothing extra, so their
-        # header hashes stay identical to a node that never heard of the field.
+    def test_header_without_certificate_commits_nothing_extra(self):
         header = _header(1000)
         self.assertEqual(header.generate_headerhash(config.dev), sha256(_payload(header)))
 

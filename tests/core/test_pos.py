@@ -156,21 +156,21 @@ class TestProposalRounds(TestCase):
 
     def test_round_is_ignored_before_activation(self):
         header = types.SimpleNamespace(block_number=pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT - 1,
-                                       extra_nonce=3)
+                                       round=3)
         self.assertEqual(pos.proposal_round(header), 0)
 
-    def test_round_read_from_header_after_activation(self):
+    def test_round_read_from_header(self):
         header = types.SimpleNamespace(block_number=pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT,
-                                       extra_nonce=2)
+                                       round=2)
         self.assertEqual(pos.proposal_round(header), 2)
-        header.extra_nonce = 0
+        header.round = 0
         self.assertEqual(pos.proposal_round(header), 0)
 
     def test_out_of_range_round_is_rejected(self):
         header = types.SimpleNamespace(block_number=pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT + 1,
-                                       extra_nonce=pos.MAX_PROPOSAL_ROUND + 1)
+                                       round=pos.MAX_PROPOSAL_ROUND + 1)
         self.assertEqual(pos.proposal_round(header), -1)
-        header.extra_nonce = 'not-a-number'
+        header.round = 'not-a-number'
         self.assertEqual(pos.proposal_round(header), -1)
 
 

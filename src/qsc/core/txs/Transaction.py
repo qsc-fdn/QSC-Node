@@ -51,6 +51,11 @@ CODEMAP = {
 
 TX_SIGNING_DOMAIN = b'QSC-TX-V2'
 
+# Envelope version every transaction this node builds carries. It is committed
+# by the signature and the transaction hash, so a future envelope is a new
+# version number rather than another activation-height gate.
+TX_VERSION = 1
+
 
 def scheme_tag_activation_height() -> int:
     """Height from which a transaction must name its signature scheme.
@@ -71,6 +76,10 @@ class Transaction(object, metaclass=ABCMeta):
         self._data = protobuf_transaction  # This object cointains persistable data
         if protobuf_transaction is None:
             self._data = qsc_pb2.Transaction()
+            # A locally built transaction is always the current envelope. A
+            # parsed one keeps whatever version arrived, so validation rejects an
+            # old envelope instead of silently upgrading it.
+            self._data.version = TX_VERSION
         self._data_hash_key = None
         self._data_hash_value = None
         self._txhash_key = None
@@ -180,6 +189,10 @@ class Transaction(object, metaclass=ABCMeta):
         return self._data.signature
 
     @property
+    def version(self) -> int:
+        return int(self._data.version)
+
+    @property
     def signature_scheme(self) -> int:
         """Scheme id the sender named, or 0 for an unnamed (legacy) signature."""
         return int(self._data.signature_scheme)
@@ -262,23 +275,31 @@ class Transaction(object, metaclass=ABCMeta):
         """
         return self.get_data_hash()
 
+    def _version_tag(self) -> bytes:
+        """The envelope version as hashed bytes, or b'' for an unversioned one."""
+        version = self.version
+        return version.to_bytes(4, byteorder='big', signed=False) if version else b''
+
     def generate_txhash(self, chain_id=None):
-        # An unnamed scheme contributes no bytes, so an untagged transaction
-        # hashes exactly as it always has. A tagged one always uses the domain
-        # form, even with the legacy switch off: the id has to be committed, and
-        # a local switch must not be able to decide that for the network.
+        # An unnamed scheme and an unversioned envelope contribute no bytes, so a
+        # transaction built before either existed hashes exactly as it always
+        # has. Otherwise the domain form is used even with the legacy switch off:
+        # the version and the scheme id have to be committed, and a local switch
+        # must not be able to decide that for the network.
         tag = self._scheme_tag()
-        if tag or getattr(config.user, 'tx_signing_domain_enabled', True):
+        version = self._version_tag()
+        if tag or version or getattr(config.user, 'tx_signing_domain_enabled', True):
             nonce = self.nonce.to_bytes(8, byteorder='big', signed=False)
-            key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), nonce, tag)
+            key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK),
+                   nonce, tag, version)
             if key != self._txhash_key:
                 self._txhash_key = key
-                self._txhash_value = sha256(key[0] + key[1] + key[2] + key[3] + key[4])
+                self._txhash_value = sha256(b''.join(key))
             return self._txhash_value
         key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), tag)
         if key != self._txhash_key:
             self._txhash_key = key
-            self._txhash_value = sha256(key[0] + key[1] + key[2] + key[3])
+            self._txhash_value = sha256(b''.join(key))
         return self._txhash_value
 
     def get_data_bytes(self) -> bytes:
@@ -317,14 +338,16 @@ class Transaction(object, metaclass=ABCMeta):
         chain_id = self._signing_chain_id(chain_id)
         payload_hash = self._payload_hash(chain_id)
         tx_type = CODEMAP.get(self.type or '', 0)
-        # Each part before the tag is fixed width, so appending the 4-byte id
-        # cannot collide with a payload that merely ends in the same bytes.
-        return (TX_SIGNING_DOMAIN + chain_id + bytes([tx_type]) +
+        # Each part before the variable-width tags is fixed width, so appending
+        # the 4-byte version and scheme id cannot collide with a payload that
+        # merely ends in the same bytes.
+        return (TX_SIGNING_DOMAIN + chain_id + bytes([tx_type]) + self._version_tag() +
                 self.nonce.to_bytes(8, byteorder='big', signed=False) + payload_hash +
                 self._scheme_tag())
 
     def get_signable_hash(self, chain_id=None) -> bytes:
-        if not self._scheme_tag() and not getattr(config.user, 'tx_signing_domain_enabled', True):
+        if (not self._scheme_tag() and not self._version_tag() and
+                not getattr(config.user, 'tx_signing_domain_enabled', True)):
             return self._payload_hash(chain_id)
         data = self.get_signable_bytes(chain_id)
         if data != self._signable_key:
@@ -345,6 +368,7 @@ class Transaction(object, metaclass=ABCMeta):
         self.signature_scheme = (scheme_id(scheme) if
                                  chainid.next_block_height() >= scheme_tag_activation_height()
                                  else 0)
+        self._data.version = TX_VERSION
         self._data.signature = object_with_sign_method.sign(self.get_signable_hash())
         self.update_txhash()
 
@@ -560,6 +584,9 @@ class Transaction(object, metaclass=ABCMeta):
         :return: True if the exception is valid, exceptions otherwise
         :rtype: bool
         """
+        if self.version != TX_VERSION:
+            raise ValueError("Unsupported transaction version: %d" % self.version)
+
         if not self._validate_custom():
             raise ValueError("Custom validation failed")
 
