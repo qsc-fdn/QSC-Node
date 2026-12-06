@@ -92,10 +92,25 @@ a block that puts the certificate in the header is rejected so each block has
 exactly one encoding.
 
 The point is retention: because the header hash does not need the bytes, a node
-can drop old certificates (``certificate_retention_blocks``, ``0`` keeps them)
-while keeping every header, transaction and state root. Keep the default if the
-node must re-validate the chain from genesis, since each historical block is
-checked against its parent's certificate.
+can drop old certificates while keeping every header, transaction and state root.
+
+What a node keeps is decided by the **lowest signed checkpoint**, not by a local
+window. A checkpoint pins the header hash at its height and a header hash commits
+every ancestor, so all blocks below it are fixed by a hash the network signed;
+their quorum certificates prove nothing the checkpoint does not, and
+``ChainManager.validate_pos_certificate`` stops requiring them there
+(``checkpoints.certificate_verification_floor``). Pruning therefore drops exactly
+the certificates no node still reads, and a peer below the checkpoint still
+accepts the history without them. ``certificate_retention_blocks`` overrides the
+cutoff for a node that wants a larger window regardless; ``0`` means "follow the
+checkpoint".
+
+With no checkpoint configured nothing is pruned and every certificate is still
+checked, so a node that has never been given a manifest behaves exactly as
+before. Because the trusted floor only ever comes from a checkpoint, a node that
+falls more than ``fast_sync_threshold_blocks`` behind bootstraps from that
+checkpoint instead of replaying history (``fast_sync_enabled``, on by default)
+— replaying it would stall on blocks whose certificates peers have dropped.
 
 Limitations
 -----------

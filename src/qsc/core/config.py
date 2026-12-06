@@ -239,7 +239,14 @@ class UserConfig(object):
 
         self.peer_q_size = 10000
         self.block_download_window = 16
-        self.fast_sync_enabled = False
+        # A node that falls further behind than this starts again from the
+        # newest signed checkpoint instead of replaying history it cannot verify
+        # any more: certificates below that checkpoint are pruned once it ships
+        # (see ChainManager.prune_block_certificates), so replaying from genesis
+        # would stall on blocks no peer can still serve. It only engages when the
+        # signed manifest carries a checkpoint, and only when this node does not
+        # already hold that height, so a running node never rewinds.
+        self.fast_sync_enabled = True
         self.fast_sync_threshold_blocks = 1000
         self.fast_sync_peer_api_port = 19009
         self.deterministic_block_timestamp = False

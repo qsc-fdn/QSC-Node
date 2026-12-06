@@ -32,7 +32,8 @@ from qsc.core.Indexer import Indexer
 from qsc.core.Block import Block
 from qsc.core.chain_repository import BlockRepository
 from qsc.core.account_repository import AccountRepository
-from qsc.core.checkpoints import CheckpointError, configured_checkpoints, verify_block
+from qsc.core.checkpoints import (CheckpointError, certificate_verification_floor,
+                                  configured_checkpoints, verify_block)
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.genesis_state import apply_genesis_transactions
@@ -84,6 +85,7 @@ class ChainManager:
         self._state_tree = None
         self.validate_state_root = True
         self._finality_height = 0
+        self._certificates_pruned_to = 0
         self._pos_state = None
         self._finality_hash = None
         self._equivocated_keys = set()
@@ -734,6 +736,10 @@ class ChainManager:
         of the parent's bonded stake signed for exactly the parent hash: the
         same object every other node can read, which is what makes a conflicting
         finalisation attributable rather than invisible.
+
+        Blocks below the lowest signed checkpoint are exempt: the checkpoint
+        hash fixes them, so the certificate adds no trust and may already have
+        been pruned. Everything at and above the checkpoint is still checked.
         """
         from qsc.core import finality
         if parent_block is None:
@@ -741,6 +747,12 @@ class ChainManager:
         height = int(child_height if child_height is not None
                      else parent_block.block_number + 1)
         if height < pos.CERTIFICATE_ACTIVATION_HEIGHT:
+            return True
+        # Below the lowest signed checkpoint the parent is already pinned by a
+        # hash the network agreed on, and its certificate may have been pruned,
+        # so requiring it would make pruned history unsyncable for no gain.
+        floor = certificate_verification_floor(self._get_checkpoints())
+        if floor is not None and parent_block.block_number < floor:
             return True
         certificate = bytes(certificate or b'')
         if not certificate:
@@ -1464,22 +1476,34 @@ class ChainManager:
         the certificate digest, so clearing the certificate bytes leaves the
         header hash, the proposer signature and the rest of the block intact.
         Those heights keep their headers and transactions; only the quorum
-        signatures that proved the parent final are gone, which is why this is
-        a maintenance operation for a node that will not re-validate history
-        from genesis (it can no longer serve or check those certificates).
-        Genesis, the last ``keep_blocks`` blocks, the finalized height and every
-        configured checkpoint stay untouched.
+        signatures that proved the parent final are gone.
+
+        With no explicit window the cutoff is the lowest signed checkpoint: by
+        then the checkpoint hash has already fixed those blocks, verification no
+        longer consults their certificates
+        (``certificate_verification_floor``) and a peer below the checkpoint
+        accepts them without one. That makes pruning a consequence of shipping a
+        checkpoint rather than a local guess at a safe window, so it keeps
+        nothing a syncing node still needs. ``certificate_retention_blocks``
+        overrides it for a node that wants a larger window regardless.
+
+        Genesis, the reorg window, the finalized height and every configured
+        checkpoint stay untouched.
         """
         from qsc.core import pos
         with self.lock:
+            tip = self._last_block.block_number
             keep = int(keep_blocks if keep_blocks is not None
                        else getattr(config.user, 'certificate_retention_blocks', 0) or 0)
-            if keep <= 0:
-                return 0
-            if keep < config.dev.reorg_limit:
-                raise ValueError('keep below reorg limit %d' % config.dev.reorg_limit)
-            tip = self._last_block.block_number
-            cutoff = tip - keep
+            if keep > 0:
+                if keep < config.dev.reorg_limit:
+                    raise ValueError('keep below reorg limit %d' % config.dev.reorg_limit)
+                cutoff = tip - keep
+            else:
+                floor = certificate_verification_floor(self._get_checkpoints())
+                if floor is None:
+                    return 0
+                cutoff = min(int(floor) - 1, tip - config.dev.reorg_limit)
             if cutoff <= 1:
                 return 0
             protected = {0, int(self._last_block.block_number)}
@@ -1491,7 +1515,11 @@ class ChainManager:
                 pass
             batch = batch if batch is not None else self._state.batch
             pruned = 0
-            for number in range(1, cutoff + 1):
+            # Scan only what this process has not already been over. A restart
+            # rescans from the bottom once, which is idempotent; the blocks
+            # skipped are far below the reorg window, so none can come back.
+            start = max(1, int(self._certificates_pruned_to) + 1)
+            for number in range(start, cutoff + 1):
                 if number in protected:
                     continue
                 if number < pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
@@ -1506,6 +1534,7 @@ class ChainManager:
                 block.pbdata.ClearField('pos_certificate')
                 Block.put_block(self._state, block, batch)
                 pruned += 1
+            self._certificates_pruned_to = max(int(self._certificates_pruned_to), cutoff)
             self._state.write_batch(batch)
             return pruned
 
@@ -1724,8 +1753,12 @@ class ChainManager:
                                     deleted, block.block_number)
                 except Exception as exc:
                     logger.warning('Periodic state-history pruning failed: %s', exc)
+            # Certificates below the lowest signed checkpoint are dead weight:
+            # no node checks them any more, so they go as soon as a checkpoint
+            # covers them. An explicit retention window also turns this on.
             if interval > 0 and block.block_number % interval == 0 \
-                    and int(getattr(config.user, 'certificate_retention_blocks', 0) or 0) > 0:
+                    and (int(getattr(config.user, 'certificate_retention_blocks', 0) or 0) > 0
+                         or certificate_verification_floor(self._get_checkpoints()) is not None):
                 try:
                     pruned = self.prune_block_certificates()
                     if pruned:

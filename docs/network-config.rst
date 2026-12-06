@@ -221,6 +221,20 @@ Behaviour:
   hash differs, and after sync ``verify_checkpoints`` compares the mainchain.
   A conflict is fail-stop (startup refuses, or a running node stops when a
   refresh reveals the conflict).
+* The same checkpoints are the retention anchor. A header hash commits every
+  ancestor, so the lowest checkpoint also fixes everything below it: those
+  blocks' quorum certificates stop being required
+  (``checkpoints.certificate_verification_floor``) and a node drops them once
+  the checkpoint covers them. Shipping a checkpoint is therefore what makes
+  history prunable and what lets a node that is far behind bootstrap from that
+  checkpoint instead of replaying it. A node with no checkpoint in its manifest
+  behaves as it always has: every certificate checked, nothing pruned, full
+  sync from genesis.
+* Order matters: a node only skips a certificate because *its* manifest covers
+  it, so the checkpoint must reach the whole network before any node prunes the
+  history below it. A node that is still on an older manifest rejects the
+  pruned blocks, which is the same fail-stop exposure as any other checkpoint
+  conflict, not something pruning introduces on its own.
 * The last-known-good manifest and its sequence are cached atomically in
   ``~/.qsc/network_manifest.json``. A restart cannot replay an older manifest.
 * A fetched manifest with a bad signature, malformed fields, invalid

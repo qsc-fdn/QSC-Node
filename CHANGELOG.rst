@@ -10,6 +10,19 @@ Dynamic fee market.
 Changed
 -------
 
+- A signed checkpoint is now the retention anchor for finality certificates.
+  Because a header hash commits every ancestor, blocks below the lowest
+  checkpoint no longer need their quorum certificate verified
+  (``checkpoints.certificate_verification_floor``), and
+  ``ChainManager.prune_block_certificates`` drops exactly those certificates:
+  ``certificate_retention_blocks: 0`` now means "follow the checkpoint" instead
+  of "keep everything", so old certificates go as soon as a manifest covers
+  them. A node with no checkpoint configured checks and keeps everything, as
+  before. ``fast_sync_enabled`` now defaults to ``true`` so a node that falls
+  more than ``fast_sync_threshold_blocks`` behind bootstraps from the newest
+  signed checkpoint rather than replaying history whose certificates peers have
+  dropped; it only engages when a checkpoint is configured and the node does not
+  already hold that height, so a running node never rewinds.
 - Transactions can name their signature scheme instead of leaving the verifier
   to infer it from the public-key length. From ``pos.SCHEME_TAG_ACTIVATION_HEIGHT``
   (a placeholder far above the tip) the new ``signature_scheme`` field is

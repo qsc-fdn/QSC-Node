@@ -156,16 +156,21 @@ window (default 300 blocks). ``compact`` reclaims the LevelDB space.
 Finality certificates follow the same split. From
 ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` (the certificate activation height,
 3,600) a block header commits only the certificate digest and the certificate
-bytes live in the block body, so
-``certificate_retention_blocks`` (default ``0``, keep everything) can drop old
-certificates without touching a header hash, a transaction or a state root.
-Each certificate is roughly 2.4 kB per signer, so a 100-signer committee costs
-about 160 kB per block: at a 60-second block target that is ~0.9 TB over ten
-years if kept, versus ~30 GB for the rest of the chain. Leave it at ``0`` on a
-node that must re-validate history from genesis; a checkpoint-bootstrapped node
-can prune. ``ChainManager.prune_block_certificates`` runs on the same schedule
-as state pruning and protects genesis, the finalized height, every configured
-checkpoint and the last ``certificate_retention_blocks`` blocks.
+bytes live in the block body, so a node can drop old certificates without
+touching a header hash, a transaction or a state root. Each certificate is
+roughly 2.4 kB per signer, so a 100-signer committee costs about 160 kB per
+block: at a 60-second block target that is ~0.9 TB over ten years if kept,
+versus ~30 GB for the rest of the chain.
+
+``certificate_retention_blocks`` (default ``0``) selects the cutoff. ``0`` means
+"follow the lowest signed checkpoint": certificates below it are dropped and
+verification of those blocks skips them (see ``docs/finality.rst``), because the
+checkpoint hash already fixes that history. A positive value keeps that many
+blocks behind the tip instead, which is the right setting for a node that must
+re-validate history from genesis and is not given a checkpoint. Either way
+``ChainManager.prune_block_certificates`` runs on the same schedule as state
+pruning and protects genesis, the finalized height, every configured checkpoint
+and the reorg window.
 
 LevelDB uses the user-level ``db_cache_size`` (default 64 MiB),
 ``db_write_buffer_size`` (default 32 MiB) and ``db_max_open_files`` (default

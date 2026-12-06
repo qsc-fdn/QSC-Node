@@ -76,6 +76,30 @@ def configured_checkpoint_records() -> dict:
     return parse_checkpoint_records(getattr(config.user, 'manifest_checkpoints', None))
 
 
+def certificate_verification_floor(checkpoints: dict = None):
+    """Height below which a block's finality certificate need not be checked.
+
+    A checkpoint pins the header hash at its height, and a header hash commits
+    every ancestor, so all blocks below the lowest checkpoint are already fixed
+    by a hash the network signed. Checking the quorum certificates of those
+    ancestors proves nothing the checkpoint does not prove, and the bytes may
+    legitimately be gone: a node drops them once a checkpoint covers them, and a
+    peer cannot serve what it dropped.
+
+    Returns the lowest configured checkpoint height, or None when no checkpoint
+    is configured -- in which case every certificate is still checked, which is
+    the behaviour of a node that has never been given a manifest.
+    """
+    if checkpoints is None:
+        try:
+            checkpoints = configured_checkpoints()
+        except CheckpointError:
+            return None
+    if not checkpoints:
+        return None
+    return min(int(height) for height in checkpoints)
+
+
 def verify_block(block, checkpoints: dict = None):
     """Raise CheckpointError if ``block`` contradicts a signed checkpoint."""
     if checkpoints is None:

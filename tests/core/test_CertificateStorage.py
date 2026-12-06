@@ -178,6 +178,9 @@ class TestCertificatePruning(TestCase):
         manager._last_block = Mock()
         manager._last_block.block_number = self.TIP
         manager._finality_height = finality_height
+        manager._certificates_pruned_to = 0
+        manager._checkpoints_raw = object()
+        manager._checkpoints_cache = {}
         manager.get_block_by_number = lambda number: blocks.get(number)
         return manager
 
@@ -230,7 +233,9 @@ class TestCertificatePruning(TestCase):
                          CERTIFICATE)
         self.assertEqual(bytes(blocks[self.ACTIVATION].pbdata.pos_certificate), b'')
 
-    def test_zero_retention_keeps_every_certificate(self):
+    def test_zero_retention_keeps_every_certificate_without_a_checkpoint(self):
+        # Zero means "follow the signed checkpoint"; with none configured there
+        # is no trusted floor, so nothing is old enough to be redundant.
         blocks = self._blocks(self.ACTIVATION, self.ACTIVATION + 5)
         manager = self._manager(blocks)
         with patch('qsc.core.ChainManager.configured_checkpoints', return_value={}):
