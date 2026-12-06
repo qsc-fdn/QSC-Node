@@ -102,8 +102,8 @@ Proposer selection
 
 The proposer for a block is chosen **by stake weight** among the bonded
 validators registered at the parent block's committed state. Only validators
-with at least ``MIN_STAKE`` (10,000 QSC) are eligible, so registering a key is
-free but consensus power is not. Selection is deterministic: the seed combines
+with at least ``MIN_STAKE`` (1,000 QSC) are eligible, so consensus power costs a
+bond even though no fee is charged for the key. Selection is deterministic: the seed combines
 the chain ID, height, parent hash and the ordered validator set, so every node
 computes the same proposer and a proposer cannot grind for a favourable turn.
 
@@ -151,7 +151,8 @@ Staking economics
 ~~~~~~~~~~~~~~~~~
 
 * ``MIN_STAKE`` - protocol bond required to propose and to count toward the
-  finality quorum (10,000 QSC); also the Mode-1 threshold.
+  finality quorum (1,000 QSC); also the Mode-1 threshold and the registration
+  bond, so one bond buys one registry slot.
 * Finality weight is read from bonded stake only; unbonded keys have no weight.
 * Finality quorum is **two thirds of total stake** in the voted block's state.
 * **Slashing**: equivocation (double-signing) slashes **100%** of the

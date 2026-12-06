@@ -53,7 +53,7 @@ consensus and economic parameters:
 
 * ``pos_enabled`` (``true``; a local mining switch, not a validity rule)
 * ``pos_block_interval`` (60 s)
-* protocol ``MIN_STAKE`` (10,000 QSC) for proposal and finality weight
+* protocol ``MIN_STAKE`` (1,000 QSC) for proposal and finality weight
 * protocol ``ATTESTER_FRACTION_BPS`` (2000 bp / 20%)
 * ``stake_activation_height`` (0) and ``stake_unbonding_blocks`` (20,160)
 * ``max_coin_supply`` (100M), ``supplied_coins`` (40M),
@@ -138,7 +138,7 @@ parent chain is rejected. The count is checked against the window ending at the
 block's own parent, so a side branch is judged against itself rather than
 against whatever is canonical.
 
-* **Price.** ``pos.LIVENESS_PENALTY_PER_MISS`` is 1% of ``MIN_STAKE`` (100 QSC)
+* **Price.** ``pos.LIVENESS_PENALTY_PER_MISS`` is 1% of ``MIN_STAKE`` (10 QSC)
   per missed height, capped at what the account holds. A full window of
   downtime therefore costs at least a whole bond, which removes the validator
   from the set: being offline for a day is not something a reward-earning

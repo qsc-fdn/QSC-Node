@@ -10,6 +10,18 @@ Dynamic fee market.
 Changed
 -------
 
+- The minimum bond drops from 10,000 to 1,000 QSC. ``pos.MIN_STAKE`` is also
+  ``REGISTRATION_BOND``, so the same number is both the proposal threshold and
+  the price of a registry slot: a full 1,024-entry registry now locks 1.024M QSC
+  (2.56% of the 40M genesis supply) instead of 10.24M (25.6%), which is what
+  kept the set from ever filling on a small network. A schedule that decayed the
+  bond with height was rejected: registration moves the bond into staked
+  balance, so a fresh registrant always starts at exactly the bond and a
+  decaying eligibility threshold alone could never admit anyone new, while a
+  decaying bond would only make the registry cheaper to spam later, when it is
+  fullest. The liveness penalty follows the bond (10 QSC per miss instead of
+  100), and ``finality_min_stake`` / ``pos_min_stake`` are display-only mirrors
+  that move with it. Consensus constant: it is frozen at genesis.
 - A stuck transaction can be replaced. ``TransactionPool.add_tx_to_pool``
   accepts a transaction from the same sender with the same nonce when it pays at
   least 10% more (and at least one shor more) and its fee per byte does not

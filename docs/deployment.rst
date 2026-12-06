@@ -66,7 +66,7 @@ for the full parity list). The node config sets:
     pos_enabled: true
     pos_activation_height: 0
     pos_block_interval: 60
-    pos_min_stake: 10000000000000        # 10,000 QSC
+    pos_min_stake: 1000000000000         # 1,000 QSC (display only)
     pos_attester_fraction: 2000          # 20%
     pos_validators: [ ... ]              # the on-chain registry (a-d, plus any registered)
     finality_keyring_file: /data/finality_keyring.json
@@ -82,10 +82,12 @@ contain a ``key_id`` that is present in the keyring.
 Proposer selection and zero-stake validators
 --------------------------------------------
 
-Proposers are chosen **by stake** and validators below ``MIN_STAKE`` (10,000 QSC)
-are not eligible (``qsc.core.pos.proposer_for``). A freshly registered validator
-with zero balance therefore **attests** (earning into its Mode-2 pending pool) but
-does **not** propose until it accrues 10,000 QSC. The equal-turn helper
+Proposers are chosen **by stake** and validators below ``MIN_STAKE`` (1,000 QSC)
+are not eligible (``qsc.core.pos.proposer_for``). Registration moves the bond into
+the registrant's staked balance, so a freshly registered validator starts eligible
+to propose; a validator whose stake has been burned below the bond by liveness
+penalties keeps attesting (earning into its Mode-2 pending pool) but does not
+propose again until it is back above ``MIN_STAKE``. The equal-turn helper
 ``pos.select_proposer_equal`` is not wired into the live selection path; enabling
 it for zero-stake proposers is a consensus change and would need a versioned fork
 height.
