@@ -10,7 +10,7 @@ Basic burst
 
     PYTHONPATH=src python tools/stress_test.py \
       --count 500 --senders 8 \
-      --funding-key ~/.qsc/genesis_keys.json \
+      --funding-key ~/.qsc/genesis_keys.json.d/treasury.json \
       --follow-port 20109
 
 The harness:

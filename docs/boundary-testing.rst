@@ -18,7 +18,7 @@ Run with fresh funded accounts:
 .. code-block:: sh
 
     PYTHONPATH=src python tools/boundary_test.py \
-      --funding-key ~/.qsc/genesis_keys.json \
+      --funding-key ~/.qsc/genesis_keys.json.d/treasury.json \
       --follow-port 20109
 
 Or reuse four funded sender records and skip funding:
@@ -26,7 +26,7 @@ Or reuse four funded sender records and skip funding:
 .. code-block:: sh
 
     PYTHONPATH=src python tools/boundary_test.py \
-      --funding-key ~/.qsc/genesis_keys.json \
+      --funding-key ~/.qsc/genesis_keys.json.d/treasury.json \
       --key-file /tmp/stress-senders.json \
       --fund-amount 0 \
       --follow-port 20109

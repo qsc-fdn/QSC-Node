@@ -120,9 +120,13 @@ The mainnet genesis block and premine addresses use the critical scheme
 (``ml_dsa_44``). The genesis allocation is 40M QRL - 30M founders/investors and
 10M treasury - with 60M emitted to miners over 200 years (100M max); see
 :ref:`tokenomics`. ``tools/create_genesis.py`` regenerates the block and
-re-signs the premine transfer; the new secret keys are written to
-``~/.qsc/genesis_keys.json`` (mode ``0600``), **outside** the repository. Back
-that file up: without it the premine funds cannot be spent. Regenerating the
+re-signs the premine transfer; the secret keys are written one file per key
+(mode ``0600``) under ``~/.qsc/genesis_keys.json.d/``, **outside** the
+repository, while ``genesis_keys.json`` itself keeps public material only.
+Never collate them back into one file: a file that can sign as the treasury
+and every founder is one theft away from the whole premine, and such a file
+must not be in a node backup either. Back the per-key files up individually:
+without them the premine funds cannot be spent. Regenerating the
 genesis changes ``genesis_header_hash`` and therefore the chain identity. The
 signing chain ID is derived from the loaded genesis block, so a regenerated
 chain does not need any constant edited: see :ref:`chain-id`.

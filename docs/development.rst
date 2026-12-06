@@ -176,9 +176,12 @@ default (ML-DSA-44). The genesis allocation is 40M QRL (30M founders/investors
 The tool rewrites ``src/qsc/core/genesis.pb`` (a serialized block, not YAML) and
 ``tests/data/core/genesis.yml`` (or ``src/qsc/network/testnet/genesis.yml``),
 updates the hardcoded ``base64_string`` in
-``src/qsc/core/config.py``, and writes the ``treasury`` and ``founders``
-secret keys plus the ``allocation`` summary to ``~/.qsc/genesis_keys.json``
-(keep that file private and backed up).
+``src/qsc/core/config.py``, writes public key material plus the ``allocation``
+summary to ``~/.qsc/genesis_keys.json``, and writes each ``treasury`` and
+``founder`` secret key to its own ``0600`` file under
+``~/.qsc/genesis_keys.json.d/``. Keep those per-key files private and backed
+up, and keep them out of node backups: any one of them alone can only move its
+own balance.
 
 Useful PQ test subsets::
 

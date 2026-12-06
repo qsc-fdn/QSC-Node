@@ -30,7 +30,14 @@ if [ ! -d "$QSC_DIR" ]; then
     exit 1
 fi
 
-tar -C "$QSC_DIR" -czf "$ARCHIVE" .
+# Premine keys are not part of the node's data: leaving them out keeps a
+# readable archive from also being the ability to move the premine.
+tar -C "$QSC_DIR" -czf "$ARCHIVE" \
+    --exclude=./genesis_keys.json \
+    --exclude=./genesis_keys.json.d \
+    --exclude=./testnet_genesis_keys.json \
+    --exclude=./testnet_genesis_keys.json.d \
+    .
 
 if [ -n "${QSC_BACKUP_GPG_RECIPIENT:-}" ]; then
     if ! command -v gpg >/dev/null 2>&1; then

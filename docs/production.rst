@@ -96,8 +96,10 @@ Run the deployment hygiene check before starting::
 
     PYTHONPATH=src python tools/security_check.py --qrldir /var/lib/qsc
 
-It checks API bindings, mixed plaintext-PQ fallback, and permissions on
-``genesis_keys.json``, ``p2p_identity.json`` and ``wallet.json``.
+It checks API bindings, mixed plaintext-PQ fallback, permissions on
+``genesis_keys.json``, ``p2p_identity.json`` and ``wallet.json``, and fails if
+``genesis_keys.json`` still holds the premine secret keys: they belong one per
+file, mode ``0600``, outside any node backup.
 
 CPU and mining capacity
 ----------------------

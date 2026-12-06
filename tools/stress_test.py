@@ -33,7 +33,15 @@ from qsc.core.misc.grpc_config import channel
 
 
 def _load_record(record):
-    return KeyPair.from_keys(bytes.fromhex(record['pk']), bytes.fromhex(record['sk']), record['scheme'])
+    """Accept the aggregate key file (pk/sk/scheme) or a split one-key file."""
+    pk = record.get('pk') or record.get('public_key')
+    sk = record.get('sk') or record.get('secret_key')
+    if not pk or not sk:
+        raise SystemExit(
+            'key record carries no secret key: genesis_keys.json holds public material '
+            'only, so pass a per-key file (e.g. ~/.qsc/genesis_keys.json.d/treasury.json)')
+    scheme = record.get('scheme') or record.get('algorithm')
+    return KeyPair.from_keys(bytes.fromhex(pk), bytes.fromhex(sk), scheme)
 
 
 def _load_json(path):
@@ -151,7 +159,8 @@ def run(args):
         funding_data = _load_json(args.funding_key)
         founder = funding_data.get('founders', [funding_data])[args.funding_index]
         founder_key = _load_record(founder)
-        founder_address = parse_qaddress(founder['qaddress'])
+        founder_address = (parse_qaddress(founder['qaddress'])
+                           if founder.get('qaddress') else founder_key.address)
         funding = _fund(primary, founder_key, founder_address, sender_addresses,
                         args.fund_amount, args.fee)
         print('funding_transactions=%d' % funding, flush=True)
