@@ -24,6 +24,11 @@ Changed
   ``update_header_hash``. Regenerating genesis and the pinned
   ``genesis_header_hashes`` is required (the test and testnet fixtures are
   updated in the same commit).
+- The finality certificate has exactly one home. ``BlockHeader.pos_certificate``
+  is gone (wire number reserved): the bytes live in ``Block.pos_certificate`` and
+  the header commits ``certificate_digest``, so the preimage no longer has a
+  branch for "certificate in the header" and a block cannot encode the same
+  certificate two ways.
 - The transaction merkle root is domain separated: leaves are
   ``H(QSC-TX-LEAF || txhash)``, nodes ``H(QSC-TX-NODE || left || right)``, and the
   root commits the leaf count, so an internal node cannot be presented as a leaf

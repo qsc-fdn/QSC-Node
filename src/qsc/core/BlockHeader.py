@@ -76,15 +76,12 @@ class BlockHeader(object):
         return int(self._data.round)
 
     @property
-    def pos_certificate(self):
-        return self._data.pos_certificate
-
-    @property
     def certificate_digest(self):
-        """Commitment to the parent's finality certificate, from activation.
+        """Commitment to the parent's finality certificate.
 
-        Empty for every header before ``CERTIFICATE_DIGEST_ACTIVATION_HEIGHT``
-        and for blocks that still carry the certificate itself.
+        The certificate bytes live in the block body, so this 32-byte field is
+        the only thing the header hash has to cover, and dropping the bytes
+        later cannot change a header hash.
         """
         return self._data.certificate_digest
 
@@ -112,14 +109,11 @@ class BlockHeader(object):
                    self.base_fee.to_bytes(8, byteorder='big', signed=False) +
                    int(self.round_number).to_bytes(4, byteorder='big', signed=False))
         # The finality certificate is committed by its digest, and only when one
-        # is present. The certificate bytes live in the block body, so the header
-        # hash does not depend on how the certificate is stored or on whether a
-        # node still holds it after pruning.
-        certificate = bytes(self.pos_certificate or b'')
+        # is present: the bytes live in the block body, so the header hash does
+        # not depend on how the certificate is stored or on whether a node still
+        # holds it after pruning.
         digest = bytes(self.certificate_digest or b'')
-        if certificate:
-            payload += certificate_digest(certificate)
-        elif digest:
+        if digest:
             payload += digest
         return sha256(payload)
 

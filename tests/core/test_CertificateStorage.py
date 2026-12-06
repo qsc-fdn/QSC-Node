@@ -38,15 +38,13 @@ def _payload(header):
             header.round_number.to_bytes(4, 'big', signed=False))
 
 
-def _block(number, certificate=b'', digest=b'', header_certificate=b''):
+def _block(number, certificate=b'', digest=b''):
     data = qsc_pb2.Block()
     data.header.block_number = number
     data.header.timestamp_seconds = 1000
     data.header.hash_header_prev = b'\x01' * 32
     data.header.merkle_root = b'\x02' * 32
     data.header.state_root = b'\x03' * 32
-    if header_certificate:
-        data.header.pos_certificate = header_certificate
     if digest:
         data.header.certificate_digest = digest
     if certificate:
@@ -56,24 +54,20 @@ def _block(number, certificate=b'', digest=b'', header_certificate=b''):
 
 
 class TestCertificateCommitment(TestCase):
-    """The header hash commits the certificate, not the way it is stored."""
+    """The header hash commits the certificate digest and nothing else."""
 
-    def test_certificate_and_its_digest_hash_identically(self):
-        number = pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT
-        in_header = _header(number)
-        in_header.pbdata.pos_certificate = CERTIFICATE
-        by_digest = _header(number)
-        by_digest.pbdata.certificate_digest = certificate_digest(CERTIFICATE)
-        self.assertEqual(in_header.generate_headerhash(config.dev),
-                         by_digest.generate_headerhash(config.dev))
-
-    def test_certificate_header_commits_the_digest_at_the_end(self):
-        # A header that carries the certificate commits its digest after the
-        # fixed-width consensus fields.
+    def test_header_commits_the_digest_at_the_end(self):
+        # The 32-byte digest follows the fixed-width consensus fields, and the
+        # certificate bytes themselves never reach the preimage.
         header = _header(1000)
-        header.pbdata.pos_certificate = CERTIFICATE
-        expected = sha256(_payload(header) + sha256(b'QSC-POS-CERT-V1' + CERTIFICATE))
+        header.pbdata.certificate_digest = certificate_digest(CERTIFICATE)
+        expected = sha256(_payload(header) + certificate_digest(CERTIFICATE))
         self.assertEqual(header.generate_headerhash(config.dev), expected)
+
+    def test_the_certificate_itself_has_no_header_field(self):
+        # One home for the bytes: the block body. A header copy would give the
+        # same block two encodings.
+        self.assertFalse(hasattr(qsc_pb2.BlockHeader(), 'pos_certificate'))
 
     def test_header_without_certificate_commits_nothing_extra(self):
         header = _header(1000)
@@ -87,11 +81,7 @@ class TestCertificatePlacement(TestCase):
 
     def test_before_activation_no_certificate_is_accepted(self):
         # Certificates start at the same height as the digest rule, so there is
-        # no pre-activation form at all: not in the header, not in the body.
-        block = _block(self.ACTIVATION - 1, header_certificate=CERTIFICATE)
-        certificate, problem = block.finality_certificate()
-        self.assertEqual(certificate, b'')
-        self.assertIn('in the header', problem)
+        # no pre-activation form at all.
         block = _block(self.ACTIVATION - 1, certificate=CERTIFICATE)
         certificate, problem = block.finality_certificate()
         self.assertEqual(certificate, b'')
@@ -111,14 +101,6 @@ class TestCertificatePlacement(TestCase):
         certificate, problem = block.finality_certificate()
         self.assertIsNone(problem)
         self.assertEqual(certificate, CERTIFICATE)
-
-    def test_header_certificate_after_activation_is_rejected(self):
-        # Otherwise the same block would have two encodings: one with the bytes
-        # in the header and one with them in the body.
-        block = _block(self.ACTIVATION, header_certificate=CERTIFICATE)
-        certificate, problem = block.finality_certificate()
-        self.assertEqual(certificate, b'')
-        self.assertIn('in the header', problem)
 
     def test_body_certificate_must_match_the_committed_digest(self):
         block = _block(self.ACTIVATION, certificate=CERTIFICATE,
@@ -207,8 +189,6 @@ class TestCertificatePruning(TestCase):
             if self.ACTIVATION <= number <= cutoff:
                 self.assertEqual(bytes(block.pbdata.pos_certificate), b'')
             self.assertEqual(block.headerhash, hashes[number])
-            if number < self.ACTIVATION:
-                self.assertEqual(bytes(block.pbdata.header.pos_certificate), b'')
         self.assertTrue(put_block.called)
 
     def test_the_retention_window_keeps_its_certificates(self):

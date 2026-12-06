@@ -210,12 +210,10 @@ class Block(object):
         From ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` (the same height
         certificates start at) the certificate is block data and the header
         commits only its digest, so a node can drop old certificate bytes
-        without changing a header hash or a proposer signature. A header that
-        carried the certificate would give the same block two encodings, and a
-        body that did not match the committed digest is malformed. Below the
-        activation height no certificate exists at all, so any certificate or
-        digest there is rejected too and pre-activation blocks stay byte for
-        byte what they were.
+        without changing a header hash or a proposer signature. A body that does
+        not match the committed digest is malformed. Below the activation height
+        no certificate exists at all, so any certificate or digest there is
+        rejected too.
 
         Returns ``(certificate, problem)``: ``problem`` is a message when the
         block breaks its height's rule, otherwise ``None``. An empty certificate
@@ -225,16 +223,12 @@ class Block(object):
         # level, so a top-level import would be circular.
         from qsc.core import pos
         try:
-            header_certificate = bytes(self.blockheader.pbdata.pos_certificate or b'')
             body_certificate = bytes(self.pbdata.pos_certificate or b'')
             digest = bytes(self.blockheader.pbdata.certificate_digest or b'')
         except (TypeError, ValueError):
             # An unreadable field reads as "no certificate", which the quorum
             # check then rejects at every height that requires one.
             return b'', None
-        if header_certificate:
-            return b'', ('Block #%s carries its finality certificate in the header'
-                         % self.block_number)
         if self.block_number < pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
             if digest or body_certificate:
                 return b'', ('Block #%s carries a finality certificate before activation'
