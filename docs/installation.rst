@@ -34,7 +34,7 @@ Windows
 -------
 
 Use Docker Desktop with the cross-platform ``qsc-deploy`` command, or install
-Python natively and run ``qsc-node`` with an explicit ``--qrldir``. For native
+Python natively and run ``qsc-node`` with an explicit ``--qscdir``. For native
 XMSSMT builds set ``OPENSSL_DIR`` to the OpenSSL installation, for example
 ``C:\Program Files\OpenSSL-Win64``.
 

@@ -12,7 +12,7 @@ import structlog
 from colorlog import ColoredFormatter
 from logging.handlers import RotatingFileHandler
 
-LOG_NAME = 'qrl'
+LOG_NAME = 'qsc'
 
 LOG_MAXBYTES = 100 * 1024 * 1024
 LOG_FORMAT_FULL = '%(asctime)s - %(levelname)s -  %(message)s'

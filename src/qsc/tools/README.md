@@ -1,1 +1,1 @@
-Some useful scripts for QRL developers
+Some useful scripts for QSC developers

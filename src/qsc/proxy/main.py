@@ -16,7 +16,7 @@ from qsc.proxy.payments import PaymentService, read_slaves
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description='QSC gRPC/JSON proxy')
-    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=None,
+    parser.add_argument('--qscdir', '-d', dest='qsc_dir', default=None,
                         help="Use a different directory for node data/configuration")
     parser.add_argument('--network-type', dest='network_type', choices=['mainnet', 'testnet'],
                         default='mainnet', required=False)

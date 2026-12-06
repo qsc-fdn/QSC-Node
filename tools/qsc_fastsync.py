@@ -11,7 +11,7 @@ its checkpoints only need ``{height, hash}``. The snapshot's state root must
 equal the checkpoint header's state root. The provider is untrusted for the
 state and headers; blocks after H are validated normally.
 
-    PYTHONPATH=src python tools/qsc_fastsync.py --qrldir /tmp/qsc-fast \\
+    PYTHONPATH=src python tools/qsc_fastsync.py --qscdir /tmp/qsc-fast \\
         --server 127.0.0.1:19009 --manifest network.json \\
         --manifest-keyring keys.json --manifest-threshold 2 \\
         --checkpoint-height 100000 --network-id qsc-mainnet
@@ -94,7 +94,7 @@ def _local(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='qsc-fastsync')
-    parser.add_argument('--qrldir', required=True)
+    parser.add_argument('--qscdir', required=True)
     parser.add_argument('--manifest', required=True)
     parser.add_argument('--manifest-keyring', required=True)
     parser.add_argument('--manifest-threshold', type=int, default=2)
@@ -114,7 +114,7 @@ def main(argv=None):
     else:
         raise SystemExit('provide --server, or --block-json and --snapshot')
 
-    config.user.qsc_dir = os.path.expanduser(args.qrldir)
+    config.user.qsc_dir = os.path.expanduser(args.qscdir)
     config.create_path(config.user.qsc_dir)
     state = State()
     chain_manager = ChainManager(state)

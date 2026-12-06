@@ -94,7 +94,7 @@ non-loopback interface. Override only for isolated development::
 
 Run the deployment hygiene check before starting::
 
-    PYTHONPATH=src python tools/security_check.py --qrldir /var/lib/qsc
+    PYTHONPATH=src python tools/security_check.py --qscdir /var/lib/qsc
 
 It checks API bindings, mixed plaintext-PQ fallback, permissions on
 ``genesis_keys.json``, ``p2p_identity.json`` and ``wallet.json``, and fails if
@@ -140,7 +140,7 @@ app (``QSC_wallet``) and is not part of the explorer.
 
 Enable metrics with::
 
-    qsc-node --network-type mainnet --qrldir /var/lib/qsc \
+    qsc-node --network-type mainnet --qscdir /var/lib/qsc \
       --metrics-port 9101 --metrics-bind 127.0.0.1
 
 Use ``deploy/prometheus/qsc-scrape.example.yml`` and

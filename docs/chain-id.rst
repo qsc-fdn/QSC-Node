@@ -166,7 +166,7 @@ Fresh networks and testnets
 * New chains keep the default ``chain_id_activation_height: 0``; nothing is
   signed with the legacy constant.
 * A testnet or a private chain that was produced before the change (such as a
-  ``--qrldir`` long-test node) should set ``chain_id_activation_height`` to a
+  ``--qscdir`` long-test node) should set ``chain_id_activation_height`` to a
   height above its tip when it is upgraded, or be re-genesised.
 * ``tools/qsc_fastsync.py`` and the network manifest already derive
   ``genesis_header_hash`` from the loaded genesis block, so a manifest pin and a

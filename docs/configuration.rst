@@ -117,7 +117,7 @@ Genesis and premine keys
 
 The mainnet genesis block and premine addresses use the critical scheme
 (``slh_dsa_sha2_256s``); the testnet genesis uses the daily default
-(``ml_dsa_44``). The genesis allocation is 40M QRL - 30M founders/investors and
+(``ml_dsa_44``). The genesis allocation is 40M QSC - 30M founders/investors and
 10M treasury - with 60M emitted to miners over 200 years (100M max); see
 :ref:`tokenomics`. ``tools/create_genesis.py`` regenerates the block and
 re-signs the premine transfer; the secret keys are written one file per key
@@ -145,8 +145,8 @@ content-addressed SMT nodes outside it.
 Block and transaction bodies are retained by default. For a pruned node, stop
 the node and run::
 
-    PYTHONPATH=src python tools/qsc_snapshot.py prune-blocks --qrldir ~/.qsc --keep 1000
-    PYTHONPATH=src python tools/qsc_snapshot.py compact --qrldir ~/.qsc
+    PYTHONPATH=src python tools/qsc_snapshot.py prune-blocks --qscdir ~/.qsc --keep 1000
+    PYTHONPATH=src python tools/qsc_snapshot.py compact --qscdir ~/.qsc
 
 ``prune-blocks`` replaces bodies older than the retention window with
 header-only records and removes their transaction metadata; the node can no
@@ -246,7 +246,7 @@ mainnet). There is no mining cost or hashrate to configure; ``mining_*``
 settings are vestigial.
 
 Bonded staking uses ``stake_activation_height``, ``stake_unbonding_blocks``
-(default 20,160) and ``finality_min_stake`` (default 10,000 QRL). The state
+(default 20,160) and ``finality_min_stake`` (default 1,000 QSC). The state
 commitment includes ``staked_balance``, ``unbonding_balance`` and
 ``unbonding_height`` per account. ``prune_state_history_on_load`` (default
 true) prunes stale tree nodes at startup, retaining the last

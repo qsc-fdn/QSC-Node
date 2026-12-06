@@ -139,7 +139,7 @@ Run::
     qsc-deploy testnet
 
 or set ``QSC_NETWORK=testnet`` in ``.env`` and run ``./qscctl up``. An explicitly
-supplied ``--qrldir`` (which the container always supplies) is used exactly as
+supplied ``--qscdir`` (which the container always supplies) is used exactly as
 given, so the testnet state also lives under ``/data`` rather than a separate
 ``-testnet`` suffix.
 

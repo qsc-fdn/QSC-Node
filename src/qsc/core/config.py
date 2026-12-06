@@ -539,8 +539,8 @@ class DevConfig(object):
         self.peers_filename = 'known_peers.json'
         self.chain_file_directory = 'data'
         self.wallet_dat_filename = 'wallet.json'
-        self.slave_dat_filename = 'slave.qrl'
-        self.banned_peers_filename = 'banned_peers.qrl'
+        self.slave_dat_filename = 'slave.qsc'
+        self.banned_peers_filename = 'banned_peers.qsc'
 
         self.trust_min_msgcount = 10
         self.trust_min_conntime = 10
