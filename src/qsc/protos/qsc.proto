@@ -1098,6 +1098,7 @@ message Transaction {
         DeregisterValidator deregister_validator = 25;
         Delegate delegate = 26;
         Undelegate undelegate = 27;
+        PenalizeLiveness penalize_liveness = 28;
     }
 
     //////////
@@ -1290,6 +1291,23 @@ message Transaction {
         bytes validator = 1;
         uint64 amount = 2;
     }
+
+    // Charges a validator for heights it was scheduled to propose and missed.
+    // The evidence is the chain itself -- the block at each counted height
+    // records the round it was signed in -- so the transaction only names the
+    // offender and states the amount, and every node recomputes both from the
+    // block's own parent before accepting it. ``previous_height`` is the
+    // registry's cooldown value the transaction expects: it binds the charge to
+    // the state it was built against and makes the revert exact.
+    message PenalizeLiveness {
+        bytes validator = 1;
+        uint64 missed = 2;
+        // The charge is split in the transaction so the revert restores exactly
+        // the balances it took: stake first, then a pending unbonding balance.
+        uint64 burned_staked = 3;
+        uint64 burned_unbonding = 4;
+        uint64 previous_height = 5;
+    }
 }
 
 message VoteStats {
@@ -1408,6 +1426,10 @@ message ValidatorRegistryEntry {
     // in the registry so the key cannot be re-registered: rejoining requires a
     // new proposer key.
     uint64 deregistered_height = 6;
+    // Highest height a liveness charge has been settled for. A validator may be
+    // charged at most once per liveness window, so the same missed heights are
+    // never paid for twice.
+    uint64 last_penalized_height = 7;
 }
 
 // One delegator's stake attributed to one validator. The delegator keeps the

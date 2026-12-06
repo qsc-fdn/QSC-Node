@@ -75,6 +75,13 @@ class StateContainer:
         # live DB: ChainManager injects a reader here so a fork is judged against
         # its own parent.
         self.stake_lookup = None
+        # The block this container is applied on top of. Liveness accounting is
+        # defined over the parent's chain, so a liveness penalty has to be judged
+        # against this hash and not against whatever is canonical right now.
+        self.parent_headerhash = b''
+        # ChainManager injects ``address -> missed proposals in the window ending
+        # at parent_headerhash`` here; a transaction cannot walk the chain itself.
+        self.liveness_lookup = None
 
     def _load_policy_record(self, my_db) -> qsc_pb2.PolicyRecord:
         try:

@@ -19,6 +19,7 @@ from qsc.core.State import State
 from qsc.core.genesis_state import compute_genesis_state_root
 from qsc.core.state_snapshot import export_snapshot, verify_snapshot
 from qsc.core.txs.DelegateTransaction import DelegateTransaction
+from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
@@ -189,6 +190,67 @@ class TestPoSIntegration(TestCase):
         self.assertIn('delegation_book', snapshot)
         self.assertEqual(bytes(child.blockheader.state_root),
                          verify_snapshot(snapshot))
+
+    def test_liveness_penalty_burns_the_offenders_own_stake(self):
+        previous_rounds = pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT
+        previous_penalty = pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT
+        pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT = 0
+        pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT = 0
+        self.addCleanup(setattr, pos, 'PROPOSAL_ROUND_ACTIVATION_HEIGHT', previous_rounds)
+        self.addCleanup(setattr, pos, 'LIVENESS_PENALTY_ACTIVATION_HEIGHT', previous_penalty)
+
+        parent, _ = self._produce_block(1, self.genesis)
+        height = 2
+        scheduled = pos.proposer_for(self.chain_manager, height, parent.headerhash, 0)
+        fallback = None
+        for round_number in range(1, pos.MAX_PROPOSAL_ROUND + 1):
+            candidate = pos.proposer_for(self.chain_manager, height, parent.headerhash,
+                                         round_number)
+            if candidate is not None and candidate.key_id != scheduled.key_id:
+                fallback = (candidate, round_number)
+                break
+        self.assertIsNotNone(fallback)
+        fallback, round_number = fallback
+
+        block = Block.create(config.dev, height, parent.headerhash, parent.timestamp,
+                             [], fallback.address, None, None, base_fee=0,
+                             coinbase_rewards=self._coinbase_rewards(parent),
+                             total_coin_supply=self.chain_manager.total_coin_supply)
+        block.pbdata.header.extra_nonce = round_number
+        block.set_state_root(config.dev, self.chain_manager.compute_block_state_root(block))
+        self._sign(block, fallback)
+        block.pbdata.header.proposer_signature = pos.sign_header(
+            self._key_dict(fallback.key_id), block.headerhash,
+            self._chain_id(height), round_number)
+        self.assertTrue(self.chain_manager.add_block(block))
+
+        missed = pos.missed_proposals(self.chain_manager, scheduled.address,
+                                     tip_hash=block.headerhash)
+        self.assertEqual(1, missed)
+        burned = pos.liveness_penalty(
+            missed, self.chain_manager.get_staked_balance_at_hash(block.headerhash,
+                                                                  scheduled.address))
+        reporter = self.validator_keys[0]
+        tx = PenalizeLivenessTransaction.create(
+            reporter.pk, scheduled.address, missed, burned, 0, 0)
+        tx._data.nonce = 1
+        tx.sign(reporter)
+
+        penalized = self._produce_block_with_txs(3, block, [tx])
+        self.assertTrue(penalized.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(penalized))
+        self.assertEqual(pos.MIN_STAKE - burned,
+                         self.chain_manager.get_staked_balance_at_hash(
+                             penalized.headerhash, scheduled.address))
+
+        # The same window may not be charged twice: the registry marker moved.
+        again = PenalizeLivenessTransaction.create(
+            reporter.pk, scheduled.address, missed, burned, 0,
+            self.chain_manager.get_block(penalized.headerhash).block_number - 1)
+        again._data.nonce = 2
+        again.sign(reporter)
+        rejected = self._produce_block_with_txs(4, penalized, [again])
+        self.assertFalse(rejected.validate(self.chain_manager, {}))
 
     def _produce_block(self, block_number, parent):
         proposer = pos.proposer_for(self.chain_manager, block_number,

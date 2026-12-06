@@ -41,6 +41,7 @@ CODEMAP = {
     'deregister_validator': 17,
     'delegate': 18,
     'undelegate': 19,
+    'penalize_liveness': 20,
 }
 
 

@@ -16,6 +16,7 @@ TYPENAME_MAP = {
     'deregister_validator': 'DeregisterValidatorTransaction',
     'delegate': 'DelegateTransaction',
     'undelegate': 'UndelegateTransaction',
+    'penalize_liveness': 'PenalizeLivenessTransaction',
     'policy_update': 'PolicyUpdateTransaction',
 
     'multi_sig_create': 'MultiSigCreate',
@@ -39,6 +40,7 @@ TYPENAME_PACKAGE = {
     'deregister_validator': 'qsc.core.txs',
     'delegate': 'qsc.core.txs',
     'undelegate': 'qsc.core.txs',
+    'penalize_liveness': 'qsc.core.txs',
     'policy_update': 'qsc.core.txs',
 
     'multi_sig_create': 'qsc.core.txs.multisig',

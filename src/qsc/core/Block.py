@@ -270,7 +270,8 @@ class Block(object):
             state_container = chain_manager.new_state_container(set(),
                                                                 self.block_number,
                                                                 False,
-                                                                None)
+                                                                None,
+                                                                parent_headerhash=self.prev_headerhash)
             if state_container is None:
                 return False
 

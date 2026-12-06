@@ -126,12 +126,51 @@ nothing more.
 ``GetStakingInfo`` returns ``missed_proposals`` and ``liveness_window_blocks``
 for a registered validator, which is what a monitoring job should alert on.
 
-No penalty is applied yet. Pricing downtime means mutating staked balance or
-validator membership during block application, and both must be exactly
-reversible: the state root is recomputed when a block is reverted, so an
-apply-time penalty that cannot be undone would either break a reorg or silently
-fork. That is a design decision to make deliberately, on top of the accounting
-above, rather than something to bolt on.
+Liveness penalty
+----------------
+
+A validator pays for the heights it was scheduled to propose and missed. A
+``PenalizeLiveness`` transaction names the offender and states the charge; it
+carries **no evidence**, because the evidence is the chain. Every block records
+the round it was signed in, so any node with the headers can recompute both the
+missed count and the amount, and a transaction whose numbers do not match the
+parent chain is rejected. The count is checked against the window ending at the
+block's own parent, so a side branch is judged against itself rather than
+against whatever is canonical.
+
+* **Price.** ``pos.LIVENESS_PENALTY_PER_MISS`` is 1% of ``MIN_STAKE`` (100 QSC)
+  per missed height, capped at what the account holds. A full window of
+  downtime therefore costs at least a whole bond, which removes the validator
+  from the set: being offline for a day is not something a reward-earning
+  validator should survive.
+* **Paid from the validator's own stake**, then a pending unbonding balance.
+  Delegated principal is staked on the delegators' own accounts, so a
+  delegated validator's downtime never costs other people's coins.
+* **Once per window.** ``last_penalized_height`` in the registry entry advances
+  to the window end, so the same missed heights cannot be charged twice. The
+  next charge is accepted only after ``LIVENESS_PENALTY_INTERVAL_BLOCKS`` (288)
+  and counts only the heights after it.
+* **Exact revert.** The charge is split in the transaction into the staked part
+  and the unbonding part, and the previous cooldown marker is carried too, so
+  the revert restores exactly the balances and registry value it took -- the
+  state root recomputed on a reorg matches without recomputing the penalty.
+* **Free, and budgeted.** Like slashing, the transaction must carry
+  ``fee == 0``; it counts against the two-zero-fee-transaction block budget, so
+  reporting cannot be used to fill blocks for free.
+
+Activation is ``pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT`` (80 000), separate from
+the other boundaries: a node that charged penalties early would burn stake its
+peers still hold and diverge at the next state root.
+
+Two limits are worth stating plainly. Heights that were **never produced** have
+no header and so are not counted -- the rule prices slots that were filled late,
+not a chain that stalled. And a validator is only charged if somebody submits the
+transaction; there is no automatic charge, which keeps the block-apply path free
+of a penalty whose inverse a revert would have to reconstruct.
+
+``GetStakingInfo`` exposes ``missed_proposals`` for a registered validator, which
+is what a monitor should alert on; the charge a transaction should claim is
+``pos.liveness_penalty(missed, staked + unbonding)``.
 
 Validator exit
 --------------
@@ -218,6 +257,8 @@ Checklist
   stopped, so the set never loses a slot that nothing on chain records.
 * Delegators know that the validator's commission is 10% and that slashing burns
   the validator's own bond, not delegated principal.
+* A monitoring job alerts on ``missed_proposals`` and submits a
+  ``PenalizeLiveness`` transaction, since no charge is automatic.
 * Slashing evidence is broadcast and included in blocks.
 * Finality and fork-choice vectors pass on x86-64 and ARM64.
 
