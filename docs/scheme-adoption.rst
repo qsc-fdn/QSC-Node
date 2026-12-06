@@ -68,8 +68,9 @@ Adding a signature scheme
 
 Step by step:
 
-#. **Register the module.** Add it to ``SCHEMES`` and give it the next free
-   ``SIGNATURE_TYPES`` id. An id is committed by the signature, so an id is
+#. **Register the module.** Add it to ``SCHEMES`` and take the lowest free id
+   from ``slhdsa.RESERVED_SCHEME_IDS`` (``6``–``15``, reserved in
+   ``docs/wire-format.rst``). An id is committed by the signature, so an id is
    never reused and a retired scheme's id stays burned even if the scheme
    returns. With ``pos.SCHEME_TAG_ACTIVATION_HEIGHT = 0`` every transaction
    carries the tag, so a public-key length that collides with an existing

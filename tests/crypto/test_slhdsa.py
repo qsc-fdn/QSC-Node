@@ -6,6 +6,19 @@ from unittest import TestCase
 from qsc.crypto import slhdsa
 
 
+class TestSchemeIds(TestCase):
+    def test_live_ids_are_unique_and_clear_of_the_reserved_block(self):
+        ids = list(slhdsa.SIGNATURE_TYPES.values())
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(set(ids).isdisjoint(slhdsa.RESERVED_SCHEME_IDS))
+
+    def test_a_reserved_id_verifies_nothing(self):
+        # A node that predates the assignment must reject, not resolve to some
+        # scheme that happens to be first in the block.
+        for reserved in slhdsa.RESERVED_SCHEME_IDS:
+            self.assertIsNone(slhdsa.scheme_from_id(reserved))
+
+
 class TestSLHDSA(TestCase):
     def test_sizes(self):
         self.assertEqual(64, slhdsa.PUBLIC_KEY_SIZE)
