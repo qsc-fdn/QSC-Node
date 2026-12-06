@@ -54,11 +54,28 @@ def _wait(predicate, timeout, label):
     raise BoundaryFailure('timed out waiting for %s' % label)
 
 
+def _key_from_record(record):
+    """Accept the aggregate key file (pk/sk/scheme) or a split one-key file.
+
+    ``genesis_keys.json`` no longer carries secrets, so a single key can be
+    passed as the file that holds it: {algorithm, public_key, secret_key}.
+    """
+    pk = record.get('pk') or record.get('public_key')
+    sk = record.get('sk') or record.get('secret_key')
+    if not pk or not sk:
+        raise BoundaryFailure(
+            'key record carries no secret key: genesis_keys.json holds public material '
+            'only, so pass a per-key file (e.g. ~/.qsc/genesis_keys.json.d/treasury.json)')
+    scheme = record.get('scheme') or record.get('algorithm')
+    return KeyPair.from_keys(bytes.fromhex(pk), bytes.fromhex(sk), scheme)
+
+
 def _load_founder(path, index):
     data = json.load(open(os.path.expanduser(path)))
     record = data.get('founders', [data])[index]
-    return KeyPair.from_keys(bytes.fromhex(record['pk']), bytes.fromhex(record['sk']), record['scheme']), \
-        parse_qaddress(record['qaddress'])
+    key = _key_from_record(record)
+    address = parse_qaddress(record['qaddress']) if record.get('qaddress') else key.address
+    return key, address
 
 
 def _push(stub, key, nonce, recipient, amount, fee):
@@ -117,8 +134,7 @@ def run(args):
         records = records if isinstance(records, list) else [records]
         if len(records) < 4:
             raise BoundaryFailure('--key-file must contain at least four sender records')
-        accounts = [KeyPair.from_keys(bytes.fromhex(record['pk']), bytes.fromhex(record['sk']),
-                                      record['scheme']) for record in records[:4]]
+        accounts = [_key_from_record(record) for record in records[:4]]
     else:
         accounts = [KeyPair.generate(args.scheme) for _ in range(4)]
     addresses = [key.address for key in accounts]

@@ -39,10 +39,20 @@ if [ "${QSC_BACKUP_STOP:-1}" = 1 ] && command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 
+# genesis_keys.json holds the premine keys (the founders' and the treasury's).
+# It is only read when the chain is created, never by a running node, so it does
+# not belong in a snapshot of the data directory: a backup that carries it hands
+# whoever can read the repository the ability to move the whole premine. Keep it
+# offline instead (one file per key) and restore it by hand if genesis is ever
+# rebuilt.
 restic backup "$QSC_DIR" \
     --tag qsc \
     --host "$RESTIC_HOST" \
-    --exclude-caches
+    --exclude-caches \
+    --exclude 'genesis_keys.json' \
+    --exclude 'genesis_keys.json.d' \
+    --exclude 'testnet_genesis_keys.json' \
+    --exclude 'testnet_genesis_keys.json.d'
 
 if [ "${QSC_RESTIC_PRUNE:-1}" = 1 ]; then
     restic forget \

@@ -9,9 +9,10 @@ to 10 founder keys (3M each); the treasury keeps 10M. The remaining 60M is the
 miner emission pool, represented by the 100M max-supply account. Testnet uses
 the daily ML-DSA-44 treasury key and no founder transfer.
 
-The secret keys are written OUTSIDE the repository (default
-~/.qsc/genesis_keys.json, mode 0600) - it is the operator's responsibility to
-back them up.
+Secret keys are written OUTSIDE the repository, one file per key (mode 0600) in
+a directory beside the key file (default ~/.qsc/genesis_keys.json.d/). The key
+file itself carries public material only: a single file holding every premine
+key turns one theft, or one leaked backup, into the whole premine.
 
 Usage:
     PYTHONPATH=src python tools/create_genesis.py                    # mainnet
@@ -49,28 +50,35 @@ DEFAULT_KEYS_PATH = os.path.expanduser(os.path.join('~', '.qsc', 'genesis_keys.j
 DEFAULT_TESTNET_KEYS_PATH = os.path.expanduser(os.path.join('~', '.qsc', 'testnet_genesis_keys.json'))
 
 
-def _key_record(key):
-    return {
-        'scheme': key.hash_function,
-        'qaddress': key.qaddress,
-        'pk': key.pk.hex(),
-        'sk': key.sk.hex(),
-    }
+def _write_key_file(path, key_id, key, amount=None):
+    """Write one secret key, 0600, so no file has to hold the whole premine."""
+    payload = {'key_id': key_id,
+               'algorithm': key.hash_function,
+               'public_key': key.pk.hex(),
+               'secret_key': key.sk.hex()}
+    if amount is not None:
+        payload['amount'] = amount
+    tmp_path = path + '.tmp'
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        json.dump(payload, f, indent=2)
+    os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
+    os.replace(tmp_path, path)
 
 
 def _dump_keys(treasury, founders, path, treasury_imported=False, founders_imported=False):
+    """Public key file plus one 0600 file per secret key; returns that directory."""
     supplied = int(config.dev.supplied_coins)
     founders_total = sum(founder['amount'] for founder in founders)
+    treasury_record = {'scheme': treasury.hash_function,
+                       'qaddress': treasury.qaddress,
+                       'pk': treasury.pk.hex()}
     if treasury_imported:
-        treasury_record = {'scheme': treasury.hash_function,
-                           'qaddress': treasury.qaddress,
-                           'pk': treasury.pk.hex(),
-                           'imported': True}
-    else:
-        treasury_record = _key_record(treasury)
+        treasury_record['imported'] = True
+    secrets = [] if treasury_imported else [('treasury', treasury, None)]
 
     founder_records = []
-    for founder in founders:
+    for index, founder in enumerate(founders, 1):
         record = {'qaddress': founder['qaddress'], 'amount': founder['amount']}
         if founder.get('pk') is not None:
             record['pk'] = founder['pk'].hex()
@@ -78,12 +86,13 @@ def _dump_keys(treasury, founders, path, treasury_imported=False, founders_impor
             record['imported'] = True
         else:
             record['scheme'] = founder['key'].hash_function
-            record['sk'] = founder['key'].sk.hex()
+            secrets.append(('founder-%02d' % index, founder['key'], founder['amount']))
         founder_records.append(record)
 
     payload = {
         'scheme': treasury.hash_function,
-        'warning': 'GENESIS SECRET KEYS - never commit or share.',
+        'warning': ('Public material only. Secret keys are written one per file, '
+                    'mode 0600, into %s.d/ - never into this file.' % path),
         'treasury': treasury_record,
         'founders': founder_records,
         'allocation': {
@@ -100,6 +109,15 @@ def _dump_keys(treasury, founders, path, treasury_imported=False, founders_impor
         json.dump(payload, f, indent=2)
     os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
     os.replace(tmp_path, path)
+
+    secrets_dir = path + '.d'
+    if secrets:
+        os.makedirs(secrets_dir, mode=0o700, exist_ok=True)
+        os.chmod(secrets_dir, stat.S_IRWXU)
+        for key_id, key, amount in secrets:
+            _write_key_file(os.path.join(secrets_dir, key_id + '.json'), key_id, key, amount)
+        return secrets_dir
+    return None
 
 
 def _write_yaml(path, block):
@@ -245,10 +263,12 @@ def _regenerate_testnet(args):
 
     _write_yaml(TESTNET_GENESIS, block)
     new_b64 = _update_testnet_config_hash(block.headerhash)
-    _dump_keys(treasury, [], args.keys_path, treasury_imported=treasury_imported)
+    secrets_dir = _dump_keys(treasury, [], args.keys_path, treasury_imported=treasury_imported)
     print('wrote:       ', TESTNET_GENESIS)
     print('updated:     ', CONFIG_PY, '(testnet_base64_string = %s)' % new_b64)
     print('keys:        ', args.keys_path)
+    if secrets_dir:
+        print('secrets:     ', secrets_dir, '(one file per key, mode 0600)')
 
 
 def main():
@@ -358,13 +378,15 @@ def main():
     _write_pb(MAIN_GENESIS, block)
     _write_yaml(TEST_GENESIS, block)
     new_b64 = _update_config_hash(header_hash)
-    _dump_keys(treasury, founders, args.keys_path,
-               treasury_imported=treasury_imported,
-               founders_imported=founders_imported)
+    secrets_dir = _dump_keys(treasury, founders, args.keys_path,
+                             treasury_imported=treasury_imported,
+                             founders_imported=founders_imported)
     print('wrote:       ', MAIN_GENESIS)
     print('wrote:       ', TEST_GENESIS)
     print('updated:     ', CONFIG_PY, '(base64_string = %s)' % new_b64)
     print('keys:        ', args.keys_path)
+    if secrets_dir:
+        print('secrets:     ', secrets_dir, '(one file per key, mode 0600)')
 
 
 if __name__ == '__main__':
