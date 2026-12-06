@@ -18,7 +18,20 @@ from qsc.core.misc.helper import parse_qaddress
 # Protocol constants. These decide who may propose and when a proposer
 # signature is required, so they must not be read from a node's local config:
 # two nodes with different values would disagree about block validity.
-MIN_STAKE = 10_000 * 10 ** 9  # 10,000 QSC
+#
+# One bond buys one registry slot: REGISTRATION_BOND is this value, so entry and
+# eligibility are the same number and cannot drift apart. At 1,000 QSC a full
+# registry (MAX_VALIDATORS = 1024) locks 1.024M QSC -- 2.56% of the 40M genesis
+# supply -- rather than the 10.24M (25.6%) a 10,000 bond demands, which is what
+# kept the set from ever filling on a small network. It is a consensus constant
+# and is therefore frozen at genesis.
+#
+# A schedule that decayed the number with height was considered and rejected:
+# the bond is what gates entry (a fresh registrant's staked balance starts at
+# exactly the bond), so a decaying *threshold* alone can never admit anyone new,
+# and a decaying *bond* only makes the registry cheaper to spam later, when it
+# is fullest.
+MIN_STAKE = 1_000 * 10 ** 9  # 1,000 QSC
 SIGNED_ACTIVATION_HEIGHT = 0
 
 # Liveness rule for finality: a bonded validator that produced no block in this

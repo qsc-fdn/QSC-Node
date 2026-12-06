@@ -34,7 +34,7 @@ Start a mining node::
     qsc-node --mining --miningAddress Q<your-address>
 
 ``--miningAddress`` is the coinbase reward address and may be separate from the
-staked proposer. If it holds less than the 10,000 QSC bond, its proposer share
+staked proposer. If it holds less than the 1,000 QSC bond, its proposer share
 accumulates in ``pending_reward`` and auto-stakes when it reaches the bond
 (Mode 2). The proposer key itself must still be staked.
 

@@ -141,7 +141,9 @@ class TestPenalizeLivenessTransaction(TestCase):
         reporter = slhdsa.KeyPair.generate('ml_dsa_44')
         missed = 40
         cost = pos.liveness_penalty(missed, 10 ** 18)
-        staked = 10 ** 12
+        # Hold a quarter of what is owed, so the rest has to spill into
+        # unbonding rather than being capped by the staked balance.
+        staked = cost // 4
         key, container, _ = self._container(missed=missed, staked=staked,
                                             unbonding=10 ** 15)
         tx = self._tx(reporter, key.address, missed, staked, unbonding=10 ** 15)

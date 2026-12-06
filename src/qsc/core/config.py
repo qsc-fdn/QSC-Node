@@ -224,7 +224,7 @@ class UserConfig(object):
         # Deprecated: the bond and attester share are protocol constants
         # (pos.MIN_STAKE, pos.ATTESTER_FRACTION_BPS) because the coinbase is
         # validated against them.
-        self.pos_min_stake = 10000000000000  # 10,000 QSC
+        self.pos_min_stake = 1000000000000  # 1,000 QSC (display only; pos.MIN_STAKE is the rule)
         self.pos_attester_fraction = 2000  # 20% (basis points)
         self.stake_unbonding_blocks = 14 * 24 * 60  # 14 days at a 60s target (testnets override)
 
@@ -586,7 +586,9 @@ class DevConfig(object):
         # ======================================
         self.stake_activation_height = 0
         self.stake_unbonding_blocks = 14 * 24 * 60  # 14 days at a 60s target
-        self.finality_min_stake = int(10000 * self.shor_per_quanta)
+        # Display only; the rule is the protocol constant pos.MIN_STAKE. Kept in
+        # step with it so dashboards do not advertise the wrong bond.
+        self.finality_min_stake = int(1000 * self.shor_per_quanta)
 
         # ======================================
         # # FOUNDATION MULTI-SIG ADDRESSES
