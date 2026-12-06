@@ -8,6 +8,8 @@ import os
 import shutil
 import sys
 
+import yaml
+
 import time
 from unittest.mock import MagicMock
 from twisted.internet import reactor, threads
@@ -141,6 +143,20 @@ def main():
 
     # The CLI, not config.yml, decides which packaged genesis is authoritative.
     config.user.network_type = args.network_type
+
+    if args.network_type == 'mainnet' and not config.user.pos_validators:
+        # The packaged genesis commits the bootstrap validator registry in its
+        # state root, so a node without that registry computes a different root
+        # and refuses the chain. The registry is public chain data, so ship it
+        # with the node instead of requiring every operator to copy it.
+        packaged_validators = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           'network', 'mainnet', 'validators.yml')
+        if os.path.isfile(packaged_validators):
+            with open(packaged_validators) as handle:
+                data = yaml.safe_load(handle) or {}
+            config.user.pos_validators = data.get('pos_validators') or []
+            logger.info('Loaded %d bootstrap validator(s) from %s',
+                        len(config.user.pos_validators), packaged_validators)
 
     violations = validate_api_security(config.user)
     if violations:

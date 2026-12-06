@@ -10,6 +10,22 @@ Dynamic fee market.
 Changed
 -------
 
+- The node ships its genesis. ``src/qsc/core/genesis.pb`` (the pinned mainnet
+  block) and ``src/qsc/network/mainnet/validators.yml`` (the bootstrap validator
+  registry) are part of the package and the image, and ``main`` loads the
+  registry when ``config.yml`` does not set ``pos_validators``. Before this a
+  fresh install had no genesis and fetched one from peers if it could, and a
+  container with an empty data directory computed a different genesis state root
+  and refused to start with ``Genesis state root mismatch``. The registry is
+  public chain data — the genesis root commits to it — so nothing secret is
+  shipped.
+- The version is one string again: ``1.5.0`` in ``qsc.__version__``, the package
+  metadata and the image. It was ``1.0.0`` in all three while the changelog said
+  1.5.0, so a deployed node reported a version that identified no release.
+- The Compose file sets ``QSC_ALLOW_INSECURE_API=1`` for the published API. The
+  node refuses a non-loopback API without TLS, so the previous container
+  published 19009 and exited at startup. Terminate TLS in front of it, or set the
+  variable to ``0`` and configure the TLS files, before exposing the port.
 - Consensus accepts only spendable addresses. ``crypto.misc.address_is_well_formed``
   now allows just the two forms this chain can actually spend from: a 64-byte
   stateless account address and the 39-byte multisig address (descriptor

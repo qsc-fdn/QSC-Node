@@ -12,6 +12,10 @@ services:
       QSC_MINING_ADDRESS: ${QSC_MINING_ADDRESS:-}
       QSC_METRICS_PORT: ${QSC_METRICS_PORT:-9101}
       QSC_METRICS_BIND: 0.0.0.0
+      # The node refuses a non-loopback public API without TLS unless this is set.
+      # The compose file publishes 19009; terminate TLS in front of it (or set
+      # QSC_ALLOW_INSECURE_API=0 and provide tls files in config.yml).
+      QSC_ALLOW_INSECURE_API: ${QSC_ALLOW_INSECURE_API:-1}
       QSC_P2P_PQ_REQUIRED: ${QSC_P2P_PQ_REQUIRED:-}
       QSC_PEER_LIST: ${QSC_PEER_LIST:-}
       QSC_LOG_JSON: ${QSC_LOG_JSON:-1}
