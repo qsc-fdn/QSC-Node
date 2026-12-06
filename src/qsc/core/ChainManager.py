@@ -47,6 +47,7 @@ from qsc.core.state_tree import ContentAddressedStateTree
 from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value, record_rule
 from qsc.core import delegation
 from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_value
+from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_value as timelock_set_value
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_value
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core import pos
@@ -230,6 +231,40 @@ class ChainManager:
         except (KeyError, ValueError):
             return qsc_pb2.DelegationBook()
         return book_from_value(proof.get('value'))
+
+    def get_timelock_set(self):
+        """Outstanding timelocks from the live state DB."""
+        return self._state.get_timelock_set()
+
+    def get_timelock_set_at(self, height: int):
+        """Outstanding timelocks as committed at the canonical block ``height``."""
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            from qsc.generated import qsc_pb2
+            return qsc_pb2.TimelockSet()
+        return self.get_timelock_set_at_hash(block.headerhash)
+
+    def get_timelock_set_at_hash(self, headerhash: bytes):
+        """Outstanding timelocks as committed at a specific block's state root."""
+        from qsc.core.timelock import set_from_value
+        from qsc.generated import qsc_pb2
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return qsc_pb2.TimelockSet()
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(TIMELOCK_SET_ADDRESS))
+        except (KeyError, ValueError):
+            return qsc_pb2.TimelockSet()
+        return set_from_value(proof.get('value'))
+
+    def _commit_timelock_set(self, state_container):
+        locks = state_container.timelock_set
+        if locks is None or len(locks.records) == 0:
+            self._state_tree.update(address_key(TIMELOCK_SET_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(TIMELOCK_SET_ADDRESS),
+                                    timelock_set_value(locks))
 
     def _commit_delegation_book(self, state_container):
         book = state_container.delegation_book
@@ -1884,6 +1919,7 @@ class ChainManager:
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
         self._commit_delegation_book(state_container)
+        self._commit_timelock_set(state_container)
         self._commit_policy(state_container)
         computed_root = self._state_tree.root
         if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
@@ -1896,6 +1932,7 @@ class ChainManager:
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
         self._state.put_delegation_book(state_container.delegation_book, batch)
+        self._state.put_timelock_set(state_container.timelock_set, batch)
         self._state.put_policy(state_container.policy_record, batch)
         state_container.paginated_tx_hash.put_paginated_data(batch)
 
@@ -1958,6 +1995,7 @@ class ChainManager:
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
         self._commit_delegation_book(state_container)
+        self._commit_timelock_set(state_container)
         root = self._state_tree.root
         self._state_tree.rollback()
         return root
@@ -2043,6 +2081,7 @@ class ChainManager:
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
         self._commit_delegation_book(state_container)
+        self._commit_timelock_set(state_container)
         self._commit_policy(state_container)
         computed_root = self._state_tree.root
         parent = Block.get_block(self._state, block.prev_headerhash)
@@ -2056,6 +2095,7 @@ class ChainManager:
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
         self._state.put_delegation_book(state_container.delegation_book, batch)
+        self._state.put_timelock_set(state_container.timelock_set, batch)
         self._state.put_policy(state_container.policy_record, batch)
         if not state_container.paginated_tx_hash.put_paginated_data(batch):
             logger.warning("Failed Revert Addresses Transaction Hashes")

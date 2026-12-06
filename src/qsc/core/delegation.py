@@ -39,8 +39,18 @@ MAX_DELEGATIONS = 1024
 
 
 def book_value(pbdata: qsc_pb2.DelegationBook) -> bytes:
-    """Canonical leaf value committed to the state tree."""
-    return BOOK_VALUE_VERSION + bytes(pbdata.SerializeToString(deterministic=True))
+    """Canonical leaf value committed to the state tree.
+
+    Entries are sorted by (delegator, validator), so the committed bytes do not
+    depend on the order entries were created in or on the position a revert
+    restores one to. Sorting here rather than on write keeps every reader of a
+    leaf (proofs, snapshots) looking at the same canonical form.
+    """
+    canonical = qsc_pb2.DelegationBook()
+    for entry in sorted(pbdata.entries,
+                        key=lambda item: (bytes(item.delegator), bytes(item.validator))):
+        canonical.entries.add().CopyFrom(entry)
+    return BOOK_VALUE_VERSION + bytes(canonical.SerializeToString(deterministic=True))
 
 
 def book_from_value(value: bytes) -> qsc_pb2.DelegationBook:
@@ -133,6 +143,15 @@ def add(pbdata: qsc_pb2.DelegationBook, delegator: bytes, validator: bytes,
     entry.validator = validator
     entry.amount = amount
     return True
+
+
+def delegators_of_records(pbdata: qsc_pb2.DelegationBook, delegator: bytes) -> list:
+    """Entries ``delegator`` made, sorted by validator, for deterministic encoding."""
+    delegator = bytes(delegator)
+    entries = [entry for entry in pbdata.entries
+               if bytes(entry.delegator) == delegator and int(entry.amount) > 0]
+    entries.sort(key=lambda entry: bytes(entry.validator))
+    return entries
 
 
 def drop_delegator(pbdata: qsc_pb2.DelegationBook, delegator: bytes) -> int:

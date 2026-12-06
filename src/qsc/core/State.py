@@ -6,6 +6,7 @@ from typing import Optional
 from qsc.core import config
 from qsc.core.misc import logger, db
 from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value
+from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_from_value
 from qsc.core.policy import POLICY_ADDRESS, empty_record, policy_from_value, policy_value
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS
 from qsc.generated import qsc_pb2, qscstateinfo_pb2
@@ -208,6 +209,23 @@ class State:
             self._db.delete(DELEGATION_BOOK_ADDRESS, batch)
         else:
             self._db.put_raw(DELEGATION_BOOK_ADDRESS,
+                             pbdata.SerializeToString(deterministic=True), batch)
+
+    def get_timelock_set(self) -> qsc_pb2.TimelockSet:
+        try:
+            return set_from_value(bytes(self._db.get_raw(TIMELOCK_SET_ADDRESS)))
+        except KeyError:
+            return qsc_pb2.TimelockSet()
+        except Exception as e:
+            logger.error('Exception in get_timelock_set')
+            logger.exception(e)
+            return qsc_pb2.TimelockSet()
+
+    def put_timelock_set(self, pbdata: qsc_pb2.TimelockSet, batch=None):
+        if pbdata is None or len(pbdata.records) == 0:
+            self._db.delete(TIMELOCK_SET_ADDRESS, batch)
+        else:
+            self._db.put_raw(TIMELOCK_SET_ADDRESS,
                              pbdata.SerializeToString(deterministic=True), batch)
 
     def get_policy(self) -> qsc_pb2.PolicyRecord:

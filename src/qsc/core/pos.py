@@ -87,6 +87,11 @@ LIVENESS_PENALTY_INTERVAL_BLOCKS = LIVENESS_WINDOW_BLOCKS
 # stake its peers still hold, and the state roots would diverge immediately.
 LIVENESS_PENALTY_ACTIVATION_HEIGHT = 80_000
 
+# Timelocked, optionally hash-conditional payments. A lock commits a new
+# reserved leaf, so nodes that disagree about the boundary compute different
+# state roots from the first lock onward.
+TIMELOCK_ACTIVATION_HEIGHT = 90_000
+
 
 def liveness_penalty(missed: int, available: int) -> int:
     """Stake to burn for ``missed`` heights, capped at what the account holds."""

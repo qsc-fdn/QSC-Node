@@ -22,6 +22,8 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
 from qsc.core.state_tree import SparseMerkleTree
 from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value, book_value
 from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value
+from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_from_value as timelock_from_value
+from qsc.core.timelock import set_value as timelock_value
 from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
                                          registry_value)
 from qsc.generated import qsc_pb2
@@ -69,7 +71,7 @@ def is_committed_account(address) -> bool:
     """True for committed spendable accounts (excludes reserved markers)."""
     return (is_committed_address(address)
             and bytes(address) not in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS,
-                                       DELEGATION_BOOK_ADDRESS))
+                                       DELEGATION_BOOK_ADDRESS, TIMELOCK_SET_ADDRESS))
 
 
 def _registry_snapshot(state) -> dict:
@@ -94,6 +96,18 @@ def _delegation_snapshot(state) -> dict:
     if len(book.entries) == 0:
         return None
     return {'raw': raw.hex(), 'value': book_value(book).hex()}
+
+
+def _timelock_snapshot(state) -> dict:
+    """Committed timelock set and its raw bytes, or None when nothing is locked."""
+    try:
+        raw = bytes(state._db.get_raw(TIMELOCK_SET_ADDRESS))
+    except KeyError:
+        return None
+    locks = timelock_from_value(raw)
+    if len(locks.records) == 0:
+        return None
+    return {'raw': raw.hex(), 'value': timelock_value(locks).hex()}
 
 
 def _policy_snapshot(state) -> dict:
@@ -148,6 +162,8 @@ def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
         result['policy'] = policy_snapshot['raw'] if policy_snapshot else None
         delegation = _delegation_snapshot(state)
         result['delegation_book'] = delegation['raw'] if delegation else None
+        locks = _timelock_snapshot(state)
+        result['timelock_set'] = locks['raw'] if locks else None
     return result
 
 
@@ -170,6 +186,8 @@ def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100
         result['policy'] = snapshot['policy']['raw']
     if not after and snapshot.get('delegation_book'):
         result['delegation_book'] = snapshot['delegation_book']['raw']
+    if not after and snapshot.get('timelock_set'):
+        result['timelock_set'] = snapshot['timelock_set']['raw']
     return result
 
 
@@ -205,6 +223,11 @@ def export_snapshot(state, block) -> dict:
         tree.update(address_key(DELEGATION_BOOK_ADDRESS),
                     bytes.fromhex(delegation['value']))
         snapshot['delegation_book'] = delegation
+
+    locks = _timelock_snapshot(state)
+    if locks is not None:
+        tree.update(address_key(TIMELOCK_SET_ADDRESS), bytes.fromhex(locks['value']))
+        snapshot['timelock_set'] = locks
 
     root = tree.root
     header_root = bytes(block.blockheader.state_root)
@@ -251,6 +274,14 @@ def verify_snapshot(snapshot: dict) -> bytes:
             raise ValueError('delegation book value mismatch')
         tree.update(address_key(DELEGATION_BOOK_ADDRESS),
                     bytes.fromhex(delegation['value']))
+    locks = snapshot.get('timelock_set')
+    if locks is not None:
+        lock_set = timelock_from_value(bytes.fromhex(locks['raw']))
+        if len(lock_set.records) == 0:
+            raise ValueError('empty timelock set in snapshot')
+        if timelock_value(lock_set).hex() != locks['value']:
+            raise ValueError('timelock set value mismatch')
+        tree.update(address_key(TIMELOCK_SET_ADDRESS), bytes.fromhex(locks['value']))
     root = tree.root
     if root != bytes.fromhex(snapshot['state_root']):
         raise ValueError('snapshot state root mismatch')
@@ -272,6 +303,9 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     delegation = snapshot.get('delegation_book')
     if delegation is not None:
         state._db.put_raw(DELEGATION_BOOK_ADDRESS, bytes.fromhex(delegation['raw']), batch)
+    locks = snapshot.get('timelock_set')
+    if locks is not None:
+        state._db.put_raw(TIMELOCK_SET_ADDRESS, bytes.fromhex(locks['raw']), batch)
     state._db.put_raw(b'total_coin_supply',
                       int(snapshot['total_coin_supply']).to_bytes(8, 'big', signed=False),
                       batch)
@@ -300,6 +334,7 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
     registry_raw = None
     policy_raw = None
     delegation_raw = None
+    timelock_raw = None
     pages = 0
     while True:
         pages += 1
@@ -320,6 +355,8 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
             policy_raw = bytes(response.policy)
         if not after and getattr(response, 'delegation_book', b''):
             delegation_raw = bytes(response.delegation_book)
+        if not after and getattr(response, 'timelock_set', b''):
+            timelock_raw = bytes(response.timelock_set)
         for account in response.accounts:
             accounts.append({
                 'address': bytes(account.address).hex(),
@@ -357,6 +394,12 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
         snapshot['delegation_book'] = {
             'raw': delegation_raw.hex(),
             'value': book_value(book).hex(),
+        }
+    if timelock_raw:
+        lock_set = timelock_from_value(timelock_raw)
+        snapshot['timelock_set'] = {
+            'raw': timelock_raw.hex(),
+            'value': timelock_value(lock_set).hex(),
         }
     verify_snapshot(snapshot)
     return snapshot

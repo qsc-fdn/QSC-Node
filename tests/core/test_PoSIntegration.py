@@ -18,6 +18,9 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.genesis_state import compute_genesis_state_root
 from qsc.core.state_snapshot import export_snapshot, verify_snapshot
+from qsc.core.timelock import find as timelock_record
+from qsc.core.txs.ClaimTimelockTransaction import ClaimTimelockTransaction
+from qsc.core.txs.CreateTimelockTransaction import CreateTimelockTransaction
 from qsc.core.txs.DelegateTransaction import DelegateTransaction
 from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
 from qsc.core.txs.Transaction import Transaction
@@ -251,6 +254,47 @@ class TestPoSIntegration(TestCase):
         again.sign(reporter)
         rejected = self._produce_block_with_txs(4, penalized, [again])
         self.assertFalse(rejected.validate(self.chain_manager, {}))
+
+    def test_timelock_locks_then_releases_to_the_beneficiary(self):
+        previous = pos.TIMELOCK_ACTIVATION_HEIGHT
+        pos.TIMELOCK_ACTIVATION_HEIGHT = 0
+        self.addCleanup(setattr, pos, 'TIMELOCK_ACTIVATION_HEIGHT', previous)
+
+        parent, _ = self._produce_block(1, self.genesis)
+        sender = self.validator_keys[0]
+        beneficiary = self.joiner
+        amount = SHOR // 2
+        # The lock must open after the block that creates it.
+        create = CreateTimelockTransaction.create(
+            sender.pk, beneficiary.address, amount, 3, 6)
+        create._data.nonce = 1
+        create.sign(sender)
+
+        locked = self._produce_block_with_txs(2, parent, [create])
+        self.assertTrue(locked.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(locked))
+
+        record = timelock_record(self.chain_manager.get_timelock_set(), create.txhash)
+        self.assertIsNotNone(record)
+        self.assertEqual(amount, record.amount)
+        self.assertEqual(amount, self.chain_manager.get_optimized_address_state(
+            bytes(record.escrow)).balance)
+
+        parent, _ = self._produce_block(3, locked)
+        claim = ClaimTimelockTransaction.create(beneficiary.pk, create.txhash, record)
+        claim._data.nonce = 1
+        claim.sign(beneficiary)
+        claimed = self._produce_block_with_txs(4, parent, [claim])
+        self.assertTrue(claimed.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(claimed))
+
+        self.assertIsNone(timelock_record(self.chain_manager.get_timelock_set(),
+                                          create.txhash))
+        self.assertEqual(0, self.chain_manager.get_optimized_address_state(
+            bytes(record.escrow)).balance)
+        self.assertEqual(pos.MIN_STAKE + amount + SHOR,
+                         self.chain_manager.get_optimized_address_state(
+                             beneficiary.address).balance)
 
     def _produce_block(self, block_number, parent):
         proposer = pos.proposer_for(self.chain_manager, block_number,

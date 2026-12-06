@@ -757,6 +757,8 @@ class PublicAPIService(PublicAPIServicer):
             response.policy = bytes.fromhex(page['policy'])
         if page.get('delegation_book'):
             response.delegation_book = bytes.fromhex(page['delegation_book'])
+        if page.get('timelock_set'):
+            response.timelock_set = bytes.fromhex(page['timelock_set'])
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetTotalBalanceResp)

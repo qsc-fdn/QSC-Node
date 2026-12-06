@@ -10,6 +10,7 @@ from qsc.core.delegation import (DELEGATION_BOOK_ADDRESS, MAX_DELEGATIONS, add,
                                  delegated_in, delegated_out, delegated_totals,
                                  delegators_of, drop_delegator, subtract)
 from qsc.core.txs.DelegateTransaction import DelegateTransaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.UndelegateTransaction import UndelegateTransaction
 from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
 from qsc.core.validator_registry import registry_from_records, to_validators
@@ -74,6 +75,38 @@ class TestDelegationBook(TestCase):
         self.assertEqual({b'\x02' * 32: 8, b'\x03' * 32: 2}, delegated_totals(book))
         self.assertEqual([(b'\x01' * 32, 3), (b'\x05' * 32, 5)],
                          delegators_of(book, b'\x02' * 32))
+
+
+class TestDelegationRevert(TestCase):
+    def test_slash_revert_restores_the_flag_and_the_dropped_delegations(self):
+        key = slhdsa.KeyPair.generate('ml_dsa_44')
+        registry = registry_from_records([{'key_id': 'v0', 'algorithm': 'ml_dsa_44',
+                                           'public_key': key.pk.hex()}])
+        book = qsc_pb2.DelegationBook()
+        add(book, key.address, b'\x02' * 32, 500)
+
+        tx = SlashTransaction.create(key.pk, 'ml_dsa_44', 5000, b'\x11' * 32, b'sig1',
+                                     b'\x22' * 32, b'sig2', 10 ** 13, 0, 0, 0)
+        dropped = tx._data.slash.dropped_delegations.add()
+        dropped.delegator = key.address
+        dropped.validator = b'\x02' * 32
+        dropped.amount = 500
+
+        address_state = Mock(staked_balance=10 ** 13, unbonding_balance=0,
+                             unbonding_height=0)
+        container = Mock(validator_registry=registry, delegation_book=book,
+                         addresses_state={tx.addr_from: address_state},
+                         paginated_tx_hash=Mock(), total_supply_delta=0)
+
+        self.assertTrue(tx.apply(Mock(), container))
+        self.assertEqual(0, amount_of(book, key.address, b'\x02' * 32))
+        self.assertTrue(registry.entries[0].slashed)
+
+        # A revert runs on a fresh container, so it must restore from the
+        # transaction rather than from anything the apply left in memory.
+        self.assertTrue(tx.revert(Mock(), container))
+        self.assertEqual(500, amount_of(book, key.address, b'\x02' * 32))
+        self.assertFalse(registry.entries[0].slashed)
 
 
 class TestDelegationWeight(TestCase):
