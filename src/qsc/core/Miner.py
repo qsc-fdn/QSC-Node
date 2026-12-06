@@ -325,15 +325,14 @@ class Miner:
             certificate = self._certificate_for(last_block)
             if certificate is None:
                 return None
-            # blockheader wraps this same protobuf header, so this is the one
-            # write; set_nonces() below then hashes it into the header hash.
-            if block.block_number >= pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
-                # Header hash commits the digest either way; the bytes ride in
-                # the block body so an old certificate can be dropped later.
-                block.pbdata.pos_certificate = certificate
-                block.pbdata.header.certificate_digest = certificate_digest(certificate)
-            else:
-                block.pbdata.header.pos_certificate = certificate
+            # Certificates only exist from CERTIFICATE_ACTIVATION_HEIGHT, which is
+            # also the digest activation height, so the header never carries the
+            # bytes: it commits the digest and the certificate rides in the block
+            # body, where a node may drop it later. blockheader wraps this same
+            # protobuf header, so this is the one write; set_nonces() below then
+            # hashes the digest into the header hash.
+            block.pbdata.pos_certificate = certificate
+            block.pbdata.header.certificate_digest = certificate_digest(certificate)
 
         if proposal_round or certificate:
             # The round rides in extra_nonce, which Block.create() resets with

@@ -208,14 +208,15 @@ class Block(object):
     def finality_certificate(self):
         """The parent's finality certificate this block carries, and what is wrong.
 
-        From ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` the certificate is
-        block data and the header commits only its digest, so a node can drop
-        old certificate bytes without changing a header hash or a proposer
-        signature. A header that still carried the certificate would give the
-        same block two encodings, and a body that did not match the committed
-        digest is malformed; before activation the certificate belongs in the
-        header and a committed digest is rejected outright, so pre-activation
-        blocks stay byte for byte what they were.
+        From ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` (the same height
+        certificates start at) the certificate is block data and the header
+        commits only its digest, so a node can drop old certificate bytes
+        without changing a header hash or a proposer signature. A header that
+        carried the certificate would give the same block two encodings, and a
+        body that did not match the committed digest is malformed. Below the
+        activation height no certificate exists at all, so any certificate or
+        digest there is rejected too and pre-activation blocks stay byte for
+        byte what they were.
 
         Returns ``(certificate, problem)``: ``problem`` is a message when the
         block breaks its height's rule, otherwise ``None``. An empty certificate
@@ -232,18 +233,18 @@ class Block(object):
             # An unreadable field reads as "no certificate", which the quorum
             # check then rejects at every height that requires one.
             return b'', None
-        if self.block_number >= pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
-            if header_certificate:
-                return b'', ('Block #%s carries its finality certificate in the header'
-                             % self.block_number)
-            if body_certificate and certificate_digest(body_certificate) != digest:
-                return b'', ('Block #%s certificate does not match its committed digest'
-                             % self.block_number)
-            return body_certificate, None
-        if digest:
-            return b'', ('Block #%s commits a certificate digest before activation'
+        if header_certificate:
+            return b'', ('Block #%s carries its finality certificate in the header'
                          % self.block_number)
-        return header_certificate, None
+        if self.block_number < pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
+            if digest or body_certificate:
+                return b'', ('Block #%s carries a finality certificate before activation'
+                             % self.block_number)
+            return b'', None
+        if body_certificate and certificate_digest(body_certificate) != digest:
+            return b'', ('Block #%s certificate does not match its committed digest'
+                         % self.block_number)
+        return body_certificate, None
 
     def validate(self, chain_manager, future_blocks: OrderedDict) -> bool:
         """

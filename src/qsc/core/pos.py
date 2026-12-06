@@ -166,16 +166,19 @@ CERTIFICATE_ACTIVATION_HEIGHT = 3_600
 CERTIFICATE_COMMITTEE_THRESHOLD = 100
 CERTIFICATE_COMMITTEE_SIZE = 100
 
-# Certificate storage. The header hash has always committed the certificate by
-# digest (``sha256('QSC-POS-CERT-V1' + certificate)``), so from this height the
-# header carries the digest and the certificate itself rides in the block body.
-# Header hashes are unchanged: a header holding the digest and a header holding
-# the certificate hash to the same value. The point is size and retention: a
-# header is ~3.9 kB instead of ~160 kB at a full committee, and the certificate
-# bytes are ordinary block data a node may drop (``certificate_retention_blocks``)
-# without touching the header hash or the proposer signature. Before this height
-# the certificate stays in the header, byte for byte as before.
-CERTIFICATE_DIGEST_ACTIVATION_HEIGHT = 4_500
+# Certificate storage. The header hash commits the certificate by digest
+# (``sha256('QSC-POS-CERT-V1' + certificate)``), so the header carries that
+# digest and the certificate itself rides in the block body. Header hashes are
+# unchanged: a header holding the digest and a header holding the certificate
+# hash to the same value. The point is size and retention: a header is ~3.9 kB
+# instead of ~160 kB at a full committee, and the certificate bytes are ordinary
+# block data a node may drop (``certificate_retention_blocks``) without touching
+# the header hash or the proposer signature.
+#
+# This is the same height certificates themselves start at, so no chain ever
+# writes a certificate into a header: blocks below it carry none at all, and
+# blocks from it carry the digest in the header and the bytes in the body.
+CERTIFICATE_DIGEST_ACTIVATION_HEIGHT = CERTIFICATE_ACTIVATION_HEIGHT
 
 # Refundable bond required to register a proposer key. Registration used to be
 # free, so an attacker could fill the 1024-entry registry with keys generated
