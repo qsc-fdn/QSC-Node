@@ -1,0 +1,421 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""Policy record: codec, ordering, apply and update validation (§3, §4, §10)."""
+
+import unittest
+from types import SimpleNamespace
+
+from qsc.core import chainid, policy
+from qsc.core.OptimizedAddressState import OptimizedAddressState
+from qsc.core.txs.PolicyUpdateTransaction import PolicyUpdateTransaction
+from qsc.crypto import slhdsa
+from qsc.crypto.misc import address_from_pk
+from qsc.generated import qsc_pb2
+
+NS_SCHEMES = policy.NS_SIGNATURE_SCHEMES
+BLOCK = 1_000
+EFFECTIVE = BLOCK + policy.POLICY_MIN_DELAY
+SCHEME = 'slh_dsa_sha2_256s'
+
+
+class FakePaginatedTxHash:
+    def insert(self, address_state, txhash):
+        return True
+
+    def remove(self, address_state, txhash):
+        return True
+
+
+class FakeState:
+    """Minimal stand-in for the undo journal in ``State``."""
+
+    def __init__(self):
+        self.journal = {}
+
+    def put_policy_undo(self, tx_hash, raw, batch=None):
+        if raw:
+            self.journal[bytes(tx_hash)] = bytes(raw)
+        else:
+            self.journal.pop(bytes(tx_hash), None)
+
+    def get_policy_undo(self, tx_hash):
+        return self.journal.get(bytes(tx_hash))
+
+    def delete_policy_undo(self, tx_hash, batch=None):
+        self.journal.pop(bytes(tx_hash), None)
+
+
+def make_key():
+    return slhdsa.KeyPair.generate(SCHEME)
+
+
+def make_container(keys, stakes, block_number=BLOCK, record=None, min_stake=0,
+                   rule_threshold=(2, 3), proposers=()):
+    stakes_by_address = {}
+    addresses_state = {}
+    entries = []
+    for index, (key, stake) in enumerate(zip(keys, stakes)):
+        address = address_from_pk(key.pk)
+        stakes_by_address[address] = stake
+        addresses_state[address] = OptimizedAddressState(
+            qsc_pb2.OptimizedAddressState(address=address, staked_balance=stake))
+        entries.append(qsc_pb2.ValidatorRegistryEntry(
+            address=address, public_key=key.pk, algorithm=SCHEME,
+            key_id='validator-%d' % index))
+    record = record if record is not None else qsc_pb2.PolicyRecord()
+    if not record.HasField('approval'):
+        rule = qsc_pb2.ApprovalRule(
+            kind='stake_weighted', threshold_num=rule_threshold[0],
+            threshold_den=rule_threshold[1], min_stake=min_stake)
+        for proposer in proposers:
+            rule.proposers.append(bytes(proposer))
+        record.approval.CopyFrom(rule)
+    return SimpleNamespace(
+        block_number=block_number,
+        current_dev_config=SimpleNamespace(hard_fork_heights=[10 ** 9] * 3,
+                                           banned_address=[],
+                                           stake_activation_height=0),
+        addresses_state=addresses_state,
+        validator_registry=qsc_pb2.ValidatorRegistry(entries=entries),
+        policy_record=record,
+        stake_lookup=lambda address: stakes_by_address.get(bytes(address), 0),
+        paginated_tx_hash=FakePaginatedTxHash(),
+        paginated_bitfield=None,
+    )
+
+
+def approval_digest(changes, effective=EFFECTIVE, expiry=0, namespace=NS_SCHEMES):
+    return policy.approval_digest(chainid.derived_chain_id(), namespace, changes,
+                                  effective, expiry)
+
+
+def make_transaction(payer, approvers, changes=(('ml_dsa_44', b'disabled'),),
+                     effective=EFFECTIVE, expiry=0, namespace=NS_SCHEMES, nonce=1):
+    digest = approval_digest(changes, effective, expiry, namespace)
+    approvals = [(key.pk, SCHEME, slhdsa.sign(key.sk, digest, key.scheme))
+                 for key in approvers]
+    transaction = PolicyUpdateTransaction.create(
+        payer.pk, changes, effective, expiry, approvals,
+        description='test update', namespace=namespace)
+    transaction.pbdata.nonce = nonce
+    transaction.sign(payer)
+    return transaction
+
+
+def fund_account(container, key):
+    """Give ``key`` a spendable account in the container (nonce 0, no stake)."""
+    address = address_from_pk(key.pk)
+    container.addresses_state[address] = OptimizedAddressState(
+        qsc_pb2.OptimizedAddressState(address=address))
+    return address
+
+
+def entry(height, value=b'disabled', key='ml_dsa_44', tx_hash=b'\x01' * 32):
+    return qsc_pb2.PolicyEntry(namespace=NS_SCHEMES, key=key, value=value,
+                               effective_height=height, tx_hash=tx_hash)
+
+
+class CodecTests(unittest.TestCase):
+    def test_record_round_trips_with_version_prefix(self):
+        record = qsc_pb2.PolicyRecord(revision=3, active=[entry(10)])
+        value = policy.policy_value(record)
+        self.assertTrue(value.startswith(policy.POLICY_VALUE_VERSION))
+        self.assertEqual(policy.policy_from_value(value), record)
+
+    def test_absent_record_decodes_to_empty(self):
+        self.assertEqual(policy.policy_from_value(b'').revision, 0)
+
+    def test_digest_matches_the_shared_vector(self):
+        # tests/codec_vectors.json in QSC_governance pins this exact digest, so
+        # the tool and the node cannot drift apart on the approval framing.
+        digest = policy.approval_digest(
+            b'chain-qsc-test', NS_SCHEMES, [('ml_dsa_44', b'disabled')], 1_010_000, 0)
+        self.assertEqual(
+            digest.hex(),
+            '68581cd762bbfaece577b6e0290e4ee67ee3a74e653050e7d377530eae40ce8d')
+
+    def test_digest_excludes_description_and_is_order_independent(self):
+        first = policy.approval_digest(b'c', NS_SCHEMES,
+                                       [('ml_dsa_44', b'x'), ('ml_dsa_65', b'y')], 5)
+        second = policy.approval_digest(b'c', NS_SCHEMES,
+                                        [('ml_dsa_65', b'y'), ('ml_dsa_44', b'x')], 5)
+        self.assertEqual(first, second)
+
+
+class OrderingTests(unittest.TestCase):
+    def test_value_changes_exactly_at_effective_height(self):
+        record = qsc_pb2.PolicyRecord(active=[entry(100)])
+        self.assertIsNone(policy.value_at(record, NS_SCHEMES, 'ml_dsa_44', 99))
+        self.assertEqual(policy.value_at(record, NS_SCHEMES, 'ml_dsa_44', 100), b'disabled')
+
+    def test_greatest_height_wins_and_ties_use_smallest_tx_hash(self):
+        record = qsc_pb2.PolicyRecord(
+            active=[entry(100, b'disabled', tx_hash=b'\x02' * 32),
+                    entry(100, b'enabled', tx_hash=b'\x01' * 32),
+                    entry(200, b'disabled', tx_hash=b'\x03' * 32)])
+        self.assertEqual(policy.value_at(record, NS_SCHEMES, 'ml_dsa_44', 150), b'enabled')
+        self.assertEqual(policy.value_at(record, NS_SCHEMES, 'ml_dsa_44', 200), b'disabled')
+
+    def test_is_scheme_disabled_only_after_the_height(self):
+        record = qsc_pb2.PolicyRecord(active=[entry(50)])
+        self.assertFalse(policy.is_scheme_disabled(record, 'ml_dsa_44', 49))
+        self.assertTrue(policy.is_scheme_disabled(record, 'ml_dsa_44', 50))
+
+    def test_default_rule_is_two_thirds(self):
+        rule = policy.record_rule(qsc_pb2.PolicyRecord(), min_stake=7)
+        self.assertEqual((rule.threshold_num, rule.threshold_den, rule.min_stake), (2, 3, 7))
+
+
+class ApplyTests(unittest.TestCase):
+    def test_schedules_then_promotes_at_the_height(self):
+        record = policy.empty_record()
+        scheduled = policy.apply_update(
+            record, NS_SCHEMES, [SimpleNamespace(key='ml_dsa_44', value=b'disabled')],
+            EFFECTIVE, 0, b'\x01' * 32, BLOCK)
+        self.assertEqual(scheduled.revision, 1)
+        self.assertEqual(len(scheduled.scheduled), 1)
+        self.assertEqual(len(scheduled.active), 0)
+
+        promoted = policy.apply_update(
+            scheduled, NS_SCHEMES, [SimpleNamespace(key='ml_dsa_65', value=b'disabled')],
+            EFFECTIVE + 10, 0, b'\x02' * 32, EFFECTIVE + 1)
+        self.assertEqual([e.key for e in promoted.active], ['ml_dsa_44'])
+        self.assertEqual(promoted.revision, 2)
+
+    def test_later_schedule_supersedes_earlier_one(self):
+        record = qsc_pb2.PolicyRecord(active=[entry(100)])
+        promoted = policy.apply_update(
+            record, NS_SCHEMES, [SimpleNamespace(key='ml_dsa_44', value=b'enabled')],
+            200, 0, b'\x02' * 32, 200)
+        self.assertEqual(policy.value_at(promoted, NS_SCHEMES, 'ml_dsa_44', 250), b'enabled')
+        self.assertEqual(len(promoted.active), 1)
+
+    def test_expired_scheduled_entry_is_pruned(self):
+        record = policy.apply_update(
+            policy.empty_record(), NS_SCHEMES,
+            [SimpleNamespace(key='ml_dsa_44', value=b'disabled')],
+            EFFECTIVE, EFFECTIVE + 5, b'\x01' * 32, BLOCK)
+        self.assertEqual(len(record.scheduled), 1)
+        pruned = policy.apply_update(
+            record, NS_SCHEMES, [SimpleNamespace(key='ml_dsa_65', value=b'enabled')],
+            EFFECTIVE + 10, 0, b'\x02' * 32, EFFECTIVE + 6)
+        self.assertEqual([e.key for e in pruned.scheduled], ['ml_dsa_65'])
+
+
+class UpdateValidationTests(unittest.TestCase):
+    """What a block accepts and rejects (§4.5, §10.2)."""
+
+    def setUp(self):
+        self.keys = [make_key() for _ in range(3)]
+        self.container = make_container(self.keys, [100, 100, 100])
+        # The payer must be a funded account in the container (nonce 0).
+        self.payer = self.keys[0]
+
+    def test_authorised_update_is_accepted(self):
+        tx = make_transaction(self.payer, self.keys)
+        self.assertTrue(tx.validate_all(self.container))
+
+    def test_exactly_two_thirds_is_not_enough(self):
+        tx = make_transaction(self.payer, self.keys[:2])
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_under_weighted_update_is_rejected(self):
+        tx = make_transaction(self.payer, self.keys[:1])
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_unknown_namespace_is_rejected(self):
+        tx = PolicyUpdateTransaction.create(
+            self.payer.pk, [('thing', b'x')], EFFECTIVE,
+            namespace='consensus.fees')
+        tx.pbdata.nonce = 1
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_unknown_scheme_key_is_rejected(self):
+        tx = PolicyUpdateTransaction.create(
+            self.payer.pk, [('rainbow', b'disabled')], EFFECTIVE)
+        tx.pbdata.nonce = 1
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_duplicate_key_is_rejected(self):
+        tx = PolicyUpdateTransaction.create(
+            self.payer.pk, [('ml_dsa_44', b'disabled'), ('ml_dsa_44', b'enabled')],
+            EFFECTIVE)
+        tx.pbdata.nonce = 1
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_too_soon_is_rejected(self):
+        soon = BLOCK + policy.POLICY_MIN_DELAY - 1
+        tx = make_transaction(self.payer, self.keys, effective=soon)
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_duplicate_approval_counts_once(self):
+        digest = approval_digest([('ml_dsa_44', b'disabled')])
+        signature = slhdsa.sign(self.keys[0].sk, digest, self.keys[0].scheme)
+        tx = PolicyUpdateTransaction.create(
+            self.payer.pk, [('ml_dsa_44', b'disabled')], EFFECTIVE,
+            approvals=[(self.keys[0].pk, SCHEME, signature)] * 2
+                      + [(self.keys[1].pk, SCHEME,
+                          slhdsa.sign(self.keys[1].sk, digest, self.keys[1].scheme))])
+        tx.pbdata.nonce = 1
+        self.assertFalse(tx.validate_all(self.container))
+
+    def test_unregistered_approver_is_ignored(self):
+        outsider = make_key()
+        tx = make_transaction(self.payer, self.keys + [outsider])
+        self.assertTrue(tx.validate_all(self.container))
+
+    def test_same_height_twice_in_one_block_is_rejected(self):
+        first = make_transaction(self.payer, self.keys)
+        second = make_transaction(self.payer, self.keys, nonce=2)
+        self.assertTrue(first.validate_all(self.container))
+        self.assertFalse(second.validate_all(self.container))
+
+    def test_height_already_in_the_record_is_rejected(self):
+        record = qsc_pb2.PolicyRecord(scheduled=[entry(EFFECTIVE)])
+        container = make_container(self.keys, [100, 100, 100], record=record)
+        tx = make_transaction(self.payer, self.keys)
+        self.assertFalse(tx.validate_all(container))
+
+    def test_bad_approval_signature_is_rejected(self):
+        digest = approval_digest([('ml_dsa_44', b'disabled')])
+        approvals = [(key.pk, SCHEME, slhdsa.sign(key.sk, digest, key.scheme))
+                     for key in self.keys]
+        approvals[0] = (approvals[0][0], SCHEME, b'\x00' * 29792)
+        tx = PolicyUpdateTransaction.create(
+            self.payer.pk, [('ml_dsa_44', b'disabled')], EFFECTIVE, approvals=approvals)
+        tx.pbdata.nonce = 1
+        self.assertFalse(tx.validate_all(self.container))
+
+
+class ProposerAllowlistTests(unittest.TestCase):
+    """Only an allowlisted account may propose; validators still approve."""
+
+    def setUp(self):
+        self.keys = [make_key() for _ in range(3)]
+        self.foundation = make_key()
+        self.foundation_address = address_from_pk(self.foundation.pk)
+
+    def test_listed_proposer_is_accepted(self):
+        container = make_container(self.keys, [100, 100, 100],
+                                   proposers=[self.foundation_address])
+        fund_account(container, self.foundation)
+        tx = make_transaction(self.foundation, self.keys)
+        self.assertTrue(tx.validate_all(container))
+
+    def test_unlisted_payer_is_refused(self):
+        container = make_container(self.keys, [100, 100, 100],
+                                   proposers=[self.foundation_address])
+        tx = make_transaction(self.keys[0], self.keys)
+        self.assertFalse(tx.validate_all(container))
+
+    def test_empty_allowlist_accepts_any_payer(self):
+        container = make_container(self.keys, [100, 100, 100])
+        tx = make_transaction(self.keys[0], self.keys)
+        self.assertTrue(tx.validate_all(container))
+
+    def test_rule_change_carries_the_new_allowlist(self):
+        container = make_container(self.keys, [100, 100, 100],
+                                   proposers=[self.foundation_address])
+        fund_account(container, self.foundation)
+        rule = qsc_pb2.ApprovalRule(kind='stake_weighted', threshold_num=2,
+                                    threshold_den=3, min_stake=0,
+                                    proposers=[address_from_pk(self.keys[1].pk)])
+        tx = make_transaction(self.foundation, self.keys,
+                              changes=[('rule', rule.SerializeToString(deterministic=True))],
+                              namespace=policy.NS_APPROVAL)
+        self.assertTrue(tx.apply(FakeState(), container))
+        self.assertEqual([bytes(p) for p in container.policy_record.approval.proposers],
+                         [address_from_pk(self.keys[1].pk)])
+        # The proposal was judged by the old rule; from now on the new
+        # allowlist applies to whoever proposes next.
+        new_rule = policy.record_rule(container.policy_record, 0)
+        self.assertTrue(policy.is_proposer_authorised(
+            new_rule, address_from_pk(self.keys[1].pk)))
+        self.assertFalse(policy.is_proposer_authorised(new_rule, self.foundation_address))
+
+
+class SchemeEnforcementTests(unittest.TestCase):
+    def test_disabled_scheme_is_refused_at_and_after_the_height(self):
+        record = qsc_pb2.PolicyRecord(active=[entry(500, key='ml_dsa_44')])
+        container = make_container([make_key()], [100], block_number=499, record=record)
+        key = slhdsa.KeyPair.generate('ml_dsa_44')
+        tx = PolicyUpdateTransaction.create(key.pk, [('ml_dsa_44', b'enabled')], 20_000)
+        self.assertTrue(tx._scheme_allowed(container))
+        container.block_number = 500
+        self.assertFalse(tx._scheme_allowed(container))
+
+    def test_other_schemes_are_unaffected(self):
+        record = qsc_pb2.PolicyRecord(active=[entry(500, key='ml_dsa_44')])
+        container = make_container([make_key()], [100], block_number=600, record=record)
+        tx = PolicyUpdateTransaction.create(self.keys_pk(), [('ml_dsa_44', b'enabled')], 20_100)
+        self.assertTrue(tx._scheme_allowed(container))
+
+    def keys_pk(self):
+        return slhdsa.KeyPair.generate('slh_dsa_sha2_256s').pk
+
+
+class ApplyRevertTests(unittest.TestCase):
+    def test_apply_writes_the_record_and_revert_restores_the_exact_bytes(self):
+        keys = [make_key() for _ in range(3)]
+        container = make_container(keys, [100, 100, 100])
+        before = policy.policy_value(container.policy_record)
+        payer = keys[0]
+        tx = make_transaction(payer, keys)
+        state = FakeState()
+
+        self.assertTrue(tx.apply(state, container))
+        self.assertEqual(container.policy_record.revision, 1)
+        self.assertNotEqual(policy.policy_value(container.policy_record), before)
+        # The journal holds exactly the bytes the update replaced.
+        self.assertEqual(state.journal[bytes(tx.txhash)], before)
+
+        # Revert happens on a container rebuilt from the post-block state, so the
+        # payer already carries the nonce the update consumed.
+        after = make_container(keys, [100, 100, 100], record=container.policy_record)
+        after.addresses_state[address_from_pk(payer.pk)].increase_nonce()
+        self.assertTrue(tx.revert(state, after))
+        self.assertEqual(policy.policy_value(after.policy_record), before)
+        self.assertNotIn(bytes(tx.txhash), state.journal)
+        self.assertEqual(after.policy_record.revision, 0)
+
+    def test_applied_record_is_in_force_from_its_height(self):
+        keys = [make_key() for _ in range(3)]
+        container = make_container(keys, [100, 100, 100])
+        tx = make_transaction(keys[0], keys)
+        tx.apply(FakeState(), container)
+        self.assertFalse(policy.is_scheme_disabled(container.policy_record, 'ml_dsa_44', EFFECTIVE - 1))
+        self.assertTrue(policy.is_scheme_disabled(container.policy_record, 'ml_dsa_44', EFFECTIVE))
+
+
+class RootTests(unittest.TestCase):
+    def test_policy_leaf_changes_the_root(self):
+        from qsc.core.state_commitment import root_for_container
+        from qsc.core.state_tree import SparseMerkleTree, address_key
+
+        keys = [make_key()]
+        container = make_container(keys, [100])
+        container.validator_registry.Clear()
+        container.addresses_state = {}  # no accounts: the root is the policy leaf alone
+        empty_root = root_for_container(None, container)
+
+        container.policy_record = qsc_pb2.PolicyRecord(revision=1, active=[entry(10)])
+        with_policy = root_for_container(None, container)
+        self.assertNotEqual(empty_root, with_policy)
+
+        expected = SparseMerkleTree()
+        expected.update(address_key(policy.POLICY_ADDRESS),
+                        policy.policy_value(container.policy_record))
+        self.assertEqual(with_policy, expected.root)
+
+    def test_clearing_the_record_restores_the_previous_root(self):
+        from qsc.core.state_commitment import root_for_container
+
+        container = make_container([make_key()], [100])
+        container.validator_registry.Clear()
+        container.addresses_state = {}
+        empty_root = root_for_container(None, container)
+        container.policy_record = qsc_pb2.PolicyRecord(revision=1, active=[entry(10)])
+        root_for_container(None, container)
+        container.policy_record = qsc_pb2.PolicyRecord()
+        self.assertEqual(root_for_container(None, container), empty_root)

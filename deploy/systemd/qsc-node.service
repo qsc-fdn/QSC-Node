@@ -1,0 +1,39 @@
+[Unit]
+Description=QSC quantum-safe node
+Documentation=https://github.com/theQRL/QSC_node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=qsc
+Group=qsc
+StateDirectory=qsc
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/qsc
+Environment=PYTHONUNBUFFERED=1
+Environment=QSC_LOG_JSON=1
+ExecStart=/usr/local/bin/qsc-node \
+    --network-type mainnet \
+    --qrldir /var/lib/qsc \
+    --metrics-port 9101 \
+    --metrics-bind 127.0.0.1
+Restart=on-failure
+Nice=10
+CPUWeight=50
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+RestartSec=5s
+TimeoutStopSec=60s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/qsc
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

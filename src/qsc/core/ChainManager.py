@@ -1,0 +1,2345 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""ChainManager: owns the chain's state.
+
+Adding and validating blocks, fork detection and recovery, and applying/reverting
+transaction state changes against the state DB.
+"""
+import json
+import os
+import threading
+from collections import OrderedDict
+from typing import Optional, Tuple
+from math import ceil
+
+import functools
+from qsc.crypto.qrllib_compat import bin2hstr
+from qsc.crypto.slhdsa import is_slhdsa_pk
+from qsc.core.uint256 import string_to_uint256, uint256_to_string
+
+from qsc.core import chainid, config, upgrades, BlockHeader
+from qsc.core.config import DevConfig
+from qsc.core.StateContainer import StateContainer
+from qsc.core.StateMigration import StateMigration
+from qsc.core.AddressState import AddressState
+from qsc.core.VoteStats import VoteStats
+from qsc.core.LastTransactions import LastTransactions
+from qsc.core.TransactionMetadata import TransactionMetadata
+from qsc.core.OptimizedAddressState import OptimizedAddressState
+from qsc.core.PaginatedBitfield import PaginatedBitfield
+from qsc.core.Indexer import Indexer
+from qsc.core.Block import Block
+from qsc.core.chain_repository import BlockRepository
+from qsc.core.account_repository import AccountRepository
+from qsc.core.checkpoints import CheckpointError, configured_checkpoints, verify_block
+from qsc.core.BlockMetadata import BlockMetadata
+from qsc.core.GenesisBlock import GenesisBlock
+from qsc.core.genesis_state import apply_genesis_transactions
+from qsc.core.state_commitment import (account_value_overlay, address_key, build_persistent_tree,
+                                        build_persistent_tree_from_container, is_committed_address,
+                                        root_for_container)
+from qsc.core.network_history import allows_duplicate_coinbase
+from qsc.core.state_tree import ContentAddressedStateTree
+from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value, record_rule
+from qsc.core import delegation
+from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_value
+from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_value as timelock_set_value
+from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_value
+from qsc.core.MultiSigAddressState import MultiSigAddressState
+from qsc.core import pos
+from qsc.core.txs.Transaction import Transaction
+from qsc.core.txs.CoinBase import CoinBase
+from qsc.core.txs.LatticeTransaction import LatticeTransaction
+from qsc.core.txs.SlaveTransaction import SlaveTransaction
+from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
+from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
+from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
+from qsc.core.TransactionPool import TransactionPool
+from qsc.core.misc import logger
+from qsc.generated import qsc_pb2, qscstateinfo_pb2
+
+
+class ChainManager:
+    """Chain state and consensus manager.
+
+    All persistent chain/state mutations are serialized through ``self.lock``.
+    Read-only repositories (``_blocks`` and ``_accounts``) must only be used
+    while that lock is held by the caller.
+    """
+
+    def __init__(self, state):
+        self._state = state
+        self.tx_pool = TransactionPool(None)
+        self._last_block = Block.deserialize(GenesisBlock().serialize())
+        self._blocks = BlockRepository(self._state, lambda: self._last_block)
+        self._accounts = AccountRepository(self._state)
+        self.current_difficulty = string_to_uint256(str(config.user.genesis_difficulty))
+
+        self.trigger_miner = False
+        self.lock = threading.RLock()
+        self._checkpoints_raw = None
+        self._checkpoints_cache = {}
+        self._state_tree = None
+        self.validate_state_root = True
+        self._finality_height = 0
+        self._pos_state = None
+        self._finality_hash = None
+        self._equivocated_keys = set()
+        self._slash_evidence = []
+        # Lets chainid resolve the local tip for transaction signing/validation.
+        chainid.set_height_getter(lambda: self.height)
+
+    @property
+    def re_org_limit(self):
+        with self.lock:
+            return self._state.get_re_org_limit()
+
+    @property
+    def height(self):
+        with self.lock:
+            if not self._last_block:
+                return -1
+            return self._last_block.block_number
+
+    @property
+    def last_block(self) -> Block:
+        with self.lock:
+            return self._last_block
+
+    @property
+    def total_coin_supply(self):
+        with self.lock:
+            return self._state.total_coin_supply
+
+    def get_cumulative_difficulty(self):
+        with self.lock:
+            return self._blocks.get_cumulative_difficulty()
+
+    def get_block_by_number(self, block_number) -> Optional[Block]:
+        with self.lock:
+            return self._blocks.get_block_by_number(block_number)
+
+    def get_staked_balance_at(self, height: int, address: bytes) -> int:
+        """Staked balance at the canonical block at ``height``."""
+        with self.lock:
+            block = self.get_block_by_number(int(height))
+            if block is None:
+                return 0
+            return self.get_staked_balance_at_hash(block.headerhash, address)
+
+    def get_staked_balance_at_hash(self, headerhash: bytes, address: bytes) -> int:
+        """Staked balance at a specific block's committed state root.
+
+        Fork-aware callers need this instead of the height lookup: two blocks at
+        the same height may commit different stake.
+        """
+        with self.lock:
+            block = self.get_block(bytes(headerhash))
+            if block is None or self._state_tree is None:
+                return 0
+            try:
+                proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                                  address_key(bytes(address)))
+            except (KeyError, ValueError):
+                return 0
+            value = proof.get('value')
+            if value is None:
+                return 0
+            from qsc.core.state_commitment import account_primary_from_value
+            entry = account_primary_from_value(value, bytes(address))
+            if entry is None:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            try:
+                pbdata.ParseFromString(entry)
+            except Exception:
+                return 0
+            return int(pbdata.staked_balance)
+
+    def get_staked_balance(self, address: bytes) -> int:
+        with self.lock:
+            try:
+                raw = self._state._db.get_raw(bytes(address))
+            except KeyError:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            pbdata.ParseFromString(bytes(raw))
+            return int(pbdata.staked_balance)
+
+    def get_validator_registry(self):
+        """Current validator registry (from the live state DB)."""
+        return self._state.get_validator_registry()
+
+    def get_validator_registry_at(self, height: int):
+        """Validator registry as committed at the canonical block ``height``."""
+        from qsc.generated import qsc_pb2
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            return qsc_pb2.ValidatorRegistry()
+        return self.get_validator_registry_at_hash(block.headerhash)
+
+    def get_validator_registry_at_hash(self, headerhash: bytes):
+        """Validator registry as committed at a specific block's state root."""
+        from qsc.core.validator_registry import registry_from_value, POS_REGISTRY_ADDRESS
+        from qsc.generated import qsc_pb2
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return qsc_pb2.ValidatorRegistry()
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(POS_REGISTRY_ADDRESS))
+        except (KeyError, ValueError):
+            return qsc_pb2.ValidatorRegistry()
+        return registry_from_value(proof.get('value'))
+
+    def _commit_validator_registry(self, state_container):
+        reg = state_container.validator_registry
+        if reg is None or len(reg.entries) == 0:
+            self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
+
+    def get_delegation_book(self):
+        """Delegation book from the live state DB (empty before any delegation)."""
+        return self._state.get_delegation_book()
+
+    def get_delegation_book_at(self, height: int):
+        """Delegation book as committed at the canonical block ``height``."""
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            from qsc.generated import qsc_pb2
+            return qsc_pb2.DelegationBook()
+        return self.get_delegation_book_at_hash(block.headerhash)
+
+    def get_delegation_book_at_hash(self, headerhash: bytes):
+        """Delegation book as committed at a specific block's state root."""
+        from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value
+        from qsc.generated import qsc_pb2
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return qsc_pb2.DelegationBook()
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(DELEGATION_BOOK_ADDRESS))
+        except (KeyError, ValueError):
+            return qsc_pb2.DelegationBook()
+        return book_from_value(proof.get('value'))
+
+    def get_timelock_set(self):
+        """Outstanding timelocks from the live state DB."""
+        return self._state.get_timelock_set()
+
+    def get_timelock_set_at(self, height: int):
+        """Outstanding timelocks as committed at the canonical block ``height``."""
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            from qsc.generated import qsc_pb2
+            return qsc_pb2.TimelockSet()
+        return self.get_timelock_set_at_hash(block.headerhash)
+
+    def get_timelock_set_at_hash(self, headerhash: bytes):
+        """Outstanding timelocks as committed at a specific block's state root."""
+        from qsc.core.timelock import set_from_value
+        from qsc.generated import qsc_pb2
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return qsc_pb2.TimelockSet()
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(TIMELOCK_SET_ADDRESS))
+        except (KeyError, ValueError):
+            return qsc_pb2.TimelockSet()
+        return set_from_value(proof.get('value'))
+
+    def _commit_timelock_set(self, state_container):
+        locks = state_container.timelock_set
+        if locks is None or len(locks.records) == 0:
+            self._state_tree.update(address_key(TIMELOCK_SET_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(TIMELOCK_SET_ADDRESS),
+                                    timelock_set_value(locks))
+
+    def _commit_delegation_book(self, state_container):
+        book = state_container.delegation_book
+        if book is None or len(book.entries) == 0:
+            self._state_tree.update(address_key(DELEGATION_BOOK_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(DELEGATION_BOOK_ADDRESS), book_value(book))
+
+    def get_policy(self):
+        """Policy record from the live state DB (empty record = defaults in force)."""
+        return self._state.get_policy()
+
+    def get_policy_at(self, height: int):
+        """Policy record as committed at the canonical block ``height``."""
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            return policy_from_value(b'')
+        return self.get_policy_at_hash(block.headerhash)
+
+    def get_policy_at_hash(self, headerhash: bytes):
+        """Policy record as committed at a specific block's state root."""
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return policy_from_value(b'')
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(POLICY_ADDRESS))
+        except (KeyError, ValueError):
+            return policy_from_value(b'')
+        return policy_from_value(proof.get('value'))
+
+    def _commit_policy(self, state_container):
+        record = getattr(state_container, 'policy_record', None)
+        if record is None or not (record.revision or len(record.active) or len(record.scheduled)):
+            self._state_tree.update(address_key(POLICY_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(POLICY_ADDRESS), policy_value(record))
+
+    def approval_rule_in_force(self, state_container):
+        """Rule a policy update is judged by: the record's, else the bootstrap."""
+        record = getattr(state_container, 'policy_record', None)
+        return record_rule(record, int(pos.MIN_STAKE))
+
+    def get_unbonding_height(self, address: bytes) -> int:
+        with self.lock:
+            try:
+                raw = self._state._db.get_raw(bytes(address))
+            except KeyError:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            pbdata.ParseFromString(bytes(raw))
+            return int(pbdata.unbonding_height)
+
+    def get_unbonding_balance(self, address: bytes) -> int:
+        with self.lock:
+            try:
+                raw = self._state._db.get_raw(bytes(address))
+            except KeyError:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            pbdata.ParseFromString(bytes(raw))
+            return int(pbdata.unbonding_balance)
+
+    def get_block_header_hash_by_number(self, block_number) -> Optional[bytes]:
+        with self.lock:
+            return self._blocks.get_block_header_hash_by_number(block_number)
+
+    def get_block(self, header_hash: bytes) -> Optional[Block]:
+        with self.lock:
+            return self._blocks.get_block(header_hash)
+
+    def get_address_balance(self, address: bytes) -> int:
+        with self.lock:
+            return self.get_optimized_address_state(address).balance
+
+    def get_pending_reward(self, address: bytes) -> int:
+        with self.lock:
+            address_state = self.get_optimized_address_state(address)
+            if address_state is None:
+                return 0
+            return int(address_state.pending_reward)
+
+    def get_pending_reward_at_hash(self, headerhash: bytes, address: bytes) -> int:
+        """Pending reward at a specific block's committed state root."""
+        with self.lock:
+            block = self.get_block(bytes(headerhash))
+            if block is None or self._state_tree is None:
+                return 0
+            try:
+                proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                                  address_key(bytes(address)))
+            except (KeyError, ValueError):
+                return 0
+            value = proof.get('value')
+            if value is None:
+                return 0
+            from qsc.core.state_commitment import account_primary_from_value
+            entry = account_primary_from_value(value, bytes(address))
+            if entry is None:
+                return 0
+            from qsc.generated import qsc_pb2
+            pbdata = qsc_pb2.OptimizedAddressState()
+            try:
+                pbdata.ParseFromString(entry)
+            except Exception:
+                return 0
+            return int(pbdata.pending_reward)
+
+    def get_address_is_used(self, address: bytes) -> bool:
+        with self.lock:
+            return self._accounts.get_address_is_used(address)
+
+    def get_address_state(self,
+                          address: bytes,
+                          exclude_ots_bitfield: bool = False,
+                          exclude_transaction_hashes: bool = False) -> AddressState:
+        """
+        Transform Optimized Address State into Older Address State format
+        This should only be used by API.
+        """
+        optimized_address_state = self.get_optimized_address_state(address)
+        ots_bitfield = []
+        transaction_hashes = list()
+        tokens = OrderedDict()
+        slave_pks_access_type = OrderedDict()
+
+        max_bitfield_page = ceil((2 ** optimized_address_state.height) / config.dev.ots_tracking_per_page)
+        if not exclude_ots_bitfield:
+            ots_bitfield = [b'\x00'] * max(1024, int(ceil((2 ** optimized_address_state.height) / 8)))
+            for page in range(1, max_bitfield_page + 1):
+                offset = (page - 1) * config.dev.ots_tracking_per_page
+                page_data = self.get_bitfield(address, page)
+                for data in page_data:
+                    if offset >= len(ots_bitfield):
+                        break
+                    ots_bitfield[offset] = data
+                    offset += 1
+
+        if not exclude_transaction_hashes:
+            max_transaction_hash_page = ceil(optimized_address_state.transaction_hash_count() / config.dev.data_per_page)
+
+            for page in range(0, max_transaction_hash_page + 1):
+                page_data = self.get_transaction_hashes(address, page * config.dev.data_per_page)
+                transaction_hashes.extend(page_data)
+
+            max_token_page = ceil(optimized_address_state.tokens_count() / config.dev.data_per_page)
+
+            for page in range(0, max_token_page + 1):
+                page_data = self.get_token_transaction_hashes(address, page * config.dev.data_per_page)
+                for token_txn_hash in page_data:
+                    token_balance = self.get_token(address, token_txn_hash)
+                    # token_balance None is only possible when the token transaction
+                    # is done by a QRL address as an owner, which has not been
+                    # assigned any token balance.
+                    if token_balance is None:
+                        continue
+                    tokens[token_txn_hash] = token_balance.balance
+
+            max_slave_page = ceil(optimized_address_state.slaves_count() / config.dev.data_per_page)
+
+            for page in range(0, max_slave_page + 1):
+                page_data = self.get_slave_transaction_hashes(address, page * config.dev.data_per_page)
+                for slave_txn_hash in page_data:
+                    tx, _ = self.get_tx_metadata(slave_txn_hash)
+                    for slave_pk in tx.slave_pks:
+                        slave_meta_data = self.get_slave_pk_access_type(address, slave_pk)
+                        slave_pks_access_type[str(slave_pk)] = slave_meta_data.access_type
+
+        addr_state = AddressState.create(address=optimized_address_state.address,
+                                         nonce=optimized_address_state.nonce,
+                                         balance=optimized_address_state.balance,
+                                         ots_bitfield=ots_bitfield,
+                                         tokens=tokens,
+                                         slave_pks_access_type=slave_pks_access_type,
+                                         ots_counter=0,
+                                         staked_balance=optimized_address_state.staked_balance,
+                                         unbonding_balance=optimized_address_state.unbonding_balance,
+                                         unbonding_height=optimized_address_state.unbonding_height)
+        addr_state.transaction_hashes.extend(transaction_hashes)
+
+        return addr_state
+
+    def get_optimized_address_state(self, address: bytes) -> OptimizedAddressState:
+        with self.lock:
+            return self._accounts.get_optimized_address_state(address)
+
+    def get_multi_sig_address_state(self, address: bytes) -> MultiSigAddressState:
+        with self.lock:
+            return self._accounts.get_multi_sig_address_state(address)
+
+    def get_bitfield(self, address: bytes, page: int):
+        with self.lock:
+            return self._accounts.get_bitfield(address, page)
+
+    def is_slave(self, master_address: bytes, slave_pk: bytes) -> bool:
+        with self.lock:
+            return self._accounts.is_slave(master_address, slave_pk)
+
+    def get_slave_pk_access_type(self, address: bytes, slave_pk: bytes) -> qsc_pb2.SlaveMetadata:
+        with self.lock:
+            return self._accounts.get_slave_pk_access_type(address, slave_pk)
+
+    def get_transaction_hashes(self, address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_transaction_hashes(address, item_index)
+
+    def get_multi_sig_spend_txn_hashes(self, multi_sig_address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_multi_sig_spend_txn_hashes(multi_sig_address, item_index)
+
+    def get_token_transaction_hashes(self, address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_token_transaction_hashes(address, item_index)
+
+    def get_slave_transaction_hashes(self, address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_slave_transaction_hashes(address, item_index)
+
+    def get_lattice_pks_transaction_hashes(self, address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_lattice_pks_transaction_hashes(address, item_index)
+
+    def get_multi_sig_addresses(self, address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_multi_sig_addresses(address, item_index)
+
+    def get_inbox_message_transaction_hashes(self, address: bytes, item_index: int) -> list:
+        with self.lock:
+            return self._accounts.get_inbox_message_transaction_hashes(address, item_index)
+
+    def get_vote_stats(self, multi_sig_spend_txn_hash: bytes) -> VoteStats:
+        with self.lock:
+            return self._accounts.get_vote_stats(multi_sig_spend_txn_hash)
+
+    def get_token(self, address: bytes, token_txhash: bytes) -> qsc_pb2.TokenBalance:
+        with self.lock:
+            return self._accounts.get_token(address, token_txhash)
+
+    def validate_all(self, tx: Transaction, check_nonce: bool) -> bool:
+        with self.lock:
+            addresses_set = set()
+            tx.set_affected_address(addresses_set)
+            # The next block extends the current tip, so its liveness window is
+            # the one ending here.
+            tip = getattr(self._last_block, 'headerhash', b'') if self._last_block else b''
+            state_container = self.new_state_container(addresses_set, self.height + 1, True, None,
+                                                       parent_headerhash=tip)
+            if state_container is None:
+                return False
+            if not self.update_state_container(tx, state_container):
+                return False
+            return tx.validate_all(state_container, check_nonce)
+
+    def validate_tx(self,
+                    tx: Transaction,
+                    addresses_state: dict,
+                    addresses_bitfield: dict,
+                    tokens: dict,
+                    slaves: dict) -> bool:
+        with self.lock:
+            return self._state.validate_tx(tx, addresses_state, addresses_bitfield, tokens, slaves)
+
+    def apply_txn(self, tx: Transaction, state_container: StateContainer) -> bool:
+        with self.lock:
+            return tx.apply(self._state, state_container)
+
+    def get_tx_metadata(self, transaction_hash) -> list:
+        with self.lock:
+            return TransactionMetadata.get_tx_metadata(self._state, transaction_hash)
+
+    def get_last_transactions(self):
+        with self.lock:
+            return LastTransactions.get_last_txs(self._state)
+
+    def get_unconfirmed_transaction(self, transaction_hash) -> list:
+        with self.lock:
+            for tx_set in self.tx_pool.transactions:
+                tx = tx_set[1].transaction
+                if tx.txhash == transaction_hash:
+                    return [tx, tx_set[1].timestamp]
+            if transaction_hash in self.tx_pool.pending_tx_pool_hash:
+                for tx_set in self.tx_pool.pending_tx_pool:
+                    tx = tx_set[1].transaction
+                    if tx.txhash == transaction_hash:
+                        return [tx, tx_set[1].timestamp]
+
+            return []
+
+    def get_block_metadata(self, header_hash: bytes) -> Optional[BlockMetadata]:
+        with self.lock:
+            return self._blocks.get_block_metadata(header_hash)
+
+    def get_blockheader_and_metadata(self, block_number=0) -> Tuple:
+        with self.lock:
+            block_number = block_number or self.height  # if both are non-zero, then block_number takes priority
+
+            result = (None, None)
+            block = self._blocks.get_block_by_number(block_number)
+            if block:
+                blockheader = block.blockheader
+                blockmetadata = self._blocks.get_block_metadata(blockheader.headerhash)
+                result = (blockheader, blockmetadata)
+
+            return result
+
+    @staticmethod
+    def transaction_meets_base_fee(block, tx) -> bool:
+        # Slashing and liveness charges carry chain-derivable evidence and a
+        # zero fee by rule, so they are never judged against the base fee.
+        if isinstance(tx, (CoinBase, SlashTransaction, PenalizeLivenessTransaction)):
+            return True
+        return tx.fee >= int(block.blockheader.base_fee) * tx.size
+
+    @staticmethod
+    def transaction_pays_base_fee(block, tx) -> bool:
+        """Whether ``tx`` pays for the block space it occupies."""
+        return int(tx.fee) >= int(block.blockheader.base_fee) * int(tx.size)
+
+    @staticmethod
+    def free_tx_budget(height: int) -> int:
+        """How many zero-fee transactions a block may carry.
+
+        Before the activation height the rule does not exist, so the budget is
+        unlimited and the old behaviour is reproduced exactly.
+        """
+        if int(height) < pos.HARDENING_ACTIVATION_HEIGHT:
+            return 1 << 30
+        return int(pos.MAX_FREE_TXS_PER_BLOCK)
+
+    def next_base_fee(self, parent_block) -> int:
+        """EIP-1559-lite per-byte base fee for the child of ``parent_block``."""
+        if parent_block is None:
+            return 0
+        blockheader = getattr(parent_block, 'blockheader', None)
+        if blockheader is None:
+            return 0
+        parent_fee = int(blockheader.base_fee)
+        size_limit = self.get_block_size_limit(parent_block, config.dev)
+        if not size_limit:
+            size_limit = config.dev.block_min_size_limit_in_bytes
+        target = max(1, int(size_limit) // 2)
+        parent_size = int(parent_block.size)
+        if parent_size > target:
+            delta = max(1, parent_fee * (parent_size - target) // target // 8)
+            return min(int(config.dev.base_fee_max), parent_fee + delta)
+        if parent_size < target:
+            if parent_fee == 0:
+                return 0
+            delta = max(1, parent_fee * (target - parent_size) // target // 8)
+            return max(0, parent_fee - delta)
+        return parent_fee
+
+    def get_block_size_limit(self, block: Block, dev_config: DevConfig):
+        with self.lock:
+            return Block.get_block_size_limit(self._state, block, dev_config)
+
+    def get_block_is_duplicate(self, block: Block) -> bool:
+        with self.lock:
+            return block.get_block(self._state, block.headerhash) is not None
+
+    def get_config_by_block_number(self, block_number: int) -> config.DevConfig:
+        dev_config = config.dev
+        if block_number == 0:
+            return dev_config
+
+        with self.lock:
+            while dev_config.activation_block_number >= block_number:
+                dev_config_pb_data = self._state.get_dev_config_state(dev_config.prev_state_key)
+                dev_config = config.DevConfig(dev_config_pb_data, True, True)
+            return dev_config
+
+    def _certificate_signers(self, state_hash: bytes):
+        """Keyring and stake weights a certificate for that state must satisfy.
+
+        Read from the parent's parent state, which is committed: a validator
+        that registered in the parent block cannot vote on the parent, and two
+        nodes validating the same block see the same set on every branch.
+        """
+        from qsc.crypto.misc import address_from_pk
+        state_hash = bytes(state_hash)
+        cache = getattr(self, '_certificate_signer_cache', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                self._certificate_signer_cache = cache
+            except AttributeError:
+                pass
+        if state_hash in cache:
+            return cache[state_hash]
+        keyring = {}
+        weights = {}
+        try:
+            registry = self.get_validator_registry_at_hash(state_hash)
+        except Exception:
+            registry = None
+        try:
+            # Delegated stake is weight the validator was given, so it counts
+            # toward the certificate quorum, like it does for the proposer draw.
+            delegated = delegation.delegated_totals(
+                self.get_delegation_book_at_hash(state_hash))
+        except Exception:
+            delegated = {}
+        for entry in getattr(registry, 'entries', []) or []:
+            key_id = str(getattr(entry, 'key_id', '') or '')
+            if not key_id or key_id in keyring:
+                continue
+            if bool(getattr(entry, 'slashed', False)):
+                continue
+            try:
+                public_key = bytes(entry.public_key)
+            except (TypeError, ValueError):
+                continue
+            if not public_key:
+                continue
+            keyring[key_id] = {'algorithm': str(entry.algorithm),
+                               'public_key': public_key.hex()}
+            try:
+                stake = int(self.get_staked_balance_at_hash(state_hash,
+                                                            address_from_pk(public_key)))
+            except Exception:
+                stake = 0
+            if stake > 0:
+                weights[key_id] = stake + int(delegated.get(address_from_pk(public_key), 0))
+        cache[state_hash] = (keyring, weights)
+        while len(cache) > 16:
+            cache.pop(next(iter(cache)))
+        return keyring, weights
+
+    def finality_committee(self, state_hash: bytes, height: int, block_hash: bytes):
+        """Committee that may certify ``block_hash`` at ``height``, or ``None``.
+
+        One derivation, used by certificate validation and by local
+        finalisation. They must agree on membership or two nodes disagree about
+        whether the chain is final; and they hold different stake snapshots if
+        each computes its own.
+        """
+        from qsc.core import finality
+        state_hash = bytes(state_hash)
+        block_hash = bytes(block_hash)
+        height = int(height)
+        # Local finalisation asks again on every vote for the same block, and a
+        # height is retried on each one: the derivation is cheap but not free.
+        cache = getattr(self, '_finality_committee_cache', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                self._finality_committee_cache = cache
+            except AttributeError:
+                pass
+        cache_key = (state_hash, height, block_hash)
+        if cache_key in cache:
+            return cache[cache_key]
+        keyring, weights = self._certificate_signers(state_hash)
+        committee = None
+        if finality.committee_applies(keyring, height):
+            committee = finality.committee_draws(keyring, weights, height, block_hash)
+        cache[cache_key] = committee
+        while len(cache) > 8:
+            cache.pop(next(iter(cache)))
+        return committee
+
+    def validate_pos_certificate(self, parent_block, certificate: bytes,
+                                 child_height: int = None) -> bool:
+        """Check the quorum certificate a child block commits for its parent.
+
+        Before activation there is no certificate and nothing to check. After
+        it, a block is invalid unless it carries a certificate that two thirds
+        of the parent's bonded stake signed for exactly the parent hash: the
+        same object every other node can read, which is what makes a conflicting
+        finalisation attributable rather than invisible.
+        """
+        from qsc.core import finality
+        if parent_block is None:
+            return False
+        height = int(child_height if child_height is not None
+                     else parent_block.block_number + 1)
+        if height < pos.CERTIFICATE_ACTIVATION_HEIGHT:
+            return True
+        certificate = bytes(certificate or b'')
+        if not certificate:
+            logger.warning('Block #%s has no finality certificate for its parent', height)
+            return False
+        cert = finality.decode_certificate(certificate)
+        if cert is None:
+            logger.warning('Block #%s carries a malformed finality certificate', height)
+            return False
+        if int(cert['height']) != int(parent_block.block_number):
+            logger.warning('Finality certificate at block #%s is for height %s',
+                           height, cert['height'])
+            return False
+        if bytes(cert['headerhash']) != bytes(parent_block.headerhash):
+            logger.warning('Finality certificate at block #%s is for another hash', height)
+            return False
+        keyring, weights = self._certificate_signers(parent_block.prev_headerhash)
+        # Above the committee threshold only the sampled set may certify, which
+        # is what keeps the certificate (and so every block header) from growing
+        # with the validator set.
+        committee = self.finality_committee(parent_block.prev_headerhash,
+                                            parent_block.block_number,
+                                            bytes(parent_block.headerhash))
+        if not finality.verify_certificate(cert, keyring, stake_weights=weights,
+                                           committee=committee):
+            logger.warning('Finality certificate at block #%s does not meet the quorum',
+                           height)
+            return False
+        return True
+
+    def _validate_pos_proposer(self, blockheader: BlockHeader) -> bool:
+        # Protocol constant, not a local setting: every node must agree on
+        # which blocks require a proposer signature.
+        if blockheader.block_number < pos.SIGNED_ACTIVATION_HEIGHT:
+            return True
+        # The expected signer is derived from the committed validator registry
+        # and the block's own parent. It must not fall back to a locally
+        # configured key: two nodes with different keys would then disagree
+        # about whether the same bootstrap block is valid.
+        # The proposal round decides *which* validator may sign this height. It
+        # rides in extra_nonce (committed in the header hash), and is 0 for every
+        # block produced before the fallback rule activates.
+        round_number = pos.proposal_round(blockheader)
+        if round_number < 0:
+            logger.warning('PoS proposal round out of range on block #%s',
+                           blockheader.block_number)
+            return False
+        if blockheader.block_number < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT and \
+                int(getattr(blockheader, 'extra_nonce', 0) or 0) != 0:
+            # Inside the header hash but not yet meaningful: accepting it would
+            # let a proposer vary a free field and sign several distinct blocks.
+            logger.warning('PoS proposal round set before activation on block #%s',
+                           blockheader.block_number)
+            return False
+        selected = pos.proposer_for(self, blockheader.block_number,
+                                    blockheader.prev_headerhash,
+                                    round_number)
+        if selected is None:
+            logger.warning('No bonded proposer is registered for block #%s',
+                           blockheader.block_number)
+            return False
+        expected = selected.public_key
+        algorithm = selected.algorithm
+        if not algorithm or not expected:
+            logger.warning('Selected proposer has no registered public key')
+            return False
+        try:
+            expected = bytes.fromhex(expected) if isinstance(expected, str) else bytes(expected)
+            signature = bytes(blockheader.pbdata.proposer_signature)
+            public_key = bytes(blockheader.pbdata.proposer_public_key)
+        except (TypeError, ValueError):
+            return False
+        if public_key != expected:
+            logger.warning('PoS proposer public key mismatch')
+            return False
+        for chain_id in chainid.verification_chain_ids(blockheader.block_number):
+            if pos.verify_header(expected, algorithm, blockheader.headerhash,
+                                 signature, chain_id, round_number):
+                return True
+        logger.warning('PoS proposer signature verification failed for block #%s '
+                       '(chain ID fork height %s; see docs/chain-id.rst)',
+                       blockheader.block_number, chainid.activation_height())
+        return False
+
+    def validate_block_proposer(self, blockheader: BlockHeader, dev_config: config.DevConfig, enable_logging=True):
+        # PoS-only: block validity is the proposer signature, not a PoW nonce.
+        return self._validate_pos_proposer(blockheader)
+
+    def validate_coinbase_rewards(self, block: Block, parent_block: Block,
+                                  fee_reward: int) -> bool:
+        """Check the coinbase against the protocol reward distribution.
+
+        Rewards are a deterministic function of the parent's committed state:
+        the attester pool is a fixed fraction of the block reward, split over
+        the bonded validator set by stake, and each validator's payout/stake
+        split follows ``reward_allocation`` from its pending reward. Without
+        this check a proposer could pay itself the attester pool (or pay
+        unbonded keys), because ``CoinBase`` validation can only see totals.
+        """
+        if block.block_number == 0:
+            return True
+        if parent_block is None or not block.transactions:
+            return False
+        coinbase = Transaction.from_pbdata(block.transactions[0])
+        if not isinstance(coinbase, CoinBase):
+            logger.warning('Block #%s does not start with a coinbase', block.block_number)
+            return False
+
+        parent_hash = bytes(parent_block.headerhash)
+        reward_total = int(block.blockheader.block_reward)
+        pool = reward_total * int(pos.ATTESTER_FRACTION_BPS) // 10000
+        validators = pos.validators_from_registry(self, parent_block.block_number,
+                                                  min_stake=pos.MIN_STAKE,
+                                                  parent_hash=parent_hash)
+        pending_lookup = (lambda address:
+                          self.get_pending_reward_at_hash(parent_hash, address))
+        # The split is recomputed from the parent's committed book, so a
+        # proposer cannot pay a delegator differently from the rule.
+        book = self.get_delegation_book_at_hash(parent_hash)
+        expected = pos.attester_distribution(
+            validators, pool, pending_lookup, pos.MIN_STAKE,
+            delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
+            commission_bps=pos.DELEGATION_COMMISSION_BPS)
+        actual = sorted(coinbase.rewards)
+        if actual != sorted(expected):
+            logger.warning('Coinbase rewards do not match the protocol distribution: '
+                           'expected %d entries, got %d', len(expected), len(actual))
+            return False
+
+        proposer_staked = self.get_staked_balance_at_hash(parent_hash, coinbase.addr_to)
+        proposer_pending = self.get_pending_reward_at_hash(parent_hash, coinbase.addr_to)
+        proposer_credit = reward_total + int(fee_reward) - sum(item[1] for item in expected)
+        payout, stake = pos.reward_allocation(proposer_staked, proposer_pending,
+                                              proposer_credit, pos.MIN_STAKE)
+        if int(coinbase.proposer_payout) != int(payout) or int(coinbase.proposer_stake) != int(stake):
+            logger.warning('Coinbase proposer split does not match the protocol rule')
+            return False
+        return True
+
+    def get_headerhashes(self, start_blocknumber):
+        with self.lock:
+            return self._blocks.get_headerhashes(start_blocknumber)
+
+    def set_pos_state(self, pos_state):
+        with self.lock:
+            self._pos_state = pos_state
+
+    def _pos_branch_should_win(self, block) -> bool:
+        if self._pos_state is None or self._last_block is None:
+            return block.block_number > self.height
+
+        blocks = {}
+        node = self._last_block.headerhash
+        for _ in range(self.re_org_limit + 2):
+            canonical = self.get_block(node)
+            if canonical is None:
+                break
+            blocks[node] = canonical.prev_headerhash
+            if canonical.block_number == 0:
+                break
+            node = canonical.prev_headerhash
+
+        side = {}
+        node = block.headerhash
+        for _ in range(self.re_org_limit + 2):
+            if node in blocks:
+                break
+            side_block = self.get_block(node)
+            if side_block is None:
+                break
+            side[node] = side_block.prev_headerhash
+            node = side_block.prev_headerhash
+
+        if not side:
+            return True
+
+        # Weights come from the common ancestor's committed registry, not from
+        # the tip: a side branch has to be judged by the validator set that was
+        # in force where the two chains diverge. Reading the tip's set made the
+        # comparison wrong as soon as a validator registered or restaked.
+        ancestor_height = 0
+        if node in blocks:
+            ancestor = self.get_block(node)
+            if ancestor is not None:
+                ancestor_height = ancestor.block_number
+        validators = pos.validators_from_registry(self, ancestor_height,
+                                                  min_stake=pos.MIN_STAKE)
+        if not validators:
+            return block.block_number > self.height
+
+        combined = dict(blocks)
+        combined.update(side)
+        try:
+            head = self._pos_state.head(validators, combined)
+        except Exception:
+            return block.block_number > self.height
+        return head in side
+
+    def set_broadcast_tx(self, broadcast_tx):
+        with self.lock:
+            self.tx_pool.set_broadcast_tx(broadcast_tx)
+
+    def load(self, genesis_block):
+        # load() has the following tasks:
+        # Write Genesis Block into State immediately
+        # Register block_number <-> blockhash mapping
+        # Calculate difficulty Metadata for Genesis Block
+        # Generate AddressStates from Genesis Block balances
+        # Apply Genesis Block's transactions to the state
+        # Detect if we are forked from genesis block and if so initiate recovery.
+
+        # Loading Current Dev Config from State
+        current_state_key = self._state.get_dev_config_current_state_key()
+        if current_state_key is None:
+            dev_config = config.DevConfig.create(None,
+                                                 config.DevConfig.get_state_key(genesis_block.headerhash),
+                                                 genesis_block.headerhash,
+                                                 0,
+                                                 ignore_check=True)
+            dev_config_pbdata = dev_config.pbdata
+            self._state.put_dev_config_state(dev_config_pbdata, None)
+            current_state_key = dev_config.current_state_key
+            self._state.put_dev_config_current_state_key(current_state_key, None)
+
+        dev_config_pbdata = self._state.get_dev_config_state(current_state_key)
+        config.dev.update_from_pbdata(dev_config_pbdata)
+
+        state_migration = StateMigration()
+        is_state_migration_needed = self._state.is_older_state_version()
+        state_version = self._state.get_state_version()
+        if is_state_migration_needed and state_version == 0:
+            # Version 0 has a different layout: copy it aside and replay it into
+            # the current layout before the semantic migrations run.
+            state_migration.state_migration_step_1(self._state)
+
+        height = self._state.get_mainchain_height()
+
+        if height == -1:
+            Block.put_block(self._state, genesis_block, None)
+            block_number_mapping = qsc_pb2.BlockNumberMapping(headerhash=genesis_block.headerhash,
+                                                              prev_headerhash=genesis_block.prev_headerhash)
+            Block.put_block_number_mapping(self._state, genesis_block.block_number, block_number_mapping, None)
+            parent_difficulty = string_to_uint256(str(config.user.genesis_difficulty))
+            # PoS has no mining; difficulty is a fixed constant.
+            self.current_difficulty = parent_difficulty
+
+            block_metadata = BlockMetadata.create()
+            block_metadata.set_block_difficulty(self.current_difficulty)
+            block_metadata.set_cumulative_difficulty(self.current_difficulty)
+
+            BlockMetadata.put_block_metadata(self._state, genesis_block.headerhash, block_metadata, None)
+            state_container = apply_genesis_transactions(self._state, genesis_block)
+            if state_container is None:
+                return False
+
+            expected_supply = int(config.dev.supplied_coins)
+            root = root_for_container(self._state._db, state_container)
+            if bytes(genesis_block.blockheader.state_root) != root:
+                raise Exception('Genesis state root mismatch: header %s, computed %s' %
+                                (bin2hstr(genesis_block.blockheader.state_root), bin2hstr(root)))
+
+            state_container.paginated_tx_hash.put_paginated_data(None)
+            AddressState.put_addresses_state(self._state, state_container.addresses_state)
+            self._state.put_validator_registry(state_container.validator_registry)
+            self._state.put_policy(state_container.policy_record)
+            state_container.paginated_bitfield.put_addresses_bitfield(None)
+            TransactionMetadata.update_tx_metadata(self._state, genesis_block, None)
+            # Supply is written from the per-block accounting, not from the
+            # transaction metadata, so seed the genesis allocation explicitly.
+            self._state._db.put_raw(b'total_coin_supply',
+                                    int(expected_supply).to_bytes(8, 'big'), None)
+            if self._state.total_coin_supply != expected_supply:
+                raise Exception('Genesis supply mismatch: tracked %s, expected %s' %
+                                (self._state.total_coin_supply, expected_supply))
+            self._state_tree = build_persistent_tree_from_container(
+                self._state, state_container, self._state._db, None)
+            self._state._db.put_raw(b'state_root', root)
+            self._state.update_mainchain_height(0, None)
+            self._last_block = genesis_block
+        else:
+            self._last_block = self.get_block_by_number(height)
+            self.current_difficulty = BlockMetadata.get_block_metadata(self._state,
+                                                                       self._last_block.headerhash).block_difficulty
+            tip_root = bytes(self._last_block.blockheader.state_root)
+            if tip_root:
+                self._state_tree = ContentAddressedStateTree(self._state._db, root=tip_root)
+                self._state_tree.check_root(tip_root)
+            else:
+                # Legacy chain without a committed state root: rebuild once.
+                self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+                tip_root = self._state_tree.root
+            self._state._db.put_raw(b'state_root', tip_root)
+            fork_state = self._state.get_fork_state()
+            if fork_state:
+                block = Block.get_block(self._state, fork_state.initiator_headerhash)
+                self._fork_recovery(block, fork_state)
+
+        if is_state_migration_needed:
+            upgrades.run_state_migrations(self, state_version, state_migration)
+
+        upgrades.load_schedule(self._state)
+        self._load_finality()
+
+        if getattr(config.user, 'prune_state_history_on_load', True):
+            try:
+                deleted = self.prune_state_history()
+                if deleted:
+                    logger.info('Pruned %d stale state-tree entries', deleted)
+            except Exception as exc:
+                logger.warning('State history pruning failed on load: %s', exc)
+
+        return True
+
+    def _update_chainstate(self, block: Block, batch):
+        """
+        Make `block` the new chain tip: update the last-block/height pointers,
+        remove its transactions from the pool, and write transaction metadata.
+        """
+        self._last_block = block
+        self._update_block_number_mapping(block, batch)
+        self.tx_pool.remove_tx_in_block_from_pool(block)
+        self._state.update_mainchain_height(block.block_number, batch)
+        self._state.update_re_org_limit(block.block_number, batch)
+        if not TransactionMetadata.update_tx_metadata(self._state, block, batch):
+            logger.error('Could not persist transaction metadata for block #%s', block.block_number)
+            return False
+        if block.block_number >= config.dev.hard_fork_heights[2]:
+            banned_addr = OptimizedAddressState.get_optimized_address_state(self._state, config.dev.banned_address[0])
+            if banned_addr.pbdata.balance > 0:
+                banned_addr.pbdata.balance = 0
+                addresses_state = {banned_addr.address: banned_addr}
+                banned_addr.put_optimized_addresses_state(self._state, addresses_state)
+        return True
+
+    def _try_branch_add_block(self, block, dev_config: DevConfig, check_stale=True) -> bool:
+        """
+        This function returns list of bool types. The first bool represent
+        if the block has been added successfully and the second bool
+        represent the fork_flag, which becomes true when a block triggered
+        into fork recovery.
+        :param block:
+        :param batch:
+        :return: [Added successfully, fork_flag]
+        """
+        batch = self._state.batch
+
+        # The main emission is self-bounded: the exponential decay sums to
+        # exactly coin_remaining_at_genesis, so block_reward() can never exceed
+        # the emission pool. Tail emission (annual inflation) is additive and
+        # intentionally unbounded, so there is no total-supply ceiling here.
+
+        if self._last_block.headerhash == block.prev_headerhash:
+            if not self._apply_state_changes(block, batch):
+                return False
+
+        pos_mode = getattr(config.user, 'pos_enabled', False)
+        Block.put_block(self._state, block, batch)
+
+        last_block_metadata = BlockMetadata.get_block_metadata(self._state, self._last_block.headerhash)
+        if last_block_metadata is None:
+            logger.warning("Could not find log metadata for %s", bin2hstr(self._last_block.headerhash))
+            return False
+
+        last_block_difficulty = int(uint256_to_string(last_block_metadata.cumulative_difficulty))
+
+        if pos_mode and self._last_block.headerhash != block.prev_headerhash:
+            if not self._pos_branch_should_win(block):
+                logger.debug('Ignoring PoS side block #%s (loses fork choice)',
+                             block.block_number)
+                return False
+
+        new_block_metadata = self._add_block_metadata(block, dev_config, batch)
+        new_block_difficulty = int(uint256_to_string(new_block_metadata.cumulative_difficulty))
+
+        if pos_mode:
+            if self._last_block.headerhash != block.prev_headerhash:
+                fork_state = qscstateinfo_pb2.ForkState(initiator_headerhash=block.headerhash)
+                self._state.put_fork_state(fork_state, batch)
+                self._state.write_batch(batch)
+                return self._fork_recovery(block, fork_state)
+            if not self._update_chainstate(block, batch):
+                return False
+            if check_stale:
+                self.tx_pool.check_stale_txn(self.new_state_container,
+                                             self.update_state_container,
+                                             block.block_number)
+            self.trigger_miner = True
+        elif new_block_difficulty > last_block_difficulty:
+            if self._last_block.headerhash != block.prev_headerhash:
+                fork_state = qscstateinfo_pb2.ForkState(initiator_headerhash=block.headerhash)
+                self._state.put_fork_state(fork_state, batch)
+                self._state.write_batch(batch)
+                return self._fork_recovery(block, fork_state)
+
+            if not self._update_chainstate(block, batch):
+                return False
+            if check_stale:
+                self.tx_pool.check_stale_txn(self.new_state_container,
+                                             self.update_state_container,
+                                             block.block_number)
+            self.trigger_miner = True
+
+        self._state.write_batch(batch)
+
+        if self._last_block.headerhash == block.headerhash:
+            self._archive_checkpoint_snapshot(block)
+
+        return True
+
+    def _archive_checkpoint_snapshot(self, block: Block):
+        """Persist a verified state snapshot when a signed checkpoint is reached."""
+        try:
+            if block.block_number == 0 or block.block_number not in configured_checkpoints():
+                return
+            if configured_checkpoints()[block.block_number] != block.headerhash:
+                return
+            from qsc.core.state_snapshot import export_snapshot, SNAPSHOT_SUFFIX, write_snapshot_file
+            snapshot = export_snapshot(self._state, block)
+            directory = os.path.join(config.user.qsc_dir, 'state_snapshots')
+            os.makedirs(directory, exist_ok=True)
+            filename = os.path.join(directory, '%d%s' % (block.block_number, SNAPSHOT_SUFFIX))
+            write_snapshot_file(filename, snapshot)
+        except Exception as exc:
+            logger.warning('Could not archive checkpoint snapshot #%s: %s',
+                           block.block_number, exc)
+
+    def _remove_block_from_mainchain(self, block: Block, latest_block_number: int, batch) -> bool:
+        # Reverting Dev Config to older state, if any new config
+        # was activated after addition of this block number
+        if config.dev.activation_block_number == block.block_number:
+            older_dev_config_pb_data = self._state.get_dev_config_state(config.dev.prev_state_key)
+            self._state.put_dev_config_current_state_key(config.dev.prev_state_key, batch)
+            config.dev.update_from_pbdata(older_dev_config_pb_data)
+
+        if not self.revert_state_changes(block, batch):
+            logger.warning("Fork Recovery: Revert State Changes Failed")
+            return False
+
+        self.tx_pool.add_tx_from_block_to_pool(block, latest_block_number)
+        self._state.update_mainchain_height(block.block_number - 1, batch)
+        TransactionMetadata.rollback_tx_metadata(self._state, block, batch)
+        Block.remove_blocknumber_mapping(self._state, block.block_number, batch)
+
+        return True
+
+    def _get_fork_point(self, block: Block):
+        tmp_block = block
+        hash_path = []
+        while True:
+            mainchain_block = Block.get_block_by_number(self._state, block.block_number)
+            if mainchain_block and mainchain_block.headerhash == block.headerhash:
+                break
+
+            if block.block_number <= self.re_org_limit:
+                return None, [], True
+
+            if block.block_number == 0:
+                raise Exception('[_get_fork_point] Alternate chain genesis is different, Initiator %s' % bin2hstr(tmp_block.headerhash))
+            hash_path.append(block.headerhash)
+            new_block = Block.get_block(self._state, block.prev_headerhash)
+            if not new_block:
+                raise Exception('[_get_fork_point] No Block Found %s, Initiator %s' % (bin2hstr(block.prev_headerhash), bin2hstr(tmp_block.headerhash)))
+            block = new_block
+
+        return block.headerhash, hash_path, False
+
+    def _rollback(self, forked_header_hash: bytes, fork_state: qscstateinfo_pb2.ForkState = None):
+        """
+        Rollback from last block to the block just before the forked_header_hash
+        :param forked_header_hash:
+        :param fork_state:
+        :return:
+        """
+        hash_path = []
+        while self._last_block.headerhash != forked_header_hash:
+            if self._last_block.block_number <= self.finalized_height():
+                logger.warning('Refusing rollback across finalized height %s',
+                               self.finalized_height())
+                return hash_path, False
+            block = Block.get_block(self._state, self._last_block.headerhash)
+            if block is None:
+                logger.warning("self.state.get_block(self.last_block.headerhash) returned None")
+                return hash_path, False
+
+            mainchain_block = Block.get_block_by_number(self._state, block.block_number)
+            if mainchain_block is None:
+                logger.warning("self.get_block_by_number(block.block_number) returned None")
+                return hash_path, False
+
+            if block.headerhash != mainchain_block.headerhash:
+                break
+            hash_path.append(self._last_block.headerhash)
+
+            batch = self._state.batch
+            if not self._remove_block_from_mainchain(self._last_block, block.block_number, batch):
+                return hash_path, False
+
+            if fork_state:
+                fork_state.old_mainchain_hash_path.extend([self._last_block.headerhash])
+                self._state.put_fork_state(fork_state, batch)
+
+            self._state.write_batch(batch)
+
+            self._last_block = Block.get_block(self._state, self._last_block.prev_headerhash)
+
+        return hash_path, True
+
+    def add_chain(self, hash_path: list, fork_state: qscstateinfo_pb2.ForkState) -> bool:
+        """
+        Add series of blocks whose headerhash mentioned into hash_path
+        :param hash_path:
+        :param fork_state:
+        :param batch:
+        :return:
+        """
+        with self.lock:
+            start = 0
+            try:
+                start = hash_path.index(self._last_block.headerhash) + 1
+            except ValueError:
+                # Following condition can only be true if the fork recovery was interrupted last time
+                if self._last_block.headerhash in fork_state.old_mainchain_hash_path:
+                    return False
+
+            for i in range(start, len(hash_path)):
+                header_hash = hash_path[i]
+                block = Block.get_block(self._state, header_hash)
+
+                batch = self._state.batch
+
+                if not self._apply_state_changes(block, batch):
+                    return False
+
+                # Re-persist the block after applying it. _apply_state_changes()
+                # mutates apply-time transaction fields on the in-memory block
+                # object (e.g. MultiSigVote.prev_tx_hash, which is derived from
+                # VoteStats during application and is not part of the signed tx
+                # data). On the canonical-tip path these mutations are already
+                # captured because _try_branch_add_block() applies before it
+                # calls put_block(). A side branch, however, is persisted before
+                # it is applied, so without re-persisting here the stored block
+                # bytes stay stale. A later reorg or restart that rolls this
+                # block back loads the stale bytes and feeds an inconsistent
+                # prev_tx_hash into VoteStats.revert_vote_stats(), corrupting
+                # vote history. Writing the normalized block back keeps storage
+                # consistent with applied state.
+                Block.put_block(self._state, block, batch)
+
+                self._update_chainstate(block, batch)
+
+                logger.debug('Apply block #%d - [batch %d | %s]', block.block_number, i, hash_path[i])
+                self._state.write_batch(batch)
+
+            self._state.delete_fork_state()
+
+            return True
+
+    def _fork_recovery(self, block: Block, fork_state: qscstateinfo_pb2.ForkState) -> bool:
+        """
+        Switch the main chain to the branch ending at `block` when it wins.
+
+        Finds the fork point, rolls the state back to it, and replays the new
+        branch; if replay fails it restores the old chain. Fork progress is
+        persisted in `fork_state` so an interrupted recovery can resume. Returns
+        True on a successful switch, False if it bailed (e.g. beyond re-org limit).
+        """
+        logger.info("Triggered Fork Recovery")
+        # This condition only becomes true, when fork recovery was interrupted
+        if fork_state.fork_point_headerhash:
+            logger.info("Recovering from last fork recovery interruption")
+            forked_header_hash, hash_path = fork_state.fork_point_headerhash, fork_state.new_mainchain_hash_path
+        else:
+            forked_header_hash, hash_path, beyond_re_org_limit = self._get_fork_point(block)
+            if beyond_re_org_limit:
+                logger.info('[_fork_recovery] Block #%s hash %s | current height %d | beyond re-org limit',
+                            block.block_number, bin2hstr(block.headerhash), self.height)
+                self._state.delete_fork_state()
+                self.trigger_miner = True
+                return False
+            fork_state.fork_point_headerhash = forked_header_hash
+            fork_state.new_mainchain_hash_path.extend(hash_path)
+            self._state.put_fork_state(fork_state)
+
+        rollback_done = False
+        if fork_state.old_mainchain_hash_path:
+            b = Block.get_block(self._state, fork_state.old_mainchain_hash_path[-1])
+            if b and b.prev_headerhash == fork_state.fork_point_headerhash:
+                rollback_done = True
+
+        success = True
+        if not rollback_done:
+            logger.info("Rolling back")
+            old_hash_path, success = self._rollback(forked_header_hash, fork_state)
+        else:
+            old_hash_path = fork_state.old_mainchain_hash_path
+
+        if not success or not self.add_chain(hash_path[-1::-1], fork_state):
+            logger.warning("Fork Recovery Failed... Recovering back to old mainchain")
+            # If above condition is true, then it means, the node failed to add_chain
+            # Thus old chain state, must be retrieved
+            self._rollback(forked_header_hash)
+            self.add_chain(old_hash_path[-1::-1], fork_state)  # Restores the old chain state
+            return False
+
+        logger.info("Fork Recovery Finished")
+
+        self.trigger_miner = True
+        return True
+
+    def _add_block(self, block, check_stale=True) -> bool:
+        """Enforce the block-size limit, then attempt to add the block to a branch."""
+        dev_config = self.get_config_by_block_number(block.block_number)
+        self.trigger_miner = False
+
+        block_size_limit = self.get_block_size_limit(block, dev_config)
+        if block_size_limit and block.size > block_size_limit:
+            logger.info('Block Size greater than threshold limit %s > %s', block.size, block_size_limit)
+            return False
+
+        return self._try_branch_add_block(block, dev_config, check_stale)
+
+    def _get_checkpoints(self) -> dict:
+        """Parse the current manifest checkpoints once per manifest version."""
+        raw = getattr(config.user, 'manifest_checkpoints', None)
+        if raw is not self._checkpoints_raw:
+            self._checkpoints_raw = raw
+            self._checkpoints_cache = configured_checkpoints()
+        return self._checkpoints_cache
+
+    def bootstrap_from_checkpoint(self, block: Block, snapshot: dict, record: dict,
+                                  prior_blocks: list = None) -> bool:
+        """Start a node from a signed checkpoint header and a verified snapshot."""
+        with self.lock:
+            return self._bootstrap_from_checkpoint_locked(block, snapshot, record, prior_blocks)
+
+    def _bootstrap_from_checkpoint_locked(self, block: Block, snapshot: dict, record: dict,
+                                          prior_blocks: list = None) -> bool:
+        from qsc.core.state_snapshot import import_snapshot
+        from qsc.core.state_tree import ContentAddressedStateTree
+
+        if bytes(block.headerhash) != bytes(record['hash']):
+            raise ValueError('checkpoint block hash mismatch')
+
+        root = import_snapshot(self._state, snapshot)
+        if root != bytes(block.blockheader.state_root):
+            raise ValueError('snapshot state root does not match the checkpoint header')
+
+        for prior in prior_blocks or []:
+            Block.put_block(self._state, prior, None)
+            mapping = qsc_pb2.BlockNumberMapping(headerhash=prior.headerhash,
+                                                 prev_headerhash=prior.prev_headerhash)
+            Block.put_block_number_mapping(self._state, prior.block_number, mapping, None)
+
+        Block.put_block(self._state, block, None)
+        mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
+                                             prev_headerhash=block.prev_headerhash)
+        Block.put_block_number_mapping(self._state, block.block_number, mapping, None)
+
+        if getattr(config.user, 'pos_enabled', False):
+            difficulty = string_to_uint256(str(config.user.genesis_difficulty))
+            cumulative = string_to_uint256(str(
+                int(uint256_to_string(difficulty)) * (block.block_number + 1)))
+            metadata = BlockMetadata.create()
+            metadata.set_block_difficulty(difficulty)
+            metadata.set_cumulative_difficulty(cumulative)
+        else:
+            if record.get('block_difficulty') is None or record.get('cumulative_difficulty') is None:
+                raise ValueError('checkpoint is missing fast-sync difficulty metadata')
+            metadata = BlockMetadata.create(block_difficulty=record['block_difficulty'],
+                                            cumulative_difficulty=record['cumulative_difficulty'])
+            metadata.pbdata.last_N_headerhashes.extend(record['last_headers'])
+        BlockMetadata.put_block_metadata(self._state, block.headerhash, metadata, None)
+
+        self._state.update_mainchain_height(block.block_number, None)
+        self._state.update_re_org_limit(block.block_number, None)
+        self._last_block = block
+        self.current_difficulty = string_to_uint256(uint256_to_string(bytes(metadata.block_difficulty)))
+        self._state_tree = ContentAddressedStateTree(self._state._db, root=root)
+        self._state_tree.check_root(root)
+        self._state._db.put_raw(b'state_root', root)
+        return True
+
+    def prune_block_bodies(self, keep_blocks: int = 1000):
+        """Replace old full blocks with header-only records.
+
+        The last ``keep_blocks`` blocks, genesis and checkpoints remain fully
+        available. Older transaction bodies and their metadata are removed;
+        this is an explicit pruned-node maintenance operation and the node can
+        no longer serve those historical transactions to peers.
+        """
+        with self.lock:
+            keep_blocks = int(keep_blocks)
+            if keep_blocks < config.dev.reorg_limit:
+                raise ValueError('keep below reorg limit %d' % config.dev.reorg_limit)
+            tip = self._last_block.block_number
+            cutoff = tip - keep_blocks
+            if cutoff <= 1:
+                return 0, 0
+            batch = self._state.batch
+            blocks = 0
+            txs = 0
+            for number in range(1, cutoff + 1):
+                block = self.get_block_by_number(number)
+                if block is None or not block.transactions:
+                    continue
+                for protobuf_txn in block.transactions:
+                    txn = Transaction.from_pbdata(protobuf_txn)
+                    if TransactionMetadata.remove_tx_metadata(self._state, txn, batch):
+                        txs += 1
+                block.pbdata.ClearField('transactions')
+                Block.put_block(self._state, block, batch)
+                blocks += 1
+            self._state.write_batch(batch)
+            self._state.compact()
+            return blocks, txs
+
+    def prune_state_history(self, keep_blocks: int = None, batch=None) -> int:
+        """Drop content-addressed state nodes outside the retention window."""
+        with self.lock:
+            return self._prune_state_history_locked(keep_blocks, batch)
+
+    def _prune_state_history_locked(self, keep_blocks: int = None, batch=None) -> int:
+        if self._state_tree is None:
+            return 0
+        keep = keep_blocks or getattr(config.user, 'state_root_retention_blocks', 1000)
+        roots = set()
+        genesis_block = self.get_block_by_number(0)
+        if genesis_block is not None:
+            roots.add(bytes(genesis_block.blockheader.state_root))
+        roots.add(bytes(self._last_block.blockheader.state_root))
+        start = max(0, self._last_block.block_number - keep + 1)
+        for number in range(start, self._last_block.block_number + 1):
+            block = self.get_block_by_number(number)
+            if block is not None:
+                roots.add(bytes(block.blockheader.state_root))
+        try:
+            for height in configured_checkpoints():
+                block = self.get_block_by_number(height)
+                if block is not None:
+                    roots.add(bytes(block.blockheader.state_root))
+        except CheckpointError:
+            pass
+        if self._finality_height:
+            block = self.get_block_by_number(self._finality_height)
+            if block is not None:
+                roots.add(bytes(block.blockheader.state_root))
+        deleted = self._state_tree.prune(roots, batch)
+        if batch is not None:
+            self._state.write_batch(batch)
+        return deleted
+
+    def finalized_height(self) -> int:
+        """Highest signed checkpoint or quorum-attested height on the mainchain."""
+        try:
+            checkpoints = configured_checkpoints()
+        except CheckpointError:
+            checkpoints = {}
+        finalized = 0
+        for height, expected in sorted(checkpoints.items()):
+            block = self.get_block_by_number(height)
+            if block is not None and bytes(block.headerhash) == expected:
+                finalized = height
+        if self._finality_height > finalized:
+            block = self.get_block_by_number(self._finality_height)
+            if block is not None and (
+                    self._finality_hash is None or
+                    bytes(block.headerhash) == self._finality_hash):
+                finalized = self._finality_height
+        return finalized
+
+    def is_finalized(self, height: int) -> bool:
+        return height <= self.finalized_height()
+
+    def set_finalized(self, height: int, headerhash: bytes) -> bool:
+        """Record a quorum-attested mainchain block and persist the certificate."""
+        with self.lock:
+            height = int(height)
+            headerhash = bytes(headerhash)
+            if height <= self._finality_height:
+                if height == self._finality_height and self._finality_hash != headerhash:
+                    logger.error('Conflicting finality certificate at #%d', height)
+                    return False
+                return height == self._finality_height
+            block = self.get_block_by_number(height)
+            if block is None or bytes(block.headerhash) != headerhash:
+                logger.warning('Refusing to finalize unknown/fork block #%d', height)
+                return False
+            self._finality_height = height
+            self._finality_hash = headerhash
+            self._persist_finality()
+            return True
+
+    def _persist_finality(self):
+        try:
+            from qsc.core.misc.fileutils import atomic_write
+            os.makedirs(config.user.qsc_dir, exist_ok=True)
+            path = os.path.join(config.user.qsc_dir, 'finality.json')
+            payload = {'height': self._finality_height,
+                       'hash': self._finality_hash.hex() if self._finality_hash else ''}
+            if self._equivocated_keys:
+                payload['equivocated'] = sorted(self._equivocated_keys)
+            if self._slash_evidence:
+                payload['slash_evidence'] = list(self._slash_evidence)
+            atomic_write(path, json.dumps(payload, sort_keys=True).encode('utf-8'))
+        except OSError as exc:
+            logger.warning('Could not persist finality state: %s', exc)
+
+    def record_equivocation(self, key_id: str):
+        with self.lock:
+            if key_id not in self._equivocated_keys:
+                self._equivocated_keys.add(key_id)
+                self._persist_finality()
+
+    def get_equivocated_keys(self):
+        return set(self._equivocated_keys)
+
+    def record_slash_evidence(self, first_vote, second_vote):
+        with self.lock:
+            if first_vote.key_id != second_vote.key_id:
+                return
+            record = {
+                'key_id': first_vote.key_id,
+                'algorithm': first_vote.algorithm,
+                'height': int(first_vote.height),
+                'hash_a': bytes(first_vote.headerhash).hex(),
+                'signature_a': bytes(first_vote.signature).hex(),
+                'hash_b': bytes(second_vote.headerhash).hex(),
+                'signature_b': bytes(second_vote.signature).hex(),
+            }
+            if record in self._slash_evidence:
+                return
+            self._slash_evidence.append(record)
+            while len(self._slash_evidence) > 100:
+                self._slash_evidence.pop(0)
+            self._persist_finality()
+
+    def get_slash_evidence(self):
+        return list(self._slash_evidence)
+
+    def _load_finality(self):
+        path = os.path.join(config.user.qsc_dir, 'finality.json')
+        try:
+            with open(path) as finality_file:
+                data = json.load(finality_file)
+            self._equivocated_keys = {str(key) for key in data.get('equivocated', [])}
+            evidence = data.get('slash_evidence', [])
+            self._slash_evidence = [entry for entry in evidence
+                                    if isinstance(entry, dict)][:100]
+            height = int(data.get('height', 0))
+            hash_hex = data.get('hash', '')
+            headerhash = bytes.fromhex(hash_hex) if hash_hex else None
+        except (OSError, ValueError, TypeError, KeyError):
+            return
+        if height <= 0 or headerhash is None:
+            return
+        block = self.get_block_by_number(height)
+        if block is None or bytes(block.headerhash) != headerhash:
+            logger.warning('Ignoring finality certificate that does not match the mainchain')
+            return
+        self._finality_height = height
+        self._finality_hash = headerhash
+
+    def verify_checkpoints(self) -> bool:
+        """Check the current mainchain against every signed checkpoint we have."""
+        try:
+            checkpoints = self._get_checkpoints()
+        except CheckpointError as exc:
+            logger.error('Invalid signed checkpoints: %s', exc)
+            return False
+        for height in sorted(checkpoints):
+            block = self.get_block_by_number(height)
+            if block is None:
+                continue
+            if bytes(block.headerhash) != checkpoints[height]:
+                logger.error('Mainchain block #%d %s conflicts with the signed checkpoint %s',
+                             height, bin2hstr(block.headerhash), bin2hstr(checkpoints[height]))
+                return False
+        return True
+
+    def add_block(self, block: Block, check_stale=True) -> bool:
+        """
+        Add a block to the chain (thread-safe entry point).
+
+        Skips blocks below the re-org limit or already known, then delegates to
+        _add_block. Returns True only if the block was added.
+        """
+        with self.lock:
+            try:
+                checkpoints = self._get_checkpoints()
+                verify_block(block, checkpoints)
+            except CheckpointError as exc:
+                logger.error('Rejecting block #%s: %s', block.block_number, exc)
+                return False
+
+            finalized = self.finalized_height()
+            if block.block_number <= finalized:
+                existing = self.get_block_by_number(block.block_number)
+                if existing is None or existing.headerhash != block.headerhash:
+                    logger.error('Rejecting block #%s below finalized height %s',
+                                 block.block_number, finalized)
+                    return False
+
+            if block.block_number <= self.re_org_limit:
+                logger.debug('Skipping block #%s as beyond re-org limit', block.block_number)
+                return False
+
+            if self.get_block_is_duplicate(block):
+                logger.warning("Duplicate Block found #%s", block.block_number)
+                return False
+
+            try:
+                block_flag = self._add_block(block, check_stale=check_stale)
+            except Exception as exc:
+                logger.error('Exception while adding block #%s: %s',
+                             block.block_number, exc)
+                logger.exception(exc)
+                block_flag = False
+            if not block_flag:
+                logger.warning("[ChainManager] Failed to Add Block #%s", block.block_number)
+                return False
+
+            logger.info('Added Block #%s %s', block.block_number, bin2hstr(block.headerhash))
+            interval = int(getattr(config.user, 'state_prune_interval_blocks', 0) or 0)
+            if interval > 0 and block.block_number % interval == 0:
+                try:
+                    deleted = self._prune_state_history_locked()
+                    if deleted:
+                        logger.info('Pruned %d stale state-tree entries at #%s',
+                                    deleted, block.block_number)
+                except Exception as exc:
+                    logger.warning('Periodic state-history pruning failed: %s', exc)
+            return True
+
+    def _add_block_metadata(self,
+                            block: Block,
+                            dev_config: DevConfig,
+                            batch):
+        block_metadata = BlockMetadata.get_block_metadata(self._state, block.headerhash)
+        if not block_metadata:
+            block_metadata = BlockMetadata.create()
+
+        parent_metadata = BlockMetadata.get_block_metadata(self._state, block.prev_headerhash)
+
+        parent_block_difficulty = parent_metadata.block_difficulty
+        parent_cumulative_difficulty = parent_metadata.cumulative_difficulty
+
+        block_metadata.update_last_headerhashes(parent_metadata.last_N_headerhashes, block.prev_headerhash)
+
+        # PoS has no mining; keep a fixed difficulty so cumulative difficulty
+        # is just a deterministic counter rather than PoW difficulty.
+        block_difficulty = parent_block_difficulty
+
+        block_cumulative_difficulty = string_to_uint256(str(
+            int(uint256_to_string(block_difficulty)) + int(uint256_to_string(parent_cumulative_difficulty))))
+
+        block_metadata.set_block_difficulty(block_difficulty)
+        block_metadata.set_cumulative_difficulty(block_cumulative_difficulty)
+
+        parent_metadata.add_child_headerhash(block.headerhash)
+        BlockMetadata.put_block_metadata(self._state, block.prev_headerhash, parent_metadata, batch)
+        BlockMetadata.put_block_metadata(self._state, block.headerhash, block_metadata, batch)
+
+        return block_metadata
+
+    def _update_block_number_mapping(self, block, batch):
+        block_number_mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
+                                                          prev_headerhash=block.prev_headerhash)
+        Block.put_block_number_mapping(self._state, block.block_number, block_number_mapping, batch)
+
+    @staticmethod
+    def set_affected_address(block: Block) -> set:
+        addresses_set = set()
+        for proto_tx in block.transactions:
+            tx = Transaction.from_pbdata(proto_tx)
+            tx.set_affected_address(addresses_set)
+
+        for genesis_balance in GenesisBlock().genesis_balance:
+            bytes_addr = genesis_balance.address
+            if bytes_addr not in addresses_set:
+                addresses_set.add(bytes_addr)
+
+        return addresses_set
+
+    def new_state_container(self,
+                            address_set: set,
+                            block_number: int,
+                            write_access: bool,
+                            batch,
+                            parent_headerhash: bytes = b'') -> Optional[StateContainer]:
+        tokens = Indexer(b'token', self._state._db)
+        slaves = Indexer(b'slave', self._state._db)
+        lattice_pk = Indexer(b'lattice_pk', self._state._db)
+        multi_sig_spend_txs = dict()
+        votes_stats = dict()
+
+        dev_config = self.get_config_by_block_number(block_number)
+
+        addresses_state, success = self.get_state_mainchain(address_set)
+        if not success:
+            logger.warning("Failed to get state mainchain for coinbase_tx")
+            return None
+
+        container = StateContainer(addresses_state,
+                                   tokens,
+                                   slaves,
+                                   lattice_pk,
+                                   multi_sig_spend_txs,
+                                   votes_stats,
+                                   block_number,
+                                   self._state.total_coin_supply,
+                                   dev_config,
+                                   write_access,
+                                   self._state._db,
+                                   batch)
+        # Approval weight is read at the parent's committed root, never from the
+        # live DB, so a fork is judged against its own parent (design §4.3).
+        parent = self._last_block
+        parent_hash = bytes(parent.headerhash) if parent is not None else None
+        if parent_hash is not None and self._state_tree is not None:
+            container.stake_lookup = (
+                lambda address: self.get_staked_balance_at_hash(parent_hash, address))
+        # Liveness accounting is defined over a specific chain: the window ends
+        # at the block this one extends. Callers applying a block pass its
+        # prev_headerhash, so a penalty in a side-branch block is judged against
+        # that branch instead of whatever is canonical right now.
+        container.parent_headerhash = bytes(parent_headerhash or b'')
+        if container.parent_headerhash:
+            container.liveness_lookup = (
+                lambda address: pos.missed_proposals(
+                    self, bytes(address), pos.LIVENESS_WINDOW_BLOCKS,
+                    container.parent_headerhash))
+        return container
+
+    def update_state_container(self,
+                               tx: Transaction,
+                               state_container: StateContainer) -> bool:
+        address_set = set()
+        tx.set_affected_address(address_set)
+        tokens = Indexer(b'token', self._state._db)
+        slaves = Indexer(b'slave', self._state._db)
+        lattice_pk = Indexer(b'lattice_pk', self._state._db)
+        multi_sig_spend_txs = dict()
+        votes_stats = dict()
+
+        if not isinstance(tx, CoinBase):
+            slave_addr = Transaction.get_slave(tx)
+            if slave_addr is not None:
+                key = (tx.addr_from, tx.PK)
+                if key not in state_container.slaves.data:
+                    slaves.load(key, qsc_pb2.SlaveMetadata())
+
+        if isinstance(tx, TransferTokenTransaction):
+            key = (tx.addr_from, tx.token_txhash)
+            if key not in state_container.tokens.data:
+                tokens.load(key, qsc_pb2.TokenBalance())
+
+            for address in tx.addrs_to:
+                key = (address, tx.token_txhash)
+                if key in state_container.tokens.data:
+                    continue
+                tokens.load(key, qsc_pb2.TokenBalance())
+        elif isinstance(tx, SlaveTransaction):
+            for slave_pk in tx.slave_pks:
+                key = (tx.addr_from, slave_pk)
+                if key not in state_container.slaves.data:
+                    slaves.load(key, qsc_pb2.SlaveMetadata())
+        elif isinstance(tx, LatticeTransaction):
+            key = (tx.addr_from, tx.pk1, tx.pk2, tx.pk3)
+            if key not in state_container.lattice_pk.data:
+                lattice_pk.load(key, qsc_pb2.LatticePKMetadata())
+        # elif isinstance(tx, TokenTransaction):
+        #     for initial_balance in tx.initial_balances:
+        #         if (initial_balance.address, tx.txhash) not in tokens:
+        #             tokens[(initial_balance.address, tx.txhash)] = 0
+        elif isinstance(tx, MultiSigVote):
+            if tx.shared_key not in state_container.multi_sig_spend_txs:
+                tx_meta_data = TransactionMetadata.get_tx_metadata(self._state, tx.shared_key)
+                if tx_meta_data is None:
+                    logger.warning("[MultiSigVote] TransactionMetaData not found for the shared_key %s", tx.shared_key)
+                    return False
+
+                multi_sig_spend_tx = tx_meta_data[0]
+                multi_sig_spend_txs[tx.shared_key] = multi_sig_spend_tx
+
+                if tx.shared_key not in state_container.votes_stats:
+                    votes_stats[tx.shared_key] = VoteStats.get_state(self._state,
+                                                                     tx.shared_key)
+
+                # Adding address whose address state will be affected on the execution of multi_sig txn.
+                if multi_sig_spend_tx.multi_sig_address not in state_container.addresses_state:
+                    address_set.add(multi_sig_spend_tx.multi_sig_address)
+                for address in multi_sig_spend_tx.addrs_to:
+                    if address not in state_container.addresses_state:
+                        address_set.add(address)
+
+        addresses_state, success = self.get_state_mainchain(address_set,
+                                                            ignore_addresses_set=state_container.addresses_state.keys())
+        if not success:
+            logger.warning("get_state_mainchain failed")
+            return False
+
+        return state_container.update(addresses_state,
+                                      tokens,
+                                      slaves,
+                                      lattice_pk,
+                                      multi_sig_spend_txs,
+                                      votes_stats)
+
+    def _apply_state_changes(self, block, batch) -> bool:
+        """
+        Validate and apply every transaction in `block` to the state, updating
+        balances and paginated indexes. Rejects a second coinbase (except the
+        historical block 2078158). Returns False if any transaction is invalid.
+        """
+        state_container = self.new_state_container(set(),
+                                                   block.block_number,
+                                                   True,
+                                                   batch,
+                                                   parent_headerhash=block.prev_headerhash)
+        if state_container is None:
+            return False
+
+        if self.validate_state_root and block.block_number > 0:
+            expected_base_fee = self.next_base_fee(self._last_block)
+            if int(block.blockheader.base_fee) != expected_base_fee:
+                logger.warning('Invalid base fee for block #%s: expected %s got %s',
+                               block.block_number, expected_base_fee,
+                               block.blockheader.base_fee)
+                return False
+
+        # Processing Rest of the Transaction
+        free_txs = 0
+        for index, proto_tx in enumerate(block.transactions):
+            if index > 0 and not allows_duplicate_coinbase(block.block_number):
+                if proto_tx.WhichOneof('transactionType') == 'coinbase':
+                    logger.warning("Multiple coinbase transaction found")
+                    return False
+
+            try:
+                tx = Transaction.from_pbdata(proto_tx)
+                if not self.update_state_container(tx, state_container):
+                    return False
+
+                if not tx.validate_all(state_container):
+                    return False
+                if not self.transaction_meets_base_fee(block, tx):
+                    logger.warning('Base fee not met for tx %s: fee %s size %s base_fee %s',
+                                   bin2hstr(tx.txhash), tx.fee, tx.size,
+                                   block.blockheader.base_fee)
+                    return False
+
+                if index > 0 and not self.transaction_pays_base_fee(block, tx):
+                    # Zero-fee block space is capped: a proposer must not be able
+                    # to fill a block with free transactions and crowd out the
+                    # ones that pay. Coinbase is never charged.
+                    free_txs += 1
+                    if free_txs > self.free_tx_budget(block.block_number):
+                        logger.warning('Block #%s carries more than %d zero-fee '
+                                       'transactions', block.block_number,
+                                       self.free_tx_budget(block.block_number))
+                        return False
+
+                if not tx.apply(self._state, state_container):
+                    logger.warning('Transaction %s failed to apply', bin2hstr(tx.txhash))
+                    return False
+            except Exception as exc:
+                # A malformed transaction must never escape as an exception:
+                # the caller aborts the block and the state is discarded.
+                logger.error('Transaction %s raised while applying block #%s: %s',
+                             bin2hstr(getattr(proto_tx, 'transaction_hash', b'')),
+                             block.block_number, exc)
+                logger.exception(exc)
+                return False
+
+        # Slashing burns stake and the coinbase mints the block reward. Both
+        # change the supply, so accumulate them on the container and write the
+        # counter once: a per-transaction read-modify-write would not see the
+        # pending writes of earlier transactions in the same batch.
+        coinbase_tx_obj = Transaction.from_pbdata(block.transactions[0])
+        fee_reward = sum(Transaction.from_pbdata(tx).fee for tx in block.transactions[1:])
+        state_container.total_supply_delta = (
+            int(getattr(state_container, 'total_supply_delta', 0))
+            + int(coinbase_tx_obj.amount) - int(fee_reward))
+        supply_delta = int(getattr(state_container, 'total_supply_delta', 0))
+        if supply_delta:
+            supply = int(self._state.total_coin_supply) + supply_delta
+            if supply < 0:
+                # A negative supply is an accounting bug or a transaction that
+                # minted value it never held. Clamping it to zero hides the
+                # error and commits a counter nobody can reconcile, so fail the
+                # block. Gated: nodes on the old rule must still agree on
+                # pre-activation history.
+                if block.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
+                    logger.error('Supply would go negative at block #%s (%s)',
+                                 block.block_number, supply)
+                    return False
+                logger.warning('Clamping negative supply at block #%s (%s)',
+                               block.block_number, supply)
+                supply = 0
+            self._state._db.put_raw(b'total_coin_supply', supply.to_bytes(8, 'big'), batch)
+
+        # This should be done before put_addresses_state & paginated_tx_hash
+        # as it make changes on the balance and add more txn hash that needed
+        # to be added
+        VoteStats.put_all(self._state, state_container)
+
+        if self._state_tree is None:
+            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+        self._state_tree.set_batch(batch)
+        self._state_tree.begin()
+        for address, account in state_container.addresses_state.items():
+            if is_committed_address(address):
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+        self._commit_validator_registry(state_container)
+        self._commit_delegation_book(state_container)
+        self._commit_timelock_set(state_container)
+        self._commit_policy(state_container)
+        computed_root = self._state_tree.root
+        if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
+            self._state_tree.rollback()
+            logger.warning('State root mismatch for block #%s: expected %s got %s',
+                           block.block_number, bin2hstr(block.blockheader.state_root),
+                           bin2hstr(computed_root))
+            return False
+        self._state_tree.commit()
+        self._state._db.put_raw(b'state_root', computed_root, batch)
+        self._state.put_validator_registry(state_container.validator_registry, batch)
+        self._state.put_delegation_book(state_container.delegation_book, batch)
+        self._state.put_timelock_set(state_container.timelock_set, batch)
+        self._state.put_policy(state_container.policy_record, batch)
+        state_container.paginated_tx_hash.put_paginated_data(batch)
+
+        state_container.paginated_lattice_pk.put_paginated_data(batch)
+
+        state_container.paginated_multisig_address.put_paginated_data(batch)
+
+        state_container.paginated_multi_sig_spend.put_paginated_data(batch)
+
+        state_container.paginated_inbox_message.put_paginated_data(batch)
+
+        # TODO: Add Key value storage to lattice pk
+        state_container.tokens.put(batch)
+        # This is needed to show list of tokens owned by an address on Web Wallet
+        state_container.paginated_tokens_hash.put_paginated_data(batch)
+
+        state_container.slaves.put(batch)
+        # This is to retrieve the list of slaves of any particular address
+        # Could be removed if not needed
+        state_container.paginated_slaves_hash.put_paginated_data(batch)
+
+        state_container.lattice_pk.put(batch)
+
+        state_container.paginated_bitfield.put_addresses_bitfield(batch)
+
+
+        AddressState.put_addresses_state(self._state, state_container.addresses_state, batch)
+
+        return True
+
+    def compute_block_state_root(self, block: Block):
+        """Apply a candidate block on a throwaway batch and return its state root."""
+        batch = self._state.batch
+        state_container = self.new_state_container(set(), block.block_number, True, batch,
+                                                   parent_headerhash=block.prev_headerhash)
+        if state_container is None:
+            return None
+        for proto_tx in block.transactions:
+            tx = Transaction.from_pbdata(proto_tx)
+            if not self.update_state_container(tx, state_container):
+                return None
+            if not tx.validate_all(state_container):
+                return None
+            if not tx.apply(self._state, state_container):
+                logger.error('[compute_block_state_root] Transaction failed to apply')
+                return None
+
+        return self.compute_state_root_from_container(block, state_container)
+
+    def compute_state_root_from_container(self, block: Block, state_container,
+                                          batch=None) -> bytes:
+        if self._state_tree is None:
+            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+        if batch is None:
+            batch = self._state.batch
+        self._state_tree.set_batch(batch)
+        self._state_tree.begin()
+        for address, account in state_container.addresses_state.items():
+            if is_committed_address(address):
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+        self._commit_validator_registry(state_container)
+        self._commit_delegation_book(state_container)
+        self._commit_timelock_set(state_container)
+        root = self._state_tree.root
+        self._state_tree.rollback()
+        return root
+
+    def revert_state_changes(self, block, batch) -> bool:
+        address_set = set()
+
+        coinbase_tx = Transaction.from_pbdata(block.transactions[0])
+        coinbase_tx.set_affected_address(address_set)
+        state_container = self.new_state_container(address_set,
+                                                   block.block_number,
+                                                   True,
+                                                   batch,
+                                                   parent_headerhash=block.prev_headerhash)
+        if state_container is None:
+            return False
+
+        # Processing Rest of the Transaction
+        len_transactions = len(block.transactions)
+        for tx_idx in range(len_transactions - 1, 0, -1):
+            tx = Transaction.from_pbdata(block.transactions[tx_idx])
+            if not self.update_state_container(tx, state_container):
+                logger.warning("Failed to update state_container in fork recovery")
+                return False
+
+            addr_from_pk_state = state_container.addresses_state[tx.addr_from]
+            addr_from_pk = Transaction.get_slave(tx)
+            if addr_from_pk:
+                addr_from_pk_state = state_container.addresses_state[addr_from_pk]
+
+            if tx.type != 'slash' and tx.nonce != addr_from_pk_state.nonce:
+                logger.warning('nonce incorrect while reverting state')
+                logger.warning('subtype: %s', tx.type)
+                logger.warning('%s actual: %s expected: %s', tx.addr_from, tx.nonce, addr_from_pk_state.nonce)
+                return False
+
+            if not is_slhdsa_pk(tx.PK) and \
+                    not state_container.paginated_bitfield.load_bitfield_and_ots_key_reuse(
+                        addr_from_pk_state.address, tx.ots_key):
+                logger.warning('pubkey reuse not detected: invalid tx %s', bin2hstr(tx.txhash))
+                logger.warning('subtype: %s', tx.type)
+                return False
+
+            if not tx.revert(self._state, state_container):
+                return False
+
+        # Undo the block reward mint in the same accumulated counter used by
+        # _apply_state_changes, so a reorg restores the exact prior supply.
+        block_reward_minted = int(coinbase_tx.amount) - sum(
+            Transaction.from_pbdata(tx).fee for tx in block.transactions[1:])
+        state_container.total_supply_delta = (
+            int(getattr(state_container, 'total_supply_delta', 0)) - block_reward_minted)
+        supply_delta = int(getattr(state_container, 'total_supply_delta', 0))
+        if supply_delta:
+            supply = max(0, int(self._state.total_coin_supply) + supply_delta)
+            self._state._db.put_raw(b'total_coin_supply', supply.to_bytes(8, 'big'), batch)
+
+        # Reverting CoinBase Txn
+        coinbase_tx.revert(self._state, state_container)
+
+        # Invalid if slave_key doesnt exists in state
+        for address_slave_pk in state_container.slaves.data:
+            address, slave_pk = address_slave_pk
+            access_type = self.get_slave_pk_access_type(address, slave_pk)
+            if access_type is None:
+                logger.warning("Failed No Access Type Found")
+                return False
+
+        # This should be done before put_addresses_state, paginated_tx_hash &
+        # after vote_txn as it make changes on the balance and add more txn hash that
+        # needed to be removed, as well as total weight is checked before
+        # reverting the multi sig execution.
+        if not VoteStats.revert_all(self._state, state_container):
+            logger.warning("Failed to Revert Vote Stats")
+            return False
+
+        if self._state_tree is None:
+            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+        self._state_tree.set_batch(batch)
+        self._state_tree.begin()
+        for address, account in state_container.addresses_state.items():
+            if is_committed_address(address):
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+        self._commit_validator_registry(state_container)
+        self._commit_delegation_book(state_container)
+        self._commit_timelock_set(state_container)
+        self._commit_policy(state_container)
+        computed_root = self._state_tree.root
+        parent = Block.get_block(self._state, block.prev_headerhash)
+        parent_root = bytes(parent.blockheader.state_root) if parent else None
+        if self.validate_state_root and parent_root and parent_root != computed_root:
+            self._state_tree.rollback()
+            logger.warning('State root mismatch after reverting block #%s: parent %s got %s',
+                           block.block_number, bin2hstr(parent_root), bin2hstr(computed_root))
+            return False
+        self._state_tree.commit()
+        self._state._db.put_raw(b'state_root', computed_root, batch)
+        self._state.put_validator_registry(state_container.validator_registry, batch)
+        self._state.put_delegation_book(state_container.delegation_book, batch)
+        self._state.put_timelock_set(state_container.timelock_set, batch)
+        self._state.put_policy(state_container.policy_record, batch)
+        if not state_container.paginated_tx_hash.put_paginated_data(batch):
+            logger.warning("Failed Revert Addresses Transaction Hashes")
+            return False
+
+        if not state_container.paginated_lattice_pk.put_paginated_data(batch):
+            logger.warning("Failed Revert Addresses Lattice PK Hashes")
+            return False
+
+        # TODO: Put token should delete tokens address map with 0 balance
+        state_container.tokens.put(batch)
+
+        if not state_container.paginated_tokens_hash.put_paginated_data(batch):
+            logger.warning("Failed Revert Tokens Hash")
+            return False
+
+        state_container.slaves.put(batch)
+
+        if not state_container.paginated_slaves_hash.put_paginated_data(batch):
+            logger.warning("Failed Revert Slaves Hash")
+            return False
+
+        state_container.lattice_pk.put(batch)
+
+        if not state_container.paginated_multi_sig_spend.put_paginated_data(batch):
+            logger.warning("Failed Revert Multi Sig Spend")
+            return False
+
+        if not state_container.paginated_inbox_message.put_paginated_data(batch):
+            logger.warning("Failed Revert Inbox Message")
+            return False
+
+        if not state_container.paginated_multisig_address.put_paginated_data(batch):
+            logger.warning("Failed Revert Multi Sig Addresses")
+            return False
+
+        state_container.paginated_bitfield.put_addresses_bitfield(batch)
+
+
+        # All state which records page numbers, must be saved at last
+        AddressState.put_addresses_state(self._state, state_container.addresses_state, batch)
+
+        return True
+
+    def get_state_mainchain(self, addresses_set: set, ignore_addresses_set: set = None) -> [dict, bool]:
+        addresses_state = dict()
+        for address in addresses_set:
+            if ignore_addresses_set is not None:
+                if address in ignore_addresses_set:
+                    continue
+            if OptimizedAddressState.address_is_valid(address) or address == config.dev.coinbase_address:
+                addresses_state[address] = self.get_optimized_address_state(address)
+            elif MultiSigAddressState.address_is_valid(address):
+                multi_sig_address_state = MultiSigAddressState.get_multi_sig_address_state_by_address(self._state._db,
+                                                                                                      address)
+                # A syntactically valid multi-sig address (0x11 prefix, valid checksum) need not
+                # exist in the DB - e.g. a transfer whose addr_to is a crafted nonexistent multi-sig
+                # address. Reject cleanly here instead of dereferencing None on .signatories below
+                # (consistent with the `return None, False` rejections elsewhere in this method).
+                # This lets the transaction fail validation gracefully rather than raising.
+                if multi_sig_address_state is None:
+                    return None, False
+                addresses_state[address] = multi_sig_address_state
+
+                # Load Address State of signatories as it needs to be processed by MultiSigSpend Txn
+                # for inserting txn hash of MultiSigSpend to all signatories
+                for signatory in multi_sig_address_state.signatories:
+                    # Ignore signatore which are in ignore_addresses_set as their address state is already loaded
+                    if ignore_addresses_set is not None:
+                        if signatory in ignore_addresses_set:
+                            continue
+                    if OptimizedAddressState.address_is_valid(signatory):
+                        addresses_state[signatory] = self.get_optimized_address_state(signatory)
+                    elif MultiSigAddressState.address_is_valid(signatory):
+                        addresses_state[signatory] = MultiSigAddressState.get_multi_sig_address_state_by_address(self._state._db,
+                                                                                                                 signatory)
+                    else:
+                        return None, False
+            else:
+                return None, False
+
+        return addresses_state, True
+
+    def get_all_address_state(self) -> list:
+        addresses_state = []
+
+        try:
+            for address, _ in self._state._db.db:
+                if AddressState.address_is_valid(address) or address == config.dev.coinbase_address:
+                    addresses_state.append(self.get_address_state(address).pbdata)
+            return addresses_state
+        except Exception as e:
+            logger.error("Exception in get_all_address_state %s", e)
+
+        return []
+
+    def get_measurement(self,
+                        dev_config: DevConfig,
+                        block_timestamp,
+                        parent_headerhash,
+                        parent_metadata: BlockMetadata):
+        count_headerhashes = len(parent_metadata.last_N_headerhashes)
+
+        if count_headerhashes == 0:
+            return dev_config.block_timing_in_seconds
+        elif count_headerhashes == 1:
+            nth_block = Block.get_block(self._state, parent_headerhash)
+            count_headerhashes += 1
+        else:
+            nth_block = Block.get_block(self._state, parent_metadata.last_N_headerhashes[1])
+
+        nth_block_timestamp = nth_block.timestamp
+        if count_headerhashes < dev_config.N_measurement:
+            nth_block_timestamp -= dev_config.block_timing_in_seconds
+
+        return (block_timestamp - nth_block_timestamp) // count_headerhashes
+
+    # TODO: This will be broken by stateful dev config
+    @functools.lru_cache(maxsize=config.dev.block_timeseries_size + 50)
+    def get_block_datapoint(self, headerhash):
+        block = self.get_block(headerhash)
+        if block is None:
+            return None
+
+        block_metadata = self.get_block_metadata(headerhash)
+        prev_block_metadata = self.get_block_metadata(block.prev_headerhash)
+        prev_block = self.get_block(block.prev_headerhash)
+
+        data_point = qsc_pb2.BlockDataPoint()
+        data_point.number = block.block_number
+        data_point.header_hash = headerhash
+        if prev_block is not None:
+            data_point.header_hash_prev = prev_block.headerhash
+        data_point.timestamp = block.timestamp
+        data_point.time_last = 0
+        data_point.time_movavg = 0
+        data_point.difficulty = uint256_to_string(block_metadata.block_difficulty)
+
+        if prev_block is not None:
+            data_point.time_last = block.timestamp - prev_block.timestamp
+            if prev_block.block_number == 0:
+                data_point.time_last = config.dev.block_timing_in_seconds
+
+            movavg = self.get_measurement(config.dev,
+                                          block.timestamp,
+                                          block.prev_headerhash,
+                                          prev_block_metadata)
+            data_point.time_movavg = movavg
+
+            try:
+                # FIXME: need to consider average difficulty here
+                data_point.hash_power = int(data_point.difficulty) * (config.dev.block_timing_in_seconds / movavg)
+            except ZeroDivisionError:
+                data_point.hash_power = 0
+
+        return data_point
+
+    def get_unused_ots_index2(self, address, start_ots_index=0):
+        """
+        Convenience wrapper for get_unused_ots_index that reads bitfield pages
+        straight from the state DB (no pre-loaded caches).
+
+        Holds the chain lock so the address state and every bitfield page are
+        read as one consistent snapshot: block application (which writes OTS
+        keys) also holds this lock, so the index cannot be observed stale with
+        respect to a block that is being committed concurrently.
+        """
+        with self.lock:
+            return self.get_unused_ots_index(addresses_bitfield=dict(),
+                                             addresses_state=dict(),
+                                             address=address,
+                                             paginated_bitfield=PaginatedBitfield(False, self._state._db),
+                                             start_ots_index=start_ots_index)
+
+    def get_unused_ots_index(self,
+                             addresses_bitfield: dict,
+                             addresses_state: dict,
+                             address,
+                             paginated_bitfield: PaginatedBitfield,
+                             start_ots_index=0):
+        """
+        Finds the unused ots index above the given start_ots_index.
+        """
+        if address not in addresses_state:
+            addresses_state[address] = self.get_optimized_address_state(address)
+
+        address_state = addresses_state[address]
+
+        ots_key_count = (2 ** address_state.height)
+        max_page = ceil(ots_key_count / config.dev.ots_tracking_per_page)
+        if address_state.ots_bitfield_used_page == max_page:
+            return None
+
+        for curr_ots in range(start_ots_index, ots_key_count):
+            page = (curr_ots // config.dev.ots_tracking_per_page) + 1
+            key = paginated_bitfield.generate_bitfield_key(address, page)
+            if key not in addresses_bitfield:
+                addresses_bitfield[key] = paginated_bitfield.get_paginated_data(address, page)
+
+            ots_bitfield = addresses_bitfield[key]
+            index = (curr_ots % config.dev.ots_tracking_per_page) >> 3
+            if ots_bitfield[index][0] < 255:
+                ots_offset = 8 * index + (page - 1) * config.dev.ots_tracking_per_page
+                bitfield = bytearray(ots_bitfield[index])
+                for relative in range(0, 8):
+                    if ((bitfield[0] >> relative) & 1) != 1:
+                        if ots_offset + relative >= start_ots_index:
+                            return ots_offset + relative
+
+        return None

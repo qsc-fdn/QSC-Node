@@ -1,0 +1,20 @@
+# Proof-of-Stake production configuration template.
+# PoS is active from genesis (pure PoS). Finalize the genesis, validator key
+# ceremony and stake deposits before launch; see docs/pos-production.rst.
+
+pos_enabled: true
+pos_signed_activation_height: 0
+pos_block_interval: 60
+
+# Every node receives the public key set.
+pos_validators:
+  - key_id: validator-0
+    address: "Q..."
+    public_key: "<hex>"
+    algorithm: ml_dsa_44
+
+# Only the proposer node sets its own id and secret key file.
+pos_proposer_id: validator-0
+pos_proposer_key: /etc/qsc/pos-proposer.json
+
+tx_signing_domain_enabled: true

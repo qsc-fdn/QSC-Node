@@ -1,0 +1,53 @@
+services:
+  qsc-node:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: qsc-node:latest
+    container_name: qsc-node
+    init: true
+    restart: unless-stopped
+    environment:
+      QSC_NETWORK: ${QSC_NETWORK:-mainnet}
+      QSC_MINING_ADDRESS: ${QSC_MINING_ADDRESS:-}
+      QSC_METRICS_PORT: ${QSC_METRICS_PORT:-9101}
+      QSC_METRICS_BIND: 0.0.0.0
+      QSC_P2P_PQ_REQUIRED: ${QSC_P2P_PQ_REQUIRED:-}
+      QSC_PEER_LIST: ${QSC_PEER_LIST:-}
+      QSC_LOG_JSON: ${QSC_LOG_JSON:-1}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0}
+      QSC_MANIFEST: ${QSC_MANIFEST:-}
+      QSC_MANIFEST_KEYRING: ${QSC_MANIFEST_KEYRING:-}
+      QSC_MANIFEST_THRESHOLD: ${QSC_MANIFEST_THRESHOLD:-}
+      QSC_FINALITY_KEY: ${QSC_FINALITY_KEY:-}
+      QSC_EXTRA_ARGS: ${QSC_EXTRA_ARGS:-}
+    ports:
+      - "19001:19001"
+      - "19009:19009"
+      - "9101:9101"
+    volumes:
+      - qsc-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 512
+    cpus: ${QSC_CPUS:-2.0}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import grpc; from grpc_health.v1 import health_pb2, health_pb2_grpc; c=grpc.insecure_channel('127.0.0.1:19009'); r=health_pb2_grpc.HealthStub(c).Check(health_pb2.HealthCheckRequest(service='qsc.PublicAPI'), timeout=3); assert r.status == health_pb2.HealthCheckResponse.SERVING"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  qsc-data:

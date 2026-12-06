@@ -1,0 +1,114 @@
+.. _finality:
+
+Finality
+========
+
+QSC has two finality paths: threshold-signed network-manifest checkpoints
+(operator cadence) and, as a phase-1 step toward bonded finality, signed
+attestation votes from the manifest keyring.
+
+Attestation votes (phase 1)
+---------------------------
+* The validator set is the manifest keyring (``--manifest-keyring``); the quorum
+  is ``ceil(2N/3)`` distinct valid keys.
+* A validator node runs with ``--finality-key key.json`` (``key_id``,
+  ``algorithm``, ``secret_key``, and ``public_key`` for ML-DSA); the key must
+  match the keyring and the file must be mode ``0600``.
+* Each vote signs
+  ``QSC-FINALITY-VOTE-V1 || chain_id || height || headerhash``, where the chain
+  ID is derived from the genesis block (see :ref:`chain-id`). Binding it
+  prevents replaying votes on another chain. Nodes without a signing key still
+  collect votes.
+* A height becomes final only when the matching mainchain block has quorum; the
+  certificate is persisted in ``<qsc_dir>/finality.json`` and
+  ``ChainManager.set_finalized`` refuses conflicting or unknown blocks.
+* Stake weights are read from the **state root of the voted block**, not the
+  current tip, so later unstaking cannot change an earlier block's quorum.
+* Equivocating keys are excluded immediately and persisted in the finality
+  file; a restart cannot put them back into the quorum.
+* Pending-vote and stake-weight caches are bounded, malformed hashes are
+  rejected, and vote history older than the finalized height (or the 100-block
+  window) is pruned.
+* Signed equivocation evidence is persisted with the finality state and
+  resubmitted automatically after a restart if the stake has not been slashed
+  yet. Repeated votes are deduplicated before signature verification, and
+  malformed vote messages add peer misbehavior points.
+* Votes for heights more than 100 ahead of the local tip are ignored, and votes
+  at/below the current finalized height are dropped.
+* A validator that signs two different hashes at the same height is treated as
+  equivocating: its votes are excluded from that point on. A node only signs a
+  new height, so an ordinary same-height reorg does not cause it to sign two
+  conflicting hashes.
+* Fork recovery refuses to roll back through a finalized height, so a reorg
+  cannot undo an attested checkpoint or quorum vote.
+
+Signed-checkpoint finality
+--------------------------
+
+* A checkpoint binds a height to a block header hash and is signed by the
+  manifest threshold keys.
+* ``ChainManager.finalized_height()`` returns the highest checkpoint height
+  that is present on the local mainchain with the matching hash.
+* ``ChainManager.add_block`` rejects a block at/below a finalized height that
+  conflicts with the finalized block; ``verify_checkpoints`` rejects a
+  mainchain that disagrees with a checkpoint.
+* ``NodeInfo.finalized_height`` exposes it through ``GetNodeState``.
+* ``PublicAPI.GetFinalityCertificate`` returns the finalized height, header
+  hash and state root, optionally for a historical finalized height.
+
+Quorum certificates
+-------------------
+``FinalityManager.certificate(height)`` assembles the votes collected for a
+finalized height into a canonical quorum certificate with
+``qsc.core.finality.build_certificate``:
+
+* signers are de-duplicated by ``key_id`` and sorted, so the encoding is
+  deterministic;
+* ``certificate_bytes`` / ``certificate_size`` / ``certificate_id`` give that
+  encoding, its wire size and a stable digest over it;
+* ``verify_certificate(..., early_exit=True)`` stops as soon as a count or
+  stake quorum is reached instead of checking every signature;
+* every entry still carries one post-quantum signature. Aggregating them into a
+  single succinct proof (EIP-8292-style aggregators, Aerie lattice SNARKs) is
+  roadmap item 7; this encoding is the input that aggregation consumes and it
+  does not change consensus rules.
+
+Limitations
+-----------
+
+* Attestation finality uses a static, permissioned keyring and has no bonds or
+  slashing; a compromised quorum can finalize a conflicting chain. Checkpoint
+  finality remains the fail-stop rule.
+* A node with no checkpoint and no quorum votes has finalized height 0.
+
+Bonded phase 2
+--------------
+``StakeTransaction``/``UnstakeTransaction``/``WithdrawStakeTransaction`` and
+100% equivocation ``SlashTransaction`` add bonded stake, a 14-day unbonding
+period and a 10,000 QRL minimum. When eligible bonded stake exists, the finality
+quorum is two thirds of that stake; otherwise the phase-1 keyring count quorum
+is used. See :ref:`staking`.
+
+Offline validators
+------------------
+
+A validator whose machine is down cannot sign, so counting its bond forever
+would leave the running validators short of two thirds for no reason. From
+height 3500 (``pos.LIVE_SET_ACTIVATION_HEIGHT``) the quorum denominator is the
+set of bonded validators that produced a block inside the last
+``pos.LIVE_WINDOW_BLOCKS`` (288) heights. Liveness is read from the header
+chain -- every node sees the proposer of every block, so every node computes the
+same set -- and a validator that misses the whole window simply stops counting
+until it proposes again.
+
+The full bonded set is still used whenever the live set cannot be trusted: below
+the activation height, when the window is short of blocks, and when fewer than
+two bonded validators are live. So a chain that stalls completely keeps its
+original denominator and resumes normally when the machines come back, and a
+single surviving validator cannot finalize on its own.
+
+The rule buys liveness, not safety under a partition: if the set splits into two
+groups that both keep running and cannot see each other, each side counts only
+its own members and both can finalize a chain. Keep the validator set on one
+network, or accept that a network split is a governance event rather than
+something the protocol resolves.

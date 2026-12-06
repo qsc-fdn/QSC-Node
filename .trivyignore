@@ -1,0 +1,4 @@
+# The final image does not contain setuptools (verified with syft and by
+# importing it inside the image). Trivy reports this from stale lower-layer
+# metadata in the multi-stage build.
+CVE-2025-47273

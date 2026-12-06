@@ -1,0 +1,52 @@
+# QSC production node configuration.
+# Copy to /var/lib/qsc/config.yml and replace the seed placeholders.
+# Keep private API listeners on loopback and terminate TLS in a reverse proxy.
+
+p2p_local_port: 19001
+p2p_public_port: 19001
+peer_list:
+  - "203.0.113.10:19001"   # replace with real seed IPs
+  - "203.0.113.11:19001"
+  - "203.0.113.12:19001"
+enable_peer_discovery: true
+
+# Require post-quantum transport for every peer. Do not enable this until all
+# deployed peers support Falcon-1024 + ML-KEM-1024.
+p2p_pq_enabled: true
+p2p_pq_required: true
+p2p_pq_handshake_timeout: 5.0
+p2p_pq_pins: {}
+
+# Public API is loopback-only; expose it through a TLS reverse proxy.
+public_api_enabled: true
+public_api_host: 127.0.0.1
+public_api_port: 19009
+public_api_tx_push_rate_limit: 20
+public_api_tx_push_rate_limit_window: 60
+public_api_ots_rate_limit: 600
+public_api_ots_rate_limit_window: 60
+
+# Never enable these on a public host unless explicitly required.
+admin_api_enabled: false
+admin_api_host: 127.0.0.1
+admin_api_port: 19008
+mining_api_enabled: false
+mining_api_host: 127.0.0.1
+mining_api_port: 19007
+debug_api_enabled: false
+debug_api_host: 127.0.0.1
+debug_api_port: 52134
+
+grpc_proxy_host: 127.0.0.1
+grpc_proxy_port: 18090
+grpc_proxy_threads: 4
+
+# Keep state-tree history bounded while the node is running.
+state_root_retention_blocks: 1000
+state_prune_interval_blocks: 500
+prune_state_history_on_load: true
+wallet_api_host: 127.0.0.1
+wallet_daemon_host: 127.0.0.1
+
+mining_enabled: false
+mining_address: ""

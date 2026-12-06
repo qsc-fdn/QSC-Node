@@ -1,0 +1,814 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""Static-keyring finality attestations (phase 1).
+
+Validators are the trusted keys in the network-manifest keyring. A validator
+signs ``(height, headerhash)``; when valid votes from at least two thirds of the
+keyring are seen for a mainchain block, its height becomes final. Bonded stake
+and slashing are intentionally out of scope for this phase: the signer set is
+the already-trusted manifest keyring, and votes are advisory attestations that
+are checked against the local chain before finalization.
+"""
+import bisect
+import hashlib
+import json
+import os
+import struct
+import time
+from collections import OrderedDict
+
+from qsc.core import chainid, delegation
+from qsc.core.misc import logger
+from qsc.crypto import slhdsa
+from qsc.core import pos
+from qsc.crypto.misc import address_from_pk
+from qsc.generated import qsclegacy_pb2
+
+DOMAIN = b'QSC-FINALITY-VOTE-V1'
+FINALITY_VOTE_WINDOW = 100
+MAX_PENDING_VOTES = 8192
+MAX_SEEN_VOTES = 8192
+MAX_STAKE_CACHE = 256
+
+
+class FinalityError(Exception):
+    pass
+
+
+def vote_message(chain_id: bytes, height: int, headerhash: bytes) -> bytes:
+    return (DOMAIN + bytes(chain_id) + struct.pack('>Q', int(height)) + bytes(headerhash))
+
+
+def vote_bytes(height: int, headerhash: bytes) -> bytes:
+    """Bytes a vote for ``height`` signs with the chain ID active there."""
+    return vote_message(chainid.signing_chain_id(height), height, headerhash)
+
+
+def quorum_threshold(keyring: dict) -> int:
+    count = len(keyring or {})
+    if count == 0:
+        return 0
+    return max(1, (2 * count + 2) // 3)
+
+
+COMMITTEE_DOMAIN = b'QSC-FINALITY-COMMITTEE-V1'
+COMMITTEE_SLOT_DOMAIN = b'QSC-FINALITY-COMMITTEE-SLOT-V1'
+
+
+def committee_applies(keyring: dict, height: int) -> bool:
+    """Whether ``height`` certifies with a bounded committee rather than the set."""
+    return (int(height) >= int(pos.CERTIFICATE_ACTIVATION_HEIGHT) and
+            len(keyring or {}) > int(pos.CERTIFICATE_COMMITTEE_THRESHOLD))
+
+
+def committee_draws(keyring: dict, weights: dict, height: int, headerhash: bytes,
+                    slots: int = None):
+    """Slots each validator holds in the committee certifying ``(height, hash)``.
+
+    A certificate carries one full signature per signer, so its size is linear
+    in the validator set and every block repeats it. Above
+    ``pos.CERTIFICATE_COMMITTEE_THRESHOLD`` registered validators, the right to
+    certify a height is decided by a deterministic draw of
+    ``pos.CERTIFICATE_COMMITTEE_SIZE`` slots among the bonded validators, seeded
+    by the height and block hash: every node derives the same committee from
+    the same committed state without exchanging anything.
+
+    Draws are weighted by stake and the quorum is counted in slots, so a
+    validator's influence is its stake and nothing else. A count-based sample
+    would be sybil-able: stake split across many minimum-bond keys would take
+    most of the committee while holding a minority of the coin.
+
+    Returns ``{key_id: slots}``, or ``None`` when the whole keyring is eligible
+    and callers must use the unbounded rule.
+    """
+    keyring = keyring or {}
+    if not committee_applies(keyring, height):
+        return None
+    headerhash = bytes(headerhash)
+    if len(headerhash) != 32:
+        raise FinalityError('committee header hash must be 32 bytes')
+    weights = {str(key_id): int(stake) for key_id, stake in (weights or {}).items()
+               if int(stake) > 0 and str(key_id) in keyring}
+    if not weights:
+        return None
+    if slots is None:
+        slots = int(pos.CERTIFICATE_COMMITTEE_SIZE)
+    seed = hashlib.sha256(COMMITTEE_DOMAIN + struct.pack('>Q', int(height)) + headerhash).digest()
+    ordered = sorted(weights)
+    cumulative = []
+    running = 0
+    for key_id in ordered:
+        running += weights[key_id]
+        cumulative.append(running)
+    total = running
+    counts = {}
+    for index in range(int(slots)):
+        draw = int.from_bytes(
+            hashlib.sha256(COMMITTEE_SLOT_DOMAIN + seed + struct.pack('>I', index)).digest(),
+            'big') % total
+        key_id = ordered[bisect.bisect_right(cumulative, draw)]
+        counts[key_id] = counts.get(key_id, 0) + 1
+    return counts
+
+
+def committee_threshold(committee: dict) -> int:
+    """Slots that must sign, out of the slots drawn for this height."""
+    return (2 * sum(int(v) for v in (committee or {}).values()) + 2) // 3
+
+
+def committee_signed(committee: dict, signers) -> int:
+    """Slots covered by ``signers``; ids outside the committee count for none."""
+    return sum(int(committee.get(str(key_id), 0)) for key_id in (signers or ()))
+
+
+def _verify_one(algorithm: str, public_key: bytes, message: bytes, signature: bytes) -> bool:
+    try:
+        if algorithm == 'ed25519':
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(public_key).verify(signature, message)
+            return True
+        if algorithm in slhdsa.SCHEMES:
+            return bool(slhdsa.SCHEMES[algorithm].verify(public_key, message, signature))
+    except Exception:
+        return False
+    return False
+
+
+def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
+                          headerhash: bytes, signature: bytes) -> bool:
+    """Verify a vote signature against every chain ID valid at ``height``.
+
+    Only the derived ID is accepted once the chain-ID fork height is reached;
+    the legacy constant is still accepted for pre-fork history.
+    """
+    for chain_id in chainid.verification_chain_ids(height):
+        if _verify_one(algorithm, bytes(public_key),
+                       vote_message(chain_id, height, headerhash),
+                       bytes(signature)):
+            return True
+    return False
+
+
+def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict) -> bool:
+    if len(bytes(vote.headerhash)) != 32 or not vote.signature:
+        return False
+    entry = (keyring or {}).get(vote.key_id)
+    if not isinstance(entry, dict):
+        return False
+    if entry.get('algorithm') != vote.algorithm:
+        return False
+    try:
+        public_key = bytes.fromhex(entry.get('public_key', ''))
+    except (TypeError, ValueError):
+        return False
+    return verify_vote_signature(public_key, vote.algorithm, vote.height,
+                                 vote.headerhash, vote.signature)
+
+
+def make_vote(key_id: str, algorithm: str, secret_key: bytes, height: int, headerhash: bytes):
+    message = vote_bytes(height, headerhash)
+    if algorithm == 'ed25519':
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        signature = Ed25519PrivateKey.from_private_bytes(bytes(secret_key)).sign(message)
+    elif algorithm in slhdsa.SCHEMES:
+        signature = bytes(slhdsa.SCHEMES[algorithm].sign(bytes(secret_key), message))
+    else:
+        raise FinalityError('unsupported algorithm: %s' % algorithm)
+    return qsclegacy_pb2.FinalityVote(height=int(height),
+                                      headerhash=bytes(headerhash),
+                                      key_id=key_id,
+                                      algorithm=algorithm,
+                                      signature=bytes(signature),
+                                      timestamp=int(time.time()))
+
+
+CERTIFICATE_DOMAIN = b'QSC-FINALITY-CERT-V1'
+MAX_CERTIFICATE_SIGNERS = 4096
+
+
+def _signer_bytes(entry: dict) -> bytes:
+    key_id = str(entry.get('key_id', '')).encode()
+    algorithm = str(entry.get('algorithm', '')).encode()
+    signature = bytes(entry.get('signature', b''))
+    return (struct.pack('>H', len(key_id)) + key_id +
+            struct.pack('>B', len(algorithm)) + algorithm +
+            struct.pack('>I', len(signature)) + signature)
+
+
+def certificate_bytes(cert: dict) -> bytes:
+    """Canonical encoding of a quorum certificate: sorted signers, no padding."""
+    signers = sorted(cert.get('signers') or [], key=lambda entry: str(entry.get('key_id', '')))
+    body = (CERTIFICATE_DOMAIN + struct.pack('>Q', int(cert['height'])) +
+            bytes(cert['headerhash']) + struct.pack('>I', len(signers)))
+    for entry in signers:
+        body += _signer_bytes(entry)
+    return body
+
+
+def encode_certificate(cert: dict) -> bytes:
+    """Wire form of a certificate, as committed in a block header."""
+    return certificate_bytes(cert)
+
+
+def decode_certificate(raw: bytes):
+    """Parse the header form of a certificate, or return ``None``.
+
+    Strict: a trailing byte, a bad length or a missing domain tag is a
+    malformed certificate, not something to be repaired.
+    """
+    try:
+        raw = bytes(raw)
+    except (TypeError, ValueError):
+        return None
+    if not raw.startswith(CERTIFICATE_DOMAIN):
+        return None
+    offset = len(CERTIFICATE_DOMAIN)
+
+    def take(size):
+        nonlocal offset
+        if offset + size > len(raw):
+            raise ValueError('truncated certificate')
+        chunk = raw[offset:offset + size]
+        offset += size
+        return chunk
+
+    try:
+        height = struct.unpack('>Q', take(8))[0]
+        headerhash = take(32)
+        count = struct.unpack('>I', take(4))[0]
+        if count == 0 or count > MAX_CERTIFICATE_SIGNERS:
+            return None
+        signers = []
+        for _ in range(count):
+            key_id = take(struct.unpack('>H', take(2))[0]).decode('utf-8')
+            algorithm = take(struct.unpack('>B', take(1))[0]).decode('utf-8')
+            signature = take(struct.unpack('>I', take(4))[0])
+            signers.append({'key_id': key_id, 'algorithm': algorithm,
+                            'signature': signature})
+    except (ValueError, struct.error, UnicodeDecodeError):
+        return None
+    if offset != len(raw):
+        return None
+    return {'height': int(height), 'headerhash': bytes(headerhash), 'signers': signers}
+
+
+def certificate_size(cert: dict) -> int:
+    """Wire size of the certificate in bytes."""
+    return len(certificate_bytes(cert))
+
+
+def certificate_id(cert: dict) -> str:
+    """Stable digest over the canonical encoding."""
+    return hashlib.sha256(certificate_bytes(cert)).hexdigest()
+
+
+def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
+                      verify: bool = True, committee: dict = None) -> dict:
+    """Collect valid votes for ``(height, headerhash)`` into a certificate."""
+    height = int(height)
+    headerhash = bytes(headerhash)
+    if len(headerhash) != 32:
+        raise FinalityError('certificate header hash must be 32 bytes')
+    eligible = committee if committee is not None else keyring
+
+    signers = {}
+    for vote in votes:
+        if int(getattr(vote, 'height', -1)) != height:
+            continue
+        if bytes(getattr(vote, 'headerhash', b'')) != headerhash:
+            continue
+        key_id = str(getattr(vote, 'key_id', ''))
+        entry = (keyring or {}).get(key_id)
+        if not isinstance(entry, dict) or entry.get('algorithm') != vote.algorithm:
+            continue
+        # A vote from outside the committee is a valid vote that does not belong
+        # in this certificate: including it would grow the block for nothing.
+        if committee is not None and key_id not in eligible:
+            continue
+        if key_id in signers:
+            continue
+        if verify:
+            try:
+                public_key = bytes.fromhex(entry.get('public_key', ''))
+            except (TypeError, ValueError):
+                continue
+            if not verify_vote_signature(public_key, vote.algorithm, height, headerhash,
+                                         bytes(vote.signature)):
+                continue
+        signers[key_id] = {'key_id': key_id,
+                           'algorithm': str(vote.algorithm),
+                           'signature': bytes(vote.signature)}
+        if len(signers) >= MAX_CERTIFICATE_SIGNERS:
+            break
+
+    if not signers:
+        raise FinalityError('certificate has no valid signers')
+    return {'height': height, 'headerhash': headerhash,
+            'signers': [signers[key_id] for key_id in sorted(signers)]}
+
+
+def _quorum_reached(signer_count: int, signed_stake: int, threshold: int,
+                    need_stake: int) -> bool:
+    if need_stake:
+        return signed_stake >= need_stake
+    return signer_count >= int(threshold)
+
+
+def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
+                       threshold: int = None, early_exit: bool = False,
+                       committee: dict = None) -> bool:
+    """Verify a quorum certificate.
+
+    By default every signer is checked. ``early_exit=True`` stops once a count
+    or stake quorum is reached, which is only safe for locally built
+    certificates: a certificate carrying invalid signatures after the quorum
+    would otherwise verify.
+    """
+    try:
+        height = int(cert['height'])
+        headerhash = bytes(cert['headerhash'])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if len(headerhash) != 32:
+        return False
+
+    keyring = keyring or {}
+    signers = cert.get('signers') or []
+    if not signers or len(signers) > MAX_CERTIFICATE_SIGNERS:
+        return False
+
+    weights = {str(k): int(v) for k, v in (stake_weights or {}).items() if int(v) > 0}
+    need_stake = (2 * sum(weights.values()) + 2) // 3 if weights else 0
+    slots = dict(committee) if committee is not None else None
+    if slots is not None:
+        # The committee is already a stake-weighted sample, so its votes are
+        # counted in drawn slots: a head count would let a validator split its
+        # stake across many keys and outvote its real weight.
+        weights = {}
+        need_stake = 0
+        threshold = committee_threshold(slots)
+    elif threshold is None:
+        threshold = quorum_threshold(keyring)
+
+    def reached():
+        if slots is not None:
+            return signed_slots >= threshold
+        return _quorum_reached(signed, signed_stake, threshold, need_stake)
+
+    signed = 0
+    signed_stake = 0
+    signed_slots = 0
+    seen = set()
+    for entry in sorted(signers, key=lambda item: str(item.get('key_id', ''))):
+        key_id = str(entry.get('key_id', ''))
+        if not key_id or key_id in seen:
+            continue
+        seen.add(key_id)
+        if slots is not None and key_id not in slots:
+            # Only the committee may certify this height; an extra signature is
+            # a certificate that does not follow the rule, not a bonus vote.
+            return False
+        known = keyring.get(key_id)
+        if not isinstance(known, dict) or known.get('algorithm') != entry.get('algorithm'):
+            return False
+        try:
+            public_key = bytes.fromhex(known.get('public_key', ''))
+        except (TypeError, ValueError):
+            return False
+        if not verify_vote_signature(public_key, entry['algorithm'], height, headerhash,
+                                     bytes(entry.get('signature', b''))):
+            return False
+        signed += 1
+        signed_stake += weights.get(key_id, 0)
+        if slots is not None:
+            signed_slots += int(slots.get(key_id, 0))
+        if early_exit and reached():
+            return True
+    return reached()
+
+
+def load_finality_key(path: str, keyring: dict) -> dict:
+    """Load a local signing key and check it against the manifest keyring."""
+    if os.stat(path).st_mode & 0o077:
+        raise FinalityError('finality key file must not be readable by group/others')
+    with open(path) as key_file:
+        data = json.load(key_file)
+    key_id = data.get('key_id')
+    algorithm = data.get('algorithm')
+    if not isinstance(key_id, str) or not key_id:
+        raise FinalityError('finality key_id is required')
+    if algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+        raise FinalityError('unsupported finality algorithm: %r' % (algorithm,))
+    try:
+        secret_key = bytes.fromhex(data.get('secret_key', ''))
+    except (TypeError, ValueError):
+        raise FinalityError('finality secret_key must be hex')
+    entry = (keyring or {}).get(key_id)
+    if not isinstance(entry, dict) or entry.get('algorithm') != algorithm:
+        raise FinalityError('finality key %s is not in the manifest keyring' % key_id)
+    try:
+        expected_public = bytes.fromhex(entry.get('public_key', ''))
+    except (TypeError, ValueError):
+        raise FinalityError('invalid manifest public key for %s' % key_id)
+
+    if algorithm == 'ed25519':
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        public_key = Ed25519PrivateKey.from_private_bytes(secret_key).public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw)
+    elif algorithm.startswith('ml_dsa'):
+        try:
+            public_key = bytes.fromhex(data.get('public_key', ''))
+        except (TypeError, ValueError):
+            raise FinalityError('ML-DSA finality keys need public_key')
+    else:
+        public_key = secret_key[64:]
+
+    if public_key != expected_public:
+        raise FinalityError('finality key does not match the manifest public key')
+    return {'key_id': key_id, 'algorithm': algorithm, 'secret_key': secret_key}
+
+
+class FinalityManager:
+    """Collect finality votes and persist the finalized height through the chain."""
+
+    def __init__(self, chain_manager, keyring: dict, key: dict = None):
+        self._chain_manager = chain_manager
+        registry_keyring = self._registry_keyring(chain_manager)
+        # An on-chain keyring is an open membership set, so finality there must
+        # be weighted by bonded stake. A keyring supplied by the signed network
+        # manifest is a closed, locally-trusted trust anchor; it may use the
+        # documented phase-1 head-count quorum until staking is live.
+        self._uses_registry_keyring = bool(registry_keyring)
+        self._keyring = registry_keyring or dict(keyring or {})
+        self._threshold = quorum_threshold(self._keyring)
+        self._votes = OrderedDict()
+        self._stake_weights_cache = OrderedDict()
+        # The live set costs one scan of the liveness window per height, and a
+        # height is retried on every vote that arrives for it.
+        self._live_weights_cache = OrderedDict()
+        self._first_vote = {}
+        self._first_vote_obj = {}
+        self._seen_votes = OrderedDict()
+        self._equivocated = set(getattr(chain_manager, 'get_equivocated_keys', lambda: set())())
+        self._on_equivocation = None
+        self._pos_state = pos.PoSState()
+        # Whether attestations drive finalization follows the on-chain registry,
+        # not local configuration: two nodes must not apply different finality
+        # rules to the same votes.
+        self._pos_enabled = self._uses_registry_keyring
+        self._key = key
+        self._broadcast = None
+        self._last_voted = None
+        self._last_voted_height = 0
+
+    @property
+    def threshold(self):
+        return self._threshold
+
+    @staticmethod
+    def _registry_keyring(chain_manager, height=None) -> dict:
+        """Build the signer keyring from the on-chain validator registry."""
+        try:
+            if height is None:
+                registry = chain_manager.get_validator_registry()
+            else:
+                registry = chain_manager.get_validator_registry_at(int(height))
+        except Exception:
+            return {}
+        keyring = {}
+        for entry in registry.entries:
+            if not entry.key_id or not entry.public_key:
+                continue
+            # A slashed key is tombstoned and its votes stop counting.
+            if bool(getattr(entry, 'slashed', False)):
+                continue
+            # Registry entries are unique by key_id, but a malformed or legacy
+            # registry must not let a later entry shadow an earlier signer.
+            if str(entry.key_id) in keyring:
+                continue
+            keyring[str(entry.key_id)] = {
+                'algorithm': str(entry.algorithm),
+                'public_key': bytes(entry.public_key).hex(),
+            }
+        return keyring
+
+    def _keyring_at(self, height) -> dict:
+        """Signer keyring as of ``height``'s committed state (on-chain registry)."""
+        return self._registry_keyring(self._chain_manager, height) or self._keyring
+
+    def _registry_keyring_for_parent(self, parent_hash: bytes) -> dict:
+        """Signer keyring committed by a specific parent block (fork-aware)."""
+        try:
+            registry = self._chain_manager.get_validator_registry_at_hash(bytes(parent_hash))
+        except Exception:
+            return {}
+        keyring = {}
+        for entry in registry.entries:
+            if not entry.key_id or not entry.public_key:
+                continue
+            if bool(getattr(entry, 'slashed', False)):
+                continue
+            if str(entry.key_id) in keyring:
+                continue
+            keyring[str(entry.key_id)] = {
+                'algorithm': str(entry.algorithm),
+                'public_key': bytes(entry.public_key).hex(),
+            }
+        return keyring
+
+    @property
+    def pos_state(self):
+        return self._pos_state
+
+    def set_key(self, key: dict):
+        self._key = key
+        self._last_voted = None
+
+    def set_broadcast(self, func):
+        self._broadcast = func
+
+    def set_on_equivocation(self, func):
+        self._on_equivocation = func
+
+    def on_vote(self, vote: qsclegacy_pb2.FinalityVote) -> bool:
+        """Accept a finality vote and return whether it was new and valid.
+
+        The return value is an *acceptance* signal (used by the P2P layer to
+        decide whether to gossip the vote onward), not a finalization signal.
+        Finalization is applied as a side effect via ``_try_finalize``.
+        """
+        if not self._keyring or self._threshold == 0:
+            return False
+        height = int(vote.height)
+        keyring = self._keyring_at(max(0, height - 1))
+        if not keyring:
+            return False
+        headerhash = bytes(vote.headerhash)
+        identity_digest = hashlib.sha256(
+            struct.pack('>Q', height) + vote.key_id.encode() +
+            headerhash + bytes(vote.signature)).digest()
+        identity = (height, identity_digest)
+        if identity in self._seen_votes:
+            return False
+        self._seen_votes[identity] = True
+        while len(self._seen_votes) > MAX_SEEN_VOTES:
+            self._seen_votes.popitem(last=False)
+        if height > self._chain_manager.height + FINALITY_VOTE_WINDOW:
+            return False
+        if height <= self._chain_manager.finalized_height():
+            return False
+        if vote.key_id in self._equivocated:
+            return False
+        if not verify_vote(vote, keyring):
+            logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
+            return False
+        self._prune_vote_history()
+        first = self._first_vote.setdefault((height, vote.key_id), headerhash)
+        if first != headerhash:
+            self._equivocated.add(vote.key_id)
+            if hasattr(self._chain_manager, 'record_equivocation'):
+                self._chain_manager.record_equivocation(vote.key_id)
+            for signers in self._votes.values():
+                signers.discard(vote.key_id)
+            logger.error('Validator %s equivocated at #%d; ignoring its votes',
+                         vote.key_id, height)
+            first_vote = self._first_vote_obj.get((height, vote.key_id))
+            if first_vote is not None and hasattr(self._chain_manager, 'record_slash_evidence'):
+                self._chain_manager.record_slash_evidence(first_vote, vote)
+            if self._on_equivocation is not None and first_vote is not None:
+                try:
+                    self._on_equivocation(first_vote, vote)
+                except Exception as exc:
+                    logger.warning('Could not submit slashing evidence: %s', exc)
+            return False
+        self._first_vote_obj.setdefault((height, vote.key_id), vote)
+        if self._pos_enabled or self._registry_keyring(self._chain_manager):
+            entry = keyring.get(vote.key_id, {})
+            chain_id = chainid.signing_chain_id(height)
+            try:
+                public_key = bytes.fromhex(entry.get('public_key', ''))
+                algorithm = entry.get('algorithm', '')
+                weights = self._stake_weights(height)
+                validator = pos.Validator(vote.key_id, address_from_pk(public_key),
+                                          weights.get(vote.key_id, 0))
+                self._pos_state.add_attestation(validator, height, headerhash,
+                                                bytes(vote.signature), public_key,
+                                                algorithm, chain_id, skip_verify=True)
+                self._pos_state.attempt_justify(
+                    {key_id: pos.Validator(key_id, address_from_pk(bytes.fromhex(e['public_key'])),
+                                           weights.get(key_id, 0))
+                     for key_id, e in keyring.items()
+                     if weights.get(key_id, 0) >= int(pos.MIN_STAKE)},
+                    chain_id)
+                finalized = self._pos_state.finalized
+                if finalized[0] > self._chain_manager.finalized_height():
+                    self._chain_manager.set_finalized(finalized[0], finalized[1])
+            except Exception as exc:
+                logger.debug('PoS attestation ignored: %s', exc)
+        vote_key = (height, headerhash)
+        if vote_key not in self._votes:
+            while len(self._votes) >= MAX_PENDING_VOTES:
+                self._votes.popitem(last=False)
+            self._votes[vote_key] = set()
+        self._votes[vote_key].add(vote.key_id)
+        self._try_finalize(height, headerhash)
+        return True
+
+    def certificate(self, height: int = None, headerhash: bytes = None) -> dict:
+        """Build a quorum certificate for a finalized height from collected votes."""
+        if height is None:
+            height = self._chain_manager.finalized_height()
+        height = int(height)
+        if height <= 0:
+            return None
+        if headerhash is None:
+            block = self._chain_manager.get_block_by_number(height)
+            if block is None:
+                return None
+            headerhash = bytes(block.headerhash)
+        votes = [vote for (vote_height, _), vote in self._first_vote_obj.items()
+                 if vote_height == height]
+        if not votes:
+            return None
+        try:
+            keyring = self._keyring_at(max(0, height - 1))
+            committee = None
+            block = self._chain_manager.get_block_by_number(height)
+            if block is not None:
+                committee = self._committee_for(block, height, headerhash)
+            return build_certificate(height, headerhash, votes, keyring,
+                                     committee=committee)
+        except FinalityError:
+            return None
+
+    def note_block(self, block):
+        if block is None or not self._votes:
+            return False
+        return self._try_finalize(block.block_number, bytes(block.headerhash))
+
+    def vote_tip(self, block):
+        if self._key is None or block is None:
+            return None
+        if block.block_number <= self._last_voted_height:
+            return None
+        vote = make_vote(self._key['key_id'], self._key['algorithm'],
+                         self._key['secret_key'], block.block_number, block.headerhash)
+        self._last_voted = (block.block_number, bytes(block.headerhash))
+        self._last_voted_height = block.block_number
+        self.on_vote(vote)
+        if self._broadcast is not None:
+            self._broadcast(vote)
+        return vote
+
+    def _prune_vote_history(self):
+        # Keep first votes for everything above the finalized height: pruning
+        # inside the un-finalized window destroys the evidence needed to punish
+        # an equivocation that was only seen once.
+        cutoff = int(self._chain_manager.finalized_height())
+        for key in list(self._first_vote):
+            if key[0] <= cutoff:
+                self._first_vote.pop(key, None)
+                self._first_vote_obj.pop(key, None)
+        for key in list(self._votes):
+            if key[0] <= cutoff:
+                self._votes.pop(key, None)
+        for key in list(self._seen_votes):
+            if key[0] <= cutoff:
+                self._seen_votes.pop(key, None)
+        # A stalled finality must not turn the equivocation record into an
+        # unbounded memory leak; drop the oldest entries beyond the cap.
+        while len(self._first_vote) > MAX_SEEN_VOTES:
+            oldest = next(iter(self._first_vote))
+            self._first_vote.pop(oldest, None)
+            self._first_vote_obj.pop(oldest, None)
+
+    def _stake_weights(self, height: int, state_root: bytes = b''):
+        cache_key = (height, bytes(state_root))
+        if cache_key in self._stake_weights_cache:
+            return self._stake_weights_cache[cache_key]
+        weights = {}
+        keyring = self._keyring_at(max(0, int(height) - 1))
+        # Delegated stake counts toward the finality threshold exactly as it
+        # counts toward the proposer draw; before the delegation activation the
+        # book is empty and the weights are the pre-delegation ones.
+        delegated = {}
+        try:
+            delegated = delegation.delegated_totals(
+                self._chain_manager.get_delegation_book_at(height))
+        except Exception:
+            delegated = {}
+        for key_id, entry in keyring.items():
+            try:
+                address = address_from_pk(bytes.fromhex(entry.get('public_key', '')))
+                staked = self._chain_manager.get_staked_balance_at(height, address)
+            except Exception:
+                continue
+            if staked >= int(pos.MIN_STAKE):
+                weights[key_id] = staked + int(delegated.get(address, 0))
+        self._stake_weights_cache[cache_key] = weights
+        while len(self._stake_weights_cache) > MAX_STAKE_CACHE:
+            self._stake_weights_cache.popitem(last=False)
+        return weights
+
+    def _live_weights(self, height: int, weights: dict):
+        cache_key = int(height)
+        if cache_key in self._live_weights_cache:
+            return self._live_weights_cache[cache_key]
+        live = pos.live_stake_weights(self._chain_manager, cache_key, weights)
+        self._live_weights_cache[cache_key] = live
+        while len(self._live_weights_cache) > 8:
+            self._live_weights_cache.popitem(last=False)
+        return live
+
+    def _committee_for(self, block, height: int, headerhash: bytes):
+        """Committee for a block, derived exactly as certificate validation does.
+
+        Delegated to the chain manager so the two paths cannot drift: they read
+        the same committed registry and stake snapshot through one function.
+        """
+        derive = getattr(self._chain_manager, 'finality_committee', None)
+        if derive is None:
+            return None
+        try:
+            return derive(bytes(block.prev_headerhash), int(height), bytes(headerhash))
+        except Exception as exc:
+            logger.warning('Could not derive the finality committee for #%s: %s',
+                           height, exc)
+            return None
+
+    def _try_finalize(self, height: int, headerhash: bytes) -> bool:
+        signers = self._votes.get((height, headerhash), set())
+        block = self._chain_manager.get_block_by_number(height)
+        if block is None or bytes(block.headerhash) != headerhash:
+            return False
+        # Votes for a block are weighted by the validator set committed by that
+        # block's own parent, which is what a fork-aware node must use.
+        keyring = (self._registry_keyring_for_parent(block.prev_headerhash)
+                   or self._keyring_at(max(0, int(height) - 1)))
+        threshold = quorum_threshold(keyring)
+        committee = self._committee_for(block, height, headerhash)
+        if committee is not None:
+            # Above the committee threshold only the sampled set decides, and it
+            # must be the same sample a certificate is verified against: both
+            # come from ChainManager.finality_committee for this reason.
+            signed_slots = committee_signed(committee, signers)
+            if signed_slots < committee_threshold(committee):
+                return False
+            logger.info('Finalizing #%s with %d/%d committee slots of %d validators',
+                        height, signed_slots, sum(committee.values()), len(keyring))
+            if not self._chain_manager.set_finalized(height, headerhash):
+                return False
+            for key in list(self._votes):
+                if key[0] < height:
+                    del self._votes[key]
+            return True
+        weights = self._stake_weights(height, block.blockheader.state_root)
+        total_stake = sum(weights.values())
+        if total_stake > 0:
+            signed_stake = sum(weights.get(signer, 0) for signer in signers)
+            if signed_stake < (2 * total_stake + 2) // 3:
+                # Short of the full bonded set: validators whose machine is
+                # down stop counting once they have missed the whole liveness
+                # window, so the running validators can still finalize without
+                # them (pos.live_stake_weights).
+                live_weights = self._live_weights(height, weights)
+                if live_weights is None:
+                    return False
+                live_stake = sum(live_weights.values())
+                signed_live = sum(live_weights.get(signer, 0) for signer in signers)
+                if signed_live < (2 * live_stake + 2) // 3:
+                    return False
+                # Safety floor. The live set may only relax the *denominator* so
+                # that running validators can still finalize; it must never let a
+                # minority of the total bonded stake finalize. Without this a
+                # small cartel could shrink the set by suppressing other
+                # validators' blocks (or by exploiting a stalled proposer) and
+                # then finalize on its own. Votes from validators outside the
+                # live set still count towards this floor, so a partition that
+                # leaves a genuine supermajority voting is unaffected.
+                if signed_stake * 3 <= total_stake:
+                    logger.warning('Refusing to finalize #%s on the live set: %d of %d '
+                                   'bonded stake signed (needs more than one third)',
+                                   height, signed_stake, total_stake)
+                    return False
+                logger.info('Finalizing #%s against the live set: %d of %d bonded '
+                            'validators active, %d of %d bonded stake signing',
+                            height, len(live_weights), len(weights), signed_stake, total_stake)
+        elif self._uses_registry_keyring:
+            # Registered validators with no bond can never finalize: a count
+            # quorum over an open registry lets unbacked keys take the chain.
+            logger.debug('No bonded stake at #%s; not finalizing', height)
+            return False
+        elif len(signers) < threshold:
+            return False
+        if not self._chain_manager.set_finalized(height, headerhash):
+            return False
+        logger.info('Finalized block #%d %s with %d/%d votes',
+                    height, headerhash.hex(), len(signers), len(keyring))
+        for key in list(self._votes):
+            if key[0] < height:
+                del self._votes[key]
+        return True
