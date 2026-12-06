@@ -86,16 +86,15 @@ about 10 kB at a six-validator keyring and about 160 kB at a full 100-signer
 committee. A header commits the certificate for its parent by hashing
 ``sha256('QSC-POS-CERT-V1' || certificate)`` into the header hash; carrying the
 bytes themselves would mean 160 kB of signatures in every header a node stores
-forever.
+forever, which is why the header has no field for them.
 
 Certificates and the digest split start at the same height
 (``pos.CERTIFICATE_ACTIVATION_HEIGHT`` = ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT``
 = 2), so no chain writes them into a header: the header carries only the
 32-byte digest (``certificate_digest``) and the certificate itself rides in the
-block body (``Block.pos_certificate``). Both forms hash to the same header hash,
-so proposer signatures, header hashes and the chain identity are unaffected, and
-a block that puts the certificate in the header is rejected so each block has
-exactly one encoding.
+block body (``Block.pos_certificate``). The header has no field for the bytes at
+all, so each block has exactly one encoding and dropping the body certificate
+later cannot change a header hash, a proposer signature or the chain identity.
 
 Certificates start at block 2, not block 1, and that is not arbitrary: a
 certificate attests that its own height was finalised, and genesis is never

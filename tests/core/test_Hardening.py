@@ -402,14 +402,14 @@ class TestFinalityCertificate(TestCase):
         self.assertTrue(manager.validate_pos_certificate(
             parent, b'', pos.CERTIFICATE_ACTIVATION_HEIGHT - 1))
 
-    def test_header_hash_commits_to_the_certificate(self):
+    def test_header_hash_commits_to_the_certificate_digest(self):
         header = BlockHeader.create(config.dev, self.HEIGHT, bytes(32),
                                     1_700_000_000, bytes(32), 0, None, None)
         before = header.headerhash
-        header.pbdata.pos_certificate = b'certificate-bytes'
+        header.pbdata.certificate_digest = b'\x07' * 32
         header.update_header_hash(config.dev)
         self.assertNotEqual(before, header.headerhash)
-        header.pbdata.pos_certificate = b''
+        header.pbdata.certificate_digest = b''
         header.update_header_hash(config.dev)
         self.assertEqual(before, header.headerhash)
 

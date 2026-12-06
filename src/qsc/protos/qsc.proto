@@ -1008,32 +1008,23 @@ message BlockHeader {
     uint64 reward_fee = 6;
     bytes merkle_root = 7;
 
-    // PoW leftovers. The round used to ride in extra_nonce and mining_nonce was
-    // never hashed at all; both are gone, see ``round`` below.
-    reserved 8, 9;
+    // PoW leftovers (8, 9): the round used to ride in extra_nonce and
+    // mining_nonce was never hashed at all; both are gone, see ``round`` below.
+    // 13: was ``proposer_algorithm``. 15: was a header copy of the finality
+    // certificate, which now lives only in the block body and is committed here
+    // by ``certificate_digest``.
+    reserved 8, 9, 13, 15;
 
     bytes state_root = 10;
     uint64 base_fee = 11;
     bytes proposer_public_key = 12;
 
-    // Was ``proposer_algorithm``, a string that nothing committed: it is not in
-    // the header hash and not in the proposer's signed message, and the signer's
-    // scheme is already fixed by the validator registry entry for the key that
-    // signed. Removed rather than left as a second source of truth.
-    reserved 13;
-
     bytes proposer_signature = 14;
-    // Quorum certificate for the parent block: the finality votes that made
-    // the parent final, committed by the child so finality is an object in the
-    // chain instead of a node-local opinion. Empty before activation.
-    //
-    // Only blocks before CERTIFICATE_DIGEST_ACTIVATION_HEIGHT carry the
-    // certificate itself. From that height the certificate lives in the block
-    // body (Block.pos_certificate) and the header carries certificate_digest
-    // instead, so the header hash keeps committing the same 32 bytes while the
-    // block header stays small and old certificates can be dropped without
-    // invalidating a header hash.
-    bytes pos_certificate = 15;
+    // Commitment to the parent's quorum certificate: the finality votes that
+    // made the parent final, so finality is an object in the chain instead of a
+    // node-local opinion. The certificate bytes themselves live in the block
+    // body (Block.pos_certificate), which lets a node drop old certificates
+    // without changing a header hash or a proposer signature.
     bytes certificate_digest = 16;
 
     // Header format version, committed in the header hash. A new header shape
