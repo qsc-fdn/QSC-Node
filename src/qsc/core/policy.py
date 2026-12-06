@@ -43,6 +43,11 @@ SCHEME_DISABLED = b'disabled'
 APPROVAL_RULE_KEY = 'rule'
 
 POLICY_MIN_DELAY = 10_000          # blocks; must exceed the operator upgrade window
+# Putting a retired scheme back into service. A retirement cannot be promised to
+# holders and then reversed inside the window they were given, and a key that
+# leaked while the scheme was out of service must not become spendable again
+# without notice, so a re-enable waits four times as long as a retirement.
+POLICY_REENABLE_MIN_DELAY = 4 * POLICY_MIN_DELAY
 MAX_ACTIVE_ENTRIES = 256
 MAX_SCHEDULED_ENTRIES = 64
 MAX_NAME_BYTES = 64
@@ -356,9 +361,25 @@ def verify_approval(public_key: bytes, digest: bytes, signature: bytes) -> bool:
 # --- validation --------------------------------------------------------------
 
 
+def required_delay(namespace: str, changes, record, block_number: int,
+                   min_delay: int = POLICY_MIN_DELAY) -> int:
+    """Minimum delay for this update under the rule already in force.
+
+    Re-enabling a retired scheme is the one change that has to wait longer; every
+    other value, including retiring one, uses the ordinary delay.
+    """
+    if namespace != NS_SIGNATURE_SCHEMES:
+        return min_delay
+    for change in changes:
+        key, value = _pair(change)
+        if bytes(value) == SCHEME_ENABLED and is_scheme_disabled(record, key, block_number):
+            return max(min_delay, POLICY_REENABLE_MIN_DELAY)
+    return min_delay
+
+
 def validate_update(namespace: str, changes, effective_height: int, expiry_height: int,
                     description: str, block_number: int,
-                    min_delay: int = POLICY_MIN_DELAY) -> None:
+                    min_delay: int = POLICY_MIN_DELAY, record=None) -> None:
     """Shape and schedule checks for one update (§3.5, §4.5)."""
     if namespace not in KNOWN_NAMESPACES:
         raise PolicyError('unknown policy namespace %r' % (namespace,))
@@ -388,10 +409,12 @@ def validate_update(namespace: str, changes, effective_height: int, expiry_heigh
     if len(description.encode('utf-8')) > MAX_DESCRIPTION_BYTES:
         raise PolicyError('description longer than %d bytes' % MAX_DESCRIPTION_BYTES)
 
-    if effective_height < block_number + min_delay:
+    delay = (required_delay(namespace, changes, record, block_number, min_delay)
+             if record is not None else min_delay)
+    if effective_height < block_number + delay:
         raise PolicyError(
-            'effective_height %d is closer than POLICY_MIN_DELAY (%d) to block %d'
-            % (effective_height, min_delay, block_number))
+            'effective_height %d is closer than the required delay (%d blocks) to block %d'
+            % (effective_height, delay, block_number))
     if expiry_height and expiry_height < effective_height:
         raise PolicyError('expiry_height must be 0 or >= effective_height')
 
