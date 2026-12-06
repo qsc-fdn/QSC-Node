@@ -54,6 +54,7 @@ from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.LatticeTransaction import LatticeTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
+from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
@@ -473,7 +474,11 @@ class ChainManager:
         with self.lock:
             addresses_set = set()
             tx.set_affected_address(addresses_set)
-            state_container = self.new_state_container(addresses_set, self.height + 1, True, None)
+            # The next block extends the current tip, so its liveness window is
+            # the one ending here.
+            tip = getattr(self._last_block, 'headerhash', b'') if self._last_block else b''
+            state_container = self.new_state_container(addresses_set, self.height + 1, True, None,
+                                                       parent_headerhash=tip)
             if state_container is None:
                 return False
             if not self.update_state_container(tx, state_container):
@@ -534,7 +539,9 @@ class ChainManager:
 
     @staticmethod
     def transaction_meets_base_fee(block, tx) -> bool:
-        if isinstance(tx, (CoinBase, SlashTransaction)):
+        # Slashing and liveness charges carry chain-derivable evidence and a
+        # zero fee by rule, so they are never judged against the base fee.
+        if isinstance(tx, (CoinBase, SlashTransaction, PenalizeLivenessTransaction)):
             return True
         return tx.fee >= int(block.blockheader.base_fee) * tx.size
 
@@ -1649,7 +1656,8 @@ class ChainManager:
                             address_set: set,
                             block_number: int,
                             write_access: bool,
-                            batch) -> Optional[StateContainer]:
+                            batch,
+                            parent_headerhash: bytes = b'') -> Optional[StateContainer]:
         tokens = Indexer(b'token', self._state._db)
         slaves = Indexer(b'slave', self._state._db)
         lattice_pk = Indexer(b'lattice_pk', self._state._db)
@@ -1682,6 +1690,16 @@ class ChainManager:
         if parent_hash is not None and self._state_tree is not None:
             container.stake_lookup = (
                 lambda address: self.get_staked_balance_at_hash(parent_hash, address))
+        # Liveness accounting is defined over a specific chain: the window ends
+        # at the block this one extends. Callers applying a block pass its
+        # prev_headerhash, so a penalty in a side-branch block is judged against
+        # that branch instead of whatever is canonical right now.
+        container.parent_headerhash = bytes(parent_headerhash or b'')
+        if container.parent_headerhash:
+            container.liveness_lookup = (
+                lambda address: pos.missed_proposals(
+                    self, bytes(address), pos.LIVENESS_WINDOW_BLOCKS,
+                    container.parent_headerhash))
         return container
 
     def update_state_container(self,
@@ -1768,7 +1786,8 @@ class ChainManager:
         state_container = self.new_state_container(set(),
                                                    block.block_number,
                                                    True,
-                                                   batch)
+                                                   batch,
+                                                   parent_headerhash=block.prev_headerhash)
         if state_container is None:
             return False
 
@@ -1910,7 +1929,8 @@ class ChainManager:
     def compute_block_state_root(self, block: Block):
         """Apply a candidate block on a throwaway batch and return its state root."""
         batch = self._state.batch
-        state_container = self.new_state_container(set(), block.block_number, True, batch)
+        state_container = self.new_state_container(set(), block.block_number, True, batch,
+                                                   parent_headerhash=block.prev_headerhash)
         if state_container is None:
             return None
         for proto_tx in block.transactions:
@@ -1950,7 +1970,8 @@ class ChainManager:
         state_container = self.new_state_container(address_set,
                                                    block.block_number,
                                                    True,
-                                                   batch)
+                                                   batch,
+                                                   parent_headerhash=block.prev_headerhash)
         if state_container is None:
             return False
 

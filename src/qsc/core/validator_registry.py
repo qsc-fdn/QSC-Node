@@ -152,6 +152,23 @@ def deregistered_height(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> in
     return int(getattr(entry, 'deregistered_height', 0))
 
 
+def last_penalized_height(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> int:
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return 0
+    return int(getattr(entry, 'last_penalized_height', 0))
+
+
+def mark_penalized(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+                   window_end: int) -> bool:
+    """Record that liveness up to ``window_end`` has been settled."""
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return False
+    entry.last_penalized_height = int(window_end)
+    return True
+
+
 def entry_is_active(entry, height: int) -> bool:
     """Whether ``entry`` may propose or sign finality at ``height``."""
     if bool(getattr(entry, 'slashed', False)):

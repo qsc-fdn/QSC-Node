@@ -70,6 +70,29 @@ EXIT_DELAY_BLOCKS = 288
 # a reorg needs no bookkeeping. Penalties that change state must build on this
 # definition, but they are not implemented yet.
 LIVENESS_WINDOW_BLOCKS = 288
+
+# Liveness penalty. The accounting above says *who* missed; this says what it
+# costs. A validator is charged ``LIVENESS_PENALTY_PER_MISS`` (1% of the minimum
+# bond) for every height it was scheduled to propose and did not, and may be
+# charged at most once per window, so one window of downtime can cost at most a
+# whole bond -- which is the point: a validator that is down for a day should
+# lose its place, not keep drawing rewards for work it did not do. The charge is
+# paid from the validator's own stake, never from delegated principal, which is
+# staked on the delegators' own accounts.
+LIVENESS_PENALTY_PER_MISS = MIN_STAKE // 100
+# One charge per window per validator. Without it the same missed heights could
+# be charged again at the next block by anyone.
+LIVENESS_PENALTY_INTERVAL_BLOCKS = LIVENESS_WINDOW_BLOCKS
+# Its own activation boundary: a node that charged penalties early would burn
+# stake its peers still hold, and the state roots would diverge immediately.
+LIVENESS_PENALTY_ACTIVATION_HEIGHT = 80_000
+
+
+def liveness_penalty(missed: int, available: int) -> int:
+    """Stake to burn for ``missed`` heights, capped at what the account holds."""
+    missed = max(0, int(missed))
+    available = max(0, int(available))
+    return min(available, missed * int(LIVENESS_PENALTY_PER_MISS))
 # Separate activation boundary from the hardening batch and from finality
 # certificates: a node that applied exits early would compute a different
 # proposer set for the same height than its peers.
