@@ -148,6 +148,21 @@ class TestP2PProtocol(TestCase):
         self.channel.dataReceived(b'1234')
         self.channel.peer_manager.ban_channel.assert_called_once_with(self.channel)
 
+    def test_duplicate_secure_channel_drops_frames_without_crashing(self):
+        """A duplicate refused registration must not be parsed as plaintext.
+
+        register_secure_connection refuses the duplicate it is closing before a
+        PQChannel exists, leaving _pq_secure true with _pq_channel None. Frames
+        still in flight used to raise AttributeError in the reactor, which took
+        the node's API down with the connection.
+        """
+        self.channel._pq_secure = True
+        self.channel._pq_channel = None
+        self.channel.dataReceived(b'\x00\x00\x00\x08\x08\x13\xaa\x01\x03\x08\x84\x01')
+        self.channel.peer_manager.ban_channel.assert_not_called()
+        self.assertEqual(self.channel._buffer, b'')
+        self.assertEqual(self.channel._pq_encrypted_buffer, b'')
+
     def test_secure_send_encrypts_outgoing_bytes(self):
         self.channel._pq_secure = True
         self.channel._pq_channel = Mock()
