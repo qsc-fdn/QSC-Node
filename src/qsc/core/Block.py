@@ -20,7 +20,7 @@ from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.network_history import allows_duplicate_coinbase
-from qsc.crypto.misc import merkle_tx_hash
+from qsc.crypto.misc import merkle_tx_hash, certificate_digest
 from qsc.generated import qsc_pb2
 
 
@@ -205,6 +205,46 @@ class Block(object):
 
         self._data.header.MergeFrom(self.blockheader.pbdata)
 
+    def finality_certificate(self):
+        """The parent's finality certificate this block carries, and what is wrong.
+
+        From ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` the certificate is
+        block data and the header commits only its digest, so a node can drop
+        old certificate bytes without changing a header hash or a proposer
+        signature. A header that still carried the certificate would give the
+        same block two encodings, and a body that did not match the committed
+        digest is malformed; before activation the certificate belongs in the
+        header and a committed digest is rejected outright, so pre-activation
+        blocks stay byte for byte what they were.
+
+        Returns ``(certificate, problem)``: ``problem`` is a message when the
+        block breaks its height's rule, otherwise ``None``. An empty certificate
+        is returned as-is and left for the quorum check to reject.
+        """
+        # Imported here: pos imports state modules that import Block at module
+        # level, so a top-level import would be circular.
+        from qsc.core import pos
+        try:
+            header_certificate = bytes(self.blockheader.pbdata.pos_certificate or b'')
+            body_certificate = bytes(self.pbdata.pos_certificate or b'')
+            digest = bytes(self.blockheader.pbdata.certificate_digest or b'')
+        except (TypeError, ValueError):
+            # An unreadable field reads as "no certificate", which the quorum
+            # check then rejects at every height that requires one.
+            return b'', None
+        if self.block_number >= pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
+            if header_certificate:
+                return b'', ('Block #%s carries its finality certificate in the header'
+                             % self.block_number)
+            if body_certificate and certificate_digest(body_certificate) != digest:
+                return b'', ('Block #%s certificate does not match its committed digest'
+                             % self.block_number)
+            return body_certificate, None
+        if digest:
+            return b'', ('Block #%s commits a certificate digest before activation'
+                         % self.block_number)
+        return header_certificate, None
+
     def validate(self, chain_manager, future_blocks: OrderedDict) -> bool:
         """
         Fully validate a received block against consensus rules.
@@ -253,10 +293,10 @@ class Block(object):
             logger.warning('Failed proposer signature validation')
             return False
 
-        try:
-            certificate = bytes(getattr(self.blockheader.pbdata, 'pos_certificate', b'') or b'')
-        except (TypeError, ValueError):
-            certificate = b''
+        certificate, problem = self.finality_certificate()
+        if problem:
+            logger.warning('%s', problem)
+            return False
         if not chain_manager.validate_pos_certificate(parent_block, certificate,
                                                       self.block_number):
             logger.warning('Invalid finality certificate for the parent of block #%s',

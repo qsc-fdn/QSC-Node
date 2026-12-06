@@ -153,6 +153,19 @@ header-only records and removes their transaction metadata; the node can no
 longer serve those historical transactions to peers. Keep at least the reorg
 window (default 300 blocks). ``compact`` reclaims the LevelDB space.
 
+Finality certificates follow the same split. From
+``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` a block header commits only the
+certificate digest and the certificate bytes live in the block body, so
+``certificate_retention_blocks`` (default ``0``, keep everything) can drop old
+certificates without touching a header hash, a transaction or a state root.
+Each certificate is roughly 2.4 kB per signer, so a 100-signer committee costs
+about 160 kB per block: at a 60-second block target that is ~0.9 TB over ten
+years if kept, versus ~30 GB for the rest of the chain. Leave it at ``0`` on a
+node that must re-validate history from genesis; a checkpoint-bootstrapped node
+can prune. ``ChainManager.prune_block_certificates`` runs on the same schedule
+as state pruning and protects genesis, the finalized height, every configured
+checkpoint and the last ``certificate_retention_blocks`` blocks.
+
 LevelDB uses the user-level ``db_cache_size`` (default 64 MiB),
 ``db_write_buffer_size`` (default 32 MiB) and ``db_max_open_files`` (default
 1000).

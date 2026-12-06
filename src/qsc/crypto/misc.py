@@ -22,6 +22,20 @@ ADDRESS_SIZE_SHA512 = ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512 + ADDRE
 
 
 
+CERTIFICATE_DIGEST_DOMAIN = b'QSC-POS-CERT-V1'
+
+
+def certificate_digest(certificate: bytes) -> bytes:
+    """The 32 bytes a block header commits for a finality certificate.
+
+    A header hashes these bytes whether it carries the certificate itself or
+    only the digest (the certificate living in the block body), so both forms
+    produce the same header hash. That is what lets a node drop old certificate
+    bytes without invalidating a header hash a peer already has.
+    """
+    return sha256(CERTIFICATE_DIGEST_DOMAIN + bytes(certificate))
+
+
 @lru_cache(maxsize=8192)
 def address_from_pk(pk: bytes) -> bytes:
     """
