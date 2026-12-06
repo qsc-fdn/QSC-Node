@@ -143,6 +143,23 @@ supplied ``--qscdir`` (which the container always supplies) is used exactly as
 given, so the testnet state also lives under ``/data`` rather than a separate
 ``-testnet`` suffix.
 
+Genesis and bootstrap validators
+--------------------------------
+
+The image ships the pinned mainnet genesis and the bootstrap validator registry
+(``network/mainnet/validators.yml``), and the node loads the registry itself when
+``config.yml`` does not set ``pos_validators``. Without it a fresh container
+computes a different genesis state root and refuses to start — and because the
+image's own ``/data/config.yml`` is hidden by a bind mount, the registry is read
+from the package rather than from that file. Relative to genesis, ``QSC_DIR``
+must be writable by the container user (``qsc``, uid 999).
+
+The node refuses a public API bound to a non-loopback address without TLS.
+Compose publishes ``19009`` and sets ``QSC_ALLOW_INSECURE_API=1`` so a plain
+``qsc-deploy up`` starts; terminate TLS in front of it, or set
+``QSC_ALLOW_INSECURE_API=0`` and configure the TLS files, before exposing the
+port to the internet.
+
 Mining
 ------
 
