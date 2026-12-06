@@ -1120,6 +1120,13 @@ message Transaction {
         RefundTimelock refund_timelock = 31;
     }
 
+    // Signature scheme id (see qsc.crypto.slhdsa.SIGNATURE_TYPES). 0 means
+    // unnamed, which is every transaction before
+    // pos.SCHEME_TAG_ACTIVATION_HEIGHT; from that height the id is required and
+    // is bound into the signed digest and the transaction hash, so a signature
+    // cannot be re-read under a different scheme.
+    uint32 signature_scheme = 32;
+
     //////////
     message Transfer {
         repeated bytes addrs_to = 1;

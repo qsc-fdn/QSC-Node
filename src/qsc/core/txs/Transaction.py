@@ -8,7 +8,8 @@ from math import log, floor
 from google.protobuf.json_format import MessageToJson, Parse
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
-from qsc.crypto.slhdsa import (is_slhdsa_pk, scheme_from_public_key,
+from qsc.crypto.slhdsa import (is_slhdsa_pk, resolve_scheme, scheme_from_id,
+                               scheme_from_public_key, scheme_id,
                                validate_signature as slhdsa_validate_signature,
                                SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE)
 
@@ -49,6 +50,16 @@ CODEMAP = {
 
 
 TX_SIGNING_DOMAIN = b'QSC-TX-V2'
+
+
+def scheme_tag_activation_height() -> int:
+    """Height from which a transaction must name its signature scheme.
+
+    Read lazily because pos imports the address helpers, which reach Block and
+    so this module; importing it at module scope here is a cycle.
+    """
+    from qsc.core import pos
+    return pos.SCHEME_TAG_ACTIVATION_HEIGHT
 
 
 class Transaction(object, metaclass=ABCMeta):
@@ -168,6 +179,54 @@ class Transaction(object, metaclass=ABCMeta):
     def signature(self):
         return self._data.signature
 
+    @property
+    def signature_scheme(self) -> int:
+        """Scheme id the sender named, or 0 for an unnamed (legacy) signature."""
+        return int(self._data.signature_scheme)
+
+    @signature_scheme.setter
+    def signature_scheme(self, value: int):
+        self._data.signature_scheme = int(value)
+
+    def _scheme_tag(self) -> bytes:
+        """The scheme id as signed bytes, or b'' when the transaction names none.
+
+        Binding the id makes the declaration part of what is signed, so a
+        signature cannot be lifted out of a tagged transaction and re-read
+        under another scheme by flipping the field.
+        """
+        scheme = self.signature_scheme
+        return scheme.to_bytes(4, byteorder='big') if scheme else b''
+
+    def _scheme_gate_height(self, height=None) -> int:
+        if height is not None:
+            return int(height)
+        return chainid.next_block_height()
+
+    def _apply_scheme_gate(self, height=None):
+        """Enforce the naming rule that starts at the scheme-tag height.
+
+        Below it a tag is rejected so the encoding is unique: every transaction
+        a pre-activation node can build is still untagged, and an untagged
+        transaction is the only form such a node accepts. From it a tag is
+        required and must agree with the public key.
+        """
+        scheme = self.signature_scheme
+        activation_height = scheme_tag_activation_height()
+        if self._scheme_gate_height(height) < activation_height:
+            if scheme:
+                raise ValueError("Signature scheme tag before activation height")
+            return None
+        if not scheme:
+            raise ValueError("Transaction must name a signature scheme from height %d"
+                             % activation_height)
+        declared = scheme_from_id(scheme)
+        if declared is None:
+            raise ValueError("Unknown signature scheme: %d" % scheme)
+        if declared != scheme_from_public_key(self.PK):
+            raise ValueError("Signature scheme does not match public key")
+        return declared
+
     @staticmethod
     def from_pbdata(pbdata: qsc_pb2.Transaction):
         return main_build_tx(pbdata.WhichOneof('transactionType'), pbdata)
@@ -204,17 +263,22 @@ class Transaction(object, metaclass=ABCMeta):
         return self.get_data_hash()
 
     def generate_txhash(self, chain_id=None):
-        if getattr(config.user, 'tx_signing_domain_enabled', True):
+        # An unnamed scheme contributes no bytes, so an untagged transaction
+        # hashes exactly as it always has. A tagged one always uses the domain
+        # form, even with the legacy switch off: the id has to be committed, and
+        # a local switch must not be able to decide that for the network.
+        tag = self._scheme_tag()
+        if tag or getattr(config.user, 'tx_signing_domain_enabled', True):
             nonce = self.nonce.to_bytes(8, byteorder='big', signed=False)
-            key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), nonce)
+            key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), nonce, tag)
             if key != self._txhash_key:
                 self._txhash_key = key
-                self._txhash_value = sha256(key[0] + key[1] + key[2] + key[3])
+                self._txhash_value = sha256(key[0] + key[1] + key[2] + key[3] + key[4])
             return self._txhash_value
-        key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK))
+        key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), tag)
         if key != self._txhash_key:
             self._txhash_key = key
-            self._txhash_value = sha256(key[0] + key[1] + key[2])
+            self._txhash_value = sha256(key[0] + key[1] + key[2] + key[3])
         return self._txhash_value
 
     def get_data_bytes(self) -> bytes:
@@ -253,11 +317,14 @@ class Transaction(object, metaclass=ABCMeta):
         chain_id = self._signing_chain_id(chain_id)
         payload_hash = self._payload_hash(chain_id)
         tx_type = CODEMAP.get(self.type or '', 0)
+        # Each part before the tag is fixed width, so appending the 4-byte id
+        # cannot collide with a payload that merely ends in the same bytes.
         return (TX_SIGNING_DOMAIN + chain_id + bytes([tx_type]) +
-                self.nonce.to_bytes(8, byteorder='big', signed=False) + payload_hash)
+                self.nonce.to_bytes(8, byteorder='big', signed=False) + payload_hash +
+                self._scheme_tag())
 
     def get_signable_hash(self, chain_id=None) -> bytes:
-        if not getattr(config.user, 'tx_signing_domain_enabled', True):
+        if not self._scheme_tag() and not getattr(config.user, 'tx_signing_domain_enabled', True):
             return self._payload_hash(chain_id)
         data = self.get_signable_bytes(chain_id)
         if data != self._signable_key:
@@ -266,6 +333,18 @@ class Transaction(object, metaclass=ABCMeta):
         return self._signable_value
 
     def sign(self, object_with_sign_method):
+        # Signing happens off-chain, so the tag is decided from the height the
+        # transaction is meant to land in -- the height its signing chain ID
+        # already uses. Below the gate the field stays 0 and the bytes are what
+        # they always were.
+        scheme = getattr(object_with_sign_method, 'scheme', None)
+        if scheme is None:
+            scheme = scheme_from_public_key(self.PK)
+        if scheme is None:
+            raise ValueError("Unsupported public key for signing")
+        self.signature_scheme = (scheme_id(scheme) if
+                                 chainid.next_block_height() >= scheme_tag_activation_height()
+                                 else 0)
         self._data.signature = object_with_sign_method.sign(self.get_signable_hash())
         self.update_txhash()
 
@@ -487,6 +566,8 @@ class Transaction(object, metaclass=ABCMeta):
         self._coinbase_filter()
 
         if verify_signature:
+            declared_scheme = self._apply_scheme_gate(height)
+
             chain_ids = chainid.verification_chain_ids(height)
             expected_hashes = {self.generate_txhash(chain_id) for chain_id in chain_ids}
             if self.txhash not in expected_hashes:
@@ -498,10 +579,15 @@ class Transaction(object, metaclass=ABCMeta):
 
             for chain_id in chain_ids:
                 signable_hash = self.get_signable_hash(chain_id)
-                if is_slhdsa_pk(self.PK):
-                    valid = slhdsa_validate_signature(signable_hash, self.signature, self.PK)
-                else:
+                if not is_slhdsa_pk(self.PK):
                     valid = False
+                elif resolve_scheme(self.PK, self.signature_scheme) is None:
+                    # An unknown id, or one the key does not belong to, is not
+                    # a signature we can check: refusing is the only safe answer.
+                    valid = False
+                else:
+                    valid = slhdsa_validate_signature(signable_hash, self.signature,
+                                                      self.PK, scheme=declared_scheme)
                 if valid:
                     return True
             raise ValueError("Invalid signature")
