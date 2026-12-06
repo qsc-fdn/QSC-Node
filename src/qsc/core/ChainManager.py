@@ -1457,6 +1457,58 @@ class ChainManager:
             self._state.compact()
             return blocks, txs
 
+    def prune_block_certificates(self, keep_blocks: int = None, batch=None) -> int:
+        """Drop finality certificates from blocks outside the retention window.
+
+        From ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` a header commits only
+        the certificate digest, so clearing the certificate bytes leaves the
+        header hash, the proposer signature and the rest of the block intact.
+        Those heights keep their headers and transactions; only the quorum
+        signatures that proved the parent final are gone, which is why this is
+        a maintenance operation for a node that will not re-validate history
+        from genesis (it can no longer serve or check those certificates).
+        Genesis, the last ``keep_blocks`` blocks, the finalized height and every
+        configured checkpoint stay untouched.
+        """
+        from qsc.core import pos
+        with self.lock:
+            keep = int(keep_blocks if keep_blocks is not None
+                       else getattr(config.user, 'certificate_retention_blocks', 0) or 0)
+            if keep <= 0:
+                return 0
+            if keep < config.dev.reorg_limit:
+                raise ValueError('keep below reorg limit %d' % config.dev.reorg_limit)
+            tip = self._last_block.block_number
+            cutoff = tip - keep
+            if cutoff <= 1:
+                return 0
+            protected = {0, int(self._last_block.block_number)}
+            if self._finality_height:
+                protected.add(int(self._finality_height))
+            try:
+                protected.update(int(height) for height in configured_checkpoints())
+            except CheckpointError:
+                pass
+            batch = batch if batch is not None else self._state.batch
+            pruned = 0
+            for number in range(1, cutoff + 1):
+                if number in protected:
+                    continue
+                if number < pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
+                    # Certificates before activation are header data committed by
+                    # the header hash: there is nothing to drop without rewriting
+                    # the block, and the rule says a header must not carry the
+                    # certificate once it activates.
+                    continue
+                block = self.get_block_by_number(number)
+                if block is None or not getattr(block.pbdata, 'pos_certificate', b''):
+                    continue
+                block.pbdata.ClearField('pos_certificate')
+                Block.put_block(self._state, block, batch)
+                pruned += 1
+            self._state.write_batch(batch)
+            return pruned
+
     def prune_state_history(self, keep_blocks: int = None, batch=None) -> int:
         """Drop content-addressed state nodes outside the retention window."""
         with self.lock:
@@ -1672,6 +1724,15 @@ class ChainManager:
                                     deleted, block.block_number)
                 except Exception as exc:
                     logger.warning('Periodic state-history pruning failed: %s', exc)
+            if interval > 0 and block.block_number % interval == 0 \
+                    and int(getattr(config.user, 'certificate_retention_blocks', 0) or 0) > 0:
+                try:
+                    pruned = self.prune_block_certificates()
+                    if pruned:
+                        logger.info('Pruned %d block certificates at #%s',
+                                    pruned, block.block_number)
+                except Exception as exc:
+                    logger.warning('Certificate pruning failed: %s', exc)
             return True
 
     def _add_block_metadata(self,

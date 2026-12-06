@@ -15,6 +15,7 @@ from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransacti
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core import chainid, delegation, pos
 from qsc.core.formulas import block_reward, tail_emission_reward
+from qsc.crypto.misc import certificate_digest
 
 
 class Miner:
@@ -326,7 +327,13 @@ class Miner:
                 return None
             # blockheader wraps this same protobuf header, so this is the one
             # write; set_nonces() below then hashes it into the header hash.
-            block.pbdata.header.pos_certificate = certificate
+            if block.block_number >= pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
+                # Header hash commits the digest either way; the bytes ride in
+                # the block body so an old certificate can be dropped later.
+                block.pbdata.pos_certificate = certificate
+                block.pbdata.header.certificate_digest = certificate_digest(certificate)
+            else:
+                block.pbdata.header.pos_certificate = certificate
 
         if proposal_round or certificate:
             # The round rides in extra_nonce, which Block.create() resets with

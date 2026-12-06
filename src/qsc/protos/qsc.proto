@@ -1018,7 +1018,15 @@ message BlockHeader {
     // Quorum certificate for the parent block: the finality votes that made
     // the parent final, committed by the child so finality is an object in the
     // chain instead of a node-local opinion. Empty before activation.
+    //
+    // Only blocks before CERTIFICATE_DIGEST_ACTIVATION_HEIGHT carry the
+    // certificate itself. From that height the certificate lives in the block
+    // body (Block.pos_certificate) and the header carries certificate_digest
+    // instead, so the header hash keeps committing the same 32 bytes while the
+    // block header stays small and old certificates can be dropped without
+    // invalidating a header hash.
     bytes pos_certificate = 15;
+    bytes certificate_digest = 16;
 }
 
 message BlockHeaderExtended {
@@ -1053,6 +1061,13 @@ message Block {
 
     // This is only applicable to genesis blocks
     repeated GenesisBalance genesis_balance = 3;
+
+    // Finality certificate for the parent block, outside the header: the header
+    // commits certificate_digest, so the bytes here are optional historical data
+    // a node may drop and a peer may leave out. Empty before
+    // CERTIFICATE_DIGEST_ACTIVATION_HEIGHT, when the header carried the
+    // certificate itself.
+    bytes pos_certificate = 4;
 }
 
 message GenesisBalance

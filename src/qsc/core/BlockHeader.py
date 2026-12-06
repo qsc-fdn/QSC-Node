@@ -6,7 +6,7 @@ from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.core.config import DevConfig, user as user_config
 from qsc.core.formulas import block_reward, tail_emission_reward
 from qsc.core.misc import ntp, logger
-from qsc.crypto.misc import sha256
+from qsc.crypto.misc import sha256, certificate_digest
 from qsc.generated import qsc_pb2
 
 
@@ -76,6 +76,15 @@ class BlockHeader(object):
         return self._data.pos_certificate
 
     @property
+    def certificate_digest(self):
+        """Commitment to the parent's finality certificate, from activation.
+
+        Empty for every header before ``CERTIFICATE_DIGEST_ACTIVATION_HEIGHT``
+        and for blocks that still carry the certificate itself.
+        """
+        return self._data.certificate_digest
+
+    @property
     def mining_nonce(self):
         return self._data.mining_nonce
 
@@ -96,9 +105,15 @@ class BlockHeader(object):
         # The finality certificate is committed by its digest, and only when one
         # is present. Every historical header has an empty certificate, so the
         # payload is byte-identical to what it was before this field existed.
+        # From CERTIFICATE_DIGEST_ACTIVATION_HEIGHT the digest arrives on its own
+        # and the certificate bytes live in the block body; the payload bytes are
+        # the same either way, so the header hash does not change with storage.
         certificate = bytes(self.pos_certificate or b'')
+        digest = bytes(self.certificate_digest or b'')
         if certificate:
-            payload += sha256(b'QSC-POS-CERT-V1' + certificate)
+            payload += certificate_digest(certificate)
+        elif digest:
+            payload += digest
         return sha256(payload)
 
     @staticmethod

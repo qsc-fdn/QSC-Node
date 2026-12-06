@@ -10,6 +10,13 @@ Dynamic fee market.
 Changed
 -------
 
+- Finality certificates moved out of block headers: from
+  ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` a header commits only the
+  certificate digest (``sha256('QSC-POS-CERT-V1' || certificate)``, the same 32
+  bytes it always committed) and the certificate rides in the block body. Header
+  hashes, proposer signatures and every pre-activation block are unchanged, but a
+  header is ~3.9 kB instead of ~160 kB at a full committee, and old certificates
+  become droppable data (``certificate_retention_blocks``, default 0 = keep).
 - Consensus upgrades are named and height-gated: ``qsc.core.upgrades`` keeps the
   activation schedule (``chain_id``, ``bonded_staking``), commits it in the state
   on first load and refuses to start when ``config.yml`` disagrees with the chain,

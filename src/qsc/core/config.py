@@ -61,6 +61,7 @@ NON_NEGATIVE_FIELDS = {
     'mining_api_max_concurrent_rpc', 'debug_api_threads',
     'debug_api_max_concurrent_rpc', 'grpc_proxy_threads',
     'state_root_retention_blocks', 'state_prune_interval_blocks',
+    'certificate_retention_blocks',
     'deterministic_block_timestamp',
 }
 
@@ -285,6 +286,12 @@ class UserConfig(object):
         self.state_root_retention_blocks = 1000
         self.state_prune_interval_blocks = 500  # 0 disables periodic pruning
         self.prune_state_history_on_load = True
+        # How many recent blocks keep their finality certificate bytes. 0 keeps
+        # every certificate (a node that must re-validate history from genesis
+        # needs them), which at a 100-signer committee is ~160 kB per block.
+        # Setting it to the state retention window turns those bytes into
+        # ordinary pruned data: headers, hashes and transactions stay intact.
+        self.certificate_retention_blocks = 0
 
         # ======================================
         # DATABASE
