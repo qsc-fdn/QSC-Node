@@ -1084,6 +1084,7 @@ message Transaction {
         Slash slash = 22;
         RegisterValidator register_validator = 23;
         PolicyUpdate policy_update = 24;
+        DeregisterValidator deregister_validator = 25;
     }
 
     //////////
@@ -1251,6 +1252,14 @@ message Transaction {
         string algorithm = 1;
         string key_id = 2;
     }
+
+    // Voluntary exit from the validator set. The message is empty on purpose:
+    // the exit delay and the effective height are protocol constants, so every
+    // node derives the same deregistration height from the same block. The
+    // registered proposer key signs the transaction, which is what makes the
+    // exit attributable.
+    message DeregisterValidator {
+    }
 }
 
 message VoteStats {
@@ -1364,6 +1373,11 @@ message ValidatorRegistryEntry {
     // Permanent tombstone: a slashed key may never propose or sign finality
     // again, even if the same account stakes enough to clear MIN_STAKE.
     bool slashed = 5;
+    // Height from which the entry leaves the proposer and finality sets after a
+    // voluntary exit. Zero means the validator is still active. The entry stays
+    // in the registry so the key cannot be re-registered: rejoining requires a
+    // new proposer key.
+    uint64 deregistered_height = 6;
 }
 
 message ValidatorRegistry {
