@@ -180,6 +180,24 @@ CERTIFICATE_COMMITTEE_SIZE = 100
 # blocks from it carry the digest in the header and the bytes in the body.
 CERTIFICATE_DIGEST_ACTIVATION_HEIGHT = CERTIFICATE_ACTIVATION_HEIGHT
 
+# Explicit signature-scheme tagging in the transaction envelope.
+#
+# Until this height the verifier picks the scheme from the public-key length
+# (SLH-DSA 64 B; ML-DSA 1312/1952/2592 B). That is unambiguous only because no
+# two registered schemes share a key length, so the first scheme to collide
+# would silently change how an already-signed transaction is checked. From this
+# height a transaction must name its scheme (``Transaction.signature_scheme``),
+# the id is bound into both the signed digest and the transaction hash, and the
+# verifier uses the id instead of measuring the key. Below it a tag is rejected
+# outright, so every pre-activation transaction and block keeps the encoding it
+# has today.
+#
+# This forks wallets, not just nodes: a tagged transaction fails verification on
+# a node that predates the rule and an untagged one is rejected after it. Lower
+# this only in the release that puts the new client in every user's hands, and
+# keep it far enough out that no node reaches it before that release lands.
+SCHEME_TAG_ACTIVATION_HEIGHT = 10_000_000
+
 # Refundable bond required to register a proposer key. Registration used to be
 # free, so an attacker could fill the 1024-entry registry with keys generated
 # offline and make every validator read thousands of state proofs per block.

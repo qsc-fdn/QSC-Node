@@ -10,6 +10,16 @@ Dynamic fee market.
 Changed
 -------
 
+- Transactions can name their signature scheme instead of leaving the verifier
+  to infer it from the public-key length. From ``pos.SCHEME_TAG_ACTIVATION_HEIGHT``
+  (a placeholder far above the tip) the new ``signature_scheme`` field is
+  required, must agree with the public key, and is bound into both the signed
+  bytes and the transaction hash; below it a tag is rejected so every existing
+  transaction and block keeps its exact encoding. The constant is inert until a
+  release that upgrades every wallet, because a tagged transaction fails on an
+  older node. ``qsc.crypto.slhdsa.resolve_scheme`` is the single dispatch point,
+  so a future scheme with a colliding key length cannot change how an
+  already-signed transaction is verified.
 - Finality certificates moved out of block headers: from
   ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` a header commits only the
   certificate digest (``sha256('QSC-POS-CERT-V1' || certificate)``, the same 32

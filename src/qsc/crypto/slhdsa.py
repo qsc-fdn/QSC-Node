@@ -7,8 +7,16 @@ Stateless post-quantum signatures: SLH-DSA (FIPS 205) and ML-DSA (FIPS 204).
 QSC supports the hash-based ``slh_dsa_sha2_256s`` and the lattice-based
 ``ml_dsa_44/65/87``. All are stateless - no one-time-signature index, no key
 exhaustion and no tree height - so an address is a plain 64-byte hash (see
-``qsc.crypto.address``) and the verifier picks the scheme from the public-key
-length (SLH-DSA 64 B; ML-DSA 1312/1952/2592 B).
+``qsc.crypto.address``).
+
+A transaction may name its scheme (``Transaction.signature_scheme``) using the
+ids below; ``resolve_scheme`` turns that pair of key and id into the scheme to
+verify with. Untagged transactions, which is every transaction below
+``pos.SCHEME_TAG_ACTIVATION_HEIGHT``, still fall back to the public-key length
+(SLH-DSA 64 B; ML-DSA 1312/1952/2592 B). The fallback is unambiguous only while
+no two registered schemes share a key length, which is why the explicit id
+exists: a new scheme with a colliding length must not be able to change how an
+already-signed transaction is checked.
 """
 from pqcrypto.sign import ml_dsa_44, ml_dsa_65, ml_dsa_87
 
@@ -34,7 +42,12 @@ SCHEMES = {
     "ml_dsa_65": ml_dsa_65,
     "ml_dsa_87": ml_dsa_87,
 }
-# Wallet-local signature type markers (SLH-DSA=2, ML-DSA=3/4/5).
+# On-chain scheme ids, also used as the wallet's signature type marker
+# (SLH-DSA=2, ML-DSA=3/4/5). 0 is reserved for "unnamed", which is how every
+# transaction is encoded before SCHEME_TAG_ACTIVATION_HEIGHT. An id is part of
+# the signed bytes once it is set, so an existing id must never be reused for a
+# different scheme: retire a scheme by disabling it through policy, not by
+# re-pointing its id.
 SIGNATURE_TYPES = {
     "slh_dsa_sha2_256s": 2,
     "ml_dsa_44": 3,
@@ -56,6 +69,38 @@ def scheme_from_public_key(public_key):
     if public_key is None:
         return None
     return PK_SIZE_TO_SCHEME.get(len(public_key))
+
+
+def scheme_id(scheme: str) -> int:
+    """Registered on-chain id for a scheme name."""
+    try:
+        return SIGNATURE_TYPES[scheme]
+    except KeyError:
+        raise ValueError("Unsupported signature scheme: %s" % scheme)
+
+
+def scheme_from_id(scheme_id_value) -> str:
+    """Scheme name for an on-chain id, or None for 0/unknown ids."""
+    try:
+        return TYPE_TO_SCHEME.get(int(scheme_id_value or 0))
+    except (TypeError, ValueError):
+        return None
+
+
+def resolve_scheme(public_key, scheme_id_value=0) -> str:
+    """Scheme to verify a signature with.
+
+    An explicit id wins and must agree with the key: a transaction cannot claim
+    a scheme its public key does not belong to, so the id is a commitment, not
+    a hint. ``0`` falls back to the public-key length (legacy transactions).
+    """
+    by_key = scheme_from_public_key(public_key)
+    if not scheme_id_value:
+        return by_key
+    declared = scheme_from_id(scheme_id_value)
+    if declared is None or declared != by_key:
+        return None
+    return declared
 
 
 def is_stateless_pk(public_key) -> bool:
@@ -93,23 +138,27 @@ def verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
         return False
 
 
-def validate_signature(message: bytes, signature, public_key) -> bool:
-    """Full cryptographic verification (used by transaction validation)."""
-    scheme = scheme_from_public_key(public_key)
-    if scheme is None:
+def validate_signature(message: bytes, signature, public_key, scheme=None) -> bool:
+    """Full cryptographic verification (used by transaction validation).
+
+    ``scheme`` is the scheme the transaction declared, or None when it declared
+    none; passing it makes the id authoritative instead of the key length.
+    """
+    resolved = resolve_scheme(public_key, scheme_id(scheme) if scheme else 0)
+    if resolved is None:
         return False
-    module = SCHEMES[scheme]
+    module = SCHEMES[resolved]
     if signature is None or len(signature) != module.SIGNATURE_SIZE:
         return False
     return verify(public_key, message, signature)
 
 
-def validate_signature_shape(signature, public_key) -> bool:
+def validate_signature_shape(signature, public_key, scheme=None) -> bool:
     """Cheap structural check (used when accepting txs from peers/API)."""
-    scheme = scheme_from_public_key(public_key)
-    if scheme is None:
+    resolved = resolve_scheme(public_key, scheme_id(scheme) if scheme else 0)
+    if resolved is None:
         return False
-    return signature is not None and len(signature) == SCHEMES[scheme].SIGNATURE_SIZE
+    return signature is not None and len(signature) == SCHEMES[resolved].SIGNATURE_SIZE
 
 
 class KeyPair:
