@@ -108,6 +108,31 @@ To bootstrap a Mode-1 validator set from block 0, genesis accounts can carry a
 ``{"qaddress": "...", "balance": ..., "staked_balance": ...}`` and regenerates
 the genesis with those accounts pre-staked.
 
+Liveness accounting
+-------------------
+
+A validator **misses** a height when it held the round-0 proposal for that
+height and the block was signed in a later round (the fallback described in
+``docs/finality.rst``). ``pos.missed_proposals()`` counts those heights over the
+last ``pos.LIVENESS_WINDOW_BLOCKS`` (288) blocks.
+
+The count is **derived from headers, not committed state**. The header records
+who signed and which round, and the round-0 proposer is recomputable from the
+parent's registry, so every node gets the same answer from the same chain and a
+reorg needs no bookkeeping. Only heights that were actually missed need a
+proposer recomputation, so an online validator costs a walk over headers and
+nothing more.
+
+``GetStakingInfo`` returns ``missed_proposals`` and ``liveness_window_blocks``
+for a registered validator, which is what a monitoring job should alert on.
+
+No penalty is applied yet. Pricing downtime means mutating staked balance or
+validator membership during block application, and both must be exactly
+reversible: the state root is recomputed when a block is reverted, so an
+apply-time penalty that cannot be undone would either break a reorg or silently
+fork. That is a design decision to make deliberately, on top of the accounting
+above, rather than something to bolt on.
+
 Validator exit
 --------------
 

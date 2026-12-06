@@ -189,6 +189,52 @@ class TestPoSIntegration(TestCase):
         block = self._produce_block_with_txs(1, self.genesis, [transfer])
         self.assertFalse(self.chain_manager.add_block(block))
 
+    def test_liveness_counts_a_missed_round_zero_slot(self):
+        parent = self.genesis
+        parent, _ = self._produce_block(1, parent)
+        for validator in self.pos_validators:
+            self.assertEqual(0, pos.missed_proposals(
+                self.chain_manager, parse_qaddress(validator['address']), window=8))
+
+        # Proposal rounds only exist from their activation height; lower it so
+        # a round-1 block is a valid block for this test.
+        previous = pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT
+        pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT = 0
+        self.addCleanup(setattr, pos, 'PROPOSAL_ROUND_ACTIVATION_HEIGHT', previous)
+
+        height = 2
+        scheduled = pos.proposer_for(self.chain_manager, height, parent.headerhash, 0)
+        fallback = None
+        for round_number in range(1, pos.MAX_PROPOSAL_ROUND + 1):
+            candidate = pos.proposer_for(self.chain_manager, height,
+                                         parent.headerhash, round_number)
+            if candidate is not None and candidate.key_id != scheduled.key_id:
+                fallback = (candidate, round_number)
+                break
+        self.assertIsNotNone(fallback, 'no round moves the slot to another validator')
+        fallback, round_number = fallback
+
+        block = Block.create(config.dev, height, parent.headerhash, parent.timestamp,
+                             [], fallback.address, None, None, base_fee=0,
+                             coinbase_rewards=self._coinbase_rewards(parent),
+                             total_coin_supply=self.chain_manager.total_coin_supply)
+        block.pbdata.header.extra_nonce = round_number
+        block.set_state_root(config.dev,
+                             self.chain_manager.compute_block_state_root(block))
+        block.pbdata.header.proposer_public_key = fallback.public_key
+        block.pbdata.header.proposer_algorithm = fallback.algorithm
+        block.pbdata.header.proposer_signature = pos.sign_header(
+            self._key_dict(fallback.key_id), block.headerhash,
+            self._chain_id(height), round_number)
+
+        self.assertTrue(block.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(block))
+        # The validator that held the slot is counted; the one that filled it is not.
+        self.assertEqual(1, pos.missed_proposals(self.chain_manager,
+                                                 scheduled.address, window=8))
+        self.assertEqual(0, pos.missed_proposals(self.chain_manager,
+                                                 fallback.address, window=8))
+
     def test_proposer_selection_is_deterministic_and_stake_weighted(self):
         parent = self.genesis
         seen = []
