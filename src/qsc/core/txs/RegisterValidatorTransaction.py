@@ -52,7 +52,7 @@ class RegisterValidatorTransaction(Transaction):
     def _validate_custom(self):
         if not self.validate_size():
             return False
-        if self.algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+        if self.algorithm not in slhdsa.SUPPORTED_ALGORITHMS:
             logger.warning('[RegisterValidatorTransaction] unsupported algorithm')
             return False
         if not self.PK:
@@ -75,6 +75,12 @@ class RegisterValidatorTransaction(Transaction):
         if (state_container.block_number <
                 state_container.current_dev_config.stake_activation_height):
             logger.warning('[RegisterValidatorTransaction] staking not activated')
+            return False
+        # An algorithm shipped ahead of its activation height cannot sign yet, so
+        # registering it would take a slot it cannot use.
+        if not slhdsa.scheme_active(self.algorithm, state_container.block_number):
+            logger.warning('[RegisterValidatorTransaction] algorithm %s is not active',
+                           self.algorithm)
             return False
         # A retired algorithm cannot author a proposal, attestation or vote, so
         # a registration under it would take a registry slot and a bond and then

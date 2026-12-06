@@ -55,7 +55,8 @@ Adding a signature scheme
 
 .. code-block:: text
 
-   src/qsc/crypto/slhdsa.py            SCHEMES, SIGNATURE_TYPES (fresh id), MAX_SIGNATURE_SIZE
+   src/qsc/crypto/slhdsa.py            SCHEMES, SIGNATURE_TYPES (fresh id), MAX_SIGNATURE_SIZE,
+                                       SUPPORTED_ALGORITHMS, SCHEME_ACTIVATION_HEIGHTS
    src/qsc/core/policy.py              SIGNATURE_SCHEME_KEYS (so it can be retired)
    src/qsc/core/pos.py                 _verify_signature allowlist (proposer, attestation)
    src/qsc/core/finality.py            _verify_one allowlist (votes, certificates)
@@ -78,10 +79,13 @@ Step by step:
    ``Transaction._max_size_limit`` and the block size limit. A scheme with
    megabyte signatures is not "just another entry": it changes per-transaction
    and per-block capacity and therefore the fee market.
-#. **Add it to every allowlist.** They are separate literals, and a scheme that
-   is in ``SCHEMES`` but missing from one of them silently cannot serve that
-   role. ``ed25519`` was exactly that bug: accepted as a validator key,
-   absent from the policy key list, therefore impossible to retire.
+#. **Add it to ``SUPPORTED_ALGORITHMS``.** That tuple is the one list of what a
+   node will verify; ``pos``, ``finality``, registration, slash evidence, the
+   manifest and the wallet all read it, so a new scheme is one edit instead of
+   five literals that can disagree. ``ed25519`` was exactly that bug: accepted
+   as a validator key, absent from the policy key list, therefore impossible to
+   retire. ``policy.SIGNATURE_SCHEME_KEYS`` still spells its names out (policy
+   does not import the crypto modules) and a test asserts the two sets match.
 #. **Add it to the policy keys.** Retirement has to be possible before anyone
    uses it, and the policy namespace only accepts the names it knows.
 #. **Pin the bytes.** A scheme without a golden vector in
@@ -93,6 +97,22 @@ Step by step:
 Nothing else is needed: no genesis regeneration, no address migration, no state
 version bump, and ``qsc.core.key_rotation`` already takes a ``KeyProfile`` and
 never inspects an address.
+
+Scheduling it instead of cutting over
+-------------------------------------
+A scheme can ship in a release long before it may be used. Put its first
+height in ``slhdsa.SCHEME_ACTIVATION_HEIGHTS``; until then the transaction gate
+(``Transaction._scheme_allowed``), registration and the consensus verifiers all
+refuse it, even though the node can verify it. An empty map (the default) means
+every supported algorithm is live from genesis, which is what a fresh chain
+wants.
+
+That is the answer to "adopt it later without an emergency": the verifier is in
+the field for one or more releases, wallets can build keys and prove them
+against testnet, and the switch is a height, not a release date. What it cannot
+remove is the fork itself — a node without the verifier cannot follow a block
+that uses the scheme — but it moves the risk out of the emergency and into a
+planned height that is already tested.
 
 Hybrid signatures
 -----------------

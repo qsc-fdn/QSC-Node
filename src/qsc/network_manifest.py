@@ -29,7 +29,7 @@ MANIFEST_VERSION = 1
 DOMAIN = b'QSC-NETWORK-MANIFEST-V1'
 ENVELOPE_FIELDS = ('manifest_version', 'network_id', 'sequence', 'issued_at',
                    'expires_at', 'min_client_version', 'payload', 'payload_hash')
-SIGNATURE_ALGORITHMS = ('ed25519',) + tuple(slhdsa.SCHEMES)
+SIGNATURE_ALGORITHMS = slhdsa.SUPPORTED_ALGORITHMS
 
 IMMUTABLE = 'immutable'
 CONSENSUS = 'consensus'

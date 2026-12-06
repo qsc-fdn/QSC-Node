@@ -667,6 +667,8 @@ def _verify_signature(algorithm: str, public_key: bytes, message: bytes,
     """
     from qsc.core import policy
 
+    if not slhdsa.scheme_active(algorithm, height):
+        return False
     if policy.is_scheme_disabled(policy_record, algorithm, height):
         return False
     try:
@@ -691,7 +693,7 @@ def load_signing_key(path: str) -> dict:
     with open(path) as key_file:
         data = json.load(key_file)
     algorithm = data.get('algorithm')
-    if algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+    if algorithm not in slhdsa.SUPPORTED_ALGORITHMS:
         raise ValueError('unsupported proposer algorithm')
     return {
         'algorithm': algorithm,

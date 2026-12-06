@@ -8,8 +8,8 @@ from math import log, floor
 from google.protobuf.json_format import MessageToJson, Parse
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
-from qsc.crypto.slhdsa import (is_slhdsa_pk, resolve_scheme, scheme_from_id,
-                               scheme_from_public_key, scheme_id,
+from qsc.crypto.slhdsa import (is_slhdsa_pk, resolve_scheme, scheme_active,
+                               scheme_from_id, scheme_from_public_key, scheme_id,
                                validate_signature as slhdsa_validate_signature,
                                SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE)
 
@@ -529,6 +529,14 @@ class Transaction(object, metaclass=ABCMeta):
         scheme = scheme_from_public_key(self.PK)
         if scheme is None:
             return True
+        height = getattr(state_container, 'block_number', None)
+        # A scheme shipped ahead of its activation height is not usable yet, even
+        # though this binary can verify it.
+        if not scheme_active(scheme, height):
+            logger.warning('signature scheme %s is not active at height %s',
+                           scheme, height)
+            logger.warning('invalid tx %s', bin2hstr(self.txhash))
+            return False
         record = getattr(state_container, 'policy_record', None)
         if record is None:
             return True

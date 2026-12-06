@@ -10,6 +10,19 @@ Dynamic fee market.
 Changed
 -------
 
+- A signature scheme can be shipped ahead of its activation. New
+  ``slhdsa.SCHEME_ACTIVATION_HEIGHTS`` maps an algorithm to its first usable
+  height; until then the transaction gate, registration and the consensus
+  verifiers refuse it even though the node can verify it, and an empty map (the
+  default) keeps every supported algorithm live from genesis. Adoption stays a
+  code change -- an old node cannot follow a block that carries a scheme it
+  cannot verify -- but it becomes a scheduled height that ships a release early
+  instead of an emergency cutover.
+- The list of verifiable algorithms lives in one place, ``slhdsa.SUPPORTED_ALGORITHMS``,
+  which ``pos``, ``finality``, registration, slash evidence and the manifest all
+  read. They were five separate literals, which is how ``ed25519`` ended up
+  accepted as a validator key but impossible to retire; a test now pins
+  ``policy.SIGNATURE_SCHEME_KEYS`` to that list.
 - Re-enabling a retired signature scheme waits four times as long as retiring
   it. ``policy.POLICY_REENABLE_MIN_DELAY`` (40,000 blocks, four weeks at the
   60-second target) replaces the ordinary 10,000-block window for an ``enabled``
