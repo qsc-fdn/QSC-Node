@@ -94,20 +94,22 @@ class TestTimelockTransactions(TestCase):
             pos.TIMELOCK_ACTIVATION_HEIGHT + 100, pos.TIMELOCK_ACTIVATION_HEIGHT + 200)
         self.assertTrue(tx._validate_extended(container))
 
-    def test_create_requires_activation_refund_window_and_balance(self):
+    def test_create_requires_an_open_window_and_balance(self):
         key = slhdsa.KeyPair.generate('ml_dsa_44')
-        tx = CreateTimelockTransaction.create(
-            key.pk, key.address, 1000,
-            pos.TIMELOCK_ACTIVATION_HEIGHT + 100, pos.TIMELOCK_ACTIVATION_HEIGHT + 200)
+        # The lock rule applies from genesis, so the rejection that matters is a
+        # window that has already closed, not an activation height.
+        expired = CreateTimelockTransaction.create(key.pk, key.address, 1000, 5, 200)
         container, state = self._container(10)
-        container.addresses_state[tx.addr_from] = state
-        self.assertFalse(tx._validate_extended(container))
+        container.addresses_state[expired.addr_from] = state
+        self.assertFalse(expired._validate_extended(container))
+
+        tx = CreateTimelockTransaction.create(key.pk, key.address, 1000, 100, 200)
 
         # Refund must follow the unlock, or the beneficiary has no window.
         with self.assertRaises(ValueError):
             CreateTimelockTransaction.create(key.pk, key.address, 1000, 100, 100)
 
-        container, state = self._container(pos.TIMELOCK_ACTIVATION_HEIGHT + 10)
+        container, state = self._container(10)
         container.addresses_state[tx.addr_from] = state
         self.assertTrue(tx._validate_extended(container))
         state.balance = 999

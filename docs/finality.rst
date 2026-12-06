@@ -84,12 +84,19 @@ forever.
 
 Certificates and the digest split start at the same height
 (``pos.CERTIFICATE_ACTIVATION_HEIGHT`` = ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT``
-= 3,600), so no chain writes them into a header: the header carries only the
+= 2), so no chain writes them into a header: the header carries only the
 32-byte digest (``certificate_digest``) and the certificate itself rides in the
 block body (``Block.pos_certificate``). Both forms hash to the same header hash,
 so proposer signatures, header hashes and the chain identity are unaffected, and
 a block that puts the certificate in the header is rejected so each block has
 exactly one encoding.
+
+Certificates start at block 2, not block 1, and that is not arbitrary: a
+certificate attests that its own height was finalised, and genesis is never
+voted on, so ``FinalityManager.certificate`` returns nothing for height 0. Block
+1 is the first block that can certify a parent. From there every block needs a
+quorum for its parent before a proposer can build on it, so the chain depends on
+two thirds of bonded stake being online from the start.
 
 The point is retention: because the header hash does not need the bytes, a node
 can drop old certificates while keeping every header, transaction and state root.

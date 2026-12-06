@@ -78,13 +78,6 @@ class TestCommittedEpochSeed(TestCase):
                    for attempt in range(64)}
         self.assertGreater(len(winners), 1)
 
-    def test_epoch_seed_is_inert_before_activation(self):
-        chain = _FakeChain(ACTIVATION + 20)
-        self.assertEqual(b'', pos.epoch_seed_for(chain, ACTIVATION - 1,
-                                                chain.blocks[-1].headerhash))
-        after = pos.epoch_seed_for(chain, ACTIVATION + 1, chain.blocks[-1].headerhash)
-        self.assertEqual(32, len(after))
-
     def test_epoch_seed_uses_a_buried_ancestor(self):
         """The anchor is fixed by the height, not by the parent being proposed."""
         chain = _FakeChain(ACTIVATION + 10)
@@ -157,11 +150,6 @@ class TestRegistrationBondAndCapacity(TestCase):
         container, _ = self._container(tx, int(pos.REGISTRATION_BOND) - 1)
         self.assertFalse(tx._validate_extended(container))
         container, _ = self._container(tx, int(pos.REGISTRATION_BOND))
-        self.assertTrue(tx._validate_extended(container))
-
-    def test_bond_is_inert_before_activation(self):
-        tx = self._tx()
-        container, _ = self._container(tx, 0, height=ACTIVATION - 1)
         self.assertTrue(tx._validate_extended(container))
 
     def test_apply_locks_the_bond_and_revert_releases_it(self):

@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from qsc.core import pos
 from qsc.core.txs.DeregisterValidatorTransaction import DeregisterValidatorTransaction
@@ -73,7 +73,13 @@ class TestValidatorRegistry(TestCase):
         self.assertEqual(first.key_id, second.key_id)
         self.assertIn(first.key_id, {'v0', 'v1', 'v2'})
 
+    @patch.object(pos, 'HARDENING_ACTIVATION_HEIGHT', 3_600)
     def test_proposer_ignores_unbonded_validators(self):
+        """Only bonded validators are eligible, at any height.
+
+        The boundary is pinned above these heights so the committed epoch seed
+        stays out of the way: this test is about bond weight, not the seed.
+        """
         bonded = self._key('bonded')
         free = self._key('free')
         reg = registry_from_records([
@@ -178,14 +184,16 @@ class TestValidatorRegistry(TestCase):
         self.assertEqual(0, deregistered_height(state_container.validator_registry,
                                                 tx.addr_from))
 
-    def test_deregister_requires_activation_and_registration(self):
+    def test_deregister_requires_a_registered_validator(self):
         key = self._key('v0')
+        # The exit rule applies from genesis now, so the rejection that remains
+        # is an unregistered key, at any height.
         tx, state_container = self._exit_tx(key, block_number=10)
-        self.assertFalse(tx._validate_extended(state_container))
-
-        tx, state_container = self._exit_tx(key, block_number=25_000)
         state_container.validator_registry = qsc_pb2.ValidatorRegistry()
         self.assertFalse(tx._validate_extended(state_container))
+
+        tx, state_container = self._exit_tx(key, block_number=10)
+        self.assertTrue(tx._validate_extended(state_container))
 
     def test_deregister_rejects_a_second_exit(self):
         key = self._key('v0')

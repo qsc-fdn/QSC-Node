@@ -30,12 +30,12 @@ LIVE_WINDOW_BLOCKS = 288
 # Protocol constant, not a local setting: nodes that disagree about when the
 # rule starts would compute different thresholds for the same certificate.
 #
-# Deliberately inert until a coordinated release lowers it. The relaxation only
-# helps liveness when every node applies it; lowering it while part of the set
-# still runs an older binary just means those nodes finalize on a minority set
-# while the upgraded ones do not. Lower this in the same release that upgrades
-# the whole fleet, never on its own.
-LIVE_SET_ACTIVATION_HEIGHT = 100_000
+# Zero: this chain starts with the rule, so there is no fleet on an older binary
+# to keep in step. It is still self-limiting early in a chain -- live_stake_weights
+# keeps the full bonded set until a whole window of history exists and backs off
+# whenever fewer than two validators look live, so nothing shrinks the
+# denominator to nothing while the chain is young.
+LIVE_SET_ACTIVATION_HEIGHT = 0
 
 # Proposal rounds: liveness fallback for when the scheduled proposer is down.
 #
@@ -83,14 +83,18 @@ LIVENESS_PENALTY_PER_MISS = MIN_STAKE // 100
 # One charge per window per validator. Without it the same missed heights could
 # be charged again at the next block by anyone.
 LIVENESS_PENALTY_INTERVAL_BLOCKS = LIVENESS_WINDOW_BLOCKS
-# Its own activation boundary: a node that charged penalties early would burn
-# stake its peers still hold, and the state roots would diverge immediately.
-LIVENESS_PENALTY_ACTIVATION_HEIGHT = 3_600
+# Its own boundary, and zero here: the misses it charges are derived from the
+# headers, so every node computes the same count from the first block. On a
+# chain that already had history this had to be a fork height, because a node
+# that charged a penalty its peers did not would burn stake they still hold and
+# the state roots would diverge immediately.
+LIVENESS_PENALTY_ACTIVATION_HEIGHT = 0
 
 # Timelocked, optionally hash-conditional payments. A lock commits a new
 # reserved leaf, so nodes that disagree about the boundary compute different
-# state roots from the first lock onward.
-TIMELOCK_ACTIVATION_HEIGHT = 3_600
+# state roots from the first lock onward -- which is why the rule has to belong
+# to the chain rather than be switched on over one that already exists.
+TIMELOCK_ACTIVATION_HEIGHT = 0
 
 
 def liveness_penalty(missed: int, available: int) -> int:
@@ -102,24 +106,25 @@ def liveness_penalty(missed: int, available: int) -> int:
 # certificates: a node that applied exits early would compute a different
 # proposer set for the same height than its peers.
 #
-# This release turns every new feature on at one height instead of spreading
-# them over 20 000-90 000: the fleet is small enough to upgrade all of it inside
-# one window, and one boundary is easier to watch than four. The rule that
-# matters is unchanged -- a node still running the old binary past this height
-# computes a different state root, so the rebuild has to reach every node before
-# the chain gets here, not after.
-DEREGISTRATION_ACTIVATION_HEIGHT = 3_600
-# Activation is a protocol constant for the same reason as the others: a node
-# that applied the fallback early would accept blocks its peers reject.
-PROPOSAL_ROUND_ACTIVATION_HEIGHT = 3_600
+# Zero: the chain starts with the rule, so there is no older binary to keep in
+# step and no window in which part of the fleet is on the wrong side. The exit
+# delay still applies -- a deregistration takes effect EXIT_DELAY_BLOCKS later,
+# so the rest of the set sees it before it bites.
+DEREGISTRATION_ACTIVATION_HEIGHT = 0
+# Zero like the rest: the fallback is part of the chain from the first block, so
+# no height has to be argued about. It stays a protocol constant because a node
+# that accepted a later round while its peers did not would accept blocks they
+# reject.
+PROPOSAL_ROUND_ACTIVATION_HEIGHT = 0
 
-# Batch activation for the hardening rules that change block or transaction
-# validity (committed proposer randomness, the registration bond, median-time-
-# past, the free-transaction budget and the slashed-key tombstone). They share
-# one height so the fleet upgrade that carries C-1 carries all of them: a rule
-# that activates early is a fork, and several heights would mean several
-# windows in which part of the fleet is on the wrong side.
-HARDENING_ACTIVATION_HEIGHT = 3_600
+# The hardening rules that change block or transaction validity (committed
+# proposer randomness, the registration bond, median-time-past, the
+# free-transaction budget and the slashed-key tombstone). They share one height
+# so a rule cannot be live for one node and not another: several heights would
+# mean several windows in which part of the fleet is on the wrong side. Zero
+# because this chain starts with them -- median-time-past simply has nothing to
+# compare against until it has ancestors, and the rest apply from block one.
+HARDENING_ACTIVATION_HEIGHT = 0
 
 # Epoch seed. The proposer draw used only ``parent_hash`` for entropy, and the
 # parent is assembled by the previous proposer, who can build many candidates
@@ -144,10 +149,13 @@ MAX_FREE_TXS_PER_BLOCK = 2
 # certificate that finalised its parent, and every node verifies it against the
 # validator set and stake the parent's parent committed. Before it, finality was
 # a node-local opinion: two groups could finalise different blocks at one height
-# with no object anyone else ever saw. The height is deliberately far out: a
-# proposer can only build once two thirds of bonded stake has voted for the
-# parent, so the release needs time on the fleet before it binds.
-CERTIFICATE_ACTIVATION_HEIGHT = 3_600
+# with no object anyone else ever saw.
+#
+# Two, and this is the one gate that cannot be zero: a certificate attests that
+# its own height was finalised, and FinalityManager.certificate returns nothing
+# for height 0 because genesis is never voted on. The first block that can
+# certify a parent is therefore block 2, certifying block 1.
+CERTIFICATE_ACTIVATION_HEIGHT = 2
 
 # Bounded finality committees. A certificate carries one full signature per
 # signer — 2.4 kB for ML-DSA-44, 4.6 kB for ML-DSA-87 — so its size grows
@@ -211,11 +219,12 @@ ATTESTER_FRACTION_BPS = 2000
 
 # Stake delegation. A delegator keeps its coin staked on its own account and the
 # delegation book records which validator that stake backs; the validator's
-# weight, and therefore its share of the attester pool, includes it. Before the
-# activation height the book is empty and the delegation transactions are
-# rejected, so the state root and the coinbase are byte-identical to a
-# pre-delegation node's.
-DELEGATION_ACTIVATION_HEIGHT = 3_600
+# weight, and therefore its share of the attester pool, includes it. Zero: the
+# book starts empty on a new chain, so there is no older state root or coinbase
+# to stay compatible with. On a chain that already had history this had to be a
+# fork height, because a node that counted a delegation its peers did not would
+# compute a different coinbase for the same block.
+DELEGATION_ACTIVATION_HEIGHT = 0
 # Commission the validator keeps from the share its delegated stake earned, in
 # basis points. A protocol constant, not a per-validator choice: every node has
 # to split a coinbase identically, and a validator that could set its own
