@@ -99,6 +99,10 @@ Accounts and reserved records share one sparse Merkle tree. Leaves are addressed
 by ``address_key(key)``, a 32-byte tree key over either kind of key:
 
 * accounts — a 64-byte address, ``Keccak-512("QSC-ADDR-v1" ‖ public key)[-64:]``,
+  and the only account form consensus accepts; the 39-byte multisig address
+  (descriptor ``11 00 00``) is the one other valid recipient. Legacy 39- and
+  71-byte descriptor addresses are refused, because no scheme on this chain can
+  produce their signature and a payment to one could never be spent.
   committed as a ``QSC-ACCOUNT-V3`` value;
 * validator registry, delegation book, policy — one reserved key each, holding
   one protobuf record;

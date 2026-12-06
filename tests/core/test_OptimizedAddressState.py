@@ -44,10 +44,11 @@ class TestOptimizedAddressState(TestCase):
         address_state = OptimizedAddressState.get_optimized_address_state(self.state, alice_address)
         self.assertTrue(isinstance(address_state.address, bytes))
 
-    def test_address_is_valid_mainnet_unknown_hash_function(self):
-        # theQRL/QRL#1816: an on-chain token holder with descriptor byte 0x0c
-        # must stay a valid (non multi-sig) address.
-        self.assertTrue(OptimizedAddressState.address_is_valid(MAINNET_UNKNOWN_HASH_FN_ADDRESS))
+    def test_legacy_descriptor_address_is_refused(self):
+        # theQRL/QRL#1816 kept a 0x0c-descriptor holder valid on the QRL chain.
+        # No scheme here can produce its signature, so a payment to it would be
+        # unspendable and consensus refuses the address instead.
+        self.assertFalse(OptimizedAddressState.address_is_valid(MAINNET_UNKNOWN_HASH_FN_ADDRESS))
         self.assertFalse(MultiSigAddressState.address_is_valid(MAINNET_UNKNOWN_HASH_FN_ADDRESS))
 
         corrupted = bytearray(MAINNET_UNKNOWN_HASH_FN_ADDRESS)

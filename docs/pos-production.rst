@@ -138,11 +138,12 @@ parent chain is rejected. The count is checked against the window ending at the
 block's own parent, so a side branch is judged against itself rather than
 against whatever is canonical.
 
-* **Price.** ``pos.LIVENESS_PENALTY_PER_MISS`` is 1% of ``MIN_STAKE`` (10 QSC)
-  per missed height, capped at what the account holds. A full window of
-  downtime therefore costs at least a whole bond, which removes the validator
-  from the set: being offline for a day is not something a reward-earning
-  validator should survive.
+* **Price.** ``pos.LIVENESS_PENALTY_PER_MISS`` is 10% of ``MIN_STAKE`` (100 QSC)
+  per missed height, capped at what the account holds. Ten misses exhaust a whole
+  bond, which removes the validator from the set: being offline for ten of your
+  slots is not something a reward-earning validator should survive. The number
+  is sized against the reward a miss withholds — at 1% a missed slot cost about
+  one block of proposer reward, which is cheaper than turning up.
 * **Paid from the validator's own stake**, then a pending unbonding balance.
   Delegated principal is staked on the delegators' own accounts, so a
   delegated validator's downtime never costs other people's coins.
