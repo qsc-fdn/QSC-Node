@@ -10,6 +10,15 @@ Dynamic fee market.
 Changed
 -------
 
+- Re-enabling a retired signature scheme waits four times as long as retiring
+  it. ``policy.POLICY_REENABLE_MIN_DELAY`` (40,000 blocks, four weeks at the
+  60-second target) replaces the ordinary 10,000-block window for an ``enabled``
+  entry that follows a ``disabled`` one, judged against the record already in
+  force: a retirement promised to holders cannot be reversed inside that window,
+  and a key that leaked while the scheme was out of service does not become
+  spendable again without notice. Retiring again, or enabling a scheme that was
+  never retired, keeps the ordinary delay. ``PolicyUpdateTransaction`` passes the
+  record so this is enforced at proposal validation.
 - A retired signature scheme cannot be registered. ``RegisterValidatorTransaction``
   refuses an algorithm disabled at the registration height, since a key under a
   retired scheme can bond into the registry and never sign a proposal, which

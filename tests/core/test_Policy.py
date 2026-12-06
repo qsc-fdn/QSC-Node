@@ -433,6 +433,43 @@ class ConsensusRoleTests(unittest.TestCase):
                                           policy_record=None, height=self.HEIGHT))
 
 
+class ReenableTests(unittest.TestCase):
+    """Re-enabling a retired scheme waits four times as long as retiring it."""
+
+    def change(self, value):
+        return SimpleNamespace(key='ml_dsa_44', value=value)
+
+    def retired(self):
+        return qsc_pb2.PolicyRecord(active=[entry(BLOCK, key='ml_dsa_44')])
+
+    def test_re_enabling_needs_the_longer_delay(self):
+        with self.assertRaises(policy.PolicyError):
+            policy.validate_update(NS_SCHEMES, [self.change(b'enabled')],
+                                   BLOCK + policy.POLICY_MIN_DELAY, 0, '', BLOCK,
+                                   record=self.retired())
+        policy.validate_update(NS_SCHEMES, [self.change(b'enabled')],
+                               BLOCK + policy.POLICY_REENABLE_MIN_DELAY, 0, '', BLOCK,
+                               record=self.retired())
+
+    def test_retiring_again_keeps_the_ordinary_delay(self):
+        policy.validate_update(NS_SCHEMES, [self.change(b'disabled')],
+                               BLOCK + policy.POLICY_MIN_DELAY, 0, '', BLOCK,
+                               record=self.retired())
+
+    def test_enabling_a_scheme_that_was_never_retired_keeps_the_ordinary_delay(self):
+        policy.validate_update(NS_SCHEMES, [self.change(b'enabled')],
+                               BLOCK + policy.POLICY_MIN_DELAY, 0, '', BLOCK,
+                               record=qsc_pb2.PolicyRecord())
+
+    def test_the_update_transaction_refuses_the_short_window(self):
+        keys = [make_key() for _ in range(3)]
+        container = make_container(keys, [100, 100, 100], record=self.retired())
+        fund_account(container, keys[0])
+        tx = make_transaction(keys[0], keys, changes=[('ml_dsa_44', b'enabled')],
+                              effective=BLOCK + policy.POLICY_MIN_DELAY)
+        self.assertFalse(tx._validate_extended(container))
+
+
 class ApplyRevertTests(unittest.TestCase):
     def test_apply_writes_the_record_and_revert_restores_the_exact_bytes(self):
         keys = [make_key() for _ in range(3)]

@@ -91,6 +91,15 @@ validity reads the record from the state root it is already checking against
 (the parent's), which is why validating a block never needs a second state
 lookup; a node without that record retires nothing rather than halting.
 
+A retirement is not final, but reversing it is deliberately slow: re-enabling a
+retired scheme waits ``policy.POLICY_REENABLE_MIN_DELAY`` (40,000 blocks, four
+weeks at the 60-second target) rather than the ordinary 10,000, so a retirement
+cannot be promised and then undone inside the window holders were given, and a
+key that leaked while the scheme was out of service does not become spendable
+again without a month of notice. A planned sunset needs no extra field: schedule
+``disabled`` at the intended height and wallets read that ``effective_height``
+from the scheduled entry to warn early.
+
 The scheme keys cover the four post-quantum algorithms and ``ed25519``, which is
 accepted as a validator key and would otherwise be unretirable.
 ``RegisterValidatorTransaction`` refuses a retired algorithm from the entry's

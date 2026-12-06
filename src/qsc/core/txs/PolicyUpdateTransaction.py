@@ -126,9 +126,11 @@ class PolicyUpdateTransaction(Transaction):
     def _validate_extended(self, state_container) -> bool:
         record = getattr(state_container, 'policy_record', None)
         try:
+            # The record is passed so a re-enable is judged by the longer delay
+            # the retirement promised, not by the ordinary scheduling window.
             policy.validate_update(self.namespace, self.changes, self.effective_height,
                                    self.expiry_height, self.description,
-                                   state_container.block_number)
+                                   state_container.block_number, record=record)
             policy.validate_against_record(record, self.namespace, self.change_keys(),
                                            self.effective_height)
         except policy.PolicyError as error:
