@@ -19,7 +19,12 @@ is signed:
   an envelope change is a number, not another activation height.
 * ``signature_scheme`` — the on-chain scheme id (``slh_dsa_sha2_256s`` = 2,
   ``ml_dsa_44/65/87`` = 3/4/5). It must agree with the public key, and it is
-  signed, so a signature cannot be re-read under another scheme.
+  signed, so a signature cannot be re-read under another scheme. Ids ``6``–``15``
+  are reserved (``slhdsa.RESERVED_SCHEME_IDS``) for schemes adopted after
+  genesis; a node that does not know an id rejects the transaction rather than
+  guessing, and an id is never reassigned, so a retired scheme's number stays
+  burned. Reserving the block means a later adoption is an assignment, not a
+  format decision taken under pressure.
 * ``master_addr`` is optional: when it is empty the sender is derived from the
   public key. The public key itself is required today.
 

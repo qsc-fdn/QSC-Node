@@ -67,6 +67,12 @@ SUPPORTED_ALGORITHMS = ('ed25519',) + tuple(SCHEMES)
 #: for "adopt it later without an emergency cutover".
 SCHEME_ACTIVATION_HEIGHTS: dict = {}
 
+#: Ids held for schemes adopted after genesis. A new scheme takes the lowest
+#: free id from here instead of inventing one, and nothing may interpret a
+#: reserved id: ``scheme_from_id`` returns ``None`` for it, which is what makes a
+#: node that predates the assignment reject rather than guess.
+RESERVED_SCHEME_IDS = tuple(range(6, 16))
+
 PK_SIZE_TO_SCHEME = {module.PUBLIC_KEY_SIZE: name for name, module in SCHEMES.items()}
 MAX_SIGNATURE_SIZE = max(module.SIGNATURE_SIZE for module in SCHEMES.values())
 

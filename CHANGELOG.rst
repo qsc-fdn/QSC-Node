@@ -10,6 +10,12 @@ Dynamic fee market.
 Changed
 -------
 
+- Signature scheme ids ``6``–``15`` are reserved for algorithms adopted after
+  genesis (``slhdsa.RESERVED_SCHEME_IDS``). Live ids are 2–5; a reserved id
+  resolves to no scheme, so a node that predates an assignment rejects the
+  transaction instead of guessing, and an id is never reassigned. A later
+  adoption therefore takes the next free number instead of making a format
+  decision under pressure.
 - A signature scheme can be shipped ahead of its activation. New
   ``slhdsa.SCHEME_ACTIVATION_HEIGHTS`` maps an algorithm to its first usable
   height; until then the transaction gate, registration and the consensus
