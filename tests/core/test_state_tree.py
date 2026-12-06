@@ -401,3 +401,30 @@ class TestTimelockLeaves(TestCase):
         self.assertEqual(32, len(timelock.entry_key(lock_id)))
         self.assertNotEqual(timelock.entry_key(lock_id), lock_id)
         self.assertNotEqual(timelock.entry_key(lock_id), address_key(lock_id))
+
+
+class TestDelegationLeaf(TestCase):
+    """The delegation book has one committed leaf, and every root builder sees it."""
+
+    def test_book_leaf_is_rebuilt_from_the_db(self):
+        from qsc.core import delegation
+        from qsc.core.State import State
+        from qsc.generated import qsc_pb2
+
+        delegator = b'\x04' * 64
+        validator = b'\x05' * 64
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            book = qsc_pb2.DelegationBook()
+            self.assertTrue(delegation.add(book, delegator, validator, 900))
+            batch = state.batch
+            state.put_delegation_book(book, batch)
+            state.write_batch(batch)
+
+            tree = sc.build_persistent_tree(state, state._db, None)
+            # The reserved key is not an account: the leaf is the book, not an
+            # account record that happened to live under that address.
+            proof = tree.prove(sc.address_key(delegation.DELEGATION_BOOK_ADDRESS))
+            self.assertEqual(delegation.book_value(book), proof['value'])
+            self.assertEqual(tree.root, sc.state_root_from_state(state))

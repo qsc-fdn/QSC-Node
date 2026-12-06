@@ -4,6 +4,7 @@
 import copy
 from unittest import TestCase
 
+from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.OptimizedAddressState import OptimizedAddressState
@@ -87,3 +88,64 @@ class TestStateSnapshot(TestCase):
         self.assertEqual(registry['raw'], first['validator_registry'])
         second = snapshot_page_from_dict(snapshot, bytes.fromhex('33' * 32), 100)
         self.assertNotIn('validator_registry', second)
+
+
+class TestSnapshotWithLocksAndDelegations(TestCase):
+    """A snapshot carries the lock set and the delegation book, and rebuilds
+    the per-lock committed leaves on import."""
+
+    def test_locks_and_delegations_survive_a_round_trip(self):
+        from qsc.core import delegation, timelock
+        from qsc.core import state_commitment as sc
+        from qsc.generated import qsc_pb2
+
+        sender = b'\x01' * 64
+        beneficiary = b'\x02' * 64
+        validator = b'\x03' * 64
+        lock_id = b'\x07' * 32
+
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                state = State()
+                chain_manager = ChainManager(state)
+                genesis = GenesisBlock()
+                self.assertTrue(chain_manager.load(genesis))
+
+                locks = qsc_pb2.TimelockSet()
+                self.assertTrue(timelock.add(locks, lock_id, sender, beneficiary,
+                                             timelock.escrow_address(lock_id),
+                                             5000, 10, 20))
+                book = qsc_pb2.DelegationBook()
+                self.assertTrue(delegation.add(book, sender, validator, 700))
+
+                batch = state.batch
+                state.put_timelock_set(locks, batch)
+                state.put_delegation_book(book, batch)
+                state.write_batch(batch)
+
+                # A round-tripped copy, not deepcopy(): the header wrapper has
+                # to point at the same protobuf header that gets the new root.
+                block = Block.deserialize(genesis.serialize())
+                block.pbdata.header.state_root = sc.state_root_from_state(state)
+                snapshot = export_snapshot(state, block)
+                self.assertEqual(snapshot['state_root'],
+                                 verify_snapshot(snapshot).hex())
+                self.assertIsNotNone(snapshot.get('timelock_set'))
+                self.assertIsNotNone(snapshot.get('delegation_book'))
+
+            GenesisBlock.instance = None
+            with set_qrl_dir('no_data'):
+                imported = State()
+                root = import_snapshot(imported, snapshot)
+                self.assertEqual(snapshot['state_root'], root.hex())
+
+                imported_locks = imported.get_timelock_set()
+                self.assertEqual(1, len(imported_locks.records))
+                self.assertEqual(5000, imported_locks.records[0].amount)
+                imported_book = imported.get_delegation_book()
+                self.assertEqual(700, delegation.amount_of(imported_book, sender, validator))
+                # The rebuilt state commits the same leaves it was given.
+                self.assertEqual(root, sc.state_root_from_state(imported))
+        finally:
+            GenesisBlock.instance = None
