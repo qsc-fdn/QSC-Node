@@ -61,6 +61,15 @@ MAX_PROPOSAL_ROUND = 8
 # by the rest of the set before it bites (roughly five hours at 60 s blocks) and
 # short enough that an operator can leave in a maintenance window.
 EXIT_DELAY_BLOCKS = 288
+
+# Liveness accounting. A validator that was the round-0 proposer for a height
+# and did not produce that block is counted as having missed it. The count is
+# *derived* from the headers rather than committed: the header records who
+# signed and which round, and the round-0 proposer is recomputable from the
+# parent's registry, so every node gets the same answer from the same chain and
+# a reorg needs no bookkeeping. Penalties that change state must build on this
+# definition, but they are not implemented yet.
+LIVENESS_WINDOW_BLOCKS = 288
 # Separate activation boundary from the hardening batch and from finality
 # certificates: a node that applied exits early would compute a different
 # proposer set for the same height than its peers.
@@ -257,6 +266,55 @@ def proposer_for(chain_manager, height: int, parent_hash: bytes = b'',
     return select_proposer(validators, height, parent_hash,
                            epoch_seed=epoch_seed,
                            round_number=round_number)
+
+
+def missed_proposals(chain_manager, address: bytes,
+                     window: int = LIVENESS_WINDOW_BLOCKS,
+                     tip_hash: bytes = b'') -> int:
+    """Count heights where ``address`` was the round-0 proposer and missed.
+
+    A height counts when the block at that height was signed in a later round
+    than the one ``address`` held. The comparison is derived from the header and
+    the parent's registry, so every node computes the same number from the same
+    chain and nothing has to be committed or reverted on a reorg.
+
+    Only heights that were actually missed need a proposer recomputation, so the
+    common case (an online validator) costs a walk over headers and nothing else.
+    """
+    address = bytes(address)
+    window = max(1, int(window))
+    try:
+        block = (chain_manager.get_block(bytes(tip_hash)) if tip_hash
+                 else chain_manager.last_block)
+    except Exception:
+        return 0
+    if block is None:
+        return 0
+    misses = 0
+    checked = 0
+    while block is not None and checked < window:
+        height = int(block.block_number)
+        if height >= PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+            try:
+                round_number = proposal_round(block.blockheader)
+            except Exception:
+                round_number = 0
+            if round_number > 0:
+                try:
+                    selected = proposer_for(chain_manager, height,
+                                            block.prev_headerhash, 0)
+                except Exception:
+                    selected = None
+                if selected is not None and bytes(selected.address) == address:
+                    misses += 1
+        checked += 1
+        if height <= 0:
+            break
+        try:
+            block = chain_manager.get_block(bytes(block.prev_headerhash))
+        except Exception:
+            break
+    return misses
 
 
 def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],

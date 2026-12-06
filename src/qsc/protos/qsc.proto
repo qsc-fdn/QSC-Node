@@ -850,6 +850,11 @@ message GetStakingInfoResp
     uint64 finalized_height = 8;
     bool activated = 9;
     uint64 pending_reward = 10;
+    // Derived from the last ``liveness_window_blocks`` headers, not committed
+    // state: a validator counts as missing a height when it held the round-0
+    // proposal for that height and the block was signed in a later round.
+    uint32 missed_proposals = 11;
+    uint64 liveness_window_blocks = 12;
 }
 
 message NodeInfo

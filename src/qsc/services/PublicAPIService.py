@@ -150,7 +150,9 @@ class PublicAPIService(PublicAPIServicer):
             staked_balance=info['staked_balance'],
             unbonding_balance=info['unbonding_balance'],
             unbonding_height=info['unbonding_height'],
-            pending_reward=info['pending_reward'])
+            pending_reward=info['pending_reward'],
+            missed_proposals=int(info.get('missed_proposals', 0)),
+            liveness_window_blocks=int(info.get('liveness_window_blocks', 0)))
 
     @GrpcExceptionWrapper(qsc_pb2.GetKnownPeersResp)
     def GetKnownPeers(self, request: qsc_pb2.GetKnownPeersReq, context) -> qsc_pb2.GetKnownPeersResp:

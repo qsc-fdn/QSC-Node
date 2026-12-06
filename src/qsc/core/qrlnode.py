@@ -10,6 +10,7 @@ from qsc.crypto.misc import address_from_pk
 from twisted.internet import reactor
 
 from qsc.core import config
+from qsc.core import pos
 from qsc.core.AddressState import AddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
@@ -18,6 +19,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
 from qsc.core.finality import FinalityManager
 from qsc.core.state_commitment import address_key
+from qsc.core.validator_registry import find_by_address
 from qsc.core.state_snapshot import (read_snapshot_file, snapshot_page,
                                      snapshot_page_from_dict, snapshot_path)
 from qsc.core.metrics import render_metrics
@@ -1189,12 +1191,25 @@ class QRLNode:
             'unbonding_height': 0,
             'pending_reward': 0,
         }
+        result['liveness_window_blocks'] = int(pos.LIVENESS_WINDOW_BLOCKS)
         if address:
             address_state = chain_manager.get_optimized_address_state(bytes(address))
             result.update(staked_balance=int(address_state.staked_balance),
                           unbonding_balance=int(address_state.unbonding_balance),
                           unbonding_height=int(address_state.unbonding_height),
                           pending_reward=int(address_state.pending_reward))
+            # Only a registered validator can hold a proposal slot, and the walk
+            # over headers is not free, so skip it for ordinary accounts. A
+            # registry that cannot be read yet is treated as "not a validator":
+            # reporting staking info must not fail because of it.
+            try:
+                entry = find_by_address(chain_manager.get_validator_registry(),
+                                        bytes(address))
+            except Exception:
+                entry = None
+            result['missed_proposals'] = (
+                pos.missed_proposals(chain_manager, bytes(address))
+                if entry is not None else 0)
         return result
 
     def get_account_proof(self, address, header_hash=None):
