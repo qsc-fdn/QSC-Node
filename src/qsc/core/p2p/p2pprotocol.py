@@ -136,6 +136,15 @@ class P2PProtocol(Protocol):
             self.loseConnection()
             return
 
+        if self._pq_secure and self._pq_channel is None:
+            # A duplicate channel is refused registration before it has a
+            # PQChannel and is closed by the factory, but frames already in
+            # flight still arrive. Drop them: they are ciphertext, so parsing
+            # them as plaintext would also be wrong. Same state send_next
+            # expects, which drops the outgoing message instead of failing.
+            self._pq_encrypted_buffer = b''
+            return
+
         if self._pq_secure:
             try:
                 frames, self._pq_encrypted_buffer = self._pq_channel.decrypt_frames(
@@ -287,6 +296,9 @@ class P2PProtocol(Protocol):
             elif not trusted:
                 logger.warning('PQ identity of %s is unauthenticated: no trusted '
                                'identities are configured', self.peer)
+        # Marked secure before registration on purpose: register_secure_connection
+        # refuses the duplicate it is about to close, and the channel must not
+        # fall back to parsing the remaining ciphertext as plaintext frames.
         self._pq_secure = bool(secure)
         if self._pq_secure:
             fingerprint = identity_fingerprint(
