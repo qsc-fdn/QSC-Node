@@ -656,7 +656,19 @@ def proposer_message(chain_id: bytes, header_hash: bytes, round_number: int = 0)
 
 
 def _verify_signature(algorithm: str, public_key: bytes, message: bytes,
-                      signature: bytes) -> bool:
+                      signature: bytes, policy_record=None, height=None) -> bool:
+    """Verify one consensus-role signature.
+
+    ``policy_record`` retires the scheme for consensus as well as for
+    transactions: a signature under a disabled algorithm fails here, which is
+    what stops a validator whose key uses a retired scheme from proposing or
+    attesting. ``None`` means the caller has no record to judge with and keeps
+    the algorithm enabled (see ``policy.is_scheme_disabled``).
+    """
+    from qsc.core import policy
+
+    if policy.is_scheme_disabled(policy_record, algorithm, height):
+        return False
     try:
         if algorithm == 'ed25519':
             from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -698,10 +710,11 @@ def sign_header(key: dict, header_hash: bytes, chain_id: bytes,
 
 
 def verify_header(public_key: bytes, algorithm: str, header_hash: bytes,
-                  signature: bytes, chain_id: bytes, round_number: int = 0) -> bool:
+                  signature: bytes, chain_id: bytes, round_number: int = 0,
+                  policy_record=None, height=None) -> bool:
     return _verify_signature(algorithm, public_key,
                              proposer_message(chain_id, header_hash, round_number),
-                             signature)
+                             signature, policy_record, height)
 
 
 ATTESTATION_DOMAIN = b'QSC-POS-ATTESTATION-V1'
@@ -720,10 +733,11 @@ def sign_attestation(key: dict, height: int, header_hash: bytes, chain_id: bytes
 
 
 def verify_attestation(public_key: bytes, algorithm: str, height: int,
-                       header_hash: bytes, signature: bytes, chain_id: bytes) -> bool:
+                       header_hash: bytes, signature: bytes, chain_id: bytes,
+                       policy_record=None) -> bool:
     return _verify_signature(algorithm, public_key,
                              attestation_message(chain_id, height, header_hash),
-                             signature)
+                             signature, policy_record, height)
 
 
 class PoSState:

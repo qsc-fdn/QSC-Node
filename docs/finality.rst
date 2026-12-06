@@ -79,6 +79,24 @@ finalized height into a canonical quorum certificate with
   roadmap item 7; this encoding is the input that aggregation consumes and it
   does not change consensus rules.
 
+Retiring a signature scheme
+---------------------------
+The ``consensus.signature_schemes`` policy namespace retires an algorithm for
+the consensus roles, not only for transactions. The gate sits in the verifiers
+themselves (``pos.verify_header``, ``pos.verify_attestation``,
+``finality.verify_vote_signature`` / ``verify_certificate``), so from the
+entry's ``effective_height`` a validator whose key uses the retired scheme can
+no longer propose, attest or have its votes counted in a certificate. Block
+validity reads the record from the state root it is already checking against
+(the parent's), which is why validating a block never needs a second state
+lookup; a node without that record retires nothing rather than halting.
+
+The scheme keys cover the four post-quantum algorithms and ``ed25519``, which is
+accepted as a validator key and would otherwise be unretirable. Retiring a
+scheme does not remove its validators from the registry or rescue their funds:
+their accounts stay frozen until a key under a live scheme takes over, so a
+retirement is normally paired with deregistration.
+
 Where the certificate is stored
 -------------------------------
 A certificate is one signature per signer, so it grows with the signer count:

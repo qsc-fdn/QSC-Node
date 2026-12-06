@@ -138,12 +138,18 @@ def _verify_one(algorithm: str, public_key: bytes, message: bytes, signature: by
 
 
 def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
-                          headerhash: bytes, signature: bytes) -> bool:
+                          headerhash: bytes, signature: bytes,
+                          policy_record=None) -> bool:
     """Verify a vote signature against every chain ID valid at ``height``.
 
     Only the derived ID is accepted once the chain-ID fork height is reached;
-    the legacy constant is still accepted for pre-fork history.
+    the legacy constant is still accepted for pre-fork history. ``policy_record``
+    retires a scheme from voting too; ``None`` means no record to judge with.
     """
+    from qsc.core import policy
+
+    if policy.is_scheme_disabled(policy_record, algorithm, height):
+        return False
     for chain_id in chainid.verification_chain_ids(height):
         if _verify_one(algorithm, bytes(public_key),
                        vote_message(chain_id, height, headerhash),
@@ -152,7 +158,7 @@ def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
     return False
 
 
-def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict) -> bool:
+def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict, policy_record=None) -> bool:
     if len(bytes(vote.headerhash)) != 32 or not vote.signature:
         return False
     entry = (keyring or {}).get(vote.key_id)
@@ -165,7 +171,8 @@ def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict) -> bool:
     except (TypeError, ValueError):
         return False
     return verify_vote_signature(public_key, vote.algorithm, vote.height,
-                                 vote.headerhash, vote.signature)
+                                 vote.headerhash, vote.signature,
+                                 policy_record=policy_record)
 
 
 def make_vote(key_id: str, algorithm: str, secret_key: bytes, height: int, headerhash: bytes):
@@ -316,7 +323,7 @@ def _quorum_reached(signer_count: int, signed_stake: int, threshold: int,
 
 def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
                        threshold: int = None, early_exit: bool = False,
-                       committee: dict = None) -> bool:
+                       committee: dict = None, policy_record=None) -> bool:
     """Verify a quorum certificate.
 
     By default every signer is checked. ``early_exit=True`` stops once a count
@@ -376,7 +383,8 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
         except (TypeError, ValueError):
             return False
         if not verify_vote_signature(public_key, known['algorithm'], height, headerhash,
-                                     bytes(entry.get('signature', b''))):
+                                     bytes(entry.get('signature', b'')),
+                                     policy_record=policy_record):
             return False
         signed += 1
         signed_stake += weights.get(key_id, 0)
@@ -533,6 +541,22 @@ class FinalityManager:
     def set_on_equivocation(self, func):
         self._on_equivocation = func
 
+    def _policy_at(self, height: int):
+        """Committed policy record below ``height``, or None when unavailable.
+
+        Only a real record gates a vote: a stub or a pruned/unknown block leaves
+        the scheme enabled here, and the certificate check in the child block is
+        what actually decides validity.
+        """
+        getter = getattr(self._chain_manager, 'get_policy_at', None)
+        if not callable(getter):
+            return None
+        try:
+            record = getter(int(height))
+        except Exception:
+            return None
+        return record if isinstance(record, qsc_pb2.PolicyRecord) else None
+
     def on_vote(self, vote: qsclegacy_pb2.FinalityVote) -> bool:
         """Accept a finality vote and return whether it was new and valid.
 
@@ -562,7 +586,7 @@ class FinalityManager:
             return False
         if vote.key_id in self._equivocated:
             return False
-        if not verify_vote(vote, keyring):
+        if not verify_vote(vote, keyring, policy_record=self._policy_at(max(0, height - 1))):
             logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
             return False
         self._prune_vote_history()

@@ -291,6 +291,35 @@ class ChainManager:
             return policy_from_value(b'')
         return policy_from_value(proof.get('value'))
 
+    def _policy_at_root(self, state_root: bytes):
+        """Policy record committed at ``state_root``, or an empty record.
+
+        Consensus-role checks read the record from the state root they are
+        already validating against, so they never need the canonical block: a
+        node without a state tree (tests, a pruned or legacy data dir) gets the
+        empty record, which retires nothing.
+        """
+        tree = getattr(self, '_state_tree', None)
+        if tree is None or not state_root:
+            return policy_from_value(b'')
+        try:
+            proof = tree.prove_at(bytes(state_root), address_key(POLICY_ADDRESS))
+        except (KeyError, ValueError):
+            return policy_from_value(b'')
+        return policy_from_value(proof.get('value'))
+
+    def _policy_for_parent(self, prev_headerhash: bytes):
+        """Policy record in the parent block's state, or None when unknown."""
+        if getattr(self, '_state_tree', None) is None:
+            return None
+        try:
+            parent = self.get_block(bytes(prev_headerhash))
+        except (AttributeError, KeyError):
+            return None
+        if parent is None:
+            return None
+        return self._policy_at_root(parent.blockheader.state_root)
+
     def _commit_policy(self, state_container):
         record = getattr(state_container, 'policy_record', None)
         if record is None or not (record.revision or len(record.active) or len(record.scheduled)):
@@ -772,8 +801,10 @@ class ChainManager:
         committee = self.finality_committee(parent_block.prev_headerhash,
                                             parent_block.block_number,
                                             bytes(parent_block.headerhash))
-        if not finality.verify_certificate(cert, keyring, stake_weights=weights,
-                                           committee=committee):
+        if not finality.verify_certificate(
+                cert, keyring, stake_weights=weights, committee=committee,
+                policy_record=self._policy_at_root(
+                    parent_block.blockheader.state_root)):
             logger.warning('Finality certificate at block #%s does not meet the quorum',
                            height)
             return False
@@ -819,7 +850,10 @@ class ChainManager:
             return False
         for chain_id in chainid.verification_chain_ids(blockheader.block_number):
             if pos.verify_header(expected, algorithm, blockheader.headerhash,
-                                 signature, chain_id, round_number):
+                                 signature, chain_id, round_number,
+                                 policy_record=self._policy_for_parent(
+                                     blockheader.prev_headerhash),
+                                 height=blockheader.block_number):
                 return True
         logger.warning('PoS proposer signature verification failed for block #%s '
                        '(chain ID fork height %s; see docs/chain-id.rst)',
