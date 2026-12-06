@@ -10,6 +10,12 @@ Dynamic fee market.
 Changed
 -------
 
+- Governed namespaces live in one registry, ``policy.NAMESPACES``, mapping a
+  namespace to a value reader and an optional apply hook. Validation, the
+  known-namespace check and ``apply_update`` all read it, so a future knob (a
+  consensus parameter, a feature gate) is one entry instead of edits in three
+  places that can disagree. The accepted set and the record encoding are
+  unchanged; a namespace the node does not know is still rejected, not ignored.
 - Signature scheme ids ``6``–``15`` are reserved for algorithms adopted after
   genesis (``slhdsa.RESERVED_SCHEME_IDS``). Live ids are 2–5; a reserved id
   resolves to no scheme, so a node that predates an assignment rejects the

@@ -143,6 +143,41 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+class NamespaceRegistryTests(unittest.TestCase):
+    """A new governed knob is one registry entry, not three code paths."""
+
+    def tearDown(self):
+        policy.NAMESPACES.pop('test.knob', None)
+
+    def test_an_unknown_namespace_is_rejected_everywhere(self):
+        with self.assertRaises(policy.PolicyError):
+            policy.read_value('consensus.invented', 'k', b'v')
+        with self.assertRaises(policy.PolicyError):
+            policy.validate_update('consensus.invented',
+                                   [SimpleNamespace(key='k', value=b'v')],
+                                   BLOCK + policy.POLICY_MIN_DELAY, 0, '', BLOCK)
+
+    def test_a_registered_namespace_validates_and_applies(self):
+        applied = []
+
+        def read(key, value):
+            if bytes(value) != b'ok':
+                raise policy.PolicyError('bad value')
+
+        def apply(record, changes):
+            applied.extend(change.key for change in changes)
+
+        policy.NAMESPACES['test.knob'] = policy.Namespace(read=read, apply=apply)
+        policy.read_value('test.knob', 'k', b'ok')
+        with self.assertRaises(policy.PolicyError):
+            policy.read_value('test.knob', 'k', b'no')
+        record = policy.apply_update(policy.empty_record(), 'test.knob',
+                                     [SimpleNamespace(key='k', value=b'ok')],
+                                     10, 0, b'\x01' * 32, 0)
+        self.assertEqual(applied, ['k'])
+        self.assertEqual([entry.key for entry in record.scheduled], ['k'])
+
+
 class OrderingTests(unittest.TestCase):
     def test_value_changes_exactly_at_effective_height(self):
         record = qsc_pb2.PolicyRecord(active=[entry(100)])
