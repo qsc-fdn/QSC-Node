@@ -10,6 +10,18 @@ Dynamic fee market.
 Changed
 -------
 
+- Retiring a signature scheme now retires it for consensus, not only for
+  transactions. ``pos.verify_header``, ``pos.verify_attestation`` and
+  ``finality.verify_vote_signature`` / ``verify_certificate`` take the policy
+  record their caller already resolved, and a signature under a scheme disabled
+  at that height fails there, so a validator whose key uses a retired scheme can
+  no longer propose, attest or be counted in a certificate after the entry's
+  ``effective_height``. Block validation reads the record from the parent's
+  state root, so no extra state lookup is added; a node that cannot resolve it
+  retires nothing instead of halting. ``ed25519`` is now a retirable scheme key
+  too: it is accepted as a validator key and was previously impossible to
+  disable. A missing record, scheme or height still means "not retired", which
+  keeps replay of pruned history and pre-genesis calls behaving as before.
 - QRL names that had leaked into the interface are gone. The CLI program name,
   its ``--help`` strings and the walletd descriptions say QSC; the data-directory
   option is ``--qscdir`` instead of ``--qrldir``; the root logger is ``qsc``;

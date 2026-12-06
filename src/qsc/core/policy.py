@@ -28,11 +28,15 @@ NS_SIGNATURE_SCHEMES = 'consensus.signature_schemes'
 NS_APPROVAL = 'governance.approval'
 KNOWN_NAMESPACES = (NS_SIGNATURE_SCHEMES, NS_APPROVAL)
 
+# Every algorithm that can author a signature consensus accepts: the four PQ
+# transaction schemes plus ed25519, which is allowed as a validator key
+# (``RegisterValidatorTransaction``) and can therefore propose, attest and vote.
 SIGNATURE_SCHEME_KEYS = (
     'slh_dsa_sha2_256s',
     'ml_dsa_44',
     'ml_dsa_65',
     'ml_dsa_87',
+    'ed25519',
 )
 SCHEME_ENABLED = b'enabled'
 SCHEME_DISABLED = b'disabled'
@@ -164,6 +168,14 @@ def scheme_state(record: qsc_pb2.PolicyRecord, scheme: str, height: int):
 
 
 def is_scheme_disabled(record: qsc_pb2.PolicyRecord, scheme: str, height: int) -> bool:
+    """True when ``scheme`` is retired at ``height``.
+
+    A missing record, scheme or height is no gate: callers that cannot resolve
+    the record (pre-genesis, replay of pruned history, a vote for a block not yet
+    stored) keep the algorithm enabled rather than silently halting consensus.
+    """
+    if record is None or not scheme or height is None:
+        return False
     return scheme_state(record, scheme, height) == SCHEME_DISABLED
 
 

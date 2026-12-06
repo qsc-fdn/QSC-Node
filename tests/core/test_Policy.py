@@ -6,7 +6,7 @@
 import unittest
 from types import SimpleNamespace
 
-from qsc.core import chainid, policy
+from qsc.core import chainid, finality, policy, pos
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.PolicyUpdateTransaction import PolicyUpdateTransaction
 from qsc.crypto import slhdsa
@@ -353,6 +353,71 @@ class SchemeEnforcementTests(unittest.TestCase):
 
     def keys_pk(self):
         return slhdsa.KeyPair.generate('slh_dsa_sha2_256s').pk
+
+
+class ConsensusRoleTests(unittest.TestCase):
+    """A retired scheme is retired for the consensus roles, not only for txs."""
+
+    HEIGHT = 500
+
+    def setUp(self):
+        self.key = slhdsa.KeyPair.generate('ml_dsa_44')
+        self.signer = {'algorithm': 'ml_dsa_44', 'public_key': self.key.pk,
+                       'secret_key': self.key.sk}
+        self.header = b'\x11' * 32
+        self.chain_id = chainid.derived_chain_id()
+        self.record = qsc_pb2.PolicyRecord(active=[entry(self.HEIGHT, key='ml_dsa_44')])
+
+    def test_proposer_header_is_refused_at_the_effective_height(self):
+        signature = pos.sign_header(self.signer, self.header, self.chain_id)
+        self.assertTrue(pos.verify_header(self.key.pk, 'ml_dsa_44', self.header,
+                                          signature, self.chain_id,
+                                          policy_record=self.record,
+                                          height=self.HEIGHT - 1))
+        self.assertFalse(pos.verify_header(self.key.pk, 'ml_dsa_44', self.header,
+                                           signature, self.chain_id,
+                                           policy_record=self.record,
+                                           height=self.HEIGHT))
+
+    def test_attestation_is_refused_at_the_effective_height(self):
+        signature = pos.sign_attestation(self.signer, self.HEIGHT, self.header,
+                                         self.chain_id)
+        self.assertTrue(pos.verify_attestation(self.key.pk, 'ml_dsa_44', self.HEIGHT,
+                                               self.header, signature, self.chain_id,
+                                               policy_record=qsc_pb2.PolicyRecord()))
+        self.assertFalse(pos.verify_attestation(self.key.pk, 'ml_dsa_44', self.HEIGHT,
+                                                self.header, signature, self.chain_id,
+                                                policy_record=self.record))
+
+    def test_vote_signature_is_refused_at_the_effective_height(self):
+        vote = finality.make_vote('v0', 'ml_dsa_44', self.key.sk, self.HEIGHT, self.header)
+        self.assertTrue(finality.verify_vote_signature(
+            self.key.pk, 'ml_dsa_44', self.HEIGHT, self.header, vote.signature))
+        self.assertFalse(finality.verify_vote_signature(
+            self.key.pk, 'ml_dsa_44', self.HEIGHT, self.header, vote.signature,
+            policy_record=self.record))
+
+    def test_certificate_signed_under_a_retired_scheme_is_refused(self):
+        vote = finality.make_vote('v0', 'ml_dsa_44', self.key.sk, self.HEIGHT, self.header)
+        keyring = {'v0': {'algorithm': 'ml_dsa_44', 'public_key': self.key.pk.hex()}}
+        cert = {'height': self.HEIGHT, 'headerhash': self.header,
+                'signers': [{'key_id': 'v0', 'signature': vote.signature}]}
+        self.assertTrue(finality.verify_certificate(cert, keyring, threshold=1))
+        self.assertFalse(finality.verify_certificate(cert, keyring, threshold=1,
+                                                     policy_record=self.record))
+
+    def test_ed25519_is_a_retirable_scheme(self):
+        # Unlike the four PQ schemes it only ever signs consensus roles, and it
+        # must be retirable before a blockchain is running on it.
+        policy.read_value(policy.NS_SIGNATURE_SCHEMES, 'ed25519', b'disabled')
+        record = qsc_pb2.PolicyRecord(active=[entry(10, key='ed25519')])
+        self.assertTrue(policy.is_scheme_disabled(record, 'ed25519', 10))
+
+    def test_no_record_means_no_gate(self):
+        signature = pos.sign_header(self.signer, self.header, self.chain_id)
+        self.assertTrue(pos.verify_header(self.key.pk, 'ml_dsa_44', self.header,
+                                          signature, self.chain_id,
+                                          policy_record=None, height=self.HEIGHT))
 
 
 class ApplyRevertTests(unittest.TestCase):
