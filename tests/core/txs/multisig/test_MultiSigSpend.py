@@ -171,7 +171,8 @@ class TestMultiSigSpendExpiry(MultiSigExpiryTestCase):
         self.assertTrue(self.chain_manager.validate_all(tx, check_nonce=False))
 
     def test_miner_removes_expiring_spend_and_builds_valid_block(self):
-        expiring = self.make_spend(self.tip + 1, fee=5)
+        # Distinct nonces: the pool holds one transaction per (sender, nonce).
+        expiring = self.make_spend(self.tip + 1, fee=5, nonce=2)
         valid = self.make_spend(self.tip + 2)
         self.assertTrue(self.pool.add_tx_to_pool(expiring, self.tip))
         self.assertTrue(self.pool.add_tx_to_pool(valid, self.tip))
@@ -202,7 +203,7 @@ class TestMultiSigSpendExpiry(MultiSigExpiryTestCase):
         self.assertTrue(self.chain_manager._apply_state_changes(block, self.state.batch))
 
     def test_stale_cleanup_validates_next_block_and_records_current_tip(self):
-        expiring = self.make_spend(self.tip + 4, fee=5)
+        expiring = self.make_spend(self.tip + 4, fee=5, nonce=2)
         valid = self.make_spend(self.tip + 5)
         for tx in (expiring, valid):
             self.assertTrue(self.chain_manager.validate_all(tx, check_nonce=False))

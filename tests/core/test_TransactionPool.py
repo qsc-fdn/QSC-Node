@@ -562,3 +562,64 @@ class TestTransactionPoolRemoveTxInBlockFromPool(TestCase):
 
         txs_in_txpool = [t[1].transaction for t in self.txpool.transaction_pool]
         self.assertEqual(7, len(txs_in_txpool))
+
+
+@patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
+class TestReplacement(TestCase):
+    """A stuck transaction can be bumped, but not for free."""
+
+    SENDER = b'\x01' * 64
+
+    def setUp(self):
+        self.txpool = TransactionPool(None)
+
+    def _pooled(self):
+        # ``transactions`` is the heap's entries; the transaction is entry[1].
+        return [entry[1].transaction for entry in self.txpool.transactions]
+
+    def _tx(self, fee, nonce=1, size=100, sender=None, txhash=None):
+        return make_tx(txhash=txhash or (b'tx-%d-%d' % (fee, nonce)),
+                       fee=fee, size=size, nonce=nonce,
+                       addr_from=sender or self.SENDER)
+
+    def test_low_bump_is_rejected_and_the_original_stays(self):
+        original = self._tx(1000)
+        self.assertTrue(self.txpool.add_tx_to_pool(original, 1))
+        # 9% is below the rule.
+        weak = self._tx(1090, txhash=b'weak')
+        self.assertFalse(self.txpool.add_tx_to_pool(weak, 1))
+        self.assertEqual([original.txhash], [tx.txhash for tx in self._pooled()])
+
+    def test_minimum_bump_replaces(self):
+        original = self._tx(1000)
+        self.assertTrue(self.txpool.add_tx_to_pool(original, 1))
+        bumped = self._tx(TransactionPool.replacement_minimum_fee(1000), txhash=b'bumped')
+        self.assertTrue(self.txpool.add_tx_to_pool(bumped, 1))
+        self.assertEqual([bumped.txhash], [tx.txhash for tx in self._pooled()])
+        self.assertEqual(TransactionPool.replacement_minimum_fee(1000), 1100)
+        self.assertEqual(1, len(self._pooled()))
+
+    def test_a_different_nonce_is_not_a_replacement(self):
+        self.assertTrue(self.txpool.add_tx_to_pool(self._tx(1000, nonce=1), 1))
+        self.assertTrue(self.txpool.add_tx_to_pool(self._tx(1000, nonce=2), 1))
+        self.assertEqual(2, len(self._pooled()))
+
+    def test_a_replacement_may_not_lower_the_fee_per_byte(self):
+        self.assertTrue(self.txpool.add_tx_to_pool(self._tx(1000, size=100), 1))
+        # 20% more fee but twice the size: the same block space would earn less.
+        fatter = self._tx(1200, size=200, txhash=b'fat')
+        self.assertFalse(self.txpool.add_tx_to_pool(fatter, 1))
+        self.assertEqual(1, len(self._pooled()))
+
+    def test_replacement_keeps_the_pool_ordered_by_fee(self):
+        self.assertTrue(self.txpool.add_tx_to_pool(self._tx(500, nonce=1), 1))
+        self.assertTrue(self.txpool.add_tx_to_pool(self._tx(900, nonce=2), 1))
+        self.assertTrue(self.txpool.add_tx_to_pool(self._tx(2000, nonce=1, txhash=b'high'), 1))
+        fees = [tx.fee for tx in self._pooled()]
+        self.assertEqual([2000, 900], fees)
+
+    def test_the_same_transaction_is_not_added_twice(self):
+        tx = self._tx(1000)
+        self.assertTrue(self.txpool.add_tx_to_pool(tx, 1))
+        self.assertFalse(self.txpool.add_tx_to_pool(tx, 1))
+        self.assertEqual(1, len(self._pooled()))

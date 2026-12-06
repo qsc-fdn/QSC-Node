@@ -10,6 +10,14 @@ Dynamic fee market.
 Changed
 -------
 
+- A stuck transaction can be replaced. ``TransactionPool.add_tx_to_pool``
+  accepts a transaction from the same sender with the same nonce when it pays at
+  least 10% more (and at least one shor more) and its fee per byte does not
+  fall, and evicts the one it replaces. Before this, a sender whose fee was
+  below the risen base fee had no recourse, and because the miner orders a
+  sender's transactions by nonce, that one transaction also blocked every later
+  one from the same account. Replacement is pool policy: no consensus rule
+  changed, so it applies to the running chain without a fork.
 - The block header carries the fields it was only implying. A ``round`` field
   replaces ``extra_nonce`` (where the proposal round used to travel) and is now
   part of the header hash, so two proposals at one height can no longer share a

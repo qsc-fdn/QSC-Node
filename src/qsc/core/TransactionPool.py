@@ -148,9 +148,64 @@ class TransactionPool:
 
             return True
 
+    # Replacement rule: a transaction may replace a pooled one from the same
+    # sender with the same nonce only if it pays at least this much more, and at
+    # least one shor more, and its fee per byte does not fall. The bump stops a
+    # sender from churning the pool for free; the fee-per-byte test stops a
+    # replacement from taking more block space for the same money. Without a
+    # replacement path a stuck transaction can only be waited out, and because
+    # the miner orders a sender's transactions by nonce it also blocks every
+    # later transaction from that sender.
+    REPLACEMENT_FEE_BUMP_PERCENT = 10
+
+    @classmethod
+    def replacement_minimum_fee(cls, fee) -> int:
+        """Lowest fee that may replace a pooled transaction paying ``fee``."""
+        fee = int(fee)
+        return fee + max(1, fee * cls.REPLACEMENT_FEE_BUMP_PERCENT // 100)
+
+    def _conflicting_tx(self, tx):
+        """Pooled transaction with the same sender and nonce, if any."""
+        try:
+            sender = bytes(tx.addr_from)
+            nonce = int(tx.nonce)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        for item in self.transaction_pool:
+            other = item[1].transaction
+            try:
+                if bytes(other.addr_from) == sender and int(other.nonce) == nonce:
+                    return other
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return None
+
     def add_tx_to_pool(self, tx_class_obj, block_number, timestamp: int = None) -> bool:
+        """Add a validated transaction, replacing an earlier one if it pays enough.
+
+        Replacement is decided here rather than in the pending pool because a
+        transaction only reaches this pool after validation. A replacement that
+        arrives while the original is still pending is resolved when both are
+        validated: the pending heap serves the higher fee first, so the loser is
+        rejected on entry.
+        """
         with self._lock:
-            if self.is_full_transaction_pool():
+            replaced = False
+            conflict = self._conflicting_tx(tx_class_obj)
+            if conflict is not None:
+                if tx_class_obj.txhash == conflict.txhash:
+                    return False
+                beats_fee = int(tx_class_obj.fee) >= self.replacement_minimum_fee(conflict.fee)
+                beats_rate = (int(tx_class_obj.fee) * int(conflict.size) >=
+                              int(conflict.fee) * int(tx_class_obj.size))
+                if not (beats_fee and beats_rate):
+                    logger.info('Rejecting replacement of %s: fee %s does not beat %s by %d%%',
+                                bin2hstr(conflict.txhash), tx_class_obj.fee, conflict.fee,
+                                self.REPLACEMENT_FEE_BUMP_PERCENT)
+                    return False
+                self.remove_tx_from_pool(conflict, should_heapify=False)
+                replaced = True
+            elif self.is_full_transaction_pool():
                 return False
 
             heapq.heappush(self.transaction_pool, [tx_class_obj.fee, TransactionInfo(tx_class_obj,
@@ -158,6 +213,9 @@ class TransactionPool:
                                                                                      timestamp)])
             self.transaction_pool_hash[tx_class_obj.txhash] += 1
             self._transaction_pool_size_in_bytes += tx_class_obj.size
+            if replaced:
+                # Removing the old entry left a hole in the heap.
+                heapq.heapify(self.transaction_pool)
             return True
 
     def _discard_pool_hash(self, txhash):
