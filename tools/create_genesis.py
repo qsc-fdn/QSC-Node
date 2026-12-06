@@ -362,12 +362,12 @@ def main():
     print('scheme:      ', slhdsa.CRITICAL_SCHEME)
     print('treasury:    ', treasury.qaddress,
           ('(imported) ' if treasury_imported else '') +
-          '(holds %s QRL after the premine transfer)' %
+          '(holds %s QSC after the premine transfer)' %
           ((supplied - founders_total) // 10 ** 9))
     for founder in founders:
-        print('founder:     ', founder['qaddress'], founder['amount'] // 10 ** 9, 'QRL',
+        print('founder:     ', founder['qaddress'], founder['amount'] // 10 ** 9, 'QSC',
               '(imported)' if founders_imported else '')
-    print('emission:    ', config.dev.coin_remaining_at_genesis, 'QRL to miners over %s years' %
+    print('emission:    ', config.dev.coin_remaining_at_genesis, 'QSC to miners over %s years' %
           config.dev.complete_emission_time_span_in_years)
     print('genesis hash:', base64.b64encode(header_hash).decode())
 

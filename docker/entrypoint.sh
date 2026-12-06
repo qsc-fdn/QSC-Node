@@ -10,7 +10,7 @@ export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 
 set -- qsc-node \
   --network-type "$QSC_NETWORK" \
-  --qrldir "$QSC_DIR"
+  --qscdir "$QSC_DIR"
 
 if [ -n "${QSC_MINING_ADDRESS:-}" ]; then
   set -- "$@" --miningAddress "$QSC_MINING_ADDRESS"

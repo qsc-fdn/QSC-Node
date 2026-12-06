@@ -168,7 +168,7 @@ def start(name):
         os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
     env['PYTHONUNBUFFERED'] = '1'
     cmd = [python_path(), '-m', 'qsc.main', '--network-type', 'testnet',
-           '--qrldir', node_dir(name)]
+           '--qscdir', node_dir(name)]
     if name in MINERS:
         cmd += ['--miningAddress', mining_address(name)]
         if MINING_PAUSE:

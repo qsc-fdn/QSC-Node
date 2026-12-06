@@ -270,7 +270,7 @@ def _parse_dsts_amounts(addresses: str, amounts: str, token_decimals: int = 0, c
 ########################
 ########################
 
-@click.version_option(version=config.dev.version, prog_name='QRL Command Line Interface')
+@click.version_option(version=config.dev.version, prog_name='QSC Command Line Interface')
 @click.group()
 @click.option('--verbose', '-v', default=False, is_flag=True, help='verbose output whenever possible')
 @click.option('--host', default='127.0.0.1', help='remote host address             [127.0.0.1]')
@@ -280,7 +280,7 @@ def _parse_dsts_amounts(addresses: str, amounts: str, token_decimals: int = 0, c
 @click.pass_context
 def qrl(ctx, verbose, host, port_pub, wallet_dir, json):
     """
-    QRL Command Line Interface
+    QSC Command Line Interface
     """
     ctx.obj = CLIContext(verbose=verbose,
                          host=host,
@@ -619,9 +619,9 @@ def tx_push(ctx, txblob):
 
 
 @qrl.command(name='tx_message')
-@click.option('--src', type=str, default='', prompt=True, help='signer QRL address')
-@click.option('--master', type=str, default='', prompt=True, help='master QRL address')
-@click.option('--addr_to', type=str, default='', prompt=True, help='QRL Address receiving this message (optional)')
+@click.option('--src', type=str, default='', prompt=True, help='signer QSC address')
+@click.option('--master', type=str, default='', prompt=True, help='master QSC address')
+@click.option('--addr_to', type=str, default='', prompt=True, help='QSC Address receiving this message (optional)')
 @click.option('--message', type=str, prompt=True, help='Message (max 80 bytes)')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
@@ -673,8 +673,8 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
 
 
 @qrl.command(name='tx_multi_sig_create')
-@click.option('--src', type=str, default='', prompt=True, help='source QRL address')
-@click.option('--master', type=str, default='', prompt=True, help='master QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='source QSC address')
+@click.option('--master', type=str, default='', prompt=True, help='master QSC address')
 @click.option('--threshold', default=0, prompt=True, help='Threshold')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
@@ -738,8 +738,8 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
 
 
 @qrl.command(name='tx_multi_sig_spend')
-@click.option('--src', type=str, default='', prompt=True, help='signer QRL address')
-@click.option('--master', type=str, default='', help='master QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='signer QSC address')
+@click.option('--master', type=str, default='', help='master QSC address')
 @click.option('--multi_sig_address', type=str, default='', prompt=True, help='signer Multi Sig Address')
 @click.option('--dsts', type=str, prompt=True, help='List of destination addresses')
 @click.option('--amounts', type=str, prompt=True, help='List of amounts to transfer (Quanta)')
@@ -814,7 +814,7 @@ def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expir
 
         # Push transaction
         print()
-        print("Sending to a QRL Node...")
+        print("Sending to a QSC Node...")
         stub = ctx.obj.get_stub_public_api()
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -839,8 +839,8 @@ def tx_unbase64(tx_json_str):
 
 
 @qrl.command(name='tx_transfer')
-@click.option('--src', type=str, default='', prompt=True, help='signer QRL address')
-@click.option('--master', type=str, default='', help='master QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='signer QSC address')
+@click.option('--master', type=str, default='', help='master QSC address')
 @click.option('--dsts', type=str, prompt=True, help='List of destination addresses')
 @click.option('--amounts', type=str, prompt=True, help='List of amounts to transfer (Quanta)')
 @click.option('--message_data', type=str, default='', help='Message (Optional)')
@@ -916,7 +916,7 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
         print(txblobhex)
 
         # Push transaction
-        print("Sending to a QRL Node...")
+        print("Sending to a QSC Node...")
         stub = ctx.obj.get_stub_public_api()
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -928,8 +928,8 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
 
 
 @qrl.command(name='tx_transfer_all')
-@click.option('--src', type=str, default='', prompt=True, help='signer QRL address')
-@click.option('--dst', type=str, default='', prompt=True, help='destination QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='signer QSC address')
+@click.option('--dst', type=str, default='', prompt=True, help='destination QSC address')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.pass_context
 def tx_transfer_all(ctx, src, dst, fee):
@@ -1005,7 +1005,7 @@ def tx_transfer_all(ctx, src, dst, fee):
         txblob = tx.pbdata.SerializeToString()
         print(hexlify(txblob).decode())
 
-        print("Sending to a QRL Node...")
+        print("Sending to a QSC Node...")
         stub = ctx.obj.get_stub_public_api()
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -1016,11 +1016,11 @@ def tx_transfer_all(ctx, src, dst, fee):
 
 
 @qrl.command(name='tx_token')
-@click.option('--src', type=str, default='', prompt=True, help='source QRL address')
-@click.option('--master', type=str, default='', prompt=True, help='master QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='source QSC address')
+@click.option('--master', type=str, default='', prompt=True, help='master QSC address')
 @click.option('--symbol', default='', prompt=True, help='Symbol Name')
 @click.option('--name', default='', prompt=True, help='Token Name')
-@click.option('--owner', default='', prompt=True, help='Owner QRL address')
+@click.option('--owner', default='', prompt=True, help='Owner QSC address')
 @click.option('--decimals', default=0, prompt=True, help='decimals')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.option('--ots_key_index', type=int, default=None, help='OTS key Index (default: wallet next unused index)')
@@ -1096,8 +1096,8 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
 
 
 @qrl.command(name='tx_transfertoken')
-@click.option('--src', type=str, default='', prompt=True, help='source QRL address')
-@click.option('--master', type=str, default='', prompt=True, help='master QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='source QSC address')
+@click.option('--master', type=str, default='', prompt=True, help='master QSC address')
 @click.option('--token_txhash', default='', prompt=True, help='Token Txhash')
 @click.option('--dsts', type=str, prompt=True, help='List of destination addresses')
 @click.option('--amounts', type=str, prompt=True, help='List of amounts to transfer (Quanta)')
@@ -1160,7 +1160,7 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
 
 @qrl.command(name='slave_tx_generate')
 @click.option('--src', type=str, default='', prompt=True, help='source address or index')
-@click.option('--master', type=str, default='', prompt=True, help='master QRL address')
+@click.option('--master', type=str, default='', prompt=True, help='master QSC address')
 @click.option('--number_of_slaves', default=0, type=int, prompt=True, help='Number of slaves addresses')
 @click.option('--access_type', default=0, type=int, prompt=True, help='0 - All Permission, 1 - Only Mining Permission')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee (Quanta)')
@@ -1209,7 +1209,7 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
         with open('slaves.json', 'w') as f:
             json.dump([bin2hstr(src_xmss.address), slave_xmss_seed, tx.to_json()], f)
         click.echo('Successfully created slaves.json')
-        click.echo('Move slaves.json file from current directory to the mining node inside ~/.qrl/')
+        click.echo('Move slaves.json file from current directory to the mining node inside ~/.qsc/')
     except Exception as e:
         click.echo("Unhandled error: {}".format(str(e)))
         quit(1)
@@ -1257,13 +1257,13 @@ def _create_stake_transaction(ctx, src, amount, fee, ots_key_index, tx_class):
 
 
 @qrl.command(name='tx_stake')
-@click.option('--src', type=str, default='', prompt=True, help='validator QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='validator QSC address')
 @click.option('--amount', type=Decimal, prompt=True, help='amount to bond in Quanta')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.option('--ots_key_index', type=int, default=None, help='OTS key index (default: wallet next unused index)')
 @click.pass_context
 def tx_stake(ctx, src, amount, fee, ots_key_index):
-    """Bond QRL for finality stake."""
+    """Bond QSC for finality stake."""
     try:
         tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  StakeTransaction)
@@ -1273,13 +1273,13 @@ def tx_stake(ctx, src, amount, fee, ots_key_index):
 
 
 @qrl.command(name='tx_unstake')
-@click.option('--src', type=str, default='', prompt=True, help='validator QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='validator QSC address')
 @click.option('--amount', type=Decimal, prompt=True, help='amount to unbond in Quanta')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.option('--ots_key_index', type=int, default=None, help='OTS key index (default: wallet next unused index)')
 @click.pass_context
 def tx_unstake(ctx, src, amount, fee, ots_key_index):
-    """Start the unbonding period for bonded QRL."""
+    """Start the unbonding period for bonded QSC."""
     try:
         tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  UnstakeTransaction)
@@ -1289,13 +1289,13 @@ def tx_unstake(ctx, src, amount, fee, ots_key_index):
 
 
 @qrl.command(name='tx_withdraw_stake')
-@click.option('--src', type=str, default='', prompt=True, help='validator QRL address')
+@click.option('--src', type=str, default='', prompt=True, help='validator QSC address')
 @click.option('--amount', type=Decimal, prompt=True, help='unbonded amount to withdraw in Quanta')
 @click.option('--fee', type=Decimal, default=0.0, prompt=True, help='fee in Quanta')
 @click.option('--ots_key_index', type=int, default=None, help='OTS key index (default: wallet next unused index)')
 @click.pass_context
 def tx_withdraw_stake(ctx, src, amount, fee, ots_key_index):
-    """Withdraw unbonded QRL after the unbonding height."""
+    """Withdraw unbonded QSC after the unbonding height."""
     try:
         tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  WithdrawStakeTransaction)
@@ -1341,7 +1341,7 @@ def tx_register_validator(ctx, proposer_key, key_id, fee):
 
 
 @qrl.command(name='token_list')
-@click.option('--owner', default='', prompt=True, help='source QRL address')
+@click.option('--owner', default='', prompt=True, help='source QSC address')
 @click.pass_context
 def token_list(ctx, owner):
     """

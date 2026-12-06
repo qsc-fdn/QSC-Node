@@ -40,7 +40,7 @@ START_ORDER = ('a', 'c', 'd', 'b')
 # listening yet fails the PQ handshake and its IP (i.e. every local peer) is
 # banned for ban_minutes -- starting them at the same instant kills the mesh.
 START_STAGGER_SECONDS = 10
-BANNED_PEERS_FILE = 'banned_peers.qrl'
+BANNED_PEERS_FILE = 'banned_peers.qsc'
 WATCHDOG_LOG = 'watchdog.log'
 # ``down``/``up`` own the cluster while they run: the pause marker stops the
 # watchdog from fighting an intentional shutdown or a maintenance restart.
@@ -120,12 +120,12 @@ def stop(name, d, quiet=False):
                 time.sleep(0.2)
             if not alive(pid):
                 break
-    # Also kill a straggler started with this exact qrldir, e.g. an old manual
+    # Also kill a straggler started with this exact qscdir, e.g. an old manual
     # `nohup ...` with a stale/absent pid file. The $ anchor keeps node-a's
     # path from matching the node-b/c/d paths that share its prefix.
-    # `--` keeps pkill from parsing the pattern's leading `--qrldir` as an option
+    # `--` keeps pkill from parsing the pattern's leading `--qscdir` as an option
     # (without it pkill exits with 'unrecognized option' and nothing is killed).
-    subprocess.run(['pkill', '-9', '-f', '--', '--qrldir %s$' % re.escape(d)],
+    subprocess.run(['pkill', '-9', '-f', '--', '--qscdir %s$' % re.escape(d)],
                    capture_output=True)
     try:
         os.remove(pid_path(d))
@@ -141,7 +141,7 @@ def start(name, d):
     env['PYTHONPATH'] = os.path.join(REPO, 'src') + (
         os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
     env['PYTHONUNBUFFERED'] = '1'
-    cmd = [python_bin(), '-m', 'qsc.main', '--network-type', 'mainnet', '--qrldir', d]
+    cmd = [python_bin(), '-m', 'qsc.main', '--network-type', 'mainnet', '--qscdir', d]
     log = open(log_path(d), 'ab')
     proc = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log,
                             stderr=subprocess.STDOUT, start_new_session=True)

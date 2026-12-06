@@ -1004,11 +1004,11 @@ def run():
 
 
 def parse_arguments():
-    parser = argparse.ArgumentParser(description='QRL node')
-    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=None,
+    parser = argparse.ArgumentParser(description='QSC node')
+    parser.add_argument('--qscdir', '-d', dest='qsc_dir', default=None,
                         help="Use a different directory for node data/configuration (disables the testnet suffix)")
     parser.add_argument('--network-type', dest='network_type', choices=['mainnet', 'testnet'],
-                        default='mainnet', required=False, help="Runs QRL Testnet Node")
+                        default='mainnet', required=False, help="Runs QSC Testnet Node")
     return parser.parse_args()
 
 

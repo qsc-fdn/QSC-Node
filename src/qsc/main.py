@@ -39,7 +39,7 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description='QSC node')
     parser.add_argument('--quiet', '-q', dest='quiet', action='store_true', required=False, default=False,
                         help="Avoid writing data to the console")
-    parser.add_argument('--qrldir', '-d', dest='qsc_dir', default=None,
+    parser.add_argument('--qscdir', '-d', dest='qsc_dir', default=None,
                         help="Use a different directory for node data/configuration (disables the testnet suffix)")
     parser.add_argument('--no-colors', dest='no_colors', action='store_true', default=False,
                         help="Disables color output")

@@ -62,9 +62,9 @@ def check_premine_key_layout(qsc_dir):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--qrldir', default=os.path.expanduser('~/.qsc'))
+    parser.add_argument('--qscdir', default=os.path.expanduser('~/.qsc'))
     args = parser.parse_args(argv)
-    qsc_dir = os.path.expanduser(args.qrldir)
+    qsc_dir = os.path.expanduser(args.qscdir)
     config.user.qsc_dir = qsc_dir
     try:
         config.user.load_yaml(config.user.config_path)

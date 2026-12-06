@@ -128,7 +128,7 @@ node has moved past the checkpoint. The client
     PYTHONPATH=src python tools/qsc_snapshot.py download \
         --server 127.0.0.1:19009 --out state.json
     PYTHONPATH=src python tools/qsc_snapshot.py import \
-        --qrldir /tmp/qsc-new --snapshot state.json
+        --qscdir /tmp/qsc-new --snapshot state.json
 
 Snapshots are served for the current tip or an archived checkpoint; a moving
 tip across pages is detected and the download must be retried. The imported state must still be attached to a

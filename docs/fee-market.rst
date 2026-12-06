@@ -5,7 +5,7 @@ Fee market
 
 QSC uses an EIP-1559-lite, **per-byte base fee** committed in the block header.
 All transaction fees go to the miner; there is no burn and no tail emission, so
-the 100M QRL cap is preserved.
+the 100M QSC cap is preserved.
 
 Base fee
 --------

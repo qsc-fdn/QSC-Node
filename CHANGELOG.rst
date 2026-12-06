@@ -10,6 +10,17 @@ Dynamic fee market.
 Changed
 -------
 
+- QRL names that had leaked into the interface are gone. The CLI program name,
+  its ``--help`` strings and the walletd descriptions say QSC; the data-directory
+  option is ``--qscdir`` instead of ``--qrldir``; the root logger is ``qsc``;
+  and the data-directory files are ``slave.qsc`` / ``banned_peers.qsc``. The
+  documentation uses QSC as the unit throughout (it still said QRL for the
+  40M/60M allocation and the 100M cap, and carried a stale 10,000 minimum stake
+  from before the bond cut) and spells the tool ``qsc-cli``. Operators must
+  update anything that passes ``--qrldir``; an existing data directory keeps
+  its contents, but the slave and ban-list files are re-created under the new
+  names. Retained on purpose: ``QRLNode``, the ``qrllib`` compat module, and the
+  upstream provenance references catalogued in ``docs/upstream.rst``.
 - The account address is derived under this chain's own domain tag. The
   preimage moves from ``Keccak-512("QRL-ADDR-v1" || pk)[-64:]`` to
   ``Keccak-512("QSC-ADDR-v1" || pk)[-64:]``, so a key that hashed to one address

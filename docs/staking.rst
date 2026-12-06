@@ -6,7 +6,7 @@ Bonded staking and slashing
 Phase 2 adds bonded finality on top of the keyring vote path. The defaults are
 conservative and configurable:
 
-* minimum finality stake: **10,000 QRL** (``config.dev.finality_min_stake``)
+* minimum finality stake: **1,000 QSC** (``config.dev.finality_min_stake``)
 * unbonding: **14 days** at the 60-second target (``stake_unbonding_blocks``,
   default 20,160 blocks)
 * equivocation slashing: **100%** of bonded and unbonding stake
@@ -68,9 +68,9 @@ CLI
 The local wallet CLI creates and pushes the transactions; it reads the account
 nonce from the node and uses the normal OTS-index handling::
 
-    qsc_cli tx_stake --src q... --amount 10000 --fee 0.000001
-    qsc_cli tx_unstake --src q... --amount 10000 --fee 0.000001
-    qsc_cli tx_withdraw_stake --src q... --amount 10000 --fee 0.000001
+    qsc-cli tx_stake --src q... --amount 10000 --fee 0.000001
+    qsc-cli tx_unstake --src q... --amount 10000 --fee 0.000001
+    qsc-cli tx_withdraw_stake --src q... --amount 10000 --fee 0.000001
 
 The unbonding height is printed by the node and must elapse before the withdraw
 command can succeed. Slash evidence is normally submitted automatically by the

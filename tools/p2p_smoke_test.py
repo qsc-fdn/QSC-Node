@@ -140,7 +140,7 @@ def run(mode, timeout, keep):
             files.append(log_file)
             processes.append(subprocess.Popen(
                 [sys.executable, '-m', 'qsc.main', '--network-type', 'mainnet',
-                 '--qrldir', directory],
+                 '--qscdir', directory],
                 cwd=REPO_ROOT, env=env, stdout=log_file, stderr=subprocess.STDOUT))
 
         logs = {}

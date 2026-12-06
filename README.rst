@@ -68,7 +68,7 @@ For a native POSIX process::
     ./start.sh --miningAddress Q<address>
 
 On Windows use Docker Desktop with ``qsc-deploy up`` or run ``qsc-node``
-directly with an explicit ``--qrldir``.
+directly with an explicit ``--qscdir``.
 
 Mining auto mode uses half the available cores, capped at four. Docker Compose
 limits the container with ``QSC_CPUS`` (default ``2.0``).
@@ -129,7 +129,7 @@ project (``docs/explorer-deployment.md``).
 Tokenomics
 ----------
 
-QSC has a fixed **100,000,000 QRL** supply: **40M at genesis**
+QSC has a fixed **100,000,000 QSC** supply: **40M at genesis**
 (30M founders/investors + 10M treasury) and **60M emitted to miners** over
 200 years. See ``docs/tokenomics.rst``.
 

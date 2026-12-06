@@ -49,7 +49,7 @@ reached. Peers usually reconnect within ~30 s of a restart; run ``status`` again
 to confirm.
 
 Shutdown is hard: ``stop`` sends ``SIGTERM`` then ``SIGKILL``, and additionally
-``pkill``s any process launched with that node's exact ``--qrldir``. This matters
+``pkill``s any process launched with that node's exact ``--qscdir``. This matters
 because a node started manually with ``nohup`` may hold its LevelDB lock after a
 pid file goes stale; without the extra ``pkill`` the next ``up`` fails with
 ``lock ... LOCK: Resource temporarily unavailable``.

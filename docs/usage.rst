@@ -48,7 +48,7 @@ Run on testnet::
 
 Run with a custom data directory::
 
-    qsc-node --qrldir ~/.qsc-testnet
+    qsc-node --qscdir ~/.qsc-testnet
 
 Enable fault handler (debug)::
 
@@ -146,13 +146,13 @@ State snapshots
 ``tools/qsc_snapshot.py`` exports, verifies, downloads or imports a verified
 state snapshot, and prunes content-addressed state history::
 
-    PYTHONPATH=src python tools/qsc_snapshot.py export --qrldir ~/.qsc --out state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py export --qscdir ~/.qsc --out state.json
     PYTHONPATH=src python tools/qsc_snapshot.py verify --snapshot state.json
     PYTHONPATH=src python tools/qsc_snapshot.py download --server 127.0.0.1:19009 --out state.json
-    PYTHONPATH=src python tools/qsc_snapshot.py import --qrldir /tmp/qsc-new --snapshot state.json
-    PYTHONPATH=src python tools/qsc_snapshot.py prune --qrldir ~/.qsc --keep 1000
-    PYTHONPATH=src python tools/qsc_snapshot.py prune-blocks --qrldir ~/.qsc --keep 1000
-    PYTHONPATH=src python tools/qsc_snapshot.py compact --qrldir ~/.qsc
+    PYTHONPATH=src python tools/qsc_snapshot.py import --qscdir /tmp/qsc-new --snapshot state.json
+    PYTHONPATH=src python tools/qsc_snapshot.py prune --qscdir ~/.qsc --keep 1000
+    PYTHONPATH=src python tools/qsc_snapshot.py prune-blocks --qscdir ~/.qsc --keep 1000
+    PYTHONPATH=src python tools/qsc_snapshot.py compact --qscdir ~/.qsc
 
 Checkpoint fast sync
 --------------------
@@ -173,7 +173,7 @@ Nodes archive a verified snapshot
 at signed checkpoint heights, so the provider may be past the checkpoint (an
 unarchived checkpoint returns NOT_FOUND)::
 
-    PYTHONPATH=src python tools/qsc_fastsync.py --qrldir /tmp/qsc-fast \
+    PYTHONPATH=src python tools/qsc_fastsync.py --qscdir /tmp/qsc-fast \
         --server 127.0.0.1:19009 --manifest network.json \
         --manifest-keyring keys.json --manifest-threshold 2 \
         --checkpoint-height 100000 --network-id qsc-mainnet

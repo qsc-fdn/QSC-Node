@@ -168,8 +168,8 @@ Regenerate the genesis block (SLH-DSA critical tier)::
         --founders-file founders.txt --treasury-key treasury.json     # imported keys
 
 Mainnet genesis/premine use the critical SLH-DSA tier; testnet uses the daily
-default (ML-DSA-44). The genesis allocation is 40M QRL (30M founders/investors
-+ 10M treasury) and the miner emission pool is 60M QRL (see
+default (ML-DSA-44). The genesis allocation is 40M QSC (30M founders/investors
++ 10M treasury) and the miner emission pool is 60M QSC (see
 :ref:`tokenomics`). Development signing tools write key files with mode
 ``0600`` and refuse to put them inside the repository.
 
@@ -220,7 +220,7 @@ Smoke test (end-to-end)
 The test suite mocks the peer-to-peer network, so it is worth confirming a real
 node boots and serves its APIs::
 
-    qsc-node --qrldir /tmp/qsc-node -l INFO
+    qsc-node --qscdir /tmp/qsc-node -l INFO
 
 The log should show it loading the genesis block and then producing and adding
 blocks when the node is configured as a validator (see
@@ -247,7 +247,7 @@ Exercise the wallet and a real transaction end-to-end::
 
 Finally, the wallet-as-a-service daemon listens on ``19010``::
 
-    qsc-walletd --qrldir /tmp/qsc-walletd
+    qsc-walletd --qscdir /tmp/qsc-walletd
 
 Troubleshooting
 ---------------
