@@ -91,12 +91,12 @@ class TestCommittedEpochSeed(TestCase):
 
 
 class TestRoundIsSigned(TestCase):
-    """The round rides in extra_nonce, which the header hash does not cover."""
+    """The round is a header field, and it is bound twice: header hash and signature."""
 
     def _signed_header(self, key, round_number):
         header = BlockHeader.create(config.dev, 7001, bytes(32), 1_700_000_000,
                                     bytes(32), 0, None, None)
-        header.set_nonces(config.dev, 0, round_number)
+        header.update_header_hash(config.dev, round_number)
         signature = pos.sign_header(key, header.headerhash,
                                     chainid.signing_chain_id(7001), round_number)
         return header, signature
@@ -114,7 +114,7 @@ class TestRoundIsSigned(TestCase):
         self.assertFalse(pos.verify_header(pair.pk, 'ml_dsa_44', header.headerhash,
                                            signature, chainid.signing_chain_id(7001), 4))
 
-    def test_round_zero_keeps_the_historical_payload(self):
+    def test_round_zero_appends_nothing_to_the_signature(self):
         pair = slhdsa.KeyPair.generate('ml_dsa_44')
         key = {'algorithm': 'ml_dsa_44', 'public_key': pair.pk, 'secret_key': pair.sk}
         header, signature = self._signed_header(key, 0)
@@ -218,12 +218,11 @@ class TestSlashedKeyTombstone(TestCase):
     def _signed(self, pair, height, prev_hash):
         header = BlockHeader.create(config.dev, height, prev_hash, 1_700_000_000,
                                     bytes(32), 0, None, None)
-        header.set_nonces(config.dev, 0, 0)
+        header.update_header_hash(config.dev)
         signature = pos.sign_header(
             {'algorithm': 'ml_dsa_44', 'public_key': pair.pk, 'secret_key': pair.sk},
             header.headerhash, chainid.signing_chain_id(height))
         header.pbdata.proposer_public_key = pair.pk
-        header.pbdata.proposer_algorithm = 'ml_dsa_44'
         header.pbdata.proposer_signature = signature
         return header.pbdata.SerializeToString(deterministic=True)
 
@@ -236,12 +235,11 @@ class TestHeaderEquivocationEvidence(TestCase):
     def _signed(self, pair, height, prev_hash, round_number=0):
         header = BlockHeader.create(config.dev, height, prev_hash, 1_700_000_000,
                                     bytes(32), 0, None, None)
-        header.set_nonces(config.dev, 0, round_number)
+        header.update_header_hash(config.dev, round_number)
         signature = pos.sign_header(
             {'algorithm': 'ml_dsa_44', 'public_key': pair.pk, 'secret_key': pair.sk},
             header.headerhash, chainid.signing_chain_id(height), round_number)
         header.pbdata.proposer_public_key = pair.pk
-        header.pbdata.proposer_algorithm = 'ml_dsa_44'
         header.pbdata.proposer_signature = signature
         return header.pbdata.SerializeToString(deterministic=True)
 
@@ -409,24 +407,26 @@ class TestFinalityCertificate(TestCase):
                                     1_700_000_000, bytes(32), 0, None, None)
         before = header.headerhash
         header.pbdata.pos_certificate = b'certificate-bytes'
-        header.set_nonces(config.dev, 0, 0)
+        header.update_header_hash(config.dev)
         self.assertNotEqual(before, header.headerhash)
         header.pbdata.pos_certificate = b''
-        header.set_nonces(config.dev, 0, 0)
+        header.update_header_hash(config.dev)
         self.assertEqual(before, header.headerhash)
 
-    def test_empty_certificate_keeps_the_historical_hash(self):
+    def test_empty_certificate_commits_only_the_consensus_fields(self):
         header = BlockHeader.create(config.dev, 3000, bytes(32),
                                     1_700_000_000, bytes(32), 0, None, None)
         import hashlib
         payload = (BlockHeader.HEADERHASH_DOMAIN +
+                   header.version.to_bytes(4, 'big') +
                    header.block_number.to_bytes(8, 'big') +
                    header.timestamp.to_bytes(8, 'big') +
                    header.prev_headerhash +
                    header.block_reward.to_bytes(8, 'big') +
                    header.fee_reward.to_bytes(8, 'big') +
                    header.tx_merkle_root + bytes(header.state_root) +
-                   header.base_fee.to_bytes(8, 'big'))
+                   header.base_fee.to_bytes(8, 'big') +
+                   header.round_number.to_bytes(4, 'big'))
         self.assertEqual(hashlib.sha256(payload).digest(), header.headerhash)
 
 

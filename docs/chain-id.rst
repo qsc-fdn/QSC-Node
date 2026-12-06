@@ -46,6 +46,13 @@ the two ship together. The constant stays a height gate so the rule can be
 re-scheduled deliberately; below it a tag is rejected, which keeps one encoding
 per transaction.
 
+The envelope also names its own version (``Transaction.version``, ``1`` from
+genesis). It sits in the same signed bytes as the chain ID, type, nonce and
+scheme id, and in the transaction hash, so the next envelope change is a version
+number a node can accept or reject outright instead of a new field that older
+nodes silently ignore. The block header carries a matching ``version`` in
+``QSC-HEADER-V2``, together with the proposal ``round``.
+
 Genesis data is release data
 ----------------------------
 

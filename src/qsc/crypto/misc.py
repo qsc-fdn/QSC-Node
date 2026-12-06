@@ -2,10 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
-from math import ceil, log
-
 import hashlib
-import itertools
 from functools import lru_cache
 
 from qsc.crypto.qrllib_compat import sha2_256, hstr2bin, sha2_256_n
@@ -125,52 +122,48 @@ def sha256_n(message: bytes, count) -> bytes:
     return bytes(sha2_256_n(message, count))
 
 
-def merkle_tx_hash(hashes):
-    # TODO: Clean this, move to C++
-    # FIXME: Review and consider (CVE-2012-2459) and bitcoin source code
-    """
-    merkle tree root hash of tx from pool for the next block
-    :param hashes:
-    :return:
+# Domain separation for the transaction tree: a leaf commits a transaction id, a
+# node commits two child hashes, and the root commits the number of leaves.
+# Without the leaf/node tags an internal node could be presented as a leaf, and
+# without the leaf count a promoted odd node would let two different transaction
+# lists share a root (the CVE-2012-2459 class).
+TX_LEAF_DOMAIN = b'QSC-TX-LEAF'
+TX_NODE_DOMAIN = b'QSC-TX-NODE'
+TX_ROOT_DOMAIN = b'QSC-TX-ROOT'
 
-    >>> bin2hstr(merkle_tx_hash([b'0', b'1']) ) # FIXME: This input is not realistic
+
+def merkle_tx_hash(hashes):
+    """Root of a block's transaction tree.
+
+    Every leaf is ``H(QSC-TX-LEAF || txhash)``, every internal node
+    ``H(QSC-TX-NODE || left || right)``, and the root adds the leaf count, so the
+    root is a function of the ordered transaction list and nothing else.
+
+    >>> bin2hstr(merkle_tx_hash([b'0', b'1']))
+    '329b7ec517fbc2fa05d9ba75dbfe91fd5f9cca0ee3075318e92057a0885f5e9e'
+    >>> bin2hstr(merkle_tx_hash([b'0', b'1', b'2']))
+    '2be9b816798f3cfcf6a06187c3c81b2a2303783862e1988f76cd014dd2c1dcbc'
+    >>> bin2hstr(merkle_tx_hash([b'0', b'1', b'2', b'3']))
+    '603faebe423c20622f0416de4557f866fd35d890d544ea759c3c195b36265179'
+    >>> merkle_tx_hash([b'0', b'1', b'2']) == merkle_tx_hash([b'0', b'1', b'2', b'2'])
+    False
+    >>> merkle_tx_hash('938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4')
     '938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4'
-    >>> bin2hstr(merkle_tx_hash([b'0', b'1', b'2']) )
-    '22073806c4a9967bed132107933c5ec151d602847274f6b911d0086c2a41adc0'
-    >>> bin2hstr(merkle_tx_hash([b'0', b'1', b'2', b'3']) )
-    'f16689fdb29d871013c77feede7231de127b7a2e8b4a9c020375408cfb51a241'
-    >>> merkle_tx_hash(['938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4'])
-    '938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4'
-    >>> bin2hstr(merkle_tx_hash('938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4'))
-    '938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4'
-    >>> bin2hstr(merkle_tx_hash([b'0', b'938db8c9f82c8cb58d3f3ef4fd250036a48d26a712753d2fde5abd03a85cabf4']))  # FIXME: This input is not realistic
-    '40243e694d9c015d5097590bcc9df82683d8ba4006d58c6abb5e1a6bee5ec6dc'
     """
     if isinstance(hashes, str):
-        # it is a single hash string rather than a list..
+        # A single hash in hex rather than a list of hashes.
         return hstr2bin(hashes)
 
-    if isinstance(hashes, list) and len(hashes) == 1:
-        # it is a single hash string rather than a list..
-        return hashes[0]
+    leaves = [sha256(TX_LEAF_DOMAIN + bytes(txhash)) for txhash in hashes]
+    count = len(leaves)
+    if count == 0:
+        return sha256(TX_ROOT_DOMAIN + (0).to_bytes(4, 'big'))
 
-    j = int(ceil(log(len(hashes), 2)))
-    l_array = [hashes]
-    for x in range(j):
-        next_layer = []
-        i = len(l_array[x]) % 2 + len(l_array[x]) // 2
-        z = 0
-        for _ in range(i):
-            if len(l_array[x]) == z + 1:
-                next_layer.append(l_array[x][z])
-            else:
-                next_layer.append(sha256(l_array[x][z] + l_array[x][z + 1]))
-            z += 2
-        l_array.append(next_layer)
+    level = leaves
+    while len(level) > 1:
+        if len(level) % 2:
+            level = level + [level[-1]]
+        level = [sha256(TX_NODE_DOMAIN + level[i] + level[i + 1])
+                 for i in range(0, len(level), 2)]
 
-    # if len(l_array[-1]) == 1:
-    #     return tuple(l_array[-1])
-
-    res = bytes(itertools.chain(*l_array[-1]))
-
-    return res
+    return sha256(TX_ROOT_DOMAIN + count.to_bytes(4, 'big') + level[0])

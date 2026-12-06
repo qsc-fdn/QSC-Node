@@ -137,7 +137,6 @@ class TestPoSIntegration(TestCase):
     def _sign(self, block, proposer):
         """Sign a block with the chain ID in force at its own height."""
         block.pbdata.header.proposer_public_key = proposer.public_key
-        block.pbdata.header.proposer_algorithm = proposer.algorithm
         block.pbdata.header.proposer_signature = pos.sign_header(
             self._key_dict(proposer.key_id), block.headerhash,
             self._chain_id(block.block_number))
@@ -230,7 +229,7 @@ class TestPoSIntegration(TestCase):
                              [], fallback.address, None, None, base_fee=0,
                              coinbase_rewards=self._coinbase_rewards(parent),
                              total_coin_supply=self.chain_manager.total_coin_supply)
-        block.pbdata.header.extra_nonce = round_number
+        block.pbdata.header.round = round_number
         block.set_state_root(config.dev, self.chain_manager.compute_block_state_root(block))
         self._sign(block, fallback)
         block.pbdata.header.proposer_signature = pos.sign_header(
@@ -388,11 +387,10 @@ class TestPoSIntegration(TestCase):
                              [], fallback.address, None, None, base_fee=0,
                              coinbase_rewards=self._coinbase_rewards(parent),
                              total_coin_supply=self.chain_manager.total_coin_supply)
-        block.pbdata.header.extra_nonce = round_number
+        block.pbdata.header.round = round_number
         block.set_state_root(config.dev,
                              self.chain_manager.compute_block_state_root(block))
         block.pbdata.header.proposer_public_key = fallback.public_key
-        block.pbdata.header.proposer_algorithm = fallback.algorithm
         block.pbdata.header.proposer_signature = pos.sign_header(
             self._key_dict(fallback.key_id), block.headerhash,
             self._chain_id(height), round_number)
@@ -461,7 +459,6 @@ class TestPoSIntegration(TestCase):
         block.set_state_root(config.dev,
                              self.chain_manager.compute_block_state_root(block))
         block.pbdata.header.proposer_public_key = bytes.fromhex(wrong['public_key'])
-        block.pbdata.header.proposer_algorithm = wrong['algorithm']
         block.pbdata.header.proposer_signature = pos.sign_header(
             self._key_dict(wrong['key_id']), block.headerhash, self._chain_id())
         self.assertFalse(block.validate(self.chain_manager, {}))
@@ -580,7 +577,6 @@ class TestPoSCheckpointBootstrap(TestCase):
                                          None, None, base_fee=0)
                 block_one.set_state_root(config.dev, chain_manager.compute_block_state_root(block_one))
                 block_one.pbdata.header.proposer_public_key = proposer.public_key
-                block_one.pbdata.header.proposer_algorithm = proposer.algorithm
                 block_one.pbdata.header.proposer_signature = pos.sign_header(
                     {'algorithm': 'ml_dsa_44',
                      'public_key': keys[int(proposer.key_id[1:])].pk,

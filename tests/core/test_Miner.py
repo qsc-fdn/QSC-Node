@@ -105,7 +105,7 @@ class TestMinerWithRealTransactionPool(TestCase):
         proposer_state.staked_balance = pos.MIN_STAKE
         self.chain_manager.get_optimized_address_state.return_value = proposer_state
 
-        self.miner.create_block(last_block=self.parent_block, mining_nonce=0,
+        self.miner.create_block(last_block=self.parent_block,
                                 tx_pool=self.txpool, miner_address=self.m_mining_address)
 
         kwargs = m_create.call_args.kwargs
@@ -138,7 +138,7 @@ class TestMinerWithRealTransactionPool(TestCase):
         proposer_state.staked_balance = pos.MIN_STAKE
         self.chain_manager.get_optimized_address_state.return_value = proposer_state
 
-        self.miner.create_block(last_block=self.parent_block, mining_nonce=0,
+        self.miner.create_block(last_block=self.parent_block,
                                 tx_pool=self.txpool, miner_address=self.m_mining_address)
 
         kwargs = m_create.call_args.kwargs
@@ -160,6 +160,6 @@ class TestMinerWithRealTransactionPool(TestCase):
         m_tx.configure_mock(**self.m_tx_args)
         m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
         self.txpool.add_tx_to_pool(m_tx, 1, replacement_getTime())
-        result = self.miner.create_block(last_block=self.parent_block, mining_nonce=0, tx_pool=self.txpool,
+        result = self.miner.create_block(last_block=self.parent_block, tx_pool=self.txpool,
                                          miner_address=self.m_mining_address)
         self.assertIsNone(result)

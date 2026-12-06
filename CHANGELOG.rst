@@ -10,6 +10,31 @@ Dynamic fee market.
 Changed
 -------
 
+- The block header carries the fields it was only implying. A ``round`` field
+  replaces ``extra_nonce`` (where the proposal round used to travel) and is now
+  part of the header hash, so two proposals at one height can no longer share a
+  block identity; ``mining_nonce`` and ``extra_nonce`` are gone (the first was
+  never hashed at all), as is ``proposer_algorithm``, a string that nothing
+  committed and that the validator registry already determines. A ``version``
+  field names the header layout, and a ``version`` field in the transaction
+  envelope names the envelope: both are committed by the signature and the
+  transaction hash, so the next format change is a version number instead of
+  another activation-height gate. ``HEADERHASH_DOMAIN`` moves to
+  ``QSC-HEADER-V2`` and ``BlockHeader.set_nonces`` is now
+  ``update_header_hash``. Regenerating genesis and the pinned
+  ``genesis_header_hashes`` is required (the test and testnet fixtures are
+  updated in the same commit).
+- The transaction merkle root is domain separated: leaves are
+  ``H(QSC-TX-LEAF || txhash)``, nodes ``H(QSC-TX-NODE || left || right)``, and the
+  root commits the leaf count, so an internal node cannot be presented as a leaf
+  and a duplicated last entry cannot reproduce another list's root. A one
+  transaction block no longer has a merkle root equal to its transaction hash.
+- Quorum certificates are a ``FinalityCertificate`` protobuf behind the same
+  ``QSC-FINALITY-CERT-V1`` domain tag, with a ``version``. The per-signer
+  ``algorithm`` string is gone: the verifier looks the scheme up in the registry
+  entry for ``key_id``, which it already reads for the public key. Decoding is
+  canonical-only, so a certificate has exactly one encoding and
+  ``certificate_id`` digests the certificate rather than one of its encodings.
 - The chain starts with its full rule set. Every ``pos`` activation height is now
   ``0`` (signed blocks, delegation, timelocks, proposal rounds, validator exit,
   liveness penalties, the live-set filter, the hardening batch) instead of

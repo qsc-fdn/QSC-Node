@@ -18,12 +18,14 @@ import struct
 import time
 from collections import OrderedDict
 
+from google.protobuf.message import DecodeError
+
 from qsc.core import chainid, delegation
 from qsc.core.misc import logger
 from qsc.crypto import slhdsa
 from qsc.core import pos
 from qsc.crypto.misc import address_from_pk
-from qsc.generated import qsclegacy_pb2
+from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 DOMAIN = b'QSC-FINALITY-VOTE-V1'
 FINALITY_VOTE_WINDOW = 100
@@ -184,26 +186,26 @@ def make_vote(key_id: str, algorithm: str, secret_key: bytes, height: int, heade
 
 
 CERTIFICATE_DOMAIN = b'QSC-FINALITY-CERT-V1'
+CERTIFICATE_VERSION = 1
 MAX_CERTIFICATE_SIGNERS = 4096
 
 
-def _signer_bytes(entry: dict) -> bytes:
-    key_id = str(entry.get('key_id', '')).encode()
-    algorithm = str(entry.get('algorithm', '')).encode()
-    signature = bytes(entry.get('signature', b''))
-    return (struct.pack('>H', len(key_id)) + key_id +
-            struct.pack('>B', len(algorithm)) + algorithm +
-            struct.pack('>I', len(signature)) + signature)
-
-
 def certificate_bytes(cert: dict) -> bytes:
-    """Canonical encoding of a quorum certificate: sorted signers, no padding."""
+    """Canonical encoding of a quorum certificate: sorted signers, no padding.
+
+    The wire form is a ``FinalityCertificate`` protobuf behind a domain tag. The
+    signer's algorithm is not carried: it is the registry entry for ``key_id``,
+    which a verifier has to look up anyway to get the public key, so encoding it
+    here would only create a second copy that can disagree.
+    """
+    message = qsc_pb2.FinalityCertificate(version=CERTIFICATE_VERSION,
+                                          height=int(cert['height']),
+                                          headerhash=bytes(cert['headerhash']))
     signers = sorted(cert.get('signers') or [], key=lambda entry: str(entry.get('key_id', '')))
-    body = (CERTIFICATE_DOMAIN + struct.pack('>Q', int(cert['height'])) +
-            bytes(cert['headerhash']) + struct.pack('>I', len(signers)))
     for entry in signers:
-        body += _signer_bytes(entry)
-    return body
+        message.signers.add(key_id=str(entry.get('key_id', '')).encode(),
+                            signature=bytes(entry.get('signature', b'')))
+    return CERTIFICATE_DOMAIN + message.SerializeToString(deterministic=True)
 
 
 def encode_certificate(cert: dict) -> bytes:
@@ -212,10 +214,13 @@ def encode_certificate(cert: dict) -> bytes:
 
 
 def decode_certificate(raw: bytes):
-    """Parse the header form of a certificate, or return ``None``.
+    """Parse the wire form of a certificate, or return ``None``.
 
-    Strict: a trailing byte, a bad length or a missing domain tag is a
-    malformed certificate, not something to be repaired.
+    Strict: a missing domain tag, an unknown version, an empty or oversized
+    signer list, or any encoding other than the canonical one is a malformed
+    certificate, not something to be repaired. Rejecting non-canonical bytes
+    keeps ``certificate_id`` a digest of the certificate rather than of one of
+    its encodings.
     """
     try:
         raw = bytes(raw)
@@ -223,34 +228,30 @@ def decode_certificate(raw: bytes):
         return None
     if not raw.startswith(CERTIFICATE_DOMAIN):
         return None
-    offset = len(CERTIFICATE_DOMAIN)
-
-    def take(size):
-        nonlocal offset
-        if offset + size > len(raw):
-            raise ValueError('truncated certificate')
-        chunk = raw[offset:offset + size]
-        offset += size
-        return chunk
-
+    message = qsc_pb2.FinalityCertificate()
     try:
-        height = struct.unpack('>Q', take(8))[0]
-        headerhash = take(32)
-        count = struct.unpack('>I', take(4))[0]
-        if count == 0 or count > MAX_CERTIFICATE_SIGNERS:
+        message.ParseFromString(raw[len(CERTIFICATE_DOMAIN):])
+    except DecodeError:
+        return None
+    headerhash = bytes(message.headerhash)
+    if int(message.version) != CERTIFICATE_VERSION or len(headerhash) != 32:
+        return None
+    if not message.signers or len(message.signers) > MAX_CERTIFICATE_SIGNERS:
+        return None
+    signers = []
+    for entry in message.signers:
+        try:
+            key_id = bytes(entry.key_id).decode('utf-8')
+        except UnicodeDecodeError:
             return None
-        signers = []
-        for _ in range(count):
-            key_id = take(struct.unpack('>H', take(2))[0]).decode('utf-8')
-            algorithm = take(struct.unpack('>B', take(1))[0]).decode('utf-8')
-            signature = take(struct.unpack('>I', take(4))[0])
-            signers.append({'key_id': key_id, 'algorithm': algorithm,
-                            'signature': signature})
-    except (ValueError, struct.error, UnicodeDecodeError):
+        if not key_id:
+            return None
+        signers.append({'key_id': key_id, 'signature': bytes(entry.signature)})
+    cert = {'height': int(message.height), 'headerhash': headerhash,
+            'signers': signers}
+    if certificate_bytes(cert) != raw:
         return None
-    if offset != len(raw):
-        return None
-    return {'height': int(height), 'headerhash': bytes(headerhash), 'signers': signers}
+    return cert
 
 
 def certificate_size(cert: dict) -> int:
@@ -296,9 +297,7 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
             if not verify_vote_signature(public_key, vote.algorithm, height, headerhash,
                                          bytes(vote.signature)):
                 continue
-        signers[key_id] = {'key_id': key_id,
-                           'algorithm': str(vote.algorithm),
-                           'signature': bytes(vote.signature)}
+        signers[key_id] = {'key_id': key_id, 'signature': bytes(vote.signature)}
         if len(signers) >= MAX_CERTIFICATE_SIGNERS:
             break
 
@@ -370,13 +369,13 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
             # a certificate that does not follow the rule, not a bonus vote.
             return False
         known = keyring.get(key_id)
-        if not isinstance(known, dict) or known.get('algorithm') != entry.get('algorithm'):
+        if not isinstance(known, dict) or not known.get('algorithm'):
             return False
         try:
             public_key = bytes.fromhex(known.get('public_key', ''))
         except (TypeError, ValueError):
             return False
-        if not verify_vote_signature(public_key, entry['algorithm'], height, headerhash,
+        if not verify_vote_signature(public_key, known['algorithm'], height, headerhash,
                                      bytes(entry.get('signature', b''))):
             return False
         signed += 1
@@ -462,6 +461,7 @@ class FinalityManager:
         self._key = key
         self._broadcast = None
         self._last_voted = None
+        self._last_vote_message = None
         self._last_voted_height = 0
 
     @property
@@ -658,10 +658,21 @@ class FinalityManager:
                          self._key['secret_key'], block.block_number, block.headerhash)
         self._last_voted = (block.block_number, bytes(block.headerhash))
         self._last_voted_height = block.block_number
+        self._last_vote_message = vote
         self.on_vote(vote)
         if self._broadcast is not None:
             self._broadcast(vote)
         return vote
+
+    def rebroadcastable_vote(self):
+        """The vote we already signed for the current tip, if any.
+
+        A vote is gossiped once, so a peer that was disconnected when it was
+        cast never sees it and a block can sit one vote short of quorum with
+        the chain wedged behind it. Handing the stored message to a new peer
+        cannot equivocate: it is the same height and hash we already voted for.
+        """
+        return self._last_vote_message
 
     def _prune_vote_history(self):
         # Keep first votes for everything above the finalized height: pruning

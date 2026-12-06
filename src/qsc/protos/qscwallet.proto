@@ -493,8 +493,12 @@ message PlainBlockHeader {
     uint64 reward_fee = 6;
     string merkle_root = 7;
 
-    uint32 mining_nonce = 8;
-    uint64 extra_nonce = 9;
+    // PoW leftovers; the header no longer carries them.
+    reserved 8, 9;
+
+    // Header format version and the proposal round the block was signed in.
+    uint32 version = 10;
+    uint32 round = 11;
 }
 
 message PlainBlock {

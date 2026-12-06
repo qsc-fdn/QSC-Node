@@ -73,7 +73,7 @@ class MultiSigExpiryTestCase(TestCase):
         return tx
 
     def mine_next_block(self):
-        return self.miner.create_block(self.chain_manager.last_block, 0, self.pool, self.bob.address)
+        return self.miner.create_block(self.chain_manager.last_block, self.pool, self.bob.address)
 
     def check_stale(self):
         self.pool.check_stale_txn(self.chain_manager.new_state_container,

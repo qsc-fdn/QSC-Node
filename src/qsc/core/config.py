@@ -871,7 +871,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "aaDp3KCounS2GB84DQkJ3t2aZyBSXc6yKz6sZBCkwwY=" # NOTE: needs change if genesis.pb changed!
+base64_string = "q/HI3qqP+oA/HCjPODVz1TQDrK/sCmYez2fUrC+/3eY=" # NOTE: needs change if genesis.pb changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string
@@ -884,7 +884,7 @@ genesis_header_hash = bytes(hstr2bin(hex_string))
 
 # Testnet genesis is pinned separately. Rebuilding or editing the testnet
 # genesis must update this constant, otherwise nodes refuse to start.
-testnet_base64_string = "SujuKHOu1uHroubhJybp8xiNJa8qu2F3D8l1gst6SiE=" # NOTE: needs change if testnet genesis.yml changed!
+testnet_base64_string = "+sKcJ/kOCYCNrHNTGlby8/TfvI+6c664WHzzYcGN7Hc=" # NOTE: needs change if testnet genesis.yml changed!
 testnet_byte_data = base64.b64decode(testnet_base64_string)
 testnet_hex_string = testnet_byte_data.hex()
 testnet_genesis_header_hash = bytes(hstr2bin(testnet_hex_string))
