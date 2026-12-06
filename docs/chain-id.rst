@@ -21,33 +21,30 @@ The chain ID is part of three signed domains:
 Naming the signature scheme
 ---------------------------
 
-Until ``pos.SCHEME_TAG_ACTIVATION_HEIGHT`` the verifier picks the scheme from
-the length of the public key (SLH-DSA 64 B; ML-DSA-44/65/87 1312/1952/2592 B).
-That is unambiguous only while no two registered schemes share a key length, so
-adding a fifth scheme with a colliding length could silently change how an
-already-signed transaction is checked.
+Deriving the scheme from the public-key length (SLH-DSA 64 B; ML-DSA-44/65/87
+1312/1952/2592 B) is unambiguous only while no two registered schemes share a
+length, so the first scheme to collide would silently change how an
+already-signed transaction is checked. Every transaction therefore names its
+scheme in ``signature_scheme``, using the ids in
+``qsc.crypto.slhdsa.SIGNATURE_TYPES`` (SLH-DSA = 2, ML-DSA-44/65/87 = 3/4/5;
+``0`` means unnamed). The id must agree with the public key, and it is appended
+to both the signed bytes and the transaction hash, so a signature cannot be
+lifted out of one transaction and re-read under another scheme by editing the
+field. A named transaction always uses the full ``QSC-TX-V2`` domain, whatever
+``tx_signing_domain_enabled`` says on the node, so the id can never go unsigned.
+Because the nonce is part of those signed bytes, a client must set it before
+signing; the miner never rewrites the nonce of a transaction that names its
+scheme.
 
-From that height a transaction names its scheme in ``signature_scheme``, using
-the ids in ``qsc.crypto.slhdsa.SIGNATURE_TYPES`` (SLH-DSA = 2, ML-DSA-44/65/87 =
-3/4/5; ``0`` means unnamed). The id must agree with the public key, and it is
-appended to both the signed bytes and the transaction hash, so a signature
-cannot be lifted out of one transaction and re-read under another scheme by
-editing the field. A tagged transaction always uses the full ``QSC-TX-V2``
-domain, whatever ``tx_signing_domain_enabled`` says on the node, so the id can
-never go unsigned.
-
-Below the height a tag is rejected, which keeps one encoding per transaction:
-every block a pre-activation node produced stays byte for byte what it was, and
-an untagged transaction is the only form such a node accepts. From the height a
-tag is required.
-
-This forks wallets as well as nodes — a tagged transaction fails verification on
-a node that predates the rule, and an untagged one is rejected after it. The
-constant is therefore set far above the tip and lowered only in the release that
-puts the new client in every user's hands, the same way
-``LIVE_SET_ACTIVATION_HEIGHT`` is lowered. Old transactions that are still
-unmined at the height are rejected and must be re-signed, exactly as at the
-chain-ID fork; see the procedure below.
+``pos.SCHEME_TAG_ACTIVATION_HEIGHT`` is ``0``: the rule belongs to the chain
+that starts with it. Requiring the tag is a hard fork for wallets — an untagged
+transaction is rejected from that height on, and a named one fails on a node
+that predates the rule — so it cannot be switched on over a chain whose users
+run the old client. A chain generated from height 0 with this constant has no
+legacy transaction to be compatible with and no wallet to break, which is why
+the two ship together. The constant stays a height gate so the rule can be
+re-scheduled deliberately; below it a tag is rejected, which keeps one encoding
+per transaction.
 
 Genesis data is release data
 ----------------------------

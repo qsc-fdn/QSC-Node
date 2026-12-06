@@ -3,11 +3,14 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 """Explicit signature-scheme naming in the transaction envelope.
 
-Below pos.SCHEME_TAG_ACTIVATION_HEIGHT the scheme is inferred from the public
-key length and a transaction carries no tag, so the encoding, the signed bytes
-and the transaction hash are exactly what they were. From that height a
-transaction names its scheme, the id is bound into both hashes, and the verifier
-believes the id rather than measuring the key.
+This chain starts with the rule: from genesis a transaction names the scheme it
+was signed with, and the id is bound into both the signed bytes and the
+transaction hash. There is no legacy transaction to be compatible with, so an
+unnamed transaction is rejected at every height.
+
+``SCHEME_TAG_ACTIVATION_HEIGHT`` is still a height-gated constant, so the other
+half of the branch -- what happens below the gate -- is tested here by moving the
+constant, which is what would happen again if the rule were ever re-scheduled.
 """
 from unittest import TestCase
 from unittest.mock import patch
@@ -20,7 +23,7 @@ from qsc.crypto import slhdsa
 
 CHAIN = bytes(range(32))
 GATE = pos.SCHEME_TAG_ACTIVATION_HEIGHT
-BELOW_GATE = GATE - 1
+FUTURE_GATE = 10_000_000
 
 
 def _pair(scheme='ml_dsa_44'):
@@ -57,63 +60,15 @@ class TestSchemeIds(TestCase):
         # not a hint, so there is no scheme this pair can be verified under.
         self.assertIsNone(slhdsa.resolve_scheme(ml_dsa, slhdsa.scheme_id('slh_dsa_sha2_256s')))
 
-    def test_an_unnamed_transaction_falls_back_to_the_key_length(self):
+    def test_an_unnamed_signature_falls_back_to_the_key_length(self):
         slh_pk = _pair('slh_dsa_sha2_256s').pk
         self.assertEqual('slh_dsa_sha2_256s', slhdsa.resolve_scheme(slh_pk, 0))
 
 
-class TestBeforeActivation(TestCase):
-    """Every byte a pre-activation node builds stays what it was."""
+class TestFromGenesis(TestCase):
+    """The rule every transaction on this chain is built under."""
 
-    def test_signing_names_no_scheme(self):
-        pair = _pair('ml_dsa_44')
-        tx = _tx(pair)
-        tx.sign(pair)
-        self.assertEqual(0, tx.signature_scheme)
-        self.assertTrue(tx.validate_or_raise(height=BELOW_GATE))
-
-    def test_the_signed_payload_has_the_historical_shape(self):
-        pair = _pair('ml_dsa_44')
-        tx = _tx(pair)
-        # Unnamed: domain, chain id, type, nonce, payload hash -- and nothing else.
-        expected = (TX_SIGNING_DOMAIN + CHAIN + bytes([CODEMAP[tx.type]]) +
-                    bytes(8) + tx._payload_hash(CHAIN))
-        self.assertEqual(expected, tx.get_signable_bytes(CHAIN))
-
-    def test_a_tag_is_rejected_before_the_gate(self):
-        pair = _pair('ml_dsa_44')
-        tx = _tx(pair)
-        tx.sign(pair)
-        tx.signature_scheme = slhdsa.scheme_id('ml_dsa_44')
-        tx.update_txhash()
-        with self.assertRaises(ValueError) as caught:
-            tx.validate_or_raise(height=BELOW_GATE)
-        self.assertIn('before activation', str(caught.exception))
-
-    def test_the_hash_does_not_change_when_the_scheme_table_grows(self):
-        # The nameless form hashes payload, signature, key and nonce only; the
-        # table gaining an entry cannot move it.
-        pair = _pair('slh_dsa_sha2_256s')
-        tx = _tx(pair)
-        tx.sign(pair)
-        before = tx.generate_txhash(CHAIN)
-        tx._txhash_key = None
-        with patch.dict(slhdsa.SIGNATURE_TYPES, {'ml_dsa_65': 4}):
-            self.assertEqual(before, tx.generate_txhash(CHAIN))
-
-
-@patch('qsc.core.txs.Transaction.scheme_tag_activation_height', return_value=0)
-class TestAfterActivation(TestCase):
-    """From the gate the id is required, and it is signed."""
-
-    def test_signing_names_the_scheme_of_the_key(self, _gate):
-        pair = _pair('ml_dsa_44')
-        tx = _tx(pair)
-        tx.sign(pair)
-        self.assertEqual(slhdsa.scheme_id('ml_dsa_44'), tx.signature_scheme)
-        self.assertTrue(tx.validate_or_raise(height=GATE))
-
-    def test_every_supported_scheme_signs_and_verifies(self, _gate):
+    def test_signing_names_the_scheme_of_the_key(self):
         for scheme in slhdsa.SCHEMES:
             pair = _pair(scheme)
             tx = _tx(pair)
@@ -121,16 +76,17 @@ class TestAfterActivation(TestCase):
             self.assertEqual(slhdsa.scheme_id(scheme), tx.signature_scheme)
             self.assertTrue(tx.validate_or_raise(height=GATE), scheme)
 
-    def test_an_unnamed_transaction_is_rejected(self, _gate):
+    def test_an_unnamed_transaction_is_rejected_at_every_height(self):
         pair = _pair('ml_dsa_44')
-        tx = _tx(pair)
-        tx.sign(pair)
-        tx.signature_scheme = 0
-        with self.assertRaises(ValueError) as caught:
-            tx.validate_or_raise(height=GATE)
-        self.assertIn('must name a signature scheme', str(caught.exception))
+        for height in (0, 1, 3_600, 1_000_000):
+            tx = _tx(pair)
+            tx.sign(pair)
+            tx.signature_scheme = 0
+            with self.assertRaises(ValueError) as caught:
+                tx.validate_or_raise(height=height)
+            self.assertIn('must name a signature scheme', str(caught.exception))
 
-    def test_an_unknown_id_is_rejected(self, _gate):
+    def test_an_unknown_id_is_rejected(self):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
         tx.sign(pair)
@@ -140,7 +96,7 @@ class TestAfterActivation(TestCase):
             tx.validate_or_raise(height=GATE)
         self.assertIn('Unknown signature scheme', str(caught.exception))
 
-    def test_a_scheme_the_key_does_not_belong_to_is_rejected(self, _gate):
+    def test_a_scheme_the_key_does_not_belong_to_is_rejected(self):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
         tx.sign(pair)
@@ -150,7 +106,7 @@ class TestAfterActivation(TestCase):
             tx.validate_or_raise(height=GATE)
         self.assertIn('does not match public key', str(caught.exception))
 
-    def test_the_tag_is_part_of_the_signed_bytes(self, _gate):
+    def test_the_tag_is_part_of_the_signed_bytes(self):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
         tx.sign(pair)
@@ -163,7 +119,7 @@ class TestAfterActivation(TestCase):
         self.assertFalse(slhdsa.validate_signature(tx.get_signable_hash(CHAIN),
                                                     signature, pair.pk))
 
-    def test_the_tag_moves_the_transaction_hash(self, _gate):
+    def test_the_tag_moves_the_transaction_hash(self):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
         tx.sign(pair)
@@ -171,9 +127,17 @@ class TestAfterActivation(TestCase):
         tx.signature_scheme = 0
         self.assertNotEqual(tagged, tx.generate_txhash(CHAIN))
 
-    def test_signing_uses_the_key_scheme_not_the_key_length(self, _gate):
-        # Both keys are named by their id; the id in the envelope is what a
-        # verifier reads, so the two transactions are distinct at every level.
+    def test_changing_the_nonce_after_signing_invalidates_the_transaction(self):
+        # The nonce is committed by the tag, so the miner must not rewrite it
+        # after validating (Miner.create_block keeps the two in step).
+        pair = _pair('ml_dsa_44')
+        tx = _tx(pair)
+        tx.sign(pair)
+        tx.pbdata.nonce = 7
+        with self.assertRaises(ValueError):
+            tx.validate_or_raise(height=GATE)
+
+    def test_signing_uses_the_key_scheme_not_the_key_length(self):
         ml = _pair('ml_dsa_44')
         slh = _pair('slh_dsa_sha2_256s')
         ml_tx, slh_tx = _tx(ml), _tx(slh)
@@ -184,14 +148,54 @@ class TestAfterActivation(TestCase):
         self.assertNotEqual(ml_tx.get_signable_hash(CHAIN), slh_tx.get_signable_hash(CHAIN))
 
 
+@patch('qsc.core.txs.Transaction.scheme_tag_activation_height', return_value=FUTURE_GATE)
+class TestBelowTheGate(TestCase):
+    """If the rule were ever re-scheduled, this is what a chain without it does."""
+
+    def test_signing_names_no_scheme(self, _gate):
+        pair = _pair('ml_dsa_44')
+        tx = _tx(pair)
+        tx.sign(pair)
+        self.assertEqual(0, tx.signature_scheme)
+        self.assertTrue(tx.validate_or_raise(height=FUTURE_GATE - 1))
+
+    def test_the_signed_payload_has_the_historical_shape(self, _gate):
+        pair = _pair('ml_dsa_44')
+        tx = _tx(pair)
+        # Unnamed: domain, chain id, type, nonce, payload hash -- and nothing else.
+        expected = (TX_SIGNING_DOMAIN + CHAIN + bytes([CODEMAP[tx.type]]) +
+                    bytes(8) + tx._payload_hash(CHAIN))
+        self.assertEqual(expected, tx.get_signable_bytes(CHAIN))
+
+    def test_a_tag_is_rejected_before_the_gate(self, _gate):
+        pair = _pair('ml_dsa_44')
+        tx = _tx(pair)
+        tx.sign(pair)
+        tx.signature_scheme = slhdsa.scheme_id('ml_dsa_44')
+        tx.update_txhash()
+        with self.assertRaises(ValueError) as caught:
+            tx.validate_or_raise(height=FUTURE_GATE - 1)
+        self.assertIn('before activation', str(caught.exception))
+
+    def test_the_hash_does_not_change_when_the_scheme_table_grows(self, _gate):
+        # The nameless form hashes payload, signature, key and nonce only; the
+        # table gaining an entry cannot move it.
+        pair = _pair('slh_dsa_sha2_256s')
+        tx = _tx(pair)
+        tx.sign(pair)
+        before = tx.generate_txhash(CHAIN)
+        tx._txhash_key = None
+        with patch.dict(slhdsa.SIGNATURE_TYPES, {'ml_dsa_65': 4}):
+            self.assertEqual(before, tx.generate_txhash(CHAIN))
+
+
 class TestActivationConstant(TestCase):
-    def test_the_gate_is_a_protocol_constant_far_ahead(self):
-        # Not a local setting: two nodes disagreeing about it would disagree
-        # about which transactions are valid. It must stay well above the height
-        # the fleet reaches before every wallet in use is upgraded.
+    def test_the_rule_starts_with_the_chain(self):
+        # A chain generated from height 0 has no legacy transaction and no
+        # wallet running the old client, so there is nothing to gate against.
+        self.assertEqual(0, GATE)
         self.assertEqual(GATE, scheme_tag_activation_height())
-        self.assertGreater(GATE, pos.CERTIFICATE_ACTIVATION_HEIGHT)
-        self.assertGreater(GATE, 1_000_000)
+        self.assertLess(GATE, chainid.next_block_height())
 
     def test_the_gate_is_not_read_from_user_config(self):
         # A node must derive validity from the block, not from its own file.

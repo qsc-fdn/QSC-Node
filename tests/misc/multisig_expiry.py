@@ -54,13 +54,16 @@ class MultiSigExpiryTestCase(TestCase):
 
         self.miner = Miner(self.chain_manager, Mock(), self.bob.address)
 
-    def make_spend(self, expiry, fee=1):
+    def make_spend(self, expiry, fee=1, nonce=1):
         tx = MultiSigSpend.create(multi_sig_address=self.multisig_address,
                                   addrs_to=[self.bob.address],
                                   amounts=[100],
                                   expiry_block_number=expiry,
                                   fee=fee,
                                   xmss_pk=self.alice.pk)
+        # The nonce is part of the signed bytes, so it has to be set before
+        # signing; changing it afterwards invalidates the transaction hash.
+        tx.pbdata.nonce = nonce
         tx.sign(self.alice)
         return tx
 

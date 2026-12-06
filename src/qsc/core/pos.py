@@ -182,21 +182,20 @@ CERTIFICATE_DIGEST_ACTIVATION_HEIGHT = CERTIFICATE_ACTIVATION_HEIGHT
 
 # Explicit signature-scheme tagging in the transaction envelope.
 #
-# Until this height the verifier picks the scheme from the public-key length
-# (SLH-DSA 64 B; ML-DSA 1312/1952/2592 B). That is unambiguous only because no
-# two registered schemes share a key length, so the first scheme to collide
-# would silently change how an already-signed transaction is checked. From this
-# height a transaction must name its scheme (``Transaction.signature_scheme``),
-# the id is bound into both the signed digest and the transaction hash, and the
-# verifier uses the id instead of measuring the key. Below it a tag is rejected
-# outright, so every pre-activation transaction and block keeps the encoding it
-# has today.
+# A transaction must name its scheme (``Transaction.signature_scheme``), the id
+# is bound into both the signed digest and the transaction hash, and the verifier
+# uses the id instead of measuring the public-key length (SLH-DSA 64 B; ML-DSA
+# 1312/1952/2592 B). The length table is unambiguous only while no two registered
+# schemes share a key length, so without this the first scheme to collide would
+# silently change how an already-signed transaction is checked.
 #
-# This forks wallets, not just nodes: a tagged transaction fails verification on
-# a node that predates the rule and an untagged one is rejected after it. Lower
-# this only in the release that puts the new client in every user's hands, and
-# keep it far enough out that no node reaches it before that release lands.
-SCHEME_TAG_ACTIVATION_HEIGHT = 10_000_000
+# Zero, not a fork height: this rule belongs to the chain that starts with it.
+# Requiring the tag is a hard fork for wallets -- an untagged transaction is
+# rejected from here on, and a tagged one fails on a node that predates the
+# rule -- so it cannot be switched on over a chain whose users are running the
+# old client. A chain generated from height 0 with this constant has no legacy
+# transaction to be compatible with and no wallet to break.
+SCHEME_TAG_ACTIVATION_HEIGHT = 0
 
 # Refundable bond required to register a proposer key. Registration used to be
 # free, so an attacker could fill the 1024-entry registry with keys generated

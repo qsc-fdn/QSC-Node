@@ -243,7 +243,12 @@ class Miner:
                 logger.error("[create_block] Error updating state_container")
                 return None
 
-            if not tx.validate_all(state_container, check_nonce=signing_domain):
+            # A transaction that names its scheme commits its nonce in the signed
+            # bytes (see Transaction.get_signable_bytes), so the nonce must be
+            # checked and must never be rewritten afterwards, whatever the legacy
+            # domain switch says. That switch only governs unnamed transactions.
+            binds_nonce = signing_domain or bool(tx.signature_scheme)
+            if not tx.validate_all(state_container, check_nonce=binds_nonce):
                 if not state_container.revert_update():
                     return None
                 tx_pool.remove_tx_from_pool(tx)
@@ -259,7 +264,7 @@ class Miner:
             if addr_from_pk:
                 addr_from_pk_state = state_container.addresses_state[addr_from_pk]
 
-            if not signing_domain:
+            if not binds_nonce:
                 tx._data.nonce = addr_from_pk_state.nonce
             if is_free:
                 free_txs += 1
