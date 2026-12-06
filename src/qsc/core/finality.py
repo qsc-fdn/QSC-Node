@@ -148,6 +148,8 @@ def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
     """
     from qsc.core import policy
 
+    if not slhdsa.scheme_active(algorithm, height):
+        return False
     if policy.is_scheme_disabled(policy_record, algorithm, height):
         return False
     for chain_id in chainid.verification_chain_ids(height):
@@ -405,7 +407,7 @@ def load_finality_key(path: str, keyring: dict) -> dict:
     algorithm = data.get('algorithm')
     if not isinstance(key_id, str) or not key_id:
         raise FinalityError('finality key_id is required')
-    if algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+    if algorithm not in slhdsa.SUPPORTED_ALGORITHMS:
         raise FinalityError('unsupported finality algorithm: %r' % (algorithm,))
     try:
         secret_key = bytes.fromhex(data.get('secret_key', ''))

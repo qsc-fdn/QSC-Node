@@ -55,6 +55,18 @@ SIGNATURE_TYPES = {
     "ml_dsa_87": 5,
 }
 TYPE_TO_SCHEME = {v: k for k, v in SIGNATURE_TYPES.items()}
+#: Every algorithm a node can verify: the transaction schemes plus ed25519,
+#: which is only ever a validator key. One list, because adoption that touches
+#: five literals is adoption that gets half done -- an algorithm in ``SCHEMES``
+#: but missing from an allowlist silently cannot serve that role.
+SUPPORTED_ALGORITHMS = ('ed25519',) + tuple(SCHEMES)
+
+#: First height at which an algorithm may author a signature. A scheme shipped
+#: ahead of its activation goes here; empty means everything supported is live
+#: from genesis, which is what a fresh chain wants. This is the scheduling hook
+#: for "adopt it later without an emergency cutover".
+SCHEME_ACTIVATION_HEIGHTS: dict = {}
+
 PK_SIZE_TO_SCHEME = {module.PUBLIC_KEY_SIZE: name for name, module in SCHEMES.items()}
 MAX_SIGNATURE_SIZE = max(module.SIGNATURE_SIZE for module in SCHEMES.values())
 
@@ -69,6 +81,20 @@ def scheme_from_public_key(public_key):
     if public_key is None:
         return None
     return PK_SIZE_TO_SCHEME.get(len(public_key))
+
+
+def scheme_active(scheme: str, height) -> bool:
+    """Whether ``scheme`` may author a signature at ``height``.
+
+    A scheme with no activation height is active from genesis. ``height=None``
+    means the caller has no height to judge with and gets the algorithm's own
+    availability, not a schedule decision.
+    """
+    if not scheme:
+        return False
+    if height is None:
+        return True
+    return int(height) >= int(SCHEME_ACTIVATION_HEIGHTS.get(scheme, 0))
 
 
 def scheme_id(scheme: str) -> int:

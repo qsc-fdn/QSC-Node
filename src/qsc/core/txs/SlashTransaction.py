@@ -125,7 +125,7 @@ class SlashTransaction(Transaction):
         slash = self._data.slash
         if not self.validate_size():
             return False
-        if slash.algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+        if slash.algorithm not in slhdsa.SUPPORTED_ALGORITHMS:
             return False
         if not slash.public_key:
             return False

@@ -433,6 +433,45 @@ class ConsensusRoleTests(unittest.TestCase):
                                           policy_record=None, height=self.HEIGHT))
 
 
+class AdoptionTests(unittest.TestCase):
+    """A scheme shipped ahead of its activation is verifiable but unusable."""
+
+    def setUp(self):
+        self.key = slhdsa.KeyPair.generate('ml_dsa_44')
+
+    def tearDown(self):
+        slhdsa.SCHEME_ACTIVATION_HEIGHTS.pop('ml_dsa_44', None)
+
+    def test_an_inactive_scheme_cannot_spend(self):
+        container = make_container([make_key()], [100], block_number=99)
+        tx = PolicyUpdateTransaction.create(self.key.pk, [('ml_dsa_44', b'enabled')], 20_000)
+        slhdsa.SCHEME_ACTIVATION_HEIGHTS['ml_dsa_44'] = 100
+        self.assertFalse(tx._scheme_allowed(container))
+        container.block_number = 100
+        self.assertTrue(tx._scheme_allowed(container))
+
+    def test_an_inactive_scheme_cannot_sign_for_consensus(self):
+        signer = {'algorithm': 'ml_dsa_44', 'public_key': self.key.pk,
+                  'secret_key': self.key.sk}
+        header = b'\x22' * 32
+        chain_id = chainid.derived_chain_id()
+        signature = pos.sign_header(signer, header, chain_id)
+        slhdsa.SCHEME_ACTIVATION_HEIGHTS['ml_dsa_44'] = 100
+        self.assertFalse(pos.verify_header(self.key.pk, 'ml_dsa_44', header,
+                                           signature, chain_id, height=99))
+        self.assertTrue(pos.verify_header(self.key.pk, 'ml_dsa_44', header,
+                                          signature, chain_id, height=100))
+        # A caller with no height keeps the old behaviour: support is not a gate.
+        self.assertTrue(pos.verify_header(self.key.pk, 'ml_dsa_44', header,
+                                          signature, chain_id))
+
+    def test_the_policy_keys_cover_every_supported_algorithm(self):
+        # Drift guard: an algorithm this binary verifies but cannot retire is the
+        # ed25519 bug, and a second list is how it happened.
+        self.assertEqual(set(policy.SIGNATURE_SCHEME_KEYS),
+                         set(slhdsa.SUPPORTED_ALGORITHMS))
+
+
 class ReenableTests(unittest.TestCase):
     """Re-enabling a retired scheme waits four times as long as retiring it."""
 
