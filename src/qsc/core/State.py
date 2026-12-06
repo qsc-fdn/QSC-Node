@@ -6,7 +6,7 @@ from typing import Optional
 from qsc.core import config
 from qsc.core.misc import logger, db
 from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value
-from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_from_value
+from qsc.core import timelock
 from qsc.core.policy import POLICY_ADDRESS, empty_record, policy_from_value, policy_value
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS
 from qsc.generated import qsc_pb2, qscstateinfo_pb2
@@ -212,21 +212,49 @@ class State:
                              pbdata.SerializeToString(deterministic=True), batch)
 
     def get_timelock_set(self) -> qsc_pb2.TimelockSet:
+        """Outstanding locks, assembled from their own state-DB rows.
+
+        The rows are a local index over the committed per-entry leaves; the
+        state root does not depend on them.
+        """
+        pbdata = qsc_pb2.TimelockSet()
         try:
-            return set_from_value(bytes(self._db.get_raw(TIMELOCK_SET_ADDRESS)))
-        except KeyError:
-            return qsc_pb2.TimelockSet()
+            for key, value in self._db.db.iterator(prefix=timelock.DB_PREFIX):
+                record = timelock.entry_from_value(value)
+                if record is not None:
+                    pbdata.records.add().CopyFrom(record)
         except Exception as e:
             logger.error('Exception in get_timelock_set')
             logger.exception(e)
             return qsc_pb2.TimelockSet()
+        return pbdata
 
-    def put_timelock_set(self, pbdata: qsc_pb2.TimelockSet, batch=None):
-        if pbdata is None or len(pbdata.records) == 0:
-            self._db.delete(TIMELOCK_SET_ADDRESS, batch)
-        else:
-            self._db.put_raw(TIMELOCK_SET_ADDRESS,
-                             pbdata.SerializeToString(deterministic=True), batch)
+    def put_timelock_set(self, pbdata: qsc_pb2.TimelockSet, batch=None,
+                         changed_ids=None, removed_ids=None):
+        """Write the rows for a block's lock changes.
+
+        ``changed_ids`` and ``removed_ids`` let the apply path touch exactly the
+        locks the block changed. Without them every record is written and every
+        row that is no longer in the set is dropped, which is what a snapshot
+        import needs.
+        """
+        records = {bytes(record.timelock): record
+                   for record in (pbdata.records if pbdata is not None else [])}
+        if changed_ids is None:
+            changed_ids = set(records)
+            removed_ids = set()
+            for key, _ in self._db.db.iterator(prefix=timelock.DB_PREFIX):
+                lock_id = bytes(key)[len(timelock.DB_PREFIX):]
+                if lock_id not in records:
+                    removed_ids.add(lock_id)
+        for lock_id in changed_ids:
+            record = records.get(bytes(lock_id))
+            if record is None:
+                continue
+            self._db.put_raw(timelock.entry_db_key(lock_id),
+                             timelock.entry_value(record), batch)
+        for lock_id in (removed_ids or ()):
+            self._db.delete(timelock.entry_db_key(lock_id), batch)
 
     def get_policy(self) -> qsc_pb2.PolicyRecord:
         """The committed policy record, or an empty one when none was ever written."""

@@ -273,13 +273,18 @@ pair is published for it, so no signature can move the coin -- only the claim
 and refund rules can. Because the coin sits in an account balance, the supply
 accounting and the account encoding are unchanged.
 
-The lock set is committed under a reserved leaf, like the registry and the
-delegation book, and its entries are committed in **sorted order**, so the leaf
-does not depend on the order locks were created in or on where a revert restores
-one. Claim and refund transactions carry the record they settle, which is what
-makes them exactly revertible: the revert puts the same bytes back without a
-state snapshot. The set holds at most ``timelock.MAX_TIMELOCKS`` (1024)
-outstanding locks.
+Each lock is committed under its own state-tree leaf, keyed by
+``timelock.entry_key(lock_id)`` (a domain-separated hash of the lock id, so a
+lock id cannot be aimed at an account's tree key). Creating or settling one lock
+therefore rewrites one small leaf instead of re-serialising every outstanding
+lock, and the cost of a block does not grow with the number of locks; the
+per-entry keys are what a proof of a single lock reads. The local state DB keeps
+one row per lock under ``timelock.DB_PREFIX`` for enumeration and snapshot
+export, but the rows are not committed, so the root does not depend on them.
+Claim and refund transactions carry the record they settle, which is what makes
+them exactly revertible: the revert puts the same bytes back without a state
+snapshot. The set holds at most ``timelock.MAX_TIMELOCKS`` (1024) outstanding
+locks.
 
 Limits: the beneficiary of a lock must sign the claim, so a third party cannot
 settle early or late on their behalf, and a lock cannot be partially claimed.

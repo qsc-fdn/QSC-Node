@@ -24,6 +24,16 @@ Changed
   ``update_header_hash``. Regenerating genesis and the pinned
   ``genesis_header_hashes`` is required (the test and testnet fixtures are
   updated in the same commit).
+- Timelocks are committed one leaf per lock instead of one blob per chain.
+  ``timelock.TIMELOCK_SET_ADDRESS`` is gone: each record lives at
+  ``timelock.entry_key(id)`` (a domain-separated hash of its id) and the local DB
+  keeps one ``timelock_`` row per lock for enumeration and snapshot export. A
+  block that creates or settles one lock now rewrites one small leaf rather than
+  re-serialising every outstanding lock into the root, so the cost of a block no
+  longer grows with the number of locks. This also fixes a restart with locks
+  outstanding: ``build_persistent_tree`` and ``state_root_from_state`` did not
+  rebuild the old set leaf at all, so a node that reloaded its state while a
+  lock existed computed a different root from its peers.
 - The finality certificate has exactly one home. ``BlockHeader.pos_certificate``
   is gone (wire number reserved): the bytes live in ``Block.pos_certificate`` and
   the header commits ``certificate_digest``, so the preimage no longer has a
