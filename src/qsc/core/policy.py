@@ -173,8 +173,10 @@ def is_scheme_disabled(record: qsc_pb2.PolicyRecord, scheme: str, height: int) -
     A missing record, scheme or height is no gate: callers that cannot resolve
     the record (pre-genesis, replay of pruned history, a vote for a block not yet
     stored) keep the algorithm enabled rather than silently halting consensus.
+    Anything that is not a decoded record counts as missing, so a stub object
+    reaching a verifier cannot retire a scheme by accident.
     """
-    if record is None or not scheme or height is None:
+    if not isinstance(record, qsc_pb2.PolicyRecord) or not scheme or height is None:
         return False
     return scheme_state(record, scheme, height) == SCHEME_DISABLED
 

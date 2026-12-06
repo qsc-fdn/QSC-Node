@@ -10,6 +10,12 @@ Dynamic fee market.
 Changed
 -------
 
+- A retired signature scheme cannot be registered. ``RegisterValidatorTransaction``
+  refuses an algorithm disabled at the registration height, since a key under a
+  retired scheme can bond into the registry and never sign a proposal, which
+  would let a retire-then-register flow wedge proposer selection for the price
+  of the bond. Validators registered before the retirement keep their entry; the
+  gate is on new registrations only.
 - Retiring a signature scheme now retires it for consensus, not only for
   transactions. ``pos.verify_header``, ``pos.verify_attestation`` and
   ``finality.verify_vote_signature`` / ``verify_certificate`` take the policy

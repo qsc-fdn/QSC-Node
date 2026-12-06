@@ -92,10 +92,14 @@ validity reads the record from the state root it is already checking against
 lookup; a node without that record retires nothing rather than halting.
 
 The scheme keys cover the four post-quantum algorithms and ``ed25519``, which is
-accepted as a validator key and would otherwise be unretirable. Retiring a
-scheme does not remove its validators from the registry or rescue their funds:
-their accounts stay frozen until a key under a live scheme takes over, so a
-retirement is normally paired with deregistration.
+accepted as a validator key and would otherwise be unretirable.
+``RegisterValidatorTransaction`` refuses a retired algorithm from the entry's
+height on, because such a key could take a registry slot and a bond and then
+never sign a proposal: a retire-then-register spam would otherwise wedge
+proposer selection. Retiring a scheme does not remove validators registered
+before it or rescue their funds; their entries stay in the registry and their
+accounts stay frozen until a key under a live scheme takes over, so a retirement
+is normally paired with deregistration.
 
 Where the certificate is stored
 -------------------------------
