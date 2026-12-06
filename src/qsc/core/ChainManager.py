@@ -45,6 +45,8 @@ from qsc.core.state_commitment import (account_value_overlay, address_key, build
 from qsc.core.network_history import allows_duplicate_coinbase
 from qsc.core.state_tree import ContentAddressedStateTree
 from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value, record_rule
+from qsc.core import delegation
+from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_value
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_value
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core import pos
@@ -201,6 +203,39 @@ class ChainManager:
             self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), None)
         else:
             self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
+
+    def get_delegation_book(self):
+        """Delegation book from the live state DB (empty before any delegation)."""
+        return self._state.get_delegation_book()
+
+    def get_delegation_book_at(self, height: int):
+        """Delegation book as committed at the canonical block ``height``."""
+        block = self.get_block_by_number(int(height))
+        if block is None:
+            from qsc.generated import qsc_pb2
+            return qsc_pb2.DelegationBook()
+        return self.get_delegation_book_at_hash(block.headerhash)
+
+    def get_delegation_book_at_hash(self, headerhash: bytes):
+        """Delegation book as committed at a specific block's state root."""
+        from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value
+        from qsc.generated import qsc_pb2
+        block = self.get_block(bytes(headerhash))
+        if block is None or self._state_tree is None:
+            return qsc_pb2.DelegationBook()
+        try:
+            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
+                                              address_key(DELEGATION_BOOK_ADDRESS))
+        except (KeyError, ValueError):
+            return qsc_pb2.DelegationBook()
+        return book_from_value(proof.get('value'))
+
+    def _commit_delegation_book(self, state_container):
+        book = state_container.delegation_book
+        if book is None or len(book.entries) == 0:
+            self._state_tree.update(address_key(DELEGATION_BOOK_ADDRESS), None)
+        else:
+            self._state_tree.update(address_key(DELEGATION_BOOK_ADDRESS), book_value(book))
 
     def get_policy(self):
         """Policy record from the live state DB (empty record = defaults in force)."""
@@ -585,6 +620,13 @@ class ChainManager:
             registry = self.get_validator_registry_at_hash(state_hash)
         except Exception:
             registry = None
+        try:
+            # Delegated stake is weight the validator was given, so it counts
+            # toward the certificate quorum, like it does for the proposer draw.
+            delegated = delegation.delegated_totals(
+                self.get_delegation_book_at_hash(state_hash))
+        except Exception:
+            delegated = {}
         for entry in getattr(registry, 'entries', []) or []:
             key_id = str(getattr(entry, 'key_id', '') or '')
             if not key_id or key_id in keyring:
@@ -605,7 +647,7 @@ class ChainManager:
             except Exception:
                 stake = 0
             if stake > 0:
-                weights[key_id] = stake
+                weights[key_id] = stake + int(delegated.get(address_from_pk(public_key), 0))
         cache[state_hash] = (keyring, weights)
         while len(cache) > 16:
             cache.pop(next(iter(cache)))
@@ -736,8 +778,13 @@ class ChainManager:
                                                   parent_hash=parent_hash)
         pending_lookup = (lambda address:
                           self.get_pending_reward_at_hash(parent_hash, address))
-        expected = pos.attester_distribution(validators, pool, pending_lookup,
-                                             pos.MIN_STAKE)
+        # The split is recomputed from the parent's committed book, so a
+        # proposer cannot pay a delegator differently from the rule.
+        book = self.get_delegation_book_at_hash(parent_hash)
+        expected = pos.attester_distribution(
+            validators, pool, pending_lookup, pos.MIN_STAKE,
+            delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
+            commission_bps=pos.DELEGATION_COMMISSION_BPS)
         actual = sorted(coinbase.rewards)
         if actual != sorted(expected):
             logger.warning('Coinbase rewards do not match the protocol distribution: '
@@ -1817,6 +1864,7 @@ class ChainManager:
             if is_committed_address(address):
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
+        self._commit_delegation_book(state_container)
         self._commit_policy(state_container)
         computed_root = self._state_tree.root
         if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
@@ -1828,6 +1876,7 @@ class ChainManager:
         self._state_tree.commit()
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
+        self._state.put_delegation_book(state_container.delegation_book, batch)
         self._state.put_policy(state_container.policy_record, batch)
         state_container.paginated_tx_hash.put_paginated_data(batch)
 
@@ -1888,6 +1937,7 @@ class ChainManager:
             if is_committed_address(address):
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
+        self._commit_delegation_book(state_container)
         root = self._state_tree.root
         self._state_tree.rollback()
         return root
@@ -1971,6 +2021,7 @@ class ChainManager:
             if is_committed_address(address):
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
         self._commit_validator_registry(state_container)
+        self._commit_delegation_book(state_container)
         self._commit_policy(state_container)
         computed_root = self._state_tree.root
         parent = Block.get_block(self._state, block.prev_headerhash)
@@ -1983,6 +2034,7 @@ class ChainManager:
         self._state_tree.commit()
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
+        self._state.put_delegation_book(state_container.delegation_book, batch)
         self._state.put_policy(state_container.policy_record, batch)
         if not state_container.paginated_tx_hash.put_paginated_data(batch):
             logger.warning("Failed Revert Addresses Transaction Hashes")

@@ -14,6 +14,8 @@ TYPENAME_MAP = {
     'slash': 'SlashTransaction',
     'register_validator': 'RegisterValidatorTransaction',
     'deregister_validator': 'DeregisterValidatorTransaction',
+    'delegate': 'DelegateTransaction',
+    'undelegate': 'UndelegateTransaction',
     'policy_update': 'PolicyUpdateTransaction',
 
     'multi_sig_create': 'MultiSigCreate',
@@ -35,6 +37,8 @@ TYPENAME_PACKAGE = {
     'slash': 'qsc.core.txs',
     'register_validator': 'qsc.core.txs',
     'deregister_validator': 'qsc.core.txs',
+    'delegate': 'qsc.core.txs',
+    'undelegate': 'qsc.core.txs',
     'policy_update': 'qsc.core.txs',
 
     'multi_sig_create': 'qsc.core.txs.multisig',

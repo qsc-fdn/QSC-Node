@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core import delegation
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsclegacy_pb2
@@ -59,6 +60,14 @@ class UnstakeTransaction(Transaction):
         address_state = state_container.addresses_state[self.addr_from]
         if address_state.staked_balance < self.amount:
             logger.warning('[UnstakeTransaction] insufficient staked balance')
+            return False
+        # Delegated coin is staked on this account but promised to a validator,
+        # so it cannot leave through a plain unstake: that would let a delegator
+        # keep the weight it gave away while moving the coin out. Undelegating
+        # first is the only way to release it.
+        if delegation.delegated_out(state_container.delegation_book, self.addr_from) > \
+                address_state.staked_balance - self.amount:
+            logger.warning('[UnstakeTransaction] stake is delegated to a validator')
             return False
         if address_state.unbonding_balance != 0:
             logger.warning('[UnstakeTransaction] an unbonding request is already pending')

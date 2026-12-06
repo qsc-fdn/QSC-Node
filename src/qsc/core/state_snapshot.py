@@ -20,6 +20,7 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
                                        address_key, build_persistent_tree,
                                        is_committed_address)
 from qsc.core.state_tree import SparseMerkleTree
+from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value, book_value
 from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value
 from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
                                          registry_value)
@@ -67,7 +68,8 @@ def committed_addresses(state) -> list:
 def is_committed_account(address) -> bool:
     """True for committed spendable accounts (excludes reserved markers)."""
     return (is_committed_address(address)
-            and bytes(address) not in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS))
+            and bytes(address) not in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS,
+                                       DELEGATION_BOOK_ADDRESS))
 
 
 def _registry_snapshot(state) -> dict:
@@ -80,6 +82,18 @@ def _registry_snapshot(state) -> dict:
     if len(reg.entries) == 0:
         return None
     return {'raw': raw.hex(), 'value': registry_value(reg).hex()}
+
+
+def _delegation_snapshot(state) -> dict:
+    """Committed delegation book and its raw bytes, or None when nobody delegates."""
+    try:
+        raw = bytes(state._db.get_raw(DELEGATION_BOOK_ADDRESS))
+    except KeyError:
+        return None
+    book = book_from_value(raw)
+    if len(book.entries) == 0:
+        return None
+    return {'raw': raw.hex(), 'value': book_value(book).hex()}
 
 
 def _policy_snapshot(state) -> dict:
@@ -132,6 +146,8 @@ def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
         result['validator_registry'] = registry['raw'] if registry else None
         policy_snapshot = _policy_snapshot(state)
         result['policy'] = policy_snapshot['raw'] if policy_snapshot else None
+        delegation = _delegation_snapshot(state)
+        result['delegation_book'] = delegation['raw'] if delegation else None
     return result
 
 
@@ -152,6 +168,8 @@ def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100
         result['validator_registry'] = snapshot['validator_registry']['raw']
     if not after and snapshot.get('policy'):
         result['policy'] = snapshot['policy']['raw']
+    if not after and snapshot.get('delegation_book'):
+        result['delegation_book'] = snapshot['delegation_book']['raw']
     return result
 
 
@@ -181,6 +199,12 @@ def export_snapshot(state, block) -> dict:
     if policy_snapshot is not None:
         tree.update(address_key(POLICY_ADDRESS), bytes.fromhex(policy_snapshot['value']))
         snapshot['policy'] = policy_snapshot
+
+    delegation = _delegation_snapshot(state)
+    if delegation is not None:
+        tree.update(address_key(DELEGATION_BOOK_ADDRESS),
+                    bytes.fromhex(delegation['value']))
+        snapshot['delegation_book'] = delegation
 
     root = tree.root
     header_root = bytes(block.blockheader.state_root)
@@ -218,6 +242,15 @@ def verify_snapshot(snapshot: dict) -> bytes:
         if policy_value(record).hex() != policy_snapshot['value']:
             raise ValueError('policy value mismatch')
         tree.update(address_key(POLICY_ADDRESS), bytes.fromhex(policy_snapshot['value']))
+    delegation = snapshot.get('delegation_book')
+    if delegation is not None:
+        book = book_from_value(bytes.fromhex(delegation['raw']))
+        if len(book.entries) == 0:
+            raise ValueError('empty delegation book in snapshot')
+        if book_value(book).hex() != delegation['value']:
+            raise ValueError('delegation book value mismatch')
+        tree.update(address_key(DELEGATION_BOOK_ADDRESS),
+                    bytes.fromhex(delegation['value']))
     root = tree.root
     if root != bytes.fromhex(snapshot['state_root']):
         raise ValueError('snapshot state root mismatch')
@@ -236,6 +269,9 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     policy_snapshot = snapshot.get('policy')
     if policy_snapshot is not None:
         state._db.put_raw(POLICY_ADDRESS, bytes.fromhex(policy_snapshot['raw']), batch)
+    delegation = snapshot.get('delegation_book')
+    if delegation is not None:
+        state._db.put_raw(DELEGATION_BOOK_ADDRESS, bytes.fromhex(delegation['raw']), batch)
     state._db.put_raw(b'total_coin_supply',
                       int(snapshot['total_coin_supply']).to_bytes(8, 'big', signed=False),
                       batch)
@@ -263,6 +299,7 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
     meta = None
     registry_raw = None
     policy_raw = None
+    delegation_raw = None
     pages = 0
     while True:
         pages += 1
@@ -281,6 +318,8 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
             registry_raw = bytes(response.validator_registry)
         if not after and getattr(response, 'policy', b''):
             policy_raw = bytes(response.policy)
+        if not after and getattr(response, 'delegation_book', b''):
+            delegation_raw = bytes(response.delegation_book)
         for account in response.accounts:
             accounts.append({
                 'address': bytes(account.address).hex(),
@@ -312,6 +351,12 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
         snapshot['policy'] = {
             'raw': policy_raw.hex(),
             'value': policy_value(record).hex(),
+        }
+    if delegation_raw:
+        book = book_from_value(delegation_raw)
+        snapshot['delegation_book'] = {
+            'raw': delegation_raw.hex(),
+            'value': book_value(book).hex(),
         }
     verify_snapshot(snapshot)
     return snapshot

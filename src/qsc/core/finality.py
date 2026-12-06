@@ -17,7 +17,7 @@ import struct
 import time
 from collections import OrderedDict
 
-from qsc.core import chainid, config
+from qsc.core import chainid, config, delegation
 from qsc.core.misc import logger
 from qsc.crypto import slhdsa
 from qsc.core import pos
@@ -589,6 +589,15 @@ class FinalityManager:
             return self._stake_weights_cache[cache_key]
         weights = {}
         keyring = self._keyring_at(max(0, int(height) - 1))
+        # Delegated stake counts toward the finality threshold exactly as it
+        # counts toward the proposer draw; before the delegation activation the
+        # book is empty and the weights are the pre-delegation ones.
+        delegated = {}
+        try:
+            delegated = delegation.delegated_totals(
+                self._chain_manager.get_delegation_book_at(height))
+        except Exception:
+            delegated = {}
         for key_id, entry in keyring.items():
             try:
                 address = address_from_pk(bytes.fromhex(entry.get('public_key', '')))
@@ -596,7 +605,7 @@ class FinalityManager:
             except Exception:
                 continue
             if staked >= int(pos.MIN_STAKE):
-                weights[key_id] = staked
+                weights[key_id] = staked + int(delegated.get(address, 0))
         self._stake_weights_cache[cache_key] = weights
         while len(self._stake_weights_cache) > MAX_STAKE_CACHE:
             self._stake_weights_cache.popitem(last=False)

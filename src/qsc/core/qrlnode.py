@@ -19,6 +19,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
 from qsc.core.finality import FinalityManager
 from qsc.core.state_commitment import address_key
+from qsc.core import delegation
 from qsc.core.validator_registry import find_by_address
 from qsc.core.state_snapshot import (read_snapshot_file, snapshot_page,
                                      snapshot_page_from_dict, snapshot_path)
@@ -1190,6 +1191,8 @@ class QRLNode:
             'unbonding_balance': 0,
             'unbonding_height': 0,
             'pending_reward': 0,
+            'delegated_in': 0,
+            'delegated_out': 0,
         }
         result['liveness_window_blocks'] = int(pos.LIVENESS_WINDOW_BLOCKS)
         if address:
@@ -1210,6 +1213,13 @@ class QRLNode:
             result['missed_proposals'] = (
                 pos.missed_proposals(chain_manager, bytes(address))
                 if entry is not None else 0)
+            try:
+                book = chain_manager.get_delegation_book()
+                result['delegated_in'] = delegation.delegated_in(book, bytes(address))
+                result['delegated_out'] = delegation.delegated_out(book, bytes(address))
+            except Exception:
+                result['delegated_in'] = 0
+                result['delegated_out'] = 0
         return result
 
     def get_account_proof(self, address, header_hash=None):

@@ -740,6 +740,7 @@ message GetStateSnapshotResp {
     bool done = 7;
     bytes validator_registry = 8;  // raw on-chain validator registry (first page only)
     bytes policy = 9;              // raw committed policy leaf (first page only)
+    bytes delegation_book = 10;    // raw committed delegation book (first page only)
 }
 
 message GetBalanceReq {
@@ -855,6 +856,11 @@ message GetStakingInfoResp
     // proposal for that height and the block was signed in a later round.
     uint32 missed_proposals = 11;
     uint64 liveness_window_blocks = 12;
+    // Delegated stake attributed to this address as a validator, and the stake
+    // this address has delegated to others. Both are derived from the committed
+    // delegation book at the queried height.
+    uint64 delegated_in = 13;
+    uint64 delegated_out = 14;
 }
 
 message NodeInfo
@@ -1090,6 +1096,8 @@ message Transaction {
         RegisterValidator register_validator = 23;
         PolicyUpdate policy_update = 24;
         DeregisterValidator deregister_validator = 25;
+        Delegate delegate = 26;
+        Undelegate undelegate = 27;
     }
 
     //////////
@@ -1265,6 +1273,23 @@ message Transaction {
     // exit attributable.
     message DeregisterValidator {
     }
+
+    // Delegates spendable balance to a registered validator's consensus weight.
+    // The coin itself stays staked on the delegator's own account (so supply and
+    // slashing are untouched); only the attribution is recorded in the delegation
+    // book, which is what changes the validator's weight and the reward split.
+    message Delegate {
+        bytes validator = 1;
+        uint64 amount = 2;
+    }
+
+    // Undelegates part (or all) of a delegation. The coin leaves the delegator's
+    // staked balance through the normal unbonding path, so an undelegation cannot
+    // be spent faster than a self-unstake.
+    message Undelegate {
+        bytes validator = 1;
+        uint64 amount = 2;
+    }
 }
 
 message VoteStats {
@@ -1383,6 +1408,21 @@ message ValidatorRegistryEntry {
     // in the registry so the key cannot be re-registered: rejoining requires a
     // new proposer key.
     uint64 deregistered_height = 6;
+}
+
+// One delegator's stake attributed to one validator. The delegator keeps the
+// coin staked on its own account; this entry only says whose weight it backs.
+message DelegationEntry {
+    bytes delegator = 1;
+    bytes validator = 2;
+    uint64 amount = 3;
+}
+
+// Committed under a reserved state-tree leaf (see core/delegation.py). It is a
+// function of delegation and undelegation transactions only, so every node can
+// recompute the validator weights and the reward split from a historical root.
+message DelegationBook {
+    repeated DelegationEntry entries = 1;
 }
 
 message ValidatorRegistry {

@@ -39,6 +39,8 @@ CODEMAP = {
     'register_validator': 15,
     'policy_update': 16,
     'deregister_validator': 17,
+    'delegate': 18,
+    'undelegate': 19,
 }
 
 

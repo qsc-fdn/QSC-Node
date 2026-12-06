@@ -152,7 +152,9 @@ class PublicAPIService(PublicAPIServicer):
             unbonding_height=info['unbonding_height'],
             pending_reward=info['pending_reward'],
             missed_proposals=int(info.get('missed_proposals', 0)),
-            liveness_window_blocks=int(info.get('liveness_window_blocks', 0)))
+            liveness_window_blocks=int(info.get('liveness_window_blocks', 0)),
+            delegated_in=int(info.get('delegated_in', 0)),
+            delegated_out=int(info.get('delegated_out', 0)))
 
     @GrpcExceptionWrapper(qsc_pb2.GetKnownPeersResp)
     def GetKnownPeers(self, request: qsc_pb2.GetKnownPeersReq, context) -> qsc_pb2.GetKnownPeersResp:
@@ -753,6 +755,8 @@ class PublicAPIService(PublicAPIServicer):
             response.validator_registry = bytes.fromhex(page['validator_registry'])
         if page.get('policy'):
             response.policy = bytes.fromhex(page['policy'])
+        if page.get('delegation_book'):
+            response.delegation_book = bytes.fromhex(page['delegation_book'])
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetTotalBalanceResp)

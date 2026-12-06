@@ -266,6 +266,20 @@ class SlashTransaction(Transaction):
             recorded = []
         state_container.slashed_registry_entries = (
             recorded + ([(bytes(self.addr_from),)] if was_slashed else []))
+        # The burned stake may have been delegated to other validators. Those
+        # entries now point at coin that does not exist, so they are dropped:
+        # otherwise the backed validators would keep weight the chain can no
+        # longer pay for. The whole book is snapshotted so the revert restores
+        # the exact committed bytes, not just the same entries in another order.
+        from qsc.core import delegation
+        from qsc.generated import qsc_pb2
+        snapshot = qsc_pb2.DelegationBook()
+        snapshot.CopyFrom(state_container.delegation_book)
+        snapshots = getattr(state_container, 'slash_delegation_snapshots', None)
+        if not isinstance(snapshots, list):
+            snapshots = []
+        state_container.slash_delegation_snapshots = snapshots + [snapshot]
+        delegation.drop_delegator(state_container.delegation_book, self.addr_from)
         self._adjust_supply(state, state_container, -burned)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return True
@@ -285,6 +299,10 @@ class SlashTransaction(Transaction):
                 entry.slashed = False
             slashed.pop()
             state_container.slashed_registry_entries = slashed
+        snapshots = getattr(state_container, 'slash_delegation_snapshots', None)
+        if isinstance(snapshots, list) and snapshots:
+            state_container.delegation_book.CopyFrom(snapshots.pop())
+            state_container.slash_delegation_snapshots = snapshots
         self._adjust_supply(state, state_container,
                             int(self._data.slash.staked_amount) +
                             int(self._data.slash.unbonding_amount))

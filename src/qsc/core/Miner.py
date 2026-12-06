@@ -13,7 +13,7 @@ from qsc.core.misc import logger, ntp
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
-from qsc.core import chainid, pos
+from qsc.core import chainid, delegation, pos
 from qsc.core.formulas import block_reward, tail_emission_reward
 
 
@@ -286,8 +286,11 @@ class Miner:
             validators = pos.validators_from_registry(
                 self._chain_manager, last_block.block_number,
                 min_stake=pos.MIN_STAKE, parent_hash=last_block.headerhash)
+            book = self._chain_manager.get_delegation_book_at_hash(last_block.headerhash)
             coinbase_rewards = pos.attester_distribution(
-                validators, pool, self._chain_manager.get_pending_reward, pos.MIN_STAKE)
+                validators, pool, self._chain_manager.get_pending_reward, pos.MIN_STAKE,
+                delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
+                commission_bps=pos.DELEGATION_COMMISSION_BPS)
 
             proposer_credit = (reward_total -
                                sum(entry[1] for entry in coinbase_rewards)) + fee_total
