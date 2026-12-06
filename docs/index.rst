@@ -57,6 +57,7 @@ Contents
    Upgrade and fork activation <upgrades>
    Bonded staking <staking>
    PQ key rotation <key-rotation>
+   Adopting a new security primitive <scheme-adoption>
    Compact blocks <compact-blocks>
    P2P encryption <p2p-encryption>
    Roadmap <roadmap>
