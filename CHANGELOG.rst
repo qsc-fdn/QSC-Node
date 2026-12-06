@@ -26,13 +26,17 @@ Changed
   updated in the same commit).
 - The delegation book is committed by every root builder. ``build_persistent_tree``
   and ``state_root_from_state`` added the registry and policy leaves but not the
-  book, and neither skipped the book's reserved key in the account loop, so a node
-  that reloaded its state while a delegation existed computed both a bogus account
-  leaf and a missing book leaf. A snapshot export and import of a state with a
-  delegation and an outstanding lock now round-trips to the same root, which is
-  what the new tests pin. The book stays a single leaf on purpose: every block
-  reads it whole to split rewards, so splitting it per entry would trade a rare
-  O(N) write for a per-block O(N) proof.
+  book, so a node that reloaded its state while a delegation existed computed a
+  root with the book leaf missing and disagreed with the peers it had just been
+  in sync with. Both builders now commit the book. A snapshot export and import
+  of a state with a delegation and an outstanding lock now round-trips to the
+  same root, which is what the new tests pin. The book stays a single leaf on
+  purpose: every block reads it whole to split rewards, so splitting it per entry
+  would trade a rare O(N) write for a per-block O(N) proof.
+- The reserved-key skip in the account loop of both root builders now covers the
+  delegation book too. It is defensive rather than a fix: whether a reserved
+  32-byte key passes ``address_is_valid`` depends on its first byte, and the
+  registry key does, which is why it was already skipped.
 - Timelocks are committed one leaf per lock instead of one blob per chain.
   ``timelock.TIMELOCK_SET_ADDRESS`` is gone: each record lives at
   ``timelock.entry_key(id)`` (a domain-separated hash of its id) and the local DB
