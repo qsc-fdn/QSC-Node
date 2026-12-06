@@ -413,6 +413,19 @@ class ConsensusRoleTests(unittest.TestCase):
         record = qsc_pb2.PolicyRecord(active=[entry(10, key='ed25519')])
         self.assertTrue(policy.is_scheme_disabled(record, 'ed25519', 10))
 
+    def test_a_retired_algorithm_cannot_be_registered(self):
+        from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
+
+        key = slhdsa.KeyPair.generate('ml_dsa_44')
+        container = make_container([], [], block_number=self.HEIGHT - 1,
+                                   record=self.record)
+        address = fund_account(container, key)
+        container.addresses_state[address]._data.balance = int(pos.REGISTRATION_BOND)
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'retired-scheme')
+        self.assertTrue(tx._validate_extended(container))
+        container.block_number = self.HEIGHT
+        self.assertFalse(tx._validate_extended(container))
+
     def test_no_record_means_no_gate(self):
         signature = pos.sign_header(self.signer, self.header, self.chain_id)
         self.assertTrue(pos.verify_header(self.key.pk, 'ml_dsa_44', self.header,

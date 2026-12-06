@@ -76,6 +76,17 @@ class RegisterValidatorTransaction(Transaction):
                 state_container.current_dev_config.stake_activation_height):
             logger.warning('[RegisterValidatorTransaction] staking not activated')
             return False
+        # A retired algorithm cannot author a proposal, attestation or vote, so
+        # a registration under it would take a registry slot and a bond and then
+        # be unable to serve. Refused from the retirement height on; validators
+        # registered before it keep their entry and have to deregister.
+        from qsc.core import policy
+
+        if policy.is_scheme_disabled(getattr(state_container, 'policy_record', None),
+                                     self.algorithm, state_container.block_number):
+            logger.warning('[RegisterValidatorTransaction] algorithm %s is retired',
+                           self.algorithm)
+            return False
         registry = state_container.validator_registry
         if find_by_address(registry, self.addr_from) is not None:
             logger.warning('[RegisterValidatorTransaction] already registered')
