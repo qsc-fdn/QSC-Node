@@ -1,0 +1,347 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import threading
+from typing import Optional
+
+from qsc.core import config
+from twisted.internet import reactor
+from qsc.core.config import DevConfig
+from qsc.core.Block import Block
+from qsc.core.TransactionPool import TransactionPool
+from qsc.core.misc import logger, ntp
+from qsc.core.txs.Transaction import Transaction
+from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
+from qsc.core import chainid, delegation, pos
+from qsc.core.formulas import block_reward, tail_emission_reward
+
+
+class Miner:
+    def __init__(self,
+                 chain_manager,
+                 pre_block_logic,
+                 mining_address: bytes):
+        self.lock = threading.RLock()
+
+        self._chain_manager = chain_manager
+        self._pre_block_logic = pre_block_logic
+        self._mining_block = None
+        self._mining_address = bytes(mining_address) if mining_address else None
+
+        self._pos_scheduled = False
+        # Supplied by the node: builds the quorum certificate for a parent block
+        # from the finality votes it has seen. A miner with no provider cannot
+        # propose once certificates are required, and says so rather than
+        # producing a block every peer would reject.
+        self._certificate_provider = None
+        self._pos_key = None
+        if getattr(config.user, 'pos_proposer_key', ''):
+            self._pos_key = pos.load_signing_key(config.user.pos_proposer_key)
+        elif getattr(config.user, 'pos_enabled', False):
+            # PoS is the only block-production rule. Without a proposer key the
+            # node silently rejects every block it receives and can never mine,
+            # which looks like a network fault. Say so at startup instead.
+            logger.error('pos_enabled is true but pos_proposer_key is not configured: '
+                         'this node cannot sign or validate PoS blocks. Set '
+                         'pos_proposer_key (and register the validator) before mining.')
+
+    def set_certificate_provider(self, provider):
+        self._certificate_provider = provider
+
+    def _certificate_for(self, parent_block):
+        """Encoded, quorum-checked certificate for ``parent_block``, or None."""
+        from qsc.core import finality
+        provider = self._certificate_provider
+        if provider is None:
+            logger.error('No finality certificate provider is configured; this node '
+                         'cannot propose blocks at height %s and above',
+                         pos.CERTIFICATE_ACTIVATION_HEIGHT)
+            return None
+        try:
+            cert = provider(int(parent_block.block_number),
+                            bytes(parent_block.headerhash))
+        except Exception as exc:
+            logger.warning('Could not assemble a finality certificate for #%s: %s',
+                           parent_block.block_number, exc)
+            return None
+        if not cert:
+            logger.info('No finality votes for block #%s yet; not proposing on top of it',
+                        parent_block.block_number)
+            return None
+        try:
+            encoded = finality.encode_certificate(cert)
+        except Exception as exc:
+            logger.warning('Could not encode the finality certificate: %s', exc)
+            return None
+        # Check it against the rule peers will apply before spending the slot.
+        if not self._chain_manager.validate_pos_certificate(
+                parent_block, encoded, int(parent_block.block_number) + 1):
+            logger.info('Finality certificate for #%s is short of the quorum; not proposing',
+                        parent_block.block_number)
+            return None
+        return encoded
+
+    def _select_pos_proposer(self, parent_block, round_number: int = 0):
+        return pos.proposer_for(self._chain_manager,
+                                parent_block.block_number + 1,
+                                parent_block.headerhash,
+                                round_number)
+
+    def _current_round(self, parent_block) -> int:
+        """Round the next height has reached, from the parent's timestamp only.
+
+        Deterministic in the clock a miner needs anyway (the parent's timestamp
+        plus the block interval), so two nodes that are both eligible for the
+        same round build the same header. Nothing here is consensus: validity
+        accepts any round whose own signer signed it.
+        """
+        height = parent_block.block_number + 1
+        if height < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+            return 0
+        interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+        overdue = ntp.getTime() - (parent_block.timestamp + interval)
+        if overdue < 0:
+            return 0
+        return min(pos.MAX_PROPOSAL_ROUND, int(overdue // interval) + 1)
+
+    def _pos_mode(self, block_number=None):
+        # ``pos_enabled`` only says whether this node tries to produce blocks;
+        # the activation height is a protocol constant so every node agrees on
+        # which blocks must carry a proposer signature.
+        if not getattr(config.user, 'pos_enabled', False):
+            return False
+        if block_number is None:
+            block_number = self._mining_block.block_number if self._mining_block else 0
+        return block_number >= pos.SIGNED_ACTIVATION_HEIGHT
+
+    def _submit_pos_block(self, block):
+        with self.lock:
+            self._pos_scheduled = False
+            if block is None or self._chain_manager.last_block.headerhash != block.prev_headerhash:
+                return
+            self._pre_block_logic(block)
+
+    def prepare_next_unmined_block_template(self,
+                                            mining_address,
+                                            tx_pool,
+                                            parent_block: Block,
+                                            parent_difficulty,
+                                            dev_config: DevConfig):
+        if self._pos_mode(parent_block.block_number + 1):
+            if self._pos_scheduled:
+                # If the reactor was delayed past the block's due time, submit
+                # the already-scheduled block now rather than waiting for the
+                # (also delayed) callLater callback.
+                interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+                if self._mining_block is not None and \
+                        ntp.getTime() >= self._mining_block.timestamp + interval:
+                    self._submit_pos_block(self._mining_block)
+                return
+            # Fall forward through the rounds while the height stays empty: the
+            # scheduled proposer may be offline, and that must not stop the
+            # chain.
+            round_number = self._current_round(parent_block)
+            selected = self._select_pos_proposer(parent_block, round_number)
+            local_id = getattr(config.user, 'pos_proposer_id', '')
+            # Only the validator the registry selects may propose. A local
+            # bootstrap fallback would let two nodes with different configs
+            # accept different blocks at the same height.
+            if selected is None:
+                return
+            is_proposer = bool(local_id and selected.key_id == local_id)
+            if is_proposer:
+                proposer_address = selected.address
+                # The coinbase pays the configured mining/reward address. It may
+                # be a separate, under-staked address: its proposer share then
+                # accumulates in pending_reward and auto-stakes (Mode 2) until
+                # it reaches MIN_STAKE. Proposal itself still requires the
+                # staked validator above.
+                reward_address = mining_address or self._mining_address or proposer_address
+                with self.lock:
+                    self._mining_block = self.create_block(last_block=parent_block,
+                                                           mining_nonce=0,
+                                                           tx_pool=tx_pool,
+                                                           miner_address=reward_address,
+                                                           proposal_round=round_number)
+                    if parent_block.block_number + 1 >= pos.SIGNED_ACTIVATION_HEIGHT:
+                        if self._pos_key is None:
+                            raise ValueError('PoS signed block requires pos_proposer_key')
+                        chain_id = chainid.signing_chain_id(
+                            self._mining_block.block_number)
+                        signature = pos.sign_header(self._pos_key,
+                                                    self._mining_block.headerhash, chain_id,
+                                                    round_number)
+                        self._mining_block.pbdata.header.proposer_public_key = \
+                            self._pos_key['public_key']
+                        self._mining_block.pbdata.header.proposer_algorithm = \
+                            self._pos_key['algorithm']
+                        self._mining_block.pbdata.header.proposer_signature = signature
+                    self._pos_scheduled = True
+                    reactor.callLater(max(1, int(getattr(config.user, 'pos_block_interval', 5))),
+                                      self._submit_pos_block, self._mining_block)
+                return
+            return
+
+    def create_block(self,
+                     last_block,
+                     mining_nonce,
+                     tx_pool: TransactionPool,
+                     miner_address,
+                     proposal_round: int = 0) -> Optional[Block]:
+        dev_config = self._chain_manager.get_config_by_block_number(block_number=last_block.block_number + 1)
+        base_fee = self._chain_manager.next_base_fee(last_block)
+
+        dummy_block = Block.create(dev_config=dev_config,
+                                   block_number=last_block.block_number + 1,
+                                   prev_headerhash=last_block.headerhash,
+                                   prev_timestamp=last_block.timestamp,
+                                   transactions=[],
+                                   miner_address=miner_address,
+                                   seed_height=None,
+                                   seed_hash=None,
+                                   base_fee=base_fee)
+        dummy_block.set_nonces(dev_config, mining_nonce, 0)
+
+        t_pool2 = tx_pool.transactions
+        signing_domain = getattr(config.user, 'tx_signing_domain_enabled', True)
+        if signing_domain:
+            # A sender's transactions must be evaluated in nonce order. The
+            # heap is fee-ordered, which can otherwise expose a future nonce
+            # before its predecessor and drop both from the block.
+            t_pool2 = sorted(t_pool2, key=lambda item: (
+                item[1].transaction.addr_from, item[1].transaction.nonce))
+
+        block_size = dummy_block.size
+        block_size_limit = self._chain_manager.get_block_size_limit(last_block, dev_config)
+
+        transactions = []
+        # Zero-fee transactions get a fixed slice of the block, and only the
+        # self-authenticating kinds (evidence and key registration) may use it.
+        # Without the cap a proposer can fill a block with free traffic.
+        free_txs = 0
+        free_budget = self._chain_manager.free_tx_budget(last_block.block_number + 1)
+        state_container = self._chain_manager.new_state_container(set(),
+                                                                  last_block.block_number + 1,
+                                                                  True,
+                                                                  None)
+        for tx_set in t_pool2:
+            tx = tx_set[1].transaction
+
+            # Skip Transactions for later, which doesn't fit into block
+            if block_size + tx.size + dev_config.tx_extra_overhead > block_size_limit:
+                continue
+            is_free = tx.fee < base_fee * tx.size
+            if is_free:
+                if not isinstance(tx, (SlashTransaction, RegisterValidatorTransaction)):
+                    continue
+                if free_txs >= free_budget:
+                    continue
+
+            if not self._chain_manager.update_state_container(tx, state_container):
+                logger.error("[create_block] Error updating state_container")
+                return None
+
+            if not tx.validate_all(state_container, check_nonce=signing_domain):
+                if not state_container.revert_update():
+                    return None
+                tx_pool.remove_tx_from_pool(tx)
+                continue
+            if not self._chain_manager.apply_txn(tx, state_container):
+                logger.error("[create_block] Failed to apply txn")
+                if not state_container.revert_update():
+                    return None
+                continue
+
+            addr_from_pk_state = state_container.addresses_state[tx.addr_from]
+            addr_from_pk = Transaction.get_slave(tx)
+            if addr_from_pk:
+                addr_from_pk_state = state_container.addresses_state[addr_from_pk]
+
+            if not signing_domain:
+                tx._data.nonce = addr_from_pk_state.nonce
+            if is_free:
+                free_txs += 1
+            block_size += tx.size + dev_config.tx_extra_overhead
+            transactions.append(tx)
+
+        coinbase_rewards = None
+        proposer_payout = None
+        proposer_stake = None
+        total_coin_supply = getattr(self._chain_manager, 'total_coin_supply', None)
+        # The split must be produced whenever PoS rewards apply, even if no
+        # attestations have been observed yet: it is a pure function of state and
+        # validators reject a coinbase that omits it.
+        if config.user.pos_enabled:
+            reward_total = int(block_reward(last_block.block_number + 1, dev_config))
+            if total_coin_supply is not None:
+                reward_total += int(tail_emission_reward(total_coin_supply, dev_config))
+            fee_total = sum(tx.fee for tx in transactions)
+            pool = reward_total * int(pos.ATTESTER_FRACTION_BPS) // 10000
+
+            # The pool is split deterministically over the bonded validator set
+            # of this parent block. Validators recompute the same list from
+            # committed state and reject any other distribution, so the split
+            # is consensus, not proposer discretion.
+            validators = pos.validators_from_registry(
+                self._chain_manager, last_block.block_number,
+                min_stake=pos.MIN_STAKE, parent_hash=last_block.headerhash)
+            book = self._chain_manager.get_delegation_book_at_hash(last_block.headerhash)
+            coinbase_rewards = pos.attester_distribution(
+                validators, pool, self._chain_manager.get_pending_reward, pos.MIN_STAKE,
+                delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
+                commission_bps=pos.DELEGATION_COMMISSION_BPS)
+
+            proposer_credit = (reward_total -
+                               sum(entry[1] for entry in coinbase_rewards)) + fee_total
+            proposer_state = self._chain_manager.get_optimized_address_state(miner_address)
+            proposer_staked = int(proposer_state.staked_balance) if proposer_state is not None else 0
+            proposer_pending = self._chain_manager.get_pending_reward(miner_address)
+            proposer_payout, proposer_stake = pos.reward_allocation(
+                proposer_staked, proposer_pending, proposer_credit, pos.MIN_STAKE)
+
+        block = Block.create(dev_config=dev_config,
+                             block_number=last_block.block_number + 1,
+                             prev_headerhash=last_block.headerhash,
+                             prev_timestamp=last_block.timestamp,
+                             transactions=transactions,
+                             miner_address=miner_address,
+                             seed_height=None,
+                             seed_hash=None,
+                             base_fee=base_fee,
+                             coinbase_rewards=coinbase_rewards,
+                             proposer_payout=proposer_payout,
+                             proposer_stake=proposer_stake,
+                             total_coin_supply=total_coin_supply)
+
+        certificate = None
+        if int(last_block.block_number) + 1 >= pos.CERTIFICATE_ACTIVATION_HEIGHT:
+            # The certificate covers the parent and is committed by the child's
+            # header hash, so it must be in place before the header is hashed
+            # and signed. No quorum, no block: proposing on top of an
+            # unfinalised parent is exactly the local-only finality this rule
+            # replaces.
+            certificate = self._certificate_for(last_block)
+            if certificate is None:
+                return None
+            # blockheader wraps this same protobuf header, so this is the one
+            # write; set_nonces() below then hashes it into the header hash.
+            block.pbdata.header.pos_certificate = certificate
+
+        if proposal_round or certificate:
+            # The round rides in extra_nonce, which Block.create() resets with
+            # the merkle root, so it has to be set once the block is complete and
+            # before anything hashes or signs the header.
+            block.set_nonces(dev_config, 0, int(proposal_round))
+
+        # Re-apply the complete block in canonical order (coinbase first, then
+        # transactions). Applying the transfer before the coinbase can reorder
+        # paginated transaction hashes for the miner's own address and produce
+        # a state root that block application rejects.
+        state_root = self._chain_manager.compute_block_state_root(block)
+        if not isinstance(state_root, (bytes, bytearray)) or state_root is None:
+            logger.error("[create_block] Failed to compute the state root")
+            return None
+        block.set_state_root(dev_config, state_root)
+
+        return block

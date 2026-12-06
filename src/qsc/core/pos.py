@@ -1,0 +1,863 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""Stake-weighted PoS proposer primitives.
+
+Provides the deterministic validator-set, proposer-selection and signed-header
+layer used by block production (``Miner``) and block validation
+(``ChainManager._validate_pos_proposer``).
+"""
+import hashlib
+from dataclasses import dataclass
+from typing import Iterable, Mapping
+
+from qsc.crypto.misc import sha256
+from qsc.crypto import slhdsa
+from qsc.core.misc.helper import parse_qaddress
+
+# Protocol constants. These decide who may propose and when a proposer
+# signature is required, so they must not be read from a node's local config:
+# two nodes with different values would disagree about block validity.
+MIN_STAKE = 10_000 * 10 ** 9  # 10,000 QSC
+SIGNED_ACTIVATION_HEIGHT = 0
+
+# Liveness rule for finality: a bonded validator that produced no block in this
+# many heights is treated as offline and its stake no longer counts toward the
+# finality threshold, so the validators that are actually running can still
+# finalize when part of the set is down. Blocks are ~5s apart, so the window is
+# about 24 minutes.
+LIVE_WINDOW_BLOCKS = 288
+# Protocol constant, not a local setting: nodes that disagree about when the
+# rule starts would compute different thresholds for the same certificate.
+#
+# Deliberately inert until a coordinated release lowers it. The relaxation only
+# helps liveness when every node applies it; lowering it while part of the set
+# still runs an older binary just means those nodes finalize on a minority set
+# while the upgraded ones do not. Lower this in the same release that upgrades
+# the whole fleet, never on its own.
+LIVE_SET_ACTIVATION_HEIGHT = 100_000
+
+# Proposal rounds: liveness fallback for when the scheduled proposer is down.
+#
+# Each height has a round-0 proposer as before. If it has not produced a block
+# one interval after the parent, the right to propose moves to the round-1
+# signer, then round 2, and so on. The round travels in the header's
+# ``extra_nonce`` field: it is already part of the header hash, so no wire format
+# change is needed and every historical block (all round 0) still validates
+# exactly as it did. Round 0 selection is unchanged, so no past block changes
+# hands.
+#
+# A validating node accepts any round up to ``MAX_PROPOSAL_ROUND`` as long as the
+# round's own signer signed it; the ordering between two blocks at the same
+# height is left to fork choice (attestations), not to validity. The point is
+# only that a missing proposer no longer halts the chain.
+MAX_PROPOSAL_ROUND = 8
+
+# Validator exit. A registered validator signs a deregistration transaction and
+# leaves the proposer and finality sets ``EXIT_DELAY_BLOCKS`` later. The delay is
+# a protocol constant rather than a transaction field: the sender must not be
+# able to choose when the set changes, and every node has to derive the same
+# effective height from the same block. It is long enough that an exit is seen
+# by the rest of the set before it bites (roughly five hours at 60 s blocks) and
+# short enough that an operator can leave in a maintenance window.
+EXIT_DELAY_BLOCKS = 288
+
+# Liveness accounting. A validator that was the round-0 proposer for a height
+# and did not produce that block is counted as having missed it. The count is
+# *derived* from the headers rather than committed: the header records who
+# signed and which round, and the round-0 proposer is recomputable from the
+# parent's registry, so every node gets the same answer from the same chain and
+# a reorg needs no bookkeeping. Penalties that change state must build on this
+# definition, but they are not implemented yet.
+LIVENESS_WINDOW_BLOCKS = 288
+
+# Liveness penalty. The accounting above says *who* missed; this says what it
+# costs. A validator is charged ``LIVENESS_PENALTY_PER_MISS`` (1% of the minimum
+# bond) for every height it was scheduled to propose and did not, and may be
+# charged at most once per window, so one window of downtime can cost at most a
+# whole bond -- which is the point: a validator that is down for a day should
+# lose its place, not keep drawing rewards for work it did not do. The charge is
+# paid from the validator's own stake, never from delegated principal, which is
+# staked on the delegators' own accounts.
+LIVENESS_PENALTY_PER_MISS = MIN_STAKE // 100
+# One charge per window per validator. Without it the same missed heights could
+# be charged again at the next block by anyone.
+LIVENESS_PENALTY_INTERVAL_BLOCKS = LIVENESS_WINDOW_BLOCKS
+# Its own activation boundary: a node that charged penalties early would burn
+# stake its peers still hold, and the state roots would diverge immediately.
+LIVENESS_PENALTY_ACTIVATION_HEIGHT = 3_600
+
+# Timelocked, optionally hash-conditional payments. A lock commits a new
+# reserved leaf, so nodes that disagree about the boundary compute different
+# state roots from the first lock onward.
+TIMELOCK_ACTIVATION_HEIGHT = 3_600
+
+
+def liveness_penalty(missed: int, available: int) -> int:
+    """Stake to burn for ``missed`` heights, capped at what the account holds."""
+    missed = max(0, int(missed))
+    available = max(0, int(available))
+    return min(available, missed * int(LIVENESS_PENALTY_PER_MISS))
+# Separate activation boundary from the hardening batch and from finality
+# certificates: a node that applied exits early would compute a different
+# proposer set for the same height than its peers.
+#
+# This release turns every new feature on at one height instead of spreading
+# them over 20 000-90 000: the fleet is small enough to upgrade all of it inside
+# one window, and one boundary is easier to watch than four. The rule that
+# matters is unchanged -- a node still running the old binary past this height
+# computes a different state root, so the rebuild has to reach every node before
+# the chain gets here, not after.
+DEREGISTRATION_ACTIVATION_HEIGHT = 3_600
+# Activation is a protocol constant for the same reason as the others: a node
+# that applied the fallback early would accept blocks its peers reject.
+PROPOSAL_ROUND_ACTIVATION_HEIGHT = 3_600
+
+# Batch activation for the hardening rules that change block or transaction
+# validity (committed proposer randomness, the registration bond, median-time-
+# past, the free-transaction budget and the slashed-key tombstone). They share
+# one height so the fleet upgrade that carries C-1 carries all of them: a rule
+# that activates early is a fork, and several heights would mean several
+# windows in which part of the fleet is on the wrong side.
+HARDENING_ACTIVATION_HEIGHT = 3_600
+
+# Epoch seed. The proposer draw used only ``parent_hash`` for entropy, and the
+# parent is assembled by the previous proposer, who can build many candidates
+# and keep the one that makes itself (or a chosen validator) next. From the
+# activation height the draw is instead seeded by a hash buried at least
+# ``EPOCH_SEED_DELAY`` blocks deep and shared by every height of an epoch, so a
+# proposer cannot vary it, and ``parent_hash`` is dropped from the seed: two
+# blocks at the same height with different parents now select the same signer.
+EPOCH_LENGTH = 288
+EPOCH_SEED_DELAY = 8
+EPOCH_SEED_DOMAIN = b'QSC-POS-EPOCH-SEED-V1'
+
+# Block space that zero-fee transactions may take: at most this many per block.
+# Slash and validator-registration transactions must carry ``fee == 0`` (their
+# evidence and key are self-authenticating), so before this rule anyone willing
+# to sign could fill a 16 MB block for free and force every node through several
+# extra signature verifications. The cap keeps them possible without letting
+# them displace paying traffic.
+MAX_FREE_TXS_PER_BLOCK = 2
+
+# Finality certificates (C-2). From this height every block commits the quorum
+# certificate that finalised its parent, and every node verifies it against the
+# validator set and stake the parent's parent committed. Before it, finality was
+# a node-local opinion: two groups could finalise different blocks at one height
+# with no object anyone else ever saw. The height is deliberately far out: a
+# proposer can only build once two thirds of bonded stake has voted for the
+# parent, so the release needs time on the fleet before it binds.
+CERTIFICATE_ACTIVATION_HEIGHT = 3_600
+
+# Bounded finality committees. A certificate carries one full signature per
+# signer — 2.4 kB for ML-DSA-44, 4.6 kB for ML-DSA-87 — so its size grows
+# linearly with the validator set and the same bytes ride in every block. Past
+# CERTIFICATE_COMMITTEE_THRESHOLD registered validators, only a deterministic
+# sample of CERTIFICATE_COMMITTEE_SIZE signs for a given height, and the quorum
+# is counted over that sample, so the certificate (and every block header) stops
+# growing with the set. At or below the threshold the eligible set is the whole
+# keyring, so certificates stay byte-identical to the pre-committee form.
+#
+# The sample is drawn uniformly over key ids, which tracks stake here because
+# every registered validator posts REGISTRATION_BOND. It assumes the sampled set
+# is at least two thirds available: an offline committee member cannot be
+# excused, it only shrinks the margin at that height, and the sample is redrawn
+# for the next one.
+CERTIFICATE_COMMITTEE_THRESHOLD = 100
+CERTIFICATE_COMMITTEE_SIZE = 100
+
+# Refundable bond required to register a proposer key. Registration used to be
+# free, so an attacker could fill the 1024-entry registry with keys generated
+# offline and make every validator read thousands of state proofs per block.
+# The bond is credited to the registrant's staked balance, so it is refundable
+# through the normal unbonding path and counts toward consensus weight.
+REGISTRATION_BOND = MIN_STAKE
+
+# Share of the block reward reserved for the bonded validator set, in basis
+# points. The coinbase is checked against this value, so it is a consensus
+# constant rather than a local setting: changing it is a hard fork.
+ATTESTER_FRACTION_BPS = 2000
+
+# Stake delegation. A delegator keeps its coin staked on its own account and the
+# delegation book records which validator that stake backs; the validator's
+# weight, and therefore its share of the attester pool, includes it. Before the
+# activation height the book is empty and the delegation transactions are
+# rejected, so the state root and the coinbase are byte-identical to a
+# pre-delegation node's.
+DELEGATION_ACTIVATION_HEIGHT = 3_600
+# Commission the validator keeps from the share its delegated stake earned, in
+# basis points. A protocol constant, not a per-validator choice: every node has
+# to split a coinbase identically, and a validator that could set its own
+# commission could change it after a delegated block was built.
+DELEGATION_COMMISSION_BPS = 1000
+
+PROPOSER_DOMAIN = b'QSC-POS-PROPOSER-V1'
+
+
+@dataclass(frozen=True)
+class Validator:
+    key_id: str
+    address: bytes
+    stake: int
+    public_key: bytes = b''
+    algorithm: str = ''
+
+
+def active_validators(stakes: Mapping[str, int], addresses: Mapping[str, bytes] = None,
+                      min_stake: int = 0) -> list:
+    """Return the deterministic active validator set filtered by stake."""
+    addresses = addresses or {}
+    result = []
+    for key_id, stake in stakes.items():
+        stake = int(stake)
+        if stake < min_stake or stake <= 0:
+            continue
+        address = addresses.get(key_id, b'')
+        result.append(Validator(key_id=key_id, address=bytes(address), stake=stake))
+    return sorted(result, key=lambda validator: validator.key_id)
+
+
+def validators_from_chain(chain_manager, records, height: int, min_stake: int = 0) -> list:
+    """Build the active set from configured validator records and chain stake."""
+    result = []
+    for record in records or []:
+        key_id = str(record.get('key_id', '')).strip()
+        address_text = record.get('address', '')
+        if not key_id or not address_text:
+            continue
+        try:
+            address = parse_qaddress(address_text) if isinstance(address_text, str) else bytes(address_text)
+            stake = int(chain_manager.get_staked_balance_at(int(height), address))
+        except Exception:
+            continue
+        if stake >= int(min_stake) and stake > 0:
+            try:
+                public_key = bytes.fromhex(record.get('public_key', '')) if record.get('public_key') else b''
+            except (TypeError, ValueError):
+                public_key = b''
+            result.append(Validator(key_id=key_id, address=address, stake=stake,
+                                    public_key=public_key,
+                                    algorithm=str(record.get('algorithm', ''))))
+    return sorted(result, key=lambda validator: validator.key_id)
+
+
+def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
+                             parent_hash: bytes = b'') -> list:
+    """Active proposer set as of the state a block is built on.
+
+    When ``parent_hash`` is supplied the registry and stakes are read from that
+    block's committed state root, which is what a fork-aware caller needs: two
+    blocks at the same height can have different parents and therefore different
+    validator sets. Otherwise the canonical block at ``height`` is used.
+
+    The result is cached per (block, registry digest): converting the registry
+    needs one state proof per entry, and the same set is requested by header
+    validation, mining and finality for every block.
+    """
+    from qsc.core.delegation import delegated_totals
+    from qsc.core.validator_registry import to_validators
+    parent_hash = bytes(parent_hash or b'')
+    if parent_hash:
+        registry = chain_manager.get_validator_registry_at_hash(parent_hash)
+        book = chain_manager.get_delegation_book_at_hash(parent_hash)
+        staked_lookup = (lambda _height, address:
+                         chain_manager.get_staked_balance_at_hash(parent_hash, address))
+    else:
+        registry = chain_manager.get_validator_registry_at(height)
+        book = chain_manager.get_delegation_book_at(height)
+        staked_lookup = None
+    # Delegated stake is weight the validator was given, not weight it owns: it
+    # is added after the ``min_stake`` filter (which stays an own-bond rule) so
+    # a validator cannot enter the set on other people's money.
+    totals = delegated_totals(book)
+    delegated_lookup = totals.get
+    digest = hashlib.sha256(registry.SerializeToString(deterministic=True)).digest()
+    book_digest = hashlib.sha256(book.SerializeToString(deterministic=True)).digest()
+    cache = getattr(chain_manager, '_validator_cache', None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            chain_manager._validator_cache = cache
+        except AttributeError:
+            pass
+    key = (int(height), digest, book_digest, int(min_stake), parent_hash.hex())
+    if key in cache:
+        return cache[key]
+    validators = to_validators(registry, chain_manager, height, min_stake=min_stake,
+                               staked_lookup=staked_lookup,
+                               delegated_lookup=(lambda address: int(delegated_lookup(bytes(address)) or 0)))
+    cache[key] = validators
+    while len(cache) > 64:
+        cache.pop(next(iter(cache)))
+    return validators
+
+
+def proposal_round(blockheader) -> int:
+    """Round claimed by a block header, or 0 where the rule does not apply.
+
+    Before the activation height, any non-zero value is a header the old rule
+    would not have produced: the round is not a free field there, so it is
+    rejected rather than silently read as round 0.
+    """
+    height = int(getattr(blockheader, 'block_number', 0) or 0)
+    if height < PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+        return 0
+    try:
+        round_number = int(getattr(blockheader, 'extra_nonce', 0) or 0)
+    except (TypeError, ValueError):
+        return -1
+    if round_number < 0 or round_number > MAX_PROPOSAL_ROUND:
+        return -1
+    return round_number
+
+
+def proposer_for(chain_manager, height: int, parent_hash: bytes = b'',
+                 round_number: int = 0, epoch_seed: bytes = None):
+    """Stake-weighted proposer for ``height`` using the registry at its parent.
+
+    Validators below ``MIN_STAKE`` are not eligible: registering a key is free,
+    but consensus power requires an actual bond. Selection is deterministic
+    (key_id order) and weighted by stake, so an attacker cannot take turns with
+    a zero-stake identity.
+
+    ``parent_hash`` also selects the state the validator set is read from, so a
+    side-branch block is judged against *its* parent rather than whatever block
+    happens to be canonical at the previous height.
+    """
+    height = int(height)
+    parent_hash = bytes(parent_hash or b'')
+    lookup_height = max(0, height - 1)
+    if parent_hash:
+        parent = chain_manager.get_block(parent_hash)
+        if parent is not None:
+            lookup_height = parent.block_number
+    validators = validators_from_registry(chain_manager, lookup_height,
+                                          min_stake=MIN_STAKE,
+                                          parent_hash=parent_hash)
+    if not validators:
+        return None
+    if epoch_seed is None:
+        epoch_seed = epoch_seed_for(chain_manager, height, parent_hash)
+    return select_proposer(validators, height, parent_hash,
+                           epoch_seed=epoch_seed,
+                           round_number=round_number)
+
+
+def missed_proposals(chain_manager, address: bytes,
+                     window: int = LIVENESS_WINDOW_BLOCKS,
+                     tip_hash: bytes = b'') -> int:
+    """Count heights where ``address`` was the round-0 proposer and missed.
+
+    A height counts when the block at that height was signed in a later round
+    than the one ``address`` held. The comparison is derived from the header and
+    the parent's registry, so every node computes the same number from the same
+    chain and nothing has to be committed or reverted on a reorg.
+
+    Only heights that were actually missed need a proposer recomputation, so the
+    common case (an online validator) costs a walk over headers and nothing else.
+    """
+    address = bytes(address)
+    window = max(1, int(window))
+    try:
+        block = (chain_manager.get_block(bytes(tip_hash)) if tip_hash
+                 else chain_manager.last_block)
+    except Exception:
+        return 0
+    if block is None:
+        return 0
+    misses = 0
+    checked = 0
+    while block is not None and checked < window:
+        height = int(block.block_number)
+        if height >= PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+            try:
+                round_number = proposal_round(block.blockheader)
+            except Exception:
+                round_number = 0
+            if round_number > 0:
+                try:
+                    selected = proposer_for(chain_manager, height,
+                                            block.prev_headerhash, 0)
+                except Exception:
+                    selected = None
+                if selected is not None and bytes(selected.address) == address:
+                    misses += 1
+        checked += 1
+        if height <= 0:
+            break
+        try:
+            block = chain_manager.get_block(bytes(block.prev_headerhash))
+        except Exception:
+            break
+    return misses
+
+
+def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
+                        window: int = LIVE_WINDOW_BLOCKS):
+    """Weights restricted to validators that proposed a block recently.
+
+    Liveness is read from the header chain, so every node computes the same
+    set from the same blocks: a bonded validator that is online is selected and
+    proposes inside ``window`` heights with overwhelming probability, while one
+    whose machine is down never does. Votes are not used because they are not
+    part of the chain and different nodes would count different signers.
+
+    Returns ``None`` -- meaning "keep the full bonded set" -- before the
+    activation height, while the window is still short of history, and whenever
+    fewer than two bonded validators are live: a stalled or freshly started
+    chain must not shrink its denominator to nothing.
+    """
+    if not weights:
+        return None
+    height = int(height)
+    if height < LIVE_SET_ACTIVATION_HEIGHT:
+        return None
+    start = height - int(window)
+    if start < 0:
+        return None
+    try:
+        registry = chain_manager.get_validator_registry_at(max(0, height - 1))
+        entries = list(getattr(registry, 'entries', []))
+    except Exception:
+        return None
+    by_public_key = {}
+    for entry in entries:
+        key_id = str(getattr(entry, 'key_id', '') or '')
+        public_key = getattr(entry, 'public_key', b'')
+        try:
+            public_key = (bytes.fromhex(public_key) if isinstance(public_key, str)
+                          else bytes(public_key))
+        except (TypeError, ValueError):
+            continue
+        if key_id and public_key:
+            by_public_key[public_key] = key_id
+    if not by_public_key:
+        return None
+    live = set()
+    for block_number in range(start, height):
+        block = chain_manager.get_block_by_number(block_number)
+        if block is None:
+            continue
+        try:
+            proposer = bytes(block.blockheader.proposer_public_key)
+        except Exception:
+            continue
+        key_id = by_public_key.get(proposer)
+        if key_id:
+            live.add(key_id)
+    filtered = {key_id: stake for key_id, stake in weights.items() if key_id in live}
+    if len(filtered) < 2 or sum(filtered.values()) <= 0:
+        return None
+    return filtered
+
+
+def total_stake(validators: Iterable[Validator]) -> int:
+    return sum(validator.stake for validator in validators)
+
+
+def threshold_stake(validators: Iterable[Validator]) -> int:
+    total = total_stake(validators)
+    return (2 * total + 2) // 3 if total else 0
+
+
+def epoch_seed_for(chain_manager, height: int, parent_hash: bytes = b'') -> bytes:
+    """Committed randomness for the proposer draw at ``height``.
+
+    Returns a hash of the block at the last epoch boundary at least
+    ``EPOCH_SEED_DELAY`` blocks below ``height``, read along the branch the block
+    is being built on. Because the seed anchor is buried that deep and is fixed
+    by the height alone, no proposer can vary it by choosing among candidate
+    parents: the ancestor it commits to is identical no matter which parent they
+    pick. Before the activation height it returns ``b''`` so selection keeps
+    reproducing history exactly.
+    """
+    height = int(height)
+    if height < HARDENING_ACTIVATION_HEIGHT:
+        return b''
+    anchor_height = ((height - EPOCH_SEED_DELAY) // EPOCH_LENGTH) * EPOCH_LENGTH
+    if anchor_height < 0:
+        return b''
+    cache = getattr(chain_manager, '_epoch_seed_cache', None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            chain_manager._epoch_seed_cache = cache
+        except AttributeError:
+            pass
+    block = None
+    parent_hash = bytes(parent_hash or b'')
+    if parent_hash:
+        try:
+            block = chain_manager.get_block(parent_hash)
+        except Exception:
+            block = None
+        steps = 0
+        while block is not None and block.block_number > anchor_height and steps < EPOCH_LENGTH:
+            try:
+                block = chain_manager.get_block(block.prev_headerhash)
+            except Exception:
+                block = None
+            steps += 1
+        if block is None or int(block.block_number) != anchor_height:
+            block = None
+    if block is None:
+        try:
+            block = chain_manager.get_block_by_number(anchor_height)
+        except Exception:
+            block = None
+    if block is None:
+        return b''
+    headerhash = bytes(block.headerhash)
+    key = (anchor_height, headerhash)
+    if key not in cache:
+        cache[key] = sha256(EPOCH_SEED_DOMAIN +
+                            anchor_height.to_bytes(8, 'big') + headerhash)
+        while len(cache) > 64:
+            cache.pop(next(iter(cache)))
+    return cache[key]
+
+
+def median_time_past(chain_manager, parent_block, window: int = 11):
+    """Median timestamp of the last ``window`` headers up to the parent.
+
+    A timestamp below this is not something an honest clock produces, and it
+    stops a proposer from walking the clock backwards to make a block look older
+    than its ancestors (which also removes timestamp grinding from the proposer
+    draw). Returns ``None`` when history is too short to be meaningful.
+    """
+    if parent_block is None:
+        return None
+    times = []
+    block = parent_block
+    while block is not None and len(times) < int(window):
+        times.append(int(block.timestamp))
+        if int(block.block_number) == 0:
+            break
+        try:
+            block = chain_manager.get_block(block.prev_headerhash)
+        except Exception:
+            block = None
+    if len(times) < int(window):
+        return None
+    times.sort()
+    return times[len(times) // 2]
+
+
+def select_proposer(validators: Iterable[Validator], height: int,
+                    parent_hash: bytes, epoch_seed: bytes = b'',
+                    round_number: int = 0) -> Validator:
+    """Select a proposer with probability proportional to active stake.
+
+    When an ``epoch_seed`` is supplied the draw no longer reads the parent hash:
+    that is what makes the selection ungrindable, at the cost of every fork at a
+    height sharing one proposer (which is also what a slot means). Without a
+    seed the historical draw is reproduced byte for byte.
+    """
+    ordered = sorted(validators, key=lambda validator: validator.key_id)
+    total = total_stake(ordered)
+    if not ordered or total <= 0:
+        raise ValueError('no active validators')
+    seed = PROPOSER_DOMAIN + bytes(epoch_seed) + int(height).to_bytes(8, 'big')
+    if not epoch_seed:
+        seed += bytes(parent_hash)
+    if int(round_number):
+        # Only appended for later rounds: round 0 must keep selecting exactly
+        # the validator it selected before this rule existed.
+        seed += int(round_number).to_bytes(4, 'big')
+    for validator in ordered:
+        seed += validator.key_id.encode() + validator.stake.to_bytes(16, 'big')
+    draw = int.from_bytes(sha256(seed), 'big') % total
+    cumulative = 0
+    for validator in ordered:
+        cumulative += validator.stake
+        if draw < cumulative:
+            return validator
+    return ordered[-1]
+
+
+def signed_stake(validators: Iterable[Validator], signers: Iterable[str]) -> int:
+    signer_set = set(signers)
+    return sum(validator.stake for validator in validators
+               if validator.key_id in signer_set)
+
+
+def has_stake_quorum(validators: Iterable[Validator], signers: Iterable[str]) -> bool:
+    validators = list(validators)
+    return signed_stake(validators, signers) >= threshold_stake(validators)
+
+
+PROPOSER_SIGNING_DOMAIN = b'QSC-POS-PROPOSER-V1'
+
+
+def proposer_message(chain_id: bytes, header_hash: bytes, round_number: int = 0) -> bytes:
+    """Proposer signature payload.
+
+    ``extra_nonce`` is not part of ``generate_headerhash`` (adding it would
+    change every historical hash), so a header hash alone does not commit to the
+    proposal round. Appending it to the *signed* message does: a relaying node
+    can no longer relabel a round-0 block as a round it favours, because the
+    signature no longer verifies. Round 0 keeps the historical payload, so every
+    existing block still verifies byte for byte.
+    """
+    message = PROPOSER_SIGNING_DOMAIN + bytes(chain_id) + bytes(header_hash)
+    if int(round_number):
+        message += int(round_number).to_bytes(4, 'big')
+    return message
+
+
+def _verify_signature(algorithm: str, public_key: bytes, message: bytes,
+                      signature: bytes) -> bool:
+    try:
+        if algorithm == 'ed25519':
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            Ed25519PublicKey.from_public_bytes(bytes(public_key)).verify(
+                bytes(signature), bytes(message))
+            return True
+        if algorithm in slhdsa.SCHEMES:
+            return bool(slhdsa.SCHEMES[algorithm].verify(bytes(public_key), bytes(message),
+                                                         bytes(signature)))
+    except Exception:
+        return False
+    return False
+
+
+def load_signing_key(path: str) -> dict:
+    import json
+    import os
+    if os.stat(path).st_mode & 0o077:
+        raise ValueError('proposer key file must not be group/other readable')
+    with open(path) as key_file:
+        data = json.load(key_file)
+    algorithm = data.get('algorithm')
+    if algorithm not in ('ed25519',) + tuple(slhdsa.SCHEMES):
+        raise ValueError('unsupported proposer algorithm')
+    return {
+        'algorithm': algorithm,
+        'public_key': bytes.fromhex(data['public_key']),
+        'secret_key': bytes.fromhex(data['secret_key']),
+    }
+
+
+def sign_header(key: dict, header_hash: bytes, chain_id: bytes,
+                round_number: int = 0) -> bytes:
+    message = proposer_message(chain_id, header_hash, round_number)
+    if key['algorithm'] == 'ed25519':
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        return Ed25519PrivateKey.from_private_bytes(key['secret_key']).sign(message)
+    return bytes(slhdsa.SCHEMES[key['algorithm']].sign(key['secret_key'], message))
+
+
+def verify_header(public_key: bytes, algorithm: str, header_hash: bytes,
+                  signature: bytes, chain_id: bytes, round_number: int = 0) -> bool:
+    return _verify_signature(algorithm, public_key,
+                             proposer_message(chain_id, header_hash, round_number),
+                             signature)
+
+
+ATTESTATION_DOMAIN = b'QSC-POS-ATTESTATION-V1'
+
+
+def attestation_message(chain_id: bytes, height: int, header_hash: bytes) -> bytes:
+    return ATTESTATION_DOMAIN + bytes(chain_id) + int(height).to_bytes(8, 'big') + bytes(header_hash)
+
+
+def sign_attestation(key: dict, height: int, header_hash: bytes, chain_id: bytes) -> bytes:
+    message = attestation_message(chain_id, height, header_hash)
+    if key['algorithm'] == 'ed25519':
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        return Ed25519PrivateKey.from_private_bytes(key['secret_key']).sign(message)
+    return bytes(slhdsa.SCHEMES[key['algorithm']].sign(key['secret_key'], message))
+
+
+def verify_attestation(public_key: bytes, algorithm: str, height: int,
+                       header_hash: bytes, signature: bytes, chain_id: bytes) -> bool:
+    return _verify_signature(algorithm, public_key,
+                             attestation_message(chain_id, height, header_hash),
+                             signature)
+
+
+class PoSState:
+    """Stake-weighted justification, finalization and fork-choice state."""
+
+    def __init__(self):
+        self.justified = (0, b'')
+        self.finalized = (0, b'')
+        self.justified_heights = {}
+        self.latest_votes = {}
+        self.attestations = {}
+
+    def add_attestation(self, validator: Validator, height: int, header_hash: bytes,
+                        signature: bytes, public_key: bytes, algorithm: str,
+                        chain_id: bytes, skip_verify: bool = False) -> bool:
+        if not skip_verify and not verify_attestation(public_key, algorithm, height, header_hash,
+                                                      signature, chain_id):
+            return False
+        previous = self.latest_votes.get(validator.key_id)
+        if previous is not None:
+            if previous[0] > height or (previous[0] == height and previous[1] != header_hash):
+                return False
+        self.latest_votes[validator.key_id] = (height, header_hash)
+        key = (height, header_hash)
+        self.attestations.setdefault(key, set()).add(validator.key_id)
+        return True
+
+    def attempt_justify(self, validators: Mapping[str, Validator], chain_id: bytes = b''):
+        total = total_stake(validators.values())
+        if total <= 0:
+            return
+        for (height, header_hash), signers in list(self.attestations.items()):
+            if height in self.justified_heights:
+                continue
+            stake = signed_stake((validators.get(signer) for signer in signers
+                                  if signer in validators), signers)
+            if stake * 3 >= total * 2:
+                self.justified_heights[height] = header_hash
+        if self.justified_heights:
+            max_height = max(self.justified_heights)
+            self.justified = (max_height, self.justified_heights[max_height])
+            if max_height - 1 in self.justified_heights and max_height - 1 > self.finalized[0]:
+                self.finalized = (max_height - 1, self.justified_heights[max_height - 1])
+
+    def stake_for(self, validators: Mapping[str, Validator], height: int,
+                  header_hash: bytes) -> int:
+        signers = self.attestations.get((height, header_hash), set())
+        return signed_stake((validators.get(signer) for signer in signers
+                             if signer in validators), signers)
+
+    def head(self, validators: Mapping[str, Validator], blocks) -> bytes:
+        """LMD-GHOST head over a ``{header_hash: parent_hash}`` block map."""
+        blocks = dict(blocks)
+        if not blocks:
+            return b''
+        scores = {}
+        for validator in validators.values():
+            vote = self.latest_votes.get(validator.key_id)
+            if vote is None:
+                continue
+            node = bytes(vote[1])
+            while node in blocks:
+                scores[node] = scores.get(node, 0) + validator.stake
+                node = blocks[node]
+        head = next(iter(blocks))
+        while True:
+            children = {child: scores.get(child, 0)
+                        for child, parent in blocks.items() if parent == head}
+            if not children:
+                return head
+            head = max(children, key=lambda child: (children.get(child, 0), child))
+
+
+def split_reward(amount: int, attester_fraction: int = 0) -> tuple:
+    """Split a block reward between the proposer and the attester pool.
+
+    ``attester_fraction`` is expressed in basis points (0..10000).
+    """
+    fraction = max(0, min(10000, int(attester_fraction)))
+    attesters = amount * fraction // 10000
+    return amount - attesters, attesters
+
+
+def distribute_attester_rewards(pool: int, validators: Mapping[str, Validator],
+                                signers: Iterable[str]) -> dict:
+    """Divide an attester reward pool by signed stake."""
+    total = signed_stake((validators.get(signer) for signer in signers
+                          if signer in validators), signers)
+    if total <= 0:
+        return {}
+    return {signer: pool * validators[signer].stake // total
+            for signer in signers if signer in validators}
+
+
+def attester_distribution(validators: Iterable[Validator], pool: int,
+                          pending_lookup, min_stake: int = None,
+                          delegators_lookup=None,
+                          commission_bps: int = 0) -> list:
+    """Deterministic split of the attester pool over the bonded validator set.
+
+    The distribution is a pure function of committed parent state (registry,
+    stake and pending rewards), so a validating node can recompute it exactly
+    and reject a coinbase that pays a different split. Voting records are
+    deliberately not consulted: they are local P2P state, not chain state, and
+    a reward rule that depends on them cannot be validated by peers.
+
+    ``delegators_lookup(address)`` supplies the stake delegated to a validator
+    at the parent's committed state. When it does, the validator's share is
+    split into a protocol commission it keeps and pro-rata payments to its
+    delegators, emitted as further entries. Every entry's ``amount`` still adds
+    up to the validator's share, so the proposer credit is unchanged.
+
+    Returns ``[(address, amount, payout, stake), ...]`` sorted by address.
+    """
+    if min_stake is None:
+        min_stake = MIN_STAKE
+    pool = int(pool)
+    active = sorted((validator for validator in validators
+                     if int(validator.stake) >= int(min_stake) and int(validator.stake) > 0),
+                    key=lambda validator: bytes(validator.address))
+    total = sum(int(validator.stake) for validator in active)
+    if pool <= 0 or total <= 0:
+        return []
+    distribution = []
+    for validator in active:
+        share = pool * int(validator.stake) // total
+        if share <= 0:
+            continue
+        # Delegated stake earned part of this share, so part of it is paid to
+        # the delegators. Rounding dust stays with the validator, which keeps
+        # the split a closed sum: no coin is minted or dropped by the division.
+        credit = int(share)
+        delegators = []
+        if delegators_lookup is not None and int(commission_bps) > 0:
+            try:
+                delegators = list(delegators_lookup(validator.address) or [])
+            except Exception:
+                delegators = []
+        if delegators:
+            delegated_total = sum(int(amount) for _, amount in delegators)
+            remainder = int(share) * (10000 - int(commission_bps)) // 10000
+            paid = 0
+            if delegated_total > 0 and remainder > 0:
+                for delegator, amount in sorted(delegators,
+                                                key=lambda pair: bytes(pair[0])):
+                    part = remainder * int(amount) // delegated_total
+                    if part <= 0:
+                        continue
+                    distribution.append((bytes(delegator), part, part, 0))
+                    paid += part
+            credit = int(share) - paid
+        payout, stake = reward_allocation(validator.stake,
+                                          pending_lookup(validator.address),
+                                          credit, min_stake)
+        distribution.append((bytes(validator.address), credit, int(payout), int(stake)))
+    return distribution
+
+
+def reward_allocation(staked: int, pending: int, credit: int, min_stake: int) -> tuple:
+    """Return ``(payout, stake)`` for a reward credit under two-mode PoS.
+
+    Mode 1 (``staked >= min_stake``): the reward is paid to the spendable
+    balance immediately (``payout == credit``).
+
+    Mode 2 (``staked < min_stake``): the reward accumulates in the pending pool;
+    once the pending pool reaches ``min_stake`` it is auto-staked in full
+    (``stake == pending + credit``), otherwise nothing is paid out yet.
+    """
+    if int(staked) >= int(min_stake):
+        return int(credit), 0
+    total = int(pending) + int(credit)
+    if total >= int(min_stake):
+        return 0, total
+    return 0, 0
+
+
+def apply_slash(validators: Mapping[str, Validator], offender: str,
+                penalty_fraction: int = 10000) -> dict:
+    """Return a validator map with one validator's stake reduced."""
+    fraction = max(0, min(10000, int(penalty_fraction)))
+    updated = dict(validators)
+    validator = updated.get(offender)
+    if validator is not None:
+        new_stake = validator.stake - (validator.stake * fraction // 10000)
+        updated[offender] = Validator(validator.key_id, validator.address,
+                                      max(0, new_stake))
+    return updated

@@ -1,0 +1,258 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config swig \
+            libssl-dev libffi-dev \
+            libleveldb-dev libsnappy-dev
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          pip install -r requirements.lock
+          pip install --no-deps -e .
+          pip install pytest pytest-cov pytest-subtests hypothesis pip-audit
+
+      - name: Run full test suite
+        run: |
+          PYTHONPATH=src pytest tests/core tests/services -q -o addopts="" -p no:cacheprovider
+
+      - name: Run P2P smoke tests
+        run: |
+          for mode in secure fallback required pin; do
+            PYTHONPATH=src python tools/p2p_smoke_test.py --mode "$mode" --timeout 90
+          done
+
+      - name: Audit dependencies
+        run: pip-audit -r requirements.lock
+
+  cross-platform-tests:
+    name: tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Set up MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install native build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake swig openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - name: Install native build dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install -y --no-progress swig openssl ninja
+          echo "OPENSSL_DIR=C:/Program Files/OpenSSL-Win64" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=C:/Program Files/OpenSSL-Win64" >> "$GITHUB_ENV"
+          echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+
+      # plyvel links a *system* libleveldb and ships no macOS or Windows wheels.
+      # LevelDB's own CMakeLists disables RTTI for every compiler (-fno-rtti on
+      # GCC/Clang, /GR- on MSVC), which drops the typeinfo symbol CPython
+      # extensions need at load time (__ZTIN7leveldb10ComparatorE), so the flags
+      # are patched before building.
+      - name: Build LevelDB with RTTI (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/leveldb.tar.gz" \
+            https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz
+          tar -xzf "$RUNNER_TEMP/leveldb.tar.gz" -C "$RUNNER_TEMP"
+          sed -i.bak 's/-fno-rtti/-frtti/' "$RUNNER_TEMP/leveldb-1.23/CMakeLists.txt"
+          cmake -S "$RUNNER_TEMP/leveldb-1.23" -B "$RUNNER_TEMP/leveldb-build" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DLEVELDB_BUILD_TESTS=OFF -DLEVELDB_BUILD_BENCHMARKS=OFF
+          cmake --build "$RUNNER_TEMP/leveldb-build" -j 4
+          echo "CPPFLAGS=-I$RUNNER_TEMP/leveldb-1.23/include" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-L$RUNNER_TEMP/leveldb-build" >> "$GITHUB_ENV"
+
+      - name: Build LevelDB (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/leveldb.tar.gz" \
+            https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz
+          tar -xzf "$RUNNER_TEMP/leveldb.tar.gz" -C "$RUNNER_TEMP"
+          sed -i 's|/GR-|/GR|g' "$RUNNER_TEMP/leveldb-1.23/CMakeLists.txt"
+          cmake -S "$RUNNER_TEMP/leveldb-1.23" -B "$RUNNER_TEMP/leveldb-build" \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLEVELDB_BUILD_TESTS=OFF -DLEVELDB_BUILD_BENCHMARKS=OFF
+          cmake --build "$RUNNER_TEMP/leveldb-build"
+          echo "INCLUDE=$RUNNER_TEMP/leveldb-1.23/include;$INCLUDE" >> "$GITHUB_ENV"
+          echo "LIB=$RUNNER_TEMP/leveldb-build;$LIB" >> "$GITHUB_ENV"
+
+      - name: Install plyvel (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          python -m pip install --no-binary=:all: "plyvel==1.5.1"
+
+      - name: Install plyvel (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          python -m pip download --no-deps --no-binary=:all: "plyvel==1.5.1" \
+            -d "$RUNNER_TEMP/plyvel-src"
+          tar -xzf "$RUNNER_TEMP/plyvel-src/plyvel-1.5.1.tar.gz" -C "$RUNNER_TEMP"
+          # plyvel hardcodes GCC-only flags (-x c++, -std=c++11) that MSVC rejects.
+          sed -i "s/^extra_compile_args = .*/extra_compile_args = []/" \
+            "$RUNNER_TEMP/plyvel-1.5.1/setup.py"
+          python -m pip install --no-build-isolation "$RUNNER_TEMP/plyvel-1.5.1"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
+          # requirements.lock is resolved for x86_64 Linux with hashes and cannot be
+          # installed off Linux, so macOS/Windows resolve from requirements.txt.
+          python -m pip install -r requirements.txt
+          python -m pip install --no-deps -e .
+          python -m pip install pytest pytest-cov pytest-subtests hypothesis
+
+      - name: Verify node imports
+        run: >-
+          python -c "import sys, qsc.core.node, qsc.main;
+          print('qsc imports ok on ' + sys.platform)"
+
+      - name: Run test suite
+        run: PYTHONPATH=src python -m pytest tests/core tests/services -q -o addopts="" -p no:cacheprovider
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t qsc-node:ci .
+
+      - name: Start container
+        run: |
+          docker run -d --name qsc-ci \
+            -e QSC_NETWORK=testnet \
+            -e QSC_PEER_LIST= \
+            -p 19009:19009 \
+            qsc-node:ci
+
+      - name: Verify container
+        run: |
+          for i in $(seq 1 30); do
+            if docker logs qsc-ci 2>&1 | grep -q "grpc public service - started"; then
+              echo "QSC container started"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs qsc-ci
+          exit 1
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f qsc-ci || true
+
+  container-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build image
+        run: docker build -t qsc-node:integration .
+      - name: Install integration test dependencies
+        run: pip install grpcio grpcio-health-checking protobuf pytest testcontainers
+      - name: Run container integration test
+        env:
+          QSC_TEST_IMAGE: qsc-node:integration
+        run: PYTHONPATH=src pytest tests/integration -q -o addopts="" -p no:cacheprovider
+
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: bufbuild/buf-setup-action@v1
+      - name: Install quality tools
+        run: pip install ruff mypy
+      - name: Ruff critical checks
+        run: ruff check --config ruff.toml .
+      - name: MyPy selected modules
+        run: mypy --config-file mypy.ini
+      - name: Buf lint
+        run: buf lint
+
+  image-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t qsc-node:security .
+      - name: Scan image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: qsc-node:security
+          format: sarif
+          output: trivy-results.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: '1'
+      - name: Upload Trivy SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-results.sarif
+      - name: Generate image SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: qsc-node:security
+          format: cyclonedx-json
+          output-file: image.sbom.cdx.json
+      - name: Upload image SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: qsc-image-sbom
+          path: image.sbom.cdx.json

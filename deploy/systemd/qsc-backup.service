@@ -1,0 +1,11 @@
+[Unit]
+Description=QSC restic backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/qsc/backup.env
+ExecStart=/usr/local/sbin/backup_qsc_restic.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

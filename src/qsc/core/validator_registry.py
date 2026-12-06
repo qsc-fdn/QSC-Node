@@ -1,0 +1,234 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""On-chain PoS validator registry (registration-gated membership).
+
+The active proposer set is no longer taken from ``config.user.pos_validators``
+at every height. Instead, validators register their proposer public key on
+chain (via ``RegisterValidatorTransaction``) and the registry is committed to
+the state tree under a reserved address. Because the tree is content-addressed,
+the registry can be read at any historical state root, which makes proposer
+selection deterministic across the chain even as validators join and leave.
+
+The registry is append-only for membership: an entry is never removed, so a
+key that has exited cannot be re-registered and rejoining requires a new
+proposer key. A voluntary exit writes a ``deregistered_height`` tombstone that
+takes the entry out of the proposer and finality sets from that height, while
+the entry itself stays committed so the decision is reproducible at every
+historical state root.
+"""
+import hashlib
+
+from qsc.crypto.misc import address_from_pk
+from qsc.generated import qsc_pb2
+
+# A reserved 32-byte "address" whose state-tree leaf stores the registry. It is
+# not a spendable account; it is only a key under which the registry is committed.
+POS_REGISTRY_ADDRESS = hashlib.sha256(b'QSC-POS-VALIDATOR-REGISTRY').digest()
+
+REGISTRY_VALUE_VERSION = b'QSC-VALIDATOR-REGISTRY-V1'
+
+# Hard cap on registered validators. Every registry entry costs a state proof
+# per block during proposer selection, so an unbounded registry is a cheap way
+# to stall the chain.
+MAX_VALIDATORS = 1024
+
+
+def registry_value(pbdata: qsc_pb2.ValidatorRegistry) -> bytes:
+    """Canonical leaf value committed to the state tree."""
+    return REGISTRY_VALUE_VERSION + bytes(pbdata.SerializeToString(deterministic=True))
+
+
+def registry_from_value(value: bytes) -> qsc_pb2.ValidatorRegistry:
+    """Parse a committed leaf value back into a ValidatorRegistry."""
+    pbdata = qsc_pb2.ValidatorRegistry()
+    if not value:
+        return pbdata
+    value = bytes(value)
+    if value.startswith(REGISTRY_VALUE_VERSION):
+        value = value[len(REGISTRY_VALUE_VERSION):]
+    if value:
+        pbdata.ParseFromString(value)
+    return pbdata
+
+
+def find_by_address(pbdata: qsc_pb2.ValidatorRegistry, address: bytes):
+    """Return the entry registered for ``address`` or None."""
+    for entry in pbdata.entries:
+        if bytes(entry.address) == bytes(address):
+            return entry
+    return None
+
+
+def find_by_key_id(pbdata: qsc_pb2.ValidatorRegistry, key_id: str):
+    """Return the entry using ``key_id`` or None."""
+    for entry in pbdata.entries:
+        if str(entry.key_id) == str(key_id):
+            return entry
+    return None
+
+
+def registry_from_records(records) -> qsc_pb2.ValidatorRegistry:
+    """Seed the registry from the bootstrap ``pos_validators`` config records."""
+    reg = qsc_pb2.ValidatorRegistry()
+    for record in records or []:
+        key_id = str(record.get('key_id', '')).strip()
+        algorithm = str(record.get('algorithm', ''))
+        public_key_hex = str(record.get('public_key', '') or '')
+        if not key_id or not public_key_hex:
+            continue
+        try:
+            public_key = bytes.fromhex(public_key_hex)
+        except (TypeError, ValueError):
+            continue
+        entry = reg.entries.add()
+        entry.address = address_from_pk(public_key)
+        entry.public_key = public_key
+        entry.algorithm = algorithm
+        entry.key_id = key_id
+    return reg
+
+
+def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+              public_key: bytes, algorithm: str, key_id: str):
+    """Append a validator if it is not already registered.
+
+    Both the address and the ``key_id`` must be unique: ``key_id`` is the
+    lookup key of the finality keyring, so allowing duplicates would let one
+    entry shadow another signer.
+    """
+    if len(pbdata.entries) >= MAX_VALIDATORS:
+        return False
+    if find_by_address(pbdata, address) is not None:
+        return False
+    if find_by_key_id(pbdata, key_id) is not None:
+        return False
+    entry = pbdata.entries.add()
+    entry.address = bytes(address)
+    entry.public_key = bytes(public_key)
+    entry.algorithm = str(algorithm)
+    entry.key_id = str(key_id)
+    return True
+
+
+def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
+    """Tombstone the registry entry for ``address`` after a proven offence."""
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return False
+    if entry.slashed:
+        return False
+    entry.slashed = True
+    return True
+
+
+def is_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
+    entry = find_by_address(pbdata, bytes(address))
+    return bool(entry is not None and getattr(entry, 'slashed', False))
+
+
+def mark_deregistered(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+                      effective_height: int) -> bool:
+    """Record a voluntary exit that takes effect at ``effective_height``.
+
+    The entry is kept: removing it would let the same key register again in a
+    later block and re-enter the set between two heights of the exit window.
+    """
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return False
+    if bool(getattr(entry, 'slashed', False)):
+        return False
+    if int(getattr(entry, 'deregistered_height', 0)) > 0:
+        return False
+    entry.deregistered_height = int(effective_height)
+    return True
+
+
+def deregistered_height(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> int:
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return 0
+    return int(getattr(entry, 'deregistered_height', 0))
+
+
+def last_penalized_height(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> int:
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return 0
+    return int(getattr(entry, 'last_penalized_height', 0))
+
+
+def mark_penalized(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+                   window_end: int) -> bool:
+    """Record that liveness up to ``window_end`` has been settled."""
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None:
+        return False
+    entry.last_penalized_height = int(window_end)
+    return True
+
+
+def entry_is_active(entry, height: int) -> bool:
+    """Whether ``entry`` may propose or sign finality at ``height``."""
+    if bool(getattr(entry, 'slashed', False)):
+        return False
+    exit_height = int(getattr(entry, 'deregistered_height', 0))
+    return exit_height == 0 or int(height) < exit_height
+
+
+def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
+                  min_stake: int = 0, staked_lookup=None, delegated_lookup=None):
+    """Convert a registry into a sorted list of ``pos.Validator`` objects.
+
+    ``staked_lookup(height, address)`` may be supplied to reuse a batched or
+    cached stake source; by default it reads the chain state proof.
+
+    ``delegated_lookup(address)`` returns the stake delegated to that validator
+    at the same height. It is added to the validator's weight *after* the
+    ``min_stake`` filter, so entry into the proposer set stays an own-bond rule:
+    a validator cannot qualify on other people's money.
+    """
+    from qsc.core import pos
+    if staked_lookup is None:
+        staked_lookup = chain_manager.get_staked_balance_at
+    validators = []
+    for entry in pbdata.entries:
+        # A slashed key is tombstoned: it stays in the registry (so it cannot be
+        # registered again) but never returns to the proposer or finality set,
+        # however much stake the account later accumulates. A voluntary exit is
+        # the same idea with a height: the validator keeps proposing until the
+        # exit takes effect, then leaves the set for good.
+        if not entry_is_active(entry, height):
+            continue
+        address = bytes(entry.address)
+        try:
+            stake = int(staked_lookup(int(height), address))
+        except Exception:
+            stake = 0
+        validators.append(pos.Validator(
+            key_id=str(entry.key_id),
+            address=address,
+            stake=stake,
+            public_key=bytes(entry.public_key),
+            algorithm=str(entry.algorithm)))
+    if min_stake:
+        validators = [validator for validator in validators
+                      if validator.stake >= int(min_stake)]
+    if delegated_lookup is not None and validators:
+        weighted = []
+        for validator in validators:
+            try:
+                delegated = int(delegated_lookup(validator.address) or 0)
+            except Exception:
+                delegated = 0
+            if delegated > 0:
+                validator = pos.Validator(
+                    key_id=validator.key_id,
+                    address=validator.address,
+                    stake=int(validator.stake) + delegated,
+                    public_key=validator.public_key,
+                    algorithm=validator.algorithm)
+            weighted.append(validator)
+        validators = weighted
+    return sorted(validators, key=lambda validator: validator.address)

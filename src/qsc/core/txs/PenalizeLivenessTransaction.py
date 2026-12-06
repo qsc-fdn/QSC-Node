@@ -1,0 +1,196 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+"""Charge a validator for the heights it was scheduled to propose and missed.
+
+The evidence is the chain itself: every block records the round it was signed
+in, and the round-0 proposer of any height is recomputable from that height's
+parent, so a node that has the headers can count the misses without trusting the
+reporter. The transaction therefore carries no proof -- it names the offender and
+states the amount, and validation recomputes both from the block's own parent.
+Anything that does not match is rejected, which keeps the charge a consensus
+value rather than the reporter's opinion.
+
+The charge is paid out of the offender's own stake, then a pending unbonding
+balance. Delegated principal is on the delegators' own accounts, so it is never
+touched: a delegated validator's downtime costs its own bond, not other people's
+coins. A validator may be charged at most once per liveness window, so the same
+missed height is never paid for twice.
+"""
+from qsc.core import pos
+from qsc.core.misc import logger
+from qsc.core.txs.Transaction import Transaction
+from qsc.core.validator_registry import (entry_is_active, find_by_address,
+                                         last_penalized_height, mark_penalized)
+from qsc.generated import qsclegacy_pb2
+
+PENALIZE_LIVENESS_DOMAIN = b'QSC-PENALIZE-LIVENESS-V1'
+
+
+class PenalizeLivenessTransaction(Transaction):
+    legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
+
+    def __init__(self, protobuf_transaction=None):
+        super(PenalizeLivenessTransaction, self).__init__(protobuf_transaction)
+
+    @property
+    def max_size_limit(self):
+        return self._max_size_limit(10314)
+
+    @property
+    def validator(self):
+        return bytes(self._data.penalize_liveness.validator)
+
+    @property
+    def missed(self):
+        return int(self._data.penalize_liveness.missed)
+
+    @property
+    def burned_staked(self):
+        return int(self._data.penalize_liveness.burned_staked)
+
+    @property
+    def burned_unbonding(self):
+        return int(self._data.penalize_liveness.burned_unbonding)
+
+    @property
+    def previous_height(self):
+        return int(self._data.penalize_liveness.previous_height)
+
+    @property
+    def burned(self):
+        return self.burned_staked + self.burned_unbonding
+
+    def get_data_bytes(self):
+        data = self._data.penalize_liveness
+        return (PENALIZE_LIVENESS_DOMAIN + bytes(self.master_addr) +
+                bytes(data.validator) +
+                self.missed.to_bytes(8, 'big') +
+                self.burned_staked.to_bytes(8, 'big') +
+                self.burned_unbonding.to_bytes(8, 'big') +
+                self.previous_height.to_bytes(8, 'big') +
+                self.fee.to_bytes(8, 'big'))
+
+    @staticmethod
+    def create(public_key, validator, missed: int, burned_staked: int,
+               burned_unbonding: int, previous_height: int, fee: int = 0,
+               master_addr: bytes = None):
+        transaction = PenalizeLivenessTransaction()
+        if master_addr:
+            transaction._data.master_addr = bytes(master_addr)
+        transaction._data.public_key = bytes(public_key)
+        data = transaction._data.penalize_liveness
+        data.validator = bytes(validator)
+        data.missed = int(missed)
+        data.burned_staked = int(burned_staked)
+        data.burned_unbonding = int(burned_unbonding)
+        data.previous_height = int(previous_height)
+        transaction._data.fee = int(fee)
+        transaction.validate_or_raise(verify_signature=False)
+        return transaction
+
+    def set_affected_address(self, addresses_set: set):
+        super(PenalizeLivenessTransaction, self).set_affected_address(addresses_set)
+        # The offender is not necessarily the reporter, so its state has to be
+        # loaded for the charge to be applied and reverted.
+        addresses_set.add(self.validator)
+
+    def _validate_custom(self):
+        if not self.validate_size():
+            return False
+        if len(self.validator) != len(bytes(self.addr_from)) or not self.validator:
+            logger.warning('[PenalizeLivenessTransaction] malformed validator address')
+            return False
+        if self.missed <= 0:
+            logger.warning('[PenalizeLivenessTransaction] no missed heights claimed')
+            return False
+        if self.burned <= 0:
+            logger.warning('[PenalizeLivenessTransaction] charge is zero')
+            return False
+        if self.burned_staked < 0 or self.burned_unbonding < 0:
+            return False
+        if self.fee != 0:
+            # The evidence is self-authenticating, so a fee would only let a
+            # reporter outbid ordinary traffic for block space.
+            logger.warning('[PenalizeLivenessTransaction] non-zero fee')
+            return False
+        return True
+
+    def _validate_extended(self, state_container):
+        if state_container.block_number < pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT:
+            logger.warning('[PenalizeLivenessTransaction] liveness penalty not activated')
+            return False
+        entry = find_by_address(state_container.validator_registry, self.validator)
+        if entry is None:
+            logger.warning('[PenalizeLivenessTransaction] validator is not registered')
+            return False
+        if not entry_is_active(entry, state_container.block_number):
+            logger.warning('[PenalizeLivenessTransaction] validator is not active')
+            return False
+        lookup = getattr(state_container, 'liveness_lookup', None)
+        parent_hash = bytes(getattr(state_container, 'parent_headerhash', b'') or b'')
+        if lookup is None or not parent_hash:
+            # Without the parent chain the counts cannot be checked, and an
+            # unchecked charge is not a consensus value.
+            logger.warning('[PenalizeLivenessTransaction] no liveness source for this state')
+            return False
+        window_end = int(state_container.block_number) - 1
+        previous = last_penalized_height(state_container.validator_registry,
+                                         self.validator)
+        if self.previous_height != previous:
+            logger.warning('[PenalizeLivenessTransaction] stale cooldown marker')
+            return False
+        if previous and window_end - previous < pos.LIVENESS_PENALTY_INTERVAL_BLOCKS:
+            logger.warning('[PenalizeLivenessTransaction] charged again within the window')
+            return False
+        try:
+            missed = int(lookup(self.validator))
+        except Exception as exc:
+            logger.warning('[PenalizeLivenessTransaction] cannot count misses: %s', exc)
+            return False
+        if missed != self.missed:
+            logger.warning('[PenalizeLivenessTransaction] claimed %d misses, chain has %d',
+                           self.missed, missed)
+            return False
+        address_state = state_container.addresses_state[self.validator]
+        staked = int(address_state.staked_balance)
+        unbonding = int(address_state.unbonding_balance)
+        burned = pos.liveness_penalty(missed, staked + unbonding)
+        if burned <= 0:
+            logger.warning('[PenalizeLivenessTransaction] validator has nothing to burn')
+            return False
+        expected_staked = min(staked, burned)
+        if self.burned_staked != expected_staked or \
+                self.burned_unbonding != burned - expected_staked:
+            logger.warning('[PenalizeLivenessTransaction] charge does not match the rule')
+            return False
+        return True
+
+    def apply(self, state, state_container) -> bool:
+        address_state = state_container.addresses_state[self.validator]
+        if self.burned_staked:
+            address_state.update_staked_balance(self.burned_staked, subtract=True)
+        if self.burned_unbonding:
+            # The unbonding height is left alone: draining the balance already
+            # makes the withdrawal a no-op, and keeping the field means the
+            # revert has nothing extra to restore.
+            address_state.update_unbonding_balance(self.burned_unbonding, subtract=True)
+        mark_penalized(state_container.validator_registry, self.validator,
+                       int(state_container.block_number) - 1)
+        state_container.total_supply_delta = (
+            int(getattr(state_container, 'total_supply_delta', 0)) - self.burned)
+        state_container.paginated_tx_hash.insert(address_state, self.txhash)
+        return self._apply_state_changes_for_PK(state_container)
+
+    def revert(self, state, state_container) -> bool:
+        address_state = state_container.addresses_state[self.validator]
+        if self.burned_unbonding:
+            address_state.update_unbonding_balance(self.burned_unbonding)
+        if self.burned_staked:
+            address_state.update_staked_balance(self.burned_staked)
+        mark_penalized(state_container.validator_registry, self.validator,
+                       self.previous_height)
+        state_container.total_supply_delta = (
+            int(getattr(state_container, 'total_supply_delta', 0)) + self.burned)
+        state_container.paginated_tx_hash.remove(address_state, self.txhash)
+        return self._revert_state_changes_for_PK(state_container)
