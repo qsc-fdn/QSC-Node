@@ -13,7 +13,7 @@ from qsc.crypto import slhdsa
 
 class TestLivenessPenaltyMath(TestCase):
     def test_penalty_is_one_percent_of_the_minimum_bond_per_miss(self):
-        self.assertEqual(pos.MIN_STAKE // 100, pos.LIVENESS_PENALTY_PER_MISS)
+        self.assertEqual(pos.MIN_STAKE // 10, pos.LIVENESS_PENALTY_PER_MISS)
         self.assertEqual(3 * pos.LIVENESS_PENALTY_PER_MISS,
                          pos.liveness_penalty(3, 10 ** 18))
 

@@ -174,8 +174,9 @@ class TestTokenTransaction(TestCase):
     def test_validate_extended_mainnet_unknown_hash_function_holder(self, m_validate_slave, m_logger):
         """
         theQRL/QRL#1816: mirrors token tx 7e94193f...22f1 (mainnet block 1796388),
-        whose initial_balances pay a holder with descriptor byte 0x0c. That holder
-        must pass the initial_balances address check.
+        whose initial_balances pay a holder with descriptor byte 0x0c. On the QRL
+        chain that holder had to be accepted; here no scheme can spend it, so the
+        initial_balances address check refuses the transaction.
         """
         alice_address_state = OptimizedAddressState.get_default(self.alice.address)
         alice_address_state.pbdata.balance = 100
@@ -197,7 +198,7 @@ class TestTokenTransaction(TestCase):
                                          write_access=True,
                                          my_db=self.state._db,
                                          batch=None)
-        self.assertTrue(tx._validate_extended(state_container))
+        self.assertFalse(tx._validate_extended(state_container))
 
     def test_affected_address(self, m_logger):
         tx = TokenTransaction.create(**self.params)

@@ -83,14 +83,15 @@ EXIT_DELAY_BLOCKS = 288
 LIVENESS_WINDOW_BLOCKS = 288
 
 # Liveness penalty. The accounting above says *who* missed; this says what it
-# costs. A validator is charged ``LIVENESS_PENALTY_PER_MISS`` (1% of the minimum
-# bond) for every height it was scheduled to propose and did not, and may be
-# charged at most once per window, so one window of downtime can cost at most a
-# whole bond -- which is the point: a validator that is down for a day should
-# lose its place, not keep drawing rewards for work it did not do. The charge is
-# paid from the validator's own stake, never from delegated principal, which is
-# staked on the delegators' own accounts.
-LIVENESS_PENALTY_PER_MISS = MIN_STAKE // 100
+# costs. A validator is charged ``LIVENESS_PENALTY_PER_MISS`` (10% of the minimum
+# bond) for every height it was scheduled to propose and did not, charged once per
+# window. Ten misses therefore exhaust a whole bond, so a validator down for ten
+# of its slots loses its place instead of drawing rewards for work it did not do.
+# The price is sized against the reward it withholds: at 1% a miss cost about one
+# block of proposer reward, which is cheaper than showing up. The charge is paid
+# from the validator's own stake, never from delegated principal, which is staked
+# on the delegators' own accounts.
+LIVENESS_PENALTY_PER_MISS = MIN_STAKE // 10
 # One charge per window per validator. Without it the same missed heights could
 # be charged again at the next block by anyone.
 LIVENESS_PENALTY_INTERVAL_BLOCKS = LIVENESS_WINDOW_BLOCKS

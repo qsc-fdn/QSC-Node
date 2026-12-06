@@ -73,11 +73,11 @@ class TestWalletAPI(TestCase):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
-            qaddress = "Q010400ff39df1ba4d1d5b8753e6d04c51c34b95b01fc3650c10ca7b296a18bdc105412c59d0b3b"
+            qaddress = 'Q' + 'ab' * 64
             resp = service.IsValidAddress(qscwallet_pb2.ValidAddressReq(address=qaddress), context=None)
             self.assertEqual(resp.valid, "True")
 
-            qaddress = "Q010400ff39df1ba4d1d5b8753e6d04c51c34b95b01fc3650c10ca7b296a18bdc105412c59d0b00"
+            qaddress = 'Q' + 'ab' * 63
             resp = service.IsValidAddress(qscwallet_pb2.ValidAddressReq(address=qaddress), context=None)
             self.assertEqual(resp.valid, "False")
 

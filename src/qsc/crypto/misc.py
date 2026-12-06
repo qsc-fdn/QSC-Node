@@ -56,38 +56,43 @@ def address_from_pk(pk: bytes) -> bytes:
         return body + bytes(sha2_256(body))[-ADDRESS_CHECKSUM_SIZE:]
     raise ValueError('unsupported public key type for address derivation: %d bytes' % len(pk))
 
+#: Descriptor of a multisig address (``MultiSigAddressState``): the only
+#: 39-byte form this chain can spend from.
+MULTISIG_ADDRESS_DESCRIPTOR = b'\x11\x00\x00'
+
+
 def address_is_well_formed(address: bytes) -> bool:
-    """
-    Consensus rule for address validity: 39 bytes, address-format nibble
-    SHA256_2X, and the last 4 bytes equal to the tail of SHA2-256 over the
-    first 35. Nothing else in the descriptor (hash function, signature type,
-    height, reserved byte) is checked.
+    """Consensus rule for an address that can receive and spend coins.
 
-    This is the rule qrllib v1.2.4 applied when mainnet was built. It is kept
-    here rather than delegated to QRLHelper.addressIsValid so that a qrllib
-    upgrade cannot change consensus: qrllib 1.2.8-1.3.1 tightened that check
-    and rejected addresses already on chain (theQRL/QRL#1816).
+    Exactly two forms are accepted:
 
-    >>> address_is_well_formed(bytes(hstr2bin('0c0d00e3acde5fa627b3c0f2d723108c265f16b9667a19d811b3c99ac329028ec8abf52fc5cca6')))
+    * a 64-byte stateless account address -- the tail of Keccak-512 over the
+      public key, with no descriptor and no in-band checksum;
+    * a 39-byte multisig address: descriptor ``11 00 00``, a 32-byte hash and
+      the last 4 bytes of SHA2-256 over the first 35.
+
+    Legacy 39- and 71-byte descriptor addresses (XMSS, XMSS^MT, SHA-512) are
+    refused. No scheme on this chain can produce their signatures -- a
+    transaction whose public key is not a supported stateless key is invalid
+    (``Transaction.validate_or_raise``) -- so accepting one would let consensus
+    burn coins into an account that nothing can ever spend.
+
+    >>> address_is_well_formed(bytes(64))
     True
-    >>> address_is_well_formed(bytes(hstr2bin('0c0d00e3acde5fa627b3c0f2d723108c265f16b9667a19d811b3c99ac329028ec8abf52fc5cc00')))
+    >>> address_is_well_formed(bytes(hstr2bin('0c0d00e3acde5fa627b3c0f2d723108c265f16b9667a19d811b3c99ac329028ec8abf52fc5cca6')))
     False
     >>> address_is_well_formed(b'')
     False
     """
     if not isinstance(address, (bytes, bytearray)):
         return False
-    # QRL 2.0 SLH-DSA address: a 64-byte hash, no in-band checksum.
+    address = bytes(address)
     if len(address) == 64:
         return True
-    # Legacy 39-byte format: 32-byte SHA-256 address hash.
-    if len(address) == ADDRESS_SIZE and address[1] >> 4 == ADDRESS_FORMAT_SHA256_2X:
+    if (len(address) == ADDRESS_SIZE
+            and address[:ADDRESS_DESCRIPTOR_SIZE] == MULTISIG_ADDRESS_DESCRIPTOR):
         payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE]
         return hashlib.sha256(payload).digest()[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
-    # 64-byte SHA-512 address hash (71-byte address): 3 + 64 + 4.
-    if len(address) == ADDRESS_SIZE_SHA512 and address[1] >> 4 == ADDRESS_FORMAT_SHA512:
-        payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512]
-        return hashlib.sha512(payload).digest()[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
     return False
 
 

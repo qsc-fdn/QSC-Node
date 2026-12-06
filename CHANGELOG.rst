@@ -10,6 +10,19 @@ Dynamic fee market.
 Changed
 -------
 
+- Consensus accepts only spendable addresses. ``crypto.misc.address_is_well_formed``
+  now allows just the two forms this chain can actually spend from: a 64-byte
+  stateless account address and the 39-byte multisig address (descriptor
+  ``11 00 00``, SHA2-256 checksum). Legacy 39- and 71-byte descriptor addresses
+  (XMSS, XMSS^MT, SHA-512) are refused, including when they appear in a token's
+  initial balances or a transfer's recipient list. The rule existed to keep QRL
+  mainnet's already-funded addresses valid after ``qrllib`` tightened its check;
+  on a chain with no such history it only let coins be burned into an account
+  whose signature no code path can verify.
+- The liveness penalty rises from 1% to 10% of the bond (100 QSC per missed
+  height). At 1% a missed slot cost about one block of proposer reward, which is
+  cheaper than showing up; ten misses now exhaust a full bond, which is the
+  point of the penalty.
 - Governed namespaces live in one registry, ``policy.NAMESPACES``, mapping a
   namespace to a value reader and an optional apply hook. Validation, the
   known-namespace check and ``apply_update`` all read it, so a future knob (a
