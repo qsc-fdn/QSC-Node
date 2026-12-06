@@ -195,7 +195,7 @@ class TestCertificatePruning(TestCase):
         return blocks
 
     def test_pruning_clears_old_certificates_and_keeps_headers(self):
-        blocks = self._blocks(self.ACTIVATION - 5, self.TIP)
+        blocks = self._blocks(max(0, self.ACTIVATION - 5), self.TIP)
         hashes = {number: blocks[number].headerhash for number in blocks}
         manager = self._manager(blocks)
         with patch('qsc.core.ChainManager.configured_checkpoints', return_value={}), \

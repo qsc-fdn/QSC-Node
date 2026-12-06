@@ -26,6 +26,11 @@ class MultiSigExpiryTestCase(TestCase):
         stack.enter_context(set_hard_fork_block_number(new_value=1))
         stack.enter_context(patch.object(config.user, 'stale_transaction_threshold', 2))
         stack.enter_context(patch('qsc.core.misc.ntp.getTime', return_value=1526830585))
+        # These tests are about mempool expiry, not finality. A block carries a
+        # quorum certificate for its parent from the certificate height, so pin
+        # that rule out of the way rather than build a validator set here.
+        stack.enter_context(patch('qsc.core.pos.CERTIFICATE_ACTIVATION_HEIGHT', 1_000_000))
+        stack.enter_context(patch('qsc.core.pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT', 1_000_000))
         self.state = stack.enter_context(State())
         self.alice = get_alice_xmss(4)
         self.bob = get_bob_xmss(4)

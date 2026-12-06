@@ -74,7 +74,10 @@ class TestBlock(TestCase):
                                   seed_hash=None)
         self.block.blockheader = self.blockheader
 
-    def test_validate(self):
+    @patch('qsc.core.pos.median_time_past', return_value=None)
+    def test_validate(self, _median_time_past):
+        # Median-time-past is a chain rule about real ancestors; this test is
+        # about the other checks, and the stub chain has no timestamps.
         # 1. Set up all the mocking so that Block.validate() should pass
         m_chain_manager = Mock(name='Mock ChainManager')
         attrs_all_pass = {

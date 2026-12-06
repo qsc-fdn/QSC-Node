@@ -9,6 +9,7 @@ proposer rotation, signed block production/validation, mid-chain validator
 registration and the two-mode reward allocation.
 """
 from unittest import TestCase
+from unittest.mock import patch
 
 from qsc.core import chainid, config, delegation, pos
 from qsc.core.Block import Block
@@ -70,6 +71,16 @@ class TestPoSIntegration(TestCase):
         previous_lead = config.dev.block_lead_timestamp
         config.dev.block_lead_timestamp = 3600
         self.addCleanup(setattr, config.dev, 'block_lead_timestamp', previous_lead)
+
+        # These tests are about proposer selection, delegation, liveness and
+        # timelocks, not finality. From the certificate height every block must
+        # carry a quorum certificate for its parent, which needs a live bonded
+        # set to vote; pin the rule out of the way and let
+        # test_Hardening.TestFinalityCertificate cover certificates themselves.
+        for name in ('CERTIFICATE_ACTIVATION_HEIGHT', 'CERTIFICATE_DIGEST_ACTIVATION_HEIGHT'):
+            patcher = patch.object(pos, name, 1_000_000)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
         self.state = State()
         self.chain_manager = ChainManager(self.state)

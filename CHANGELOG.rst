@@ -10,6 +10,15 @@ Dynamic fee market.
 Changed
 -------
 
+- The chain starts with its full rule set. Every ``pos`` activation height is now
+  ``0`` (signed blocks, delegation, timelocks, proposal rounds, validator exit,
+  liveness penalties, the live-set filter, the hardening batch) instead of
+  switching on at 3,600 or 100,000, because the chain is generated from height 0
+  and there is no pre-rule history to keep compatible. ``certificate`` is the one
+  exception at ``2``: a certificate attests that its own height was finalised and
+  genesis is never voted on, so block 1 is the first block that can certify a
+  parent. From block 2 the chain therefore needs two thirds of bonded stake
+  online before a proposer can extend it.
 - A signed checkpoint is now the retention anchor for finality certificates.
   Because a header hash commits every ancestor, blocks below the lowest
   checkpoint no longer need their quorum certificate verified
