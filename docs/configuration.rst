@@ -154,8 +154,9 @@ longer serve those historical transactions to peers. Keep at least the reorg
 window (default 300 blocks). ``compact`` reclaims the LevelDB space.
 
 Finality certificates follow the same split. From
-``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` a block header commits only the
-certificate digest and the certificate bytes live in the block body, so
+``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` (the certificate activation height,
+3,600) a block header commits only the certificate digest and the certificate
+bytes live in the block body, so
 ``certificate_retention_blocks`` (default ``0``, keep everything) can drop old
 certificates without touching a header hash, a transaction or a state root.
 Each certificate is roughly 2.4 kB per signer, so a 100-signer committee costs

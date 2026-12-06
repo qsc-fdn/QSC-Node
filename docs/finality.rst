@@ -77,18 +77,21 @@ Where the certificate is stored
 -------------------------------
 A certificate is one signature per signer, so it grows with the signer count:
 about 10 kB at a six-validator keyring and about 160 kB at a full 100-signer
-committee. Until block 3,600 every block header committed the certificate for its
-parent by hashing ``sha256('QSC-POS-CERT-V1' || certificate)`` into the header
-hash, which meant 160 kB of signatures in every header a node stores forever.
+committee. A header commits the certificate for its parent by hashing
+``sha256('QSC-POS-CERT-V1' || certificate)`` into the header hash; carrying the
+bytes themselves would mean 160 kB of signatures in every header a node stores
+forever.
 
-From ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` the header carries only that
+Certificates and the digest split start at the same height
+(``pos.CERTIFICATE_ACTIVATION_HEIGHT`` = ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT``
+= 3,600), so no chain writes them into a header: the header carries only the
 32-byte digest (``certificate_digest``) and the certificate itself rides in the
 block body (``Block.pos_certificate``). Both forms hash to the same header hash,
-so proposer signatures, existing headers and the chain identity are unaffected;
-a block that still puts the certificate in the header after activation is
-rejected so the block has exactly one encoding.
+so proposer signatures, header hashes and the chain identity are unaffected, and
+a block that puts the certificate in the header is rejected so each block has
+exactly one encoding.
 
-The point is retention: because the header hash no longer needs the bytes, a node
+The point is retention: because the header hash does not need the bytes, a node
 can drop old certificates (``certificate_retention_blocks``, ``0`` keeps them)
 while keeping every header, transaction and state root. Keep the default if the
 node must re-validate the chain from genesis, since each historical block is

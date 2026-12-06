@@ -86,11 +86,19 @@ class TestCertificatePlacement(TestCase):
 
     ACTIVATION = pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT
 
-    def test_before_activation_the_header_carries_the_certificate(self):
+    def test_before_activation_no_certificate_is_accepted(self):
+        # Certificates start at the same height as the digest rule, so there is
+        # no pre-activation form at all: not in the header, not in the body.
         block = _block(self.ACTIVATION - 1, header_certificate=CERTIFICATE)
         certificate, problem = block.finality_certificate()
-        self.assertIsNone(problem)
-        self.assertEqual(certificate, CERTIFICATE)
+        self.assertEqual(certificate, b'')
+        self.assertIn('in the header', problem)
+        block = _block(self.ACTIVATION - 1, certificate=CERTIFICATE)
+        certificate, problem = block.finality_certificate()
+        self.assertEqual(certificate, b'')
+        self.assertIn('before activation', problem)
+        block = _block(self.ACTIVATION - 1)
+        self.assertEqual(block.finality_certificate(), (b'', None))
 
     def test_digest_before_activation_is_rejected(self):
         block = _block(self.ACTIVATION - 1, digest=certificate_digest(CERTIFICATE))
@@ -177,7 +185,7 @@ class TestCertificatePruning(TestCase):
         blocks = {}
         for number in range(start, stop + 1):
             if number < self.ACTIVATION:
-                blocks[number] = _block(number, header_certificate=CERTIFICATE)
+                blocks[number] = _block(number)
             else:
                 blocks[number] = _block(number, certificate=CERTIFICATE,
                                         digest=certificate_digest(CERTIFICATE))
@@ -198,7 +206,7 @@ class TestCertificatePruning(TestCase):
                 self.assertEqual(bytes(block.pbdata.pos_certificate), b'')
             self.assertEqual(block.headerhash, hashes[number])
             if number < self.ACTIVATION:
-                self.assertEqual(bytes(block.pbdata.header.pos_certificate), CERTIFICATE)
+                self.assertEqual(bytes(block.pbdata.header.pos_certificate), b'')
         self.assertTrue(put_block.called)
 
     def test_the_retention_window_keeps_its_certificates(self):
