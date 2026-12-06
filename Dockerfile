@@ -27,6 +27,31 @@ RUN pip install -r requirements.lock
 COPY . .
 RUN pip install --no-deps .
 
+# Drop everything that is only needed to build, or that nothing here imports,
+# *before* the runtime stage copies site-packages: deleting it later would still
+# ship it in the layer that copied the tree.
+#   pip, Cython, grpc_tools   build-only toolchain (~46 MB)
+#   googleapiclient           110 MB of discovery documents; nothing in src/qsc
+#                             imports it, google.auth or google.oauth2
+#   tests                     23 MB, no runtime role
+#   __pycache__               64 MB; the runtime image sets
+#                             PYTHONDONTWRITEBYTECODE, so the first start would
+#                             rebuild what it needs anyway
+# setuptools is upgraded and removed here (CVE-2025-47273) because the runtime
+# stage no longer carries pip to do it; the final image must not ship it.
+RUN SP=/usr/local/lib/python3.12/site-packages \
+ && pip install --no-cache-dir --upgrade 'setuptools>=78.1.1' \
+ && pip uninstall -y setuptools \
+ && rm -rf "$SP/pip" "$SP"/pip-*.dist-info \
+           "$SP/Cython" "$SP"/Cython-*.dist-info "$SP/pyximport" "$SP"/cython*.py \
+           "$SP/grpc_tools" "$SP"/grpcio_tools-*.dist-info \
+           "$SP/googleapiclient" "$SP"/google_api_python_client-*.dist-info \
+           "$SP/setuptools" "$SP"/setuptools-*.dist-info "$SP/pkg_resources" \
+           "$SP/wheel" "$SP"/wheel-*.dist-info \
+ && find "$SP" -type d \( -name tests -o -name test \) -prune -exec rm -rf {} + \
+ && find "$SP" -type d -name __pycache__ -prune -exec rm -rf {} + \
+ && find "$SP" -name '*.so' -exec strip --strip-unneeded {} +
+
 
 FROM python:3.12-slim-bookworm
 
@@ -52,9 +77,7 @@ COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/pytho
 COPY --from=builder /usr/local/bin /usr/local/bin
 COPY docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
 COPY docker/config.yml /data/config.yml
-RUN pip install --no-cache-dir --upgrade 'setuptools>=78.1.1' \
- && pip uninstall -y setuptools \
- && chown -R qsc:qsc /data
+RUN chown -R qsc:qsc /data
 
 USER qsc
 WORKDIR /data
