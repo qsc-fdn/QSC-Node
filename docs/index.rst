@@ -52,6 +52,7 @@ Contents
    Tokenomics <tokenomics>
    Fee market <fee-market>
    Finality <finality>
+   Wire format <wire-format>
    Chain identity <chain-id>
    Upgrade and fork activation <upgrades>
    Bonded staking <staking>
