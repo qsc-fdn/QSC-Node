@@ -23,16 +23,17 @@ Changed
   signed checkpoint rather than replaying history whose certificates peers have
   dropped; it only engages when a checkpoint is configured and the node does not
   already hold that height, so a running node never rewinds.
-- Transactions can name their signature scheme instead of leaving the verifier
-  to infer it from the public-key length. From ``pos.SCHEME_TAG_ACTIVATION_HEIGHT``
-  (a placeholder far above the tip) the new ``signature_scheme`` field is
+- Transactions name their signature scheme instead of leaving the verifier to
+  infer it from the public-key length. The new ``signature_scheme`` field is
   required, must agree with the public key, and is bound into both the signed
-  bytes and the transaction hash; below it a tag is rejected so every existing
-  transaction and block keeps its exact encoding. The constant is inert until a
-  release that upgrades every wallet, because a tagged transaction fails on an
-  older node. ``qsc.crypto.slhdsa.resolve_scheme`` is the single dispatch point,
-  so a future scheme with a colliding key length cannot change how an
-  already-signed transaction is verified.
+  bytes and the transaction hash, so a signature cannot be re-read under another
+  scheme by editing the field. Because the nonce is signed, a client sets it
+  before signing and the miner never rewrites it. The rule applies from genesis
+  (``pos.SCHEME_TAG_ACTIVATION_HEIGHT = 0``): it is a hard fork for wallets, so
+  it ships with the chain that starts with it rather than being switched on over
+  one whose users run the old client. ``qsc.crypto.slhdsa.resolve_scheme`` is the
+  single dispatch point, so a future scheme with a colliding key length cannot
+  change how an already-signed transaction is verified.
 - Finality certificates moved out of block headers: from
   ``pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT`` a header commits only the
   certificate digest (``sha256('QSC-POS-CERT-V1' || certificate)``, the same 32

@@ -177,9 +177,8 @@ class TestMultiSigVote(TestCase):
 class TestMultiSigVoteExpiry(MultiSigExpiryTestCase):
     def confirm_spends(self, expiries):
         """Persist spend proposals before the current tip so votes can reference them."""
-        spends = [self.make_spend(expiry) for expiry in expiries]
-        for nonce, spend in enumerate(spends, 1):
-            spend.pbdata.nonce = nonce
+        spends = [self.make_spend(expiry, nonce=nonce)
+                  for nonce, expiry in enumerate(expiries, 1)]
         block = Block.create(dev_config=config.dev,
                              block_number=self.tip - 2,
                              prev_headerhash=b'\x04' * 32,
@@ -199,8 +198,9 @@ class TestMultiSigVoteExpiry(MultiSigExpiryTestCase):
                                  unvote=False,
                                  fee=fee,
                                  xmss_pk=self.alice.pk)
-        tx.sign(self.alice)
+        # Before signing: the nonce is committed by the signature.
         tx.pbdata.nonce = self.chain_manager.get_optimized_address_state(self.alice.address).nonce + 1
+        tx.sign(self.alice)
         return tx
 
     def test_admission_rejects_votes_expired_before_the_next_block(self):
