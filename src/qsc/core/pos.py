@@ -126,6 +126,19 @@ REGISTRATION_BOND = MIN_STAKE
 # constant rather than a local setting: changing it is a hard fork.
 ATTESTER_FRACTION_BPS = 2000
 
+# Stake delegation. A delegator keeps its coin staked on its own account and the
+# delegation book records which validator that stake backs; the validator's
+# weight, and therefore its share of the attester pool, includes it. Before the
+# activation height the book is empty and the delegation transactions are
+# rejected, so the state root and the coinbase are byte-identical to a
+# pre-delegation node's.
+DELEGATION_ACTIVATION_HEIGHT = 60_000
+# Commission the validator keeps from the share its delegated stake earned, in
+# basis points. A protocol constant, not a per-validator choice: every node has
+# to split a coinbase identically, and a validator that could set its own
+# commission could change it after a delegated block was built.
+DELEGATION_COMMISSION_BPS = 1000
+
 PROPOSER_DOMAIN = b'QSC-POS-PROPOSER-V1'
 
 
@@ -189,16 +202,25 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
     needs one state proof per entry, and the same set is requested by header
     validation, mining and finality for every block.
     """
+    from qsc.core.delegation import delegated_totals
     from qsc.core.validator_registry import to_validators
     parent_hash = bytes(parent_hash or b'')
     if parent_hash:
         registry = chain_manager.get_validator_registry_at_hash(parent_hash)
+        book = chain_manager.get_delegation_book_at_hash(parent_hash)
         staked_lookup = (lambda _height, address:
                          chain_manager.get_staked_balance_at_hash(parent_hash, address))
     else:
         registry = chain_manager.get_validator_registry_at(height)
+        book = chain_manager.get_delegation_book_at(height)
         staked_lookup = None
+    # Delegated stake is weight the validator was given, not weight it owns: it
+    # is added after the ``min_stake`` filter (which stays an own-bond rule) so
+    # a validator cannot enter the set on other people's money.
+    totals = delegated_totals(book)
+    delegated_lookup = totals.get
     digest = hashlib.sha256(registry.SerializeToString(deterministic=True)).digest()
+    book_digest = hashlib.sha256(book.SerializeToString(deterministic=True)).digest()
     cache = getattr(chain_manager, '_validator_cache', None)
     if not isinstance(cache, dict):
         cache = {}
@@ -206,11 +228,12 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
             chain_manager._validator_cache = cache
         except AttributeError:
             pass
-    key = (int(height), digest, int(min_stake), parent_hash.hex())
+    key = (int(height), digest, book_digest, int(min_stake), parent_hash.hex())
     if key in cache:
         return cache[key]
     validators = to_validators(registry, chain_manager, height, min_stake=min_stake,
-                               staked_lookup=staked_lookup)
+                               staked_lookup=staked_lookup,
+                               delegated_lookup=(lambda address: int(delegated_lookup(bytes(address)) or 0)))
     cache[key] = validators
     while len(cache) > 64:
         cache.pop(next(iter(cache)))
@@ -694,7 +717,9 @@ def distribute_attester_rewards(pool: int, validators: Mapping[str, Validator],
 
 
 def attester_distribution(validators: Iterable[Validator], pool: int,
-                          pending_lookup, min_stake: int = None) -> list:
+                          pending_lookup, min_stake: int = None,
+                          delegators_lookup=None,
+                          commission_bps: int = 0) -> list:
     """Deterministic split of the attester pool over the bonded validator set.
 
     The distribution is a pure function of committed parent state (registry,
@@ -702,6 +727,12 @@ def attester_distribution(validators: Iterable[Validator], pool: int,
     and reject a coinbase that pays a different split. Voting records are
     deliberately not consulted: they are local P2P state, not chain state, and
     a reward rule that depends on them cannot be validated by peers.
+
+    ``delegators_lookup(address)`` supplies the stake delegated to a validator
+    at the parent's committed state. When it does, the validator's share is
+    split into a protocol commission it keeps and pro-rata payments to its
+    delegators, emitted as further entries. Every entry's ``amount`` still adds
+    up to the validator's share, so the proposer credit is unchanged.
 
     Returns ``[(address, amount, payout, stake), ...]`` sorted by address.
     """
@@ -719,10 +750,33 @@ def attester_distribution(validators: Iterable[Validator], pool: int,
         share = pool * int(validator.stake) // total
         if share <= 0:
             continue
+        # Delegated stake earned part of this share, so part of it is paid to
+        # the delegators. Rounding dust stays with the validator, which keeps
+        # the split a closed sum: no coin is minted or dropped by the division.
+        credit = int(share)
+        delegators = []
+        if delegators_lookup is not None and int(commission_bps) > 0:
+            try:
+                delegators = list(delegators_lookup(validator.address) or [])
+            except Exception:
+                delegators = []
+        if delegators:
+            delegated_total = sum(int(amount) for _, amount in delegators)
+            remainder = int(share) * (10000 - int(commission_bps)) // 10000
+            paid = 0
+            if delegated_total > 0 and remainder > 0:
+                for delegator, amount in sorted(delegators,
+                                                key=lambda pair: bytes(pair[0])):
+                    part = remainder * int(amount) // delegated_total
+                    if part <= 0:
+                        continue
+                    distribution.append((bytes(delegator), part, part, 0))
+                    paid += part
+            credit = int(share) - paid
         payout, stake = reward_allocation(validator.stake,
                                           pending_lookup(validator.address),
-                                          share, min_stake)
-        distribution.append((bytes(validator.address), share, int(payout), int(stake)))
+                                          credit, min_stake)
+        distribution.append((bytes(validator.address), credit, int(payout), int(stake)))
     return distribution
 
 

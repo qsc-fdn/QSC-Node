@@ -65,6 +65,7 @@ class TestValidatorRegistry(TestCase):
         cm = Mock()
         cm.get_staked_balance_at.return_value = pos.MIN_STAKE
         cm.get_validator_registry_at.return_value = reg
+        cm.get_delegation_book_at.return_value = qsc_pb2.DelegationBook()
 
         # Stake-weighted selection is deterministic for a given parent.
         first = pos.proposer_for(cm, 1)
@@ -87,6 +88,8 @@ class TestValidatorRegistry(TestCase):
         cm.get_block.return_value = None
         cm.get_validator_registry_at.return_value = reg
         cm.get_validator_registry_at_hash.return_value = reg
+        cm.get_delegation_book_at.return_value = qsc_pb2.DelegationBook()
+        cm.get_delegation_book_at_hash.return_value = qsc_pb2.DelegationBook()
         cm.get_staked_balance_at.side_effect = (
             lambda height, address: 10 ** 13 if address == bonded.address else 0)
         cm.get_staked_balance_at_hash.side_effect = (

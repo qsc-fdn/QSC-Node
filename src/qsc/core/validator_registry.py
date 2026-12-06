@@ -161,11 +161,16 @@ def entry_is_active(entry, height: int) -> bool:
 
 
 def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
-                  min_stake: int = 0, staked_lookup=None):
+                  min_stake: int = 0, staked_lookup=None, delegated_lookup=None):
     """Convert a registry into a sorted list of ``pos.Validator`` objects.
 
     ``staked_lookup(height, address)`` may be supplied to reuse a batched or
     cached stake source; by default it reads the chain state proof.
+
+    ``delegated_lookup(address)`` returns the stake delegated to that validator
+    at the same height. It is added to the validator's weight *after* the
+    ``min_stake`` filter, so entry into the proposer set stays an own-bond rule:
+    a validator cannot qualify on other people's money.
     """
     from qsc.core import pos
     if staked_lookup is None:
@@ -193,4 +198,20 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
     if min_stake:
         validators = [validator for validator in validators
                       if validator.stake >= int(min_stake)]
+    if delegated_lookup is not None and validators:
+        weighted = []
+        for validator in validators:
+            try:
+                delegated = int(delegated_lookup(validator.address) or 0)
+            except Exception:
+                delegated = 0
+            if delegated > 0:
+                validator = pos.Validator(
+                    key_id=validator.key_id,
+                    address=validator.address,
+                    stake=int(validator.stake) + delegated,
+                    public_key=validator.public_key,
+                    algorithm=validator.algorithm)
+            weighted.append(validator)
+        validators = weighted
     return sorted(validators, key=lambda validator: validator.address)

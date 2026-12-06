@@ -10,14 +10,16 @@ registration and the two-mode reward allocation.
 """
 from unittest import TestCase
 
-from qsc.core import chainid, config, pos
+from qsc.core import chainid, config, delegation, pos
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.genesis_state import compute_genesis_state_root
-from qsc.core.state_snapshot import export_snapshot
+from qsc.core.state_snapshot import export_snapshot, verify_snapshot
+from qsc.core.txs.DelegateTransaction import DelegateTransaction
+from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.crypto import slhdsa
@@ -134,8 +136,59 @@ class TestPoSIntegration(TestCase):
         validators = pos.validators_from_registry(
             self.chain_manager, parent.block_number,
             min_stake=pos.MIN_STAKE, parent_hash=parent.headerhash)
+        book = self.chain_manager.get_delegation_book_at_hash(parent.headerhash)
         return pos.attester_distribution(
-            validators, pool, self.chain_manager.get_pending_reward, pos.MIN_STAKE)
+            validators, pool, self.chain_manager.get_pending_reward, pos.MIN_STAKE,
+            delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
+            commission_bps=pos.DELEGATION_COMMISSION_BPS)
+
+    def test_delegation_adds_weight_and_pays_the_delegator(self):
+        previous = pos.DELEGATION_ACTIVATION_HEIGHT
+        pos.DELEGATION_ACTIVATION_HEIGHT = 0
+        self.addCleanup(setattr, pos, 'DELEGATION_ACTIVATION_HEIGHT', previous)
+
+        parent, _ = self._produce_block(1, self.genesis)
+        validator = parse_qaddress(self.pos_validators[0]['address'])
+        delegator = self.joiner
+        self.assertEqual(0, len(self.chain_manager.get_delegation_book().entries))
+
+        tx = DelegateTransaction.create(delegator.pk, validator, SHOR, 0)
+        tx._data.nonce = 1
+        tx.sign(delegator)
+        block = self._produce_block_with_txs(2, parent, [tx])
+        self.assertTrue(block.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(block))
+
+        # The book is committed: it is readable at the block's own state root,
+        # which is what makes the weight and the split reproducible.
+        book = self.chain_manager.get_delegation_book_at_hash(block.headerhash)
+        self.assertEqual(SHOR, delegation.amount_of(book, delegator.address, validator))
+        # The joiner was pre-staked at genesis; the delegation is added to it.
+        self.assertEqual(pos.MIN_STAKE + SHOR,
+                         self.chain_manager.get_staked_balance_at_hash(
+                             block.headerhash, delegator.address))
+
+        validators = pos.validators_from_registry(
+            self.chain_manager, block.block_number, min_stake=pos.MIN_STAKE,
+            parent_hash=block.headerhash)
+        self.assertEqual(pos.MIN_STAKE + SHOR,
+                         [v for v in validators if v.address == validator][0].stake)
+
+        rewards = self._coinbase_rewards(block)
+        self.assertIn(delegator.address, [entry[0] for entry in rewards])
+        # Producing the child re-derives the same split from committed state and
+        # rejects the block if any node would compute it differently.
+        child, _ = self._produce_block(3, block)
+        self.assertIn(delegator.address,
+                      [bytes(entry.address) for entry in
+                       Transaction.from_pbdata(child.transactions[0])._data.coinbase.rewards])
+
+        # A checkpoint snapshot must carry the book leaf, or a node bootstrapping
+        # from it would rebuild a different state root.
+        snapshot = export_snapshot(self.state, child)
+        self.assertIn('delegation_book', snapshot)
+        self.assertEqual(bytes(child.blockheader.state_root),
+                         verify_snapshot(snapshot))
 
     def _produce_block(self, block_number, parent):
         proposer = pos.proposer_for(self.chain_manager, block_number,

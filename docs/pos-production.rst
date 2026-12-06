@@ -155,6 +155,57 @@ transaction is accepted from ``pos.DEREGISTRATION_ACTIVATION_HEIGHT`` (20 000).
   at a historical state root, so the exit takes effect for every node at exactly
   the same height, and the validator keeps proposing until it does.
 
+Stake delegation
+----------------
+
+Delegation lets an account back a registered validator with stake it owns. A
+``Delegate`` transaction names a validator and an amount; an ``Undelegate``
+transaction takes it back. Both are accepted from
+``pos.DELEGATION_ACTIVATION_HEIGHT`` (60 000).
+
+* **The coin does not move to the validator.** Delegated stake is staked on the
+  delegator's own account, so the supply invariant, the slashing rule and the
+  unbonding path are exactly what they were before delegation existed. What the
+  delegation book (``core/delegation.py``, committed under a reserved leaf like
+  the registry) records is the attribution: whose weight the stake backs.
+* **Weight.** A validator's consensus weight is its own staked balance plus the
+  stake delegated to it, in proposer selection, block validation and the
+  finality quorum. Entry into the set stays an own-bond rule: ``MIN_STAKE`` is
+  checked against the validator's own stake, so nobody joins on other people's
+  money.
+* **Rewards.** A validator's attester share is split into
+  ``pos.DELEGATION_COMMISSION_BPS`` (10%) commission and the rest paid pro rata
+  to its delegators as additional coinbase entries. Rounding dust stays with the
+  validator, so the split is a closed sum. The commission is a protocol constant
+  rather than a per-validator setting: a validator that could choose it could
+  change it after the block was built, and every node must compute the same
+  coinbase.
+* **Unbonding.** ``Undelegate`` moves the amount into the normal unbonding
+  balance with the same delay and the same one-request-per-account rule as
+  ``Unstake``, and ``Unstake`` refuses to move stake that is delegated out. A
+  delegation therefore cannot release coin faster than a self-unstake.
+* **Slashing.** Slashing burns the offender's own staked balance; delegators pay
+  only with the rewards they would have earned, because their principal is on
+  their own account. A slash also drops the offender's own outgoing delegations
+  from the book, so a validator is never left with weight the chain can no
+  longer pay for. Losses are not socialised to the delegators, which is a
+  deliberate difference from bonded-proof-of-stake chains and should be stated
+  to delegators.
+* **Determinism.** The book is committed to the state tree, and both effects are
+  pure functions of a historical root: any node can recompute the weight and the
+  split for any block and reject a coinbase that differs. Before the activation
+  height the leaf does not exist, so the state root and the coinbase are
+  byte-identical to a pre-delegation node's.
+
+The book is capped at ``delegation.MAX_DELEGATIONS`` (1024) entries, because
+every entry is a reward recipient in the coinbase and costs a state proof per
+block.
+
+``GetStakingInfo`` reports ``delegated_in`` (stake delegated to this validator)
+and ``delegated_out`` (stake this account has delegated). There is no
+``qscctl`` command for either transaction yet; they must be built from the
+Python API like the exit transaction.
+
 Checklist
 ---------
 
@@ -165,6 +216,8 @@ Checklist
 * Validators are monitored for downtime and equivocation.
 * A departing validator signs an exit transaction instead of simply being
   stopped, so the set never loses a slot that nothing on chain records.
+* Delegators know that the validator's commission is 10% and that slashing burns
+  the validator's own bond, not delegated principal.
 * Slashing evidence is broadcast and included in blocks.
 * Finality and fork-choice vectors pass on x86-64 and ARM64.
 

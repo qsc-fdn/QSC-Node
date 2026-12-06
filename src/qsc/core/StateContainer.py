@@ -1,4 +1,5 @@
 from qsc.core.config import DevConfig
+from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value
 from qsc.core.formulas import block_reward
 from qsc.core.Indexer import Indexer
 from qsc.core.PaginatedData import PaginatedData
@@ -65,6 +66,7 @@ class StateContainer:
         self._total_coin_supply = total_coin_supply  # TODO: Coinbase transaction of current block is not included
 
         self.validator_registry = self._load_validator_registry(my_db)
+        self.delegation_book = self._load_delegation_book(my_db)
 
         # Governance policy (design §3). The record is read from the committed
         # leaf; an absent record means the compiled defaults are in force.
@@ -84,6 +86,14 @@ class StateContainer:
 
     def policy_value_at(self, namespace: str, key: str, height: int, default: bytes = None):
         return policy_value_at(self.policy_record, namespace, key, height, default)
+
+    def _load_delegation_book(self, my_db) -> qsc_pb2.DelegationBook:
+        try:
+            return book_from_value(bytes(my_db.get_raw(DELEGATION_BOOK_ADDRESS)))
+        except KeyError:
+            return qsc_pb2.DelegationBook()
+        except Exception:
+            return qsc_pb2.DelegationBook()
 
     def _load_validator_registry(self, my_db) -> qsc_pb2.ValidatorRegistry:
         try:

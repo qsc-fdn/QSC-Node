@@ -213,6 +213,7 @@ class TestSlashedKeyTombstone(TestCase):
         address_state.unbonding_height = 0
         container = Mock()
         container.validator_registry = chain_registry
+        container.delegation_book = qsc_pb2.DelegationBook()
         container.addresses_state = {tx.addr_from: address_state}
         container.paginated_tx_hash = Mock()
         container.total_supply_delta = 0
