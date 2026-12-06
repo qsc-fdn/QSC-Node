@@ -351,6 +351,9 @@ class TestFinalityCertificate(TestCase):
         manager = ChainManager.__new__(ChainManager)
         manager.get_validator_registry_at_hash = chain.get_validator_registry_at_hash
         manager.get_staked_balance_at_hash = chain.get_staked_balance_at_hash
+        # The doubles bypass __init__, so the checkpoint cache is set by hand.
+        manager._checkpoints_raw = object()
+        manager._checkpoints_cache = {}
         parent = Mock()
         parent.block_number = self.HEIGHT - 1
         parent.headerhash = b'\x11' * 32
