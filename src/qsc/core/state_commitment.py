@@ -17,6 +17,7 @@ persisted.
 from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
+from qsc.core import timelock
 from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree, address_key
 from qsc.core.policy import (POLICY_ADDRESS, policy_from_value, policy_value)
 from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
@@ -262,6 +263,7 @@ def state_root_from_state(state) -> bytes:
     policy_leaf = _policy_leaf_value(state._db)
     if policy_leaf is not None:
         tree.update(address_key(POLICY_ADDRESS), policy_leaf)
+    _update_timelock_leaves_from_db(tree, state._db)
     return tree.root
 
 
@@ -280,6 +282,7 @@ def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
     policy_leaf = _policy_leaf_value(db)
     if policy_leaf is not None:
         tree.update(address_key(POLICY_ADDRESS), policy_leaf)
+    _update_timelock_leaves_from_db(tree, db)
     return tree
 
 
@@ -301,6 +304,7 @@ def root_for_container(db, state_container) -> bytes:
     if reg is not None and len(reg.entries):
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
     _update_policy_leaf(tree, state_container)
+    _update_timelock_leaves_overlay(tree, state_container)
     return tree.root
 
 
@@ -314,7 +318,37 @@ def build_persistent_tree_from_container(state, state_container, db, batch=None)
     if reg is not None and len(reg.entries):
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
     _update_policy_leaf(tree, state_container)
+    _update_timelock_leaves_overlay(tree, state_container)
     return tree
+
+
+def _update_timelock_leaves(tree, records) -> None:
+    """One committed leaf per outstanding lock.
+
+    The set is a working form, not a committed encoding: a block that creates or
+    settles one lock rewrites one leaf, so a chain with many locks does not pay
+    for all of them on every block.
+    """
+    for record in (records or ()):
+        tree.update(timelock.entry_key(record.timelock), timelock.entry_value(record))
+
+
+def _update_timelock_leaves_from_db(tree, db) -> None:
+    try:
+        rows = list(db.db.iterator(prefix=timelock.DB_PREFIX))
+    except Exception:
+        return
+    for key, value in rows:
+        record = timelock.entry_from_value(value)
+        if record is None:
+            continue
+        lock_id = bytes(key)[len(timelock.DB_PREFIX):]
+        tree.update(timelock.entry_key(lock_id), timelock.entry_value(record))
+
+
+def _update_timelock_leaves_overlay(tree, state_container) -> None:
+    locks = getattr(state_container, 'timelock_set', None)
+    _update_timelock_leaves(tree, locks.records if locks is not None else ())
 
 
 def _update_policy_leaf(tree, state_container) -> None:

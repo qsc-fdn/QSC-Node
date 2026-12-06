@@ -328,3 +328,76 @@ class TestPersistentTreeCacheRelease(TestCase):
             tree.commit()
             self.assertFalse(tree._nodes)
             self.assertFalse(tree._leaves)
+
+
+class TestTimelockLeaves(TestCase):
+    """Each lock is its own committed leaf, so an update is local to it."""
+
+    SENDER = b'\x01' * 64
+    BENEFICIARY = b'\x02' * 64
+
+    def _locks(self, count):
+        from qsc.core import timelock
+        from qsc.generated import qsc_pb2
+
+        locks = qsc_pb2.TimelockSet()
+        for index in range(1, count + 1):
+            lock_id = index.to_bytes(32, 'big')
+            timelock.add(locks, lock_id, self.SENDER, self.BENEFICIARY,
+                         timelock.escrow_address(lock_id), 10 * index, 5, 9)
+        return locks
+
+    def test_each_lock_is_its_own_committed_leaf(self):
+        from qsc.core import timelock
+        from qsc.core.State import State
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            locks = self._locks(2)
+            batch = state.batch
+            state.put_timelock_set(locks, batch)
+            state.write_batch(batch)
+
+            batch = state.batch
+            tree = sc.build_persistent_tree(state, state._db, batch)
+            root = tree.root
+            state.write_batch(batch)
+
+            # The rebuild from the DB and the pure computation agree, which is
+            # what a node restarting with locks outstanding depends on.
+            self.assertEqual(root, sc.state_root_from_state(state))
+            for record in locks.records:
+                proof = tree.prove(timelock.entry_key(record.timelock))
+                self.assertEqual(timelock.entry_value(record), proof['value'])
+
+    def test_settling_one_lock_leaves_the_other_alone(self):
+        from qsc.core import timelock
+        from qsc.core.State import State
+        from qsc.generated import qsc_pb2
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            locks = self._locks(2)
+            first, second = [bytes(record.timelock) for record in locks.records]
+            batch = state.batch
+            state.put_timelock_set(locks, batch)
+            state.write_batch(batch)
+
+            kept = qsc_pb2.TimelockSet()
+            kept.records.add().CopyFrom(locks.records[0])
+            batch = state.batch
+            state.put_timelock_set(kept, batch, changed_ids=set(), removed_ids={second})
+            state.write_batch(batch)
+
+            tree = sc.build_persistent_tree(state, state._db, None)
+            self.assertIsNotNone(tree.prove(timelock.entry_key(first))['value'])
+            self.assertIsNone(tree.prove(timelock.entry_key(second))['value'])
+            self.assertEqual(tree.root, sc.state_root_from_state(state))
+
+    def test_entry_key_is_domain_separated_from_accounts(self):
+        from qsc.core import timelock
+
+        lock_id = b'\x00' * 32
+        self.assertEqual(32, len(timelock.entry_key(lock_id)))
+        self.assertNotEqual(timelock.entry_key(lock_id), lock_id)
+        self.assertNotEqual(timelock.entry_key(lock_id), address_key(lock_id))

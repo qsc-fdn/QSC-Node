@@ -9,11 +9,15 @@ cannot spend the coin twice and a stranger cannot take it: the only two ways out
 are the two transactions defined here, and both are checked against the record
 committed at the lock's creation.
 
-The record itself is committed under a reserved state-tree leaf, like the
-validator registry and the delegation book, so every historical root says which
-escrows were still outstanding. Because the coin sits in a normal account
+Each record is committed under its own state-tree leaf, keyed by a hash of the
+lock id, so a block that creates or settles one lock rewrites one small leaf
+instead of serialising every outstanding lock: the cost of a lock no longer
+grows with the number of locks. Because the coin sits in a normal account
 balance, the supply accounting, the state commitment and the account encodings
-are all unchanged; the leaf only holds attribution and the release conditions.
+are all unchanged; a leaf only holds attribution and the release conditions.
+
+The bulk ``TimelockSet`` message is still the working form a block loads, mutates
+and hands to the snapshot export; it is not what the state root commits.
 
 A lock releases two ways:
 
@@ -27,14 +31,23 @@ has a window in which the claim is the only possible spend. That window is what
 makes the primitive usable for escrow and for the settlement leg of a payment
 channel.
 """
-import hashlib
-
 from qsc.crypto.misc import address_from_pk, sha256
 from qsc.generated import qsc_pb2
 
-# Reserved 32-byte key whose state-tree leaf stores the outstanding locks.
-TIMELOCK_SET_ADDRESS = hashlib.sha256(b'QSC-TIMELOCK-SET').digest()
+# One committed leaf per outstanding lock, so an update is O(1) in the number
+# of locks. The key is a domain-separated hash of the lock id: a lock id is a
+# transaction hash, and committing it directly would let a caller aim a lock at
+# an account's tree key.
+ENTRY_VERSION = b'QSC-TIMELOCK-ENTRY-V1'
+ENTRY_KEY_DOMAIN = b'QSC-TIMELOCK-KEY-V1'
 
+# Local state-DB row prefix for the same records. Not committed (the tree leaves
+# above are), so a node can enumerate the set for its own bookkeeping and for a
+# snapshot export without the state root depending on the row layout.
+DB_PREFIX = b'timelock_'
+
+# Bulk form, used by the snapshot protocol and by tests. The state root commits
+# the per-entry leaves, not this encoding.
 SET_VALUE_VERSION = b'QSC-TIMELOCK-SET-V1'
 
 # Hard cap on outstanding locks: the whole set is one state proof per block and
@@ -69,6 +82,49 @@ def set_from_value(value: bytes) -> qsc_pb2.TimelockSet:
     if value:
         pbdata.ParseFromString(value)
     return pbdata
+
+
+def entry_key(lock_id: bytes) -> bytes:
+    """State-tree key for one lock's committed record."""
+    return sha256(ENTRY_KEY_DOMAIN + bytes(lock_id))
+
+
+def entry_db_key(lock_id: bytes) -> bytes:
+    return DB_PREFIX + bytes(lock_id)
+
+
+def entry_value(record) -> bytes:
+    """Canonical committed leaf value for one record."""
+    return ENTRY_VERSION + bytes(record.SerializeToString(deterministic=True))
+
+
+def entry_from_value(value: bytes):
+    """Parse one committed entry leaf; None when it is not an entry."""
+    value = bytes(value or b'')
+    if not value.startswith(ENTRY_VERSION):
+        return None
+    record = qsc_pb2.TimelockRecord()
+    try:
+        record.ParseFromString(value[len(ENTRY_VERSION):])
+    except Exception:
+        return None
+    return record
+
+
+def record_ids(pbdata: qsc_pb2.TimelockSet) -> set:
+    """The ids in a working set, for diffing one block's changes."""
+    return {bytes(record.timelock) for record in pbdata.records}
+
+
+def changes(pbdata: qsc_pb2.TimelockSet, previous_ids) -> tuple:
+    """``(added, removed)`` ids between the parent's set and this one.
+
+    A record's content never changes after creation, so an id that is present on
+    both sides is unchanged and needs no leaf write.
+    """
+    current = record_ids(pbdata)
+    previous = {bytes(lock) for lock in (previous_ids or ())}
+    return current - previous, previous - current
 
 
 def escrow_address(timelock: bytes) -> bytes:

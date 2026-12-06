@@ -22,8 +22,7 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
 from qsc.core.state_tree import SparseMerkleTree
 from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value, book_value
 from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value
-from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_from_value as timelock_from_value
-from qsc.core.timelock import set_value as timelock_value
+from qsc.core import timelock
 from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
                                          registry_value)
 from qsc.generated import qsc_pb2
@@ -71,7 +70,7 @@ def is_committed_account(address) -> bool:
     """True for committed spendable accounts (excludes reserved markers)."""
     return (is_committed_address(address)
             and bytes(address) not in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS,
-                                       DELEGATION_BOOK_ADDRESS, TIMELOCK_SET_ADDRESS))
+                                       DELEGATION_BOOK_ADDRESS))
 
 
 def _registry_snapshot(state) -> dict:
@@ -99,15 +98,15 @@ def _delegation_snapshot(state) -> dict:
 
 
 def _timelock_snapshot(state) -> dict:
-    """Committed timelock set and its raw bytes, or None when nothing is locked."""
-    try:
-        raw = bytes(state._db.get_raw(TIMELOCK_SET_ADDRESS))
-    except KeyError:
-        return None
-    locks = timelock_from_value(raw)
+    """Outstanding locks in their bulk form, or None when nothing is locked.
+
+    Each lock has its own committed leaf, so there is no single leaf to copy:
+    the snapshot carries the set and the importer rebuilds the leaves.
+    """
+    locks = state.get_timelock_set()
     if len(locks.records) == 0:
         return None
-    return {'raw': raw.hex(), 'value': timelock_value(locks).hex()}
+    return {'raw': timelock.set_value(locks).hex()}
 
 
 def _policy_snapshot(state) -> dict:
@@ -226,7 +225,8 @@ def export_snapshot(state, block) -> dict:
 
     locks = _timelock_snapshot(state)
     if locks is not None:
-        tree.update(address_key(TIMELOCK_SET_ADDRESS), bytes.fromhex(locks['value']))
+        for record in timelock.set_from_value(bytes.fromhex(locks['raw'])).records:
+            tree.update(timelock.entry_key(record.timelock), timelock.entry_value(record))
         snapshot['timelock_set'] = locks
 
     root = tree.root
@@ -276,12 +276,11 @@ def verify_snapshot(snapshot: dict) -> bytes:
                     bytes.fromhex(delegation['value']))
     locks = snapshot.get('timelock_set')
     if locks is not None:
-        lock_set = timelock_from_value(bytes.fromhex(locks['raw']))
+        lock_set = timelock.set_from_value(bytes.fromhex(locks['raw']))
         if len(lock_set.records) == 0:
             raise ValueError('empty timelock set in snapshot')
-        if timelock_value(lock_set).hex() != locks['value']:
-            raise ValueError('timelock set value mismatch')
-        tree.update(address_key(TIMELOCK_SET_ADDRESS), bytes.fromhex(locks['value']))
+        for record in lock_set.records:
+            tree.update(timelock.entry_key(record.timelock), timelock.entry_value(record))
     root = tree.root
     if root != bytes.fromhex(snapshot['state_root']):
         raise ValueError('snapshot state root mismatch')
@@ -305,7 +304,7 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
         state._db.put_raw(DELEGATION_BOOK_ADDRESS, bytes.fromhex(delegation['raw']), batch)
     locks = snapshot.get('timelock_set')
     if locks is not None:
-        state._db.put_raw(TIMELOCK_SET_ADDRESS, bytes.fromhex(locks['raw']), batch)
+        state.put_timelock_set(timelock.set_from_value(bytes.fromhex(locks['raw'])), batch)
     state._db.put_raw(b'total_coin_supply',
                       int(snapshot['total_coin_supply']).to_bytes(8, 'big', signed=False),
                       batch)
@@ -396,10 +395,7 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
             'value': book_value(book).hex(),
         }
     if timelock_raw:
-        lock_set = timelock_from_value(timelock_raw)
-        snapshot['timelock_set'] = {
-            'raw': timelock_raw.hex(),
-            'value': timelock_value(lock_set).hex(),
-        }
+        lock_set = timelock.set_from_value(timelock_raw)
+        snapshot['timelock_set'] = {'raw': timelock.set_value(lock_set).hex()}
     verify_snapshot(snapshot)
     return snapshot
