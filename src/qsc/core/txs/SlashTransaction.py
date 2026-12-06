@@ -1,12 +1,12 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-from qsc.core import chainid, pos
+from qsc.core import chainid, delegation, pos
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.finality import verify_vote_signature
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import mark_slashed
+from qsc.core.validator_registry import is_slashed, mark_slashed
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk, sha256
 from qsc.generated import qsc_pb2, qsclegacy_pb2
@@ -57,6 +57,13 @@ class SlashTransaction(Transaction):
         if int(slash.evidence_kind):
             data += (int(slash.evidence_kind).to_bytes(4, 'big') +
                      slash.header_a + slash.header_b)
+        # Existing evidence hashes stay fixed: this is appended only when the
+        # offence actually dropped delegations, which never happened before
+        # delegation existed.
+        if len(slash.dropped_delegations):
+            for entry in slash.dropped_delegations:
+                data += (bytes(entry.delegator) + bytes(entry.validator) +
+                         int(entry.amount).to_bytes(8, 'big'))
         return data
 
     def generate_txhash(self, chain_id=None):
@@ -249,6 +256,23 @@ class SlashTransaction(Transaction):
             return False
         if self.fee > staked + unbonding:
             return False
+        # A key can only be slashed once. Requiring it makes the revert exact:
+        # the flag it clears can only have been clear before this transaction.
+        if is_slashed(state_container.validator_registry, self.addr_from):
+            logger.warning('[SlashTransaction] key is already slashed')
+            return False
+        # The delegations the burn will drop must be stated, so a revert can put
+        # them back without relying on container memory a revert does not have.
+        expected = b''.join(bytes(entry.delegator) + bytes(entry.validator) +
+                            int(entry.amount).to_bytes(8, 'big')
+                            for entry in delegation.delegators_of_records(
+                                state_container.delegation_book, self.addr_from))
+        carried = b''.join(bytes(entry.delegator) + bytes(entry.validator) +
+                           int(entry.amount).to_bytes(8, 'big')
+                           for entry in self._data.slash.dropped_delegations)
+        if carried != expected:
+            logger.warning('[SlashTransaction] carried delegations do not match the book')
+            return False
         return True
 
     def apply(self, state, state_container) -> bool:
@@ -260,25 +284,12 @@ class SlashTransaction(Transaction):
         # Tombstone the key. Burning the stake alone left the registry entry in
         # place, so the same key could stake again and rejoin the proposer set;
         # the offence now follows the key for the life of the chain.
-        was_slashed = mark_slashed(state_container.validator_registry, self.addr_from)
-        recorded = getattr(state_container, 'slashed_registry_entries', None)
-        if not isinstance(recorded, list):
-            recorded = []
-        state_container.slashed_registry_entries = (
-            recorded + ([(bytes(self.addr_from),)] if was_slashed else []))
+        mark_slashed(state_container.validator_registry, self.addr_from)
         # The burned stake may have been delegated to other validators. Those
         # entries now point at coin that does not exist, so they are dropped:
         # otherwise the backed validators would keep weight the chain can no
-        # longer pay for. The whole book is snapshotted so the revert restores
-        # the exact committed bytes, not just the same entries in another order.
-        from qsc.core import delegation
-        from qsc.generated import qsc_pb2
-        snapshot = qsc_pb2.DelegationBook()
-        snapshot.CopyFrom(state_container.delegation_book)
-        snapshots = getattr(state_container, 'slash_delegation_snapshots', None)
-        if not isinstance(snapshots, list):
-            snapshots = []
-        state_container.slash_delegation_snapshots = snapshots + [snapshot]
+        # longer pay for. The transaction carries what it drops, so the revert
+        # restores it from the transaction rather than from container memory.
         delegation.drop_delegator(state_container.delegation_book, self.addr_from)
         self._adjust_supply(state, state_container, -burned)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
@@ -289,20 +300,17 @@ class SlashTransaction(Transaction):
         address_state.update_staked_balance(self._data.slash.staked_amount)
         address_state.update_unbonding_balance(self._data.slash.unbonding_amount)
         address_state.set_unbonding_height(self._data.slash.unbonding_height)
-        slashed = getattr(state_container, 'slashed_registry_entries', None)
-        if not isinstance(slashed, list):
-            slashed = []
-        if slashed and slashed[-1][0] == bytes(self.addr_from):
-            from qsc.core.validator_registry import find_by_address
-            entry = find_by_address(state_container.validator_registry, self.addr_from)
-            if entry is not None:
-                entry.slashed = False
-            slashed.pop()
-            state_container.slashed_registry_entries = slashed
-        snapshots = getattr(state_container, 'slash_delegation_snapshots', None)
-        if isinstance(snapshots, list) and snapshots:
-            state_container.delegation_book.CopyFrom(snapshots.pop())
-            state_container.slash_delegation_snapshots = snapshots
+        # Validation required the entry to be un-slashed, so clearing the flag
+        # restores exactly what this transaction set.
+        from qsc.core.validator_registry import find_by_address
+        entry = find_by_address(state_container.validator_registry, self.addr_from)
+        if entry is not None:
+            entry.slashed = False
+        for dropped in self._data.slash.dropped_delegations:
+            if not delegation.add(state_container.delegation_book, bytes(dropped.delegator),
+                                  bytes(dropped.validator), int(dropped.amount)):
+                logger.warning('[SlashTransaction] cannot restore a dropped delegation')
+                return False
         self._adjust_supply(state, state_container,
                             int(self._data.slash.staked_amount) +
                             int(self._data.slash.unbonding_amount))

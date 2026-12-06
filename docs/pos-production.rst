@@ -245,6 +245,46 @@ and ``delegated_out`` (stake this account has delegated). There is no
 ``qscctl`` command for either transaction yet; they must be built from the
 Python API like the exit transaction.
 
+Timelocked payments
+-------------------
+
+A payment can be locked until a height, and optionally until a secret is
+revealed. Three transactions make up the primitive and all are accepted from
+``pos.TIMELOCK_ACTIVATION_HEIGHT`` (90 000):
+
+* ``CreateTimelock`` moves ``amount`` from the sender's balance into an escrow
+  account and records the conditions. The lock must open **after** the block
+  that creates it; a lock that could be released immediately is just a transfer
+  with extra steps.
+* ``ClaimTimelock`` is signed by the beneficiary and settles from
+  ``unlock_height`` up to, but not including, ``refund_height``. If the lock was
+  created with ``secret_hash``, the preimage must be supplied: this is the
+  conditional half, and with a time bound it is the settlement leg a payment
+  channel needs.
+* ``RefundTimelock`` is signed by the sender and returns the coin from
+  ``refund_height``. ``refund_height`` must be strictly after ``unlock_height``,
+  so the beneficiary always has a window in which the claim is the only possible
+  spend.
+
+The escrow address is derived from the lock id through the normal address
+syntax (a 64-byte account address). That matters twice: the balance is committed
+under a normal account, so the escrow coin is part of the state root, and no key
+pair is published for it, so no signature can move the coin -- only the claim
+and refund rules can. Because the coin sits in an account balance, the supply
+accounting and the account encoding are unchanged.
+
+The lock set is committed under a reserved leaf, like the registry and the
+delegation book, and its entries are committed in **sorted order**, so the leaf
+does not depend on the order locks were created in or on where a revert restores
+one. Claim and refund transactions carry the record they settle, which is what
+makes them exactly revertible: the revert puts the same bytes back without a
+state snapshot. The set holds at most ``timelock.MAX_TIMELOCKS`` (1024)
+outstanding locks.
+
+Limits: the beneficiary of a lock must sign the claim, so a third party cannot
+settle early or late on their behalf, and a lock cannot be partially claimed.
+There is no ``qscctl`` command for any of the three transactions yet.
+
 Checklist
 ---------
 
@@ -259,6 +299,8 @@ Checklist
   the validator's own bond, not delegated principal.
 * A monitoring job alerts on ``missed_proposals`` and submits a
   ``PenalizeLiveness`` transaction, since no charge is automatic.
+* An escrow over a timelock has a ``refund_height`` late enough that the
+  beneficiary can actually claim inside the window.
 * Slashing evidence is broadcast and included in blocks.
 * Finality and fork-choice vectors pass on x86-64 and ARM64.
 

@@ -741,6 +741,7 @@ message GetStateSnapshotResp {
     bytes validator_registry = 8;  // raw on-chain validator registry (first page only)
     bytes policy = 9;              // raw committed policy leaf (first page only)
     bytes delegation_book = 10;    // raw committed delegation book (first page only)
+    bytes timelock_set = 11;       // raw committed timelock set (first page only)
 }
 
 message GetBalanceReq {
@@ -1099,6 +1100,9 @@ message Transaction {
         Delegate delegate = 26;
         Undelegate undelegate = 27;
         PenalizeLiveness penalize_liveness = 28;
+        CreateTimelock create_timelock = 29;
+        ClaimTimelock claim_timelock = 30;
+        RefundTimelock refund_timelock = 31;
     }
 
     //////////
@@ -1260,6 +1264,9 @@ message Transaction {
         // Serialized BlockHeader evidence for kind 1; empty for vote evidence.
         bytes header_a = 12;
         bytes header_b = 13;
+        // Delegations the offender had made, which the burn removes from the
+        // book. Carried so a revert can put them back without a snapshot.
+        repeated DelegationEntry dropped_delegations = 14;
     }
 
     message RegisterValidator {
@@ -1299,6 +1306,35 @@ message Transaction {
     // block's own parent before accepting it. ``previous_height`` is the
     // registry's cooldown value the transaction expects: it binds the charge to
     // the state it was built against and makes the revert exact.
+    // Locks a payment until a height, and optionally until a secret is
+    // revealed. The coin moves to a deterministic escrow account that no key
+    // controls, so the sender cannot spend it twice and nobody can take it out
+    // except through the rules below.
+    message CreateTimelock {
+        bytes beneficiary = 1;
+        uint64 amount = 2;
+        uint64 unlock_height = 3;
+        uint64 refund_height = 4;
+        bytes secret_hash = 5;   // empty: a pure time lock
+    }
+
+    // The beneficiary takes the escrowed coin at or after ``unlock_height``.
+    // ``secret`` is required only when the lock was created with a hash.
+    message ClaimTimelock {
+        bytes timelock = 1;      // creating transaction hash
+        bytes secret = 2;
+        // The record being settled, exactly as committed. Carrying it makes the
+        // settlement revertible: the set entry is removed on apply and restored
+        // from these bytes on revert, without a state snapshot.
+        TimelockRecord record = 3;
+    }
+
+    // The sender takes the escrowed coin back at or after ``refund_height``.
+    message RefundTimelock {
+        bytes timelock = 1;
+        TimelockRecord record = 2;
+    }
+
     message PenalizeLiveness {
         bytes validator = 1;
         uint64 missed = 2;
@@ -1445,6 +1481,27 @@ message DelegationEntry {
 // recompute the validator weights and the reward split from a historical root.
 message DelegationBook {
     repeated DelegationEntry entries = 1;
+}
+
+// One locked payment. The amount is held by ``escrow`` -- an address derived
+// from the lock id, which no key controls -- so the coin sits in a normal
+// account balance and the supply accounting is unchanged.
+message TimelockRecord {
+    bytes timelock = 1;        // creating transaction hash
+    bytes sender = 2;
+    bytes beneficiary = 3;
+    bytes escrow = 4;
+    uint64 amount = 5;
+    uint64 unlock_height = 6;
+    uint64 refund_height = 7;
+    bytes secret_hash = 8;
+}
+
+// Committed under a reserved state-tree leaf (see core/timelock.py). A lock is
+// appended when it is created and removed when it is claimed or refunded, so
+// every historical root says which escrows were still outstanding.
+message TimelockSet {
+    repeated TimelockRecord records = 1;
 }
 
 message ValidatorRegistry {

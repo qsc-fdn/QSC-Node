@@ -1,0 +1,149 @@
+# coding=utf-8
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core import pos, timelock
+from qsc.core.misc import logger
+from qsc.core.txs.Transaction import Transaction
+from qsc.generated import qsclegacy_pb2
+
+CLAIM_TIMELOCK_DOMAIN = b'QSC-CLAIM-TIMELOCK-V1'
+
+
+class ClaimTimelockTransaction(Transaction):
+    """Beneficiary releases a lock at or after its unlock height.
+
+    The claim is signed by the beneficiary, so a third party cannot force the
+    settlement earlier or later than the beneficiary wants; the height rule
+    bounds when it is possible at all.
+    """
+
+    legacy_type = qsclegacy_pb2.LegacyMessage.FINALITY
+
+    def __init__(self, protobuf_transaction=None):
+        super(ClaimTimelockTransaction, self).__init__(protobuf_transaction)
+
+    @property
+    def max_size_limit(self):
+        return self._max_size_limit(10362)
+
+    @property
+    def timelock_id(self):
+        return bytes(self._data.claim_timelock.timelock)
+
+    @property
+    def secret(self):
+        return bytes(self._data.claim_timelock.secret)
+
+    @property
+    def record(self):
+        return self._data.claim_timelock.record
+
+    def get_data_bytes(self, chain_id=None):
+        return (CLAIM_TIMELOCK_DOMAIN + self._signing_chain_id(chain_id) +
+                self.master_addr + self.timelock_id + self.secret +
+                bytes(self.record.SerializeToString(deterministic=True)) +
+                self.fee.to_bytes(8, 'big'))
+
+    def _payload_hash(self, chain_id=None):
+        from qsc.crypto.misc import sha256
+        return sha256(self.get_data_bytes(chain_id))
+
+    @staticmethod
+    def create(xmss_pk, timelock_id, record, secret: bytes = b'', fee: int = 0,
+               master_addr: bytes = None):
+        transaction = ClaimTimelockTransaction()
+        if master_addr:
+            transaction._data.master_addr = bytes(master_addr)
+        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.claim_timelock.timelock = bytes(timelock_id)
+        transaction._data.claim_timelock.secret = bytes(secret or b'')
+        transaction._data.claim_timelock.record.CopyFrom(record)
+        transaction._data.fee = int(fee)
+        transaction.validate_or_raise(verify_signature=False)
+        return transaction
+
+    def set_affected_address(self, addresses_set: set):
+        super(ClaimTimelockTransaction, self).set_affected_address(addresses_set)
+        # The escrow balance is moved to the beneficiary, so it must be loaded.
+        if self.record.escrow:
+            addresses_set.add(bytes(self.record.escrow))
+
+    def _validate_custom(self):
+        if not self.validate_size():
+            return False
+        if len(self.timelock_id) != 32:
+            logger.warning('[ClaimTimelockTransaction] malformed lock id')
+            return False
+        if self.fee < 0:
+            logger.warning('[ClaimTimelockTransaction] negative fee')
+            return False
+        if bytes(self.record.timelock) != self.timelock_id or int(self.record.amount) <= 0:
+            logger.warning('[ClaimTimelockTransaction] carried record is incomplete')
+            return False
+        return True
+
+    def _validate_extended(self, state_container):
+        if state_container.block_number < pos.TIMELOCK_ACTIVATION_HEIGHT:
+            logger.warning('[ClaimTimelockTransaction] timelocks not activated')
+            return False
+        record = timelock.find(state_container.timelock_set, self.timelock_id)
+        if record is None:
+            logger.warning('[ClaimTimelockTransaction] lock does not exist')
+            return False
+        if record.SerializeToString(deterministic=True) != \
+                self.record.SerializeToString(deterministic=True):
+            # The claim must state the lock it is settling, so a revert can put
+            # back exactly what it removed.
+            logger.warning('[ClaimTimelockTransaction] carried record does not match the lock')
+            return False
+        if bytes(self.addr_from) != bytes(record.beneficiary):
+            logger.warning('[ClaimTimelockTransaction] only the beneficiary may claim')
+            return False
+        if state_container.block_number < int(record.unlock_height):
+            logger.warning('[ClaimTimelockTransaction] lock is not unlocked yet')
+            return False
+        if state_container.block_number >= int(record.refund_height):
+            # The sender's refund window has opened; the claim is no longer the
+            # only possible spend, so it is refused rather than raced.
+            logger.warning('[ClaimTimelockTransaction] the refund window has opened')
+            return False
+        if record.secret_hash and timelock.secret_hash(self.secret) != bytes(record.secret_hash):
+            logger.warning('[ClaimTimelockTransaction] wrong or missing secret')
+            return False
+        address_state = state_container.addresses_state[self.addr_from]
+        if address_state.balance < self.fee:
+            logger.warning('[ClaimTimelockTransaction] insufficient balance for fee')
+            return False
+        escrow_state = state_container.addresses_state[bytes(record.escrow)]
+        if escrow_state.balance != int(record.amount):
+            # The escrow account has no key, so this can only be a state bug or a
+            # corrupted set; either way the claim must not proceed on a guess.
+            logger.warning('[ClaimTimelockTransaction] escrow balance does not match the lock')
+            return False
+        return True
+
+    def apply(self, state, state_container) -> bool:
+        record = self.record
+        address_state = state_container.addresses_state[self.addr_from]
+        escrow_state = state_container.addresses_state[bytes(record.escrow)]
+        address_state.update_balance(state_container, self.fee, subtract=True)
+        escrow_state.update_balance(state_container, int(record.amount), subtract=True)
+        address_state.update_balance(state_container, int(record.amount))
+        if not timelock.remove(state_container.timelock_set, self.timelock_id):
+            logger.warning('[ClaimTimelockTransaction] failed to settle the lock')
+            return False
+        state_container.paginated_tx_hash.insert(address_state, self.txhash)
+        return self._apply_state_changes_for_PK(state_container)
+
+    def revert(self, state, state_container) -> bool:
+        record = self.record
+        address_state = state_container.addresses_state[self.addr_from]
+        escrow_state = state_container.addresses_state[bytes(record.escrow)]
+        address_state.update_balance(state_container, int(record.amount), subtract=True)
+        escrow_state.update_balance(state_container, int(record.amount))
+        address_state.update_balance(state_container, self.fee)
+        if not timelock.restore(state_container.timelock_set, record):
+            logger.warning('[ClaimTimelockTransaction] failed to restore the lock')
+            return False
+        state_container.paginated_tx_hash.remove(address_state, self.txhash)
+        return self._revert_state_changes_for_PK(state_container)

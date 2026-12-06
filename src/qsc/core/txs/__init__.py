@@ -17,6 +17,9 @@ TYPENAME_MAP = {
     'delegate': 'DelegateTransaction',
     'undelegate': 'UndelegateTransaction',
     'penalize_liveness': 'PenalizeLivenessTransaction',
+    'create_timelock': 'CreateTimelockTransaction',
+    'claim_timelock': 'ClaimTimelockTransaction',
+    'refund_timelock': 'RefundTimelockTransaction',
     'policy_update': 'PolicyUpdateTransaction',
 
     'multi_sig_create': 'MultiSigCreate',
@@ -41,6 +44,9 @@ TYPENAME_PACKAGE = {
     'delegate': 'qsc.core.txs',
     'undelegate': 'qsc.core.txs',
     'penalize_liveness': 'qsc.core.txs',
+    'create_timelock': 'qsc.core.txs',
+    'claim_timelock': 'qsc.core.txs',
+    'refund_timelock': 'qsc.core.txs',
     'policy_update': 'qsc.core.txs',
 
     'multi_sig_create': 'qsc.core.txs.multisig',

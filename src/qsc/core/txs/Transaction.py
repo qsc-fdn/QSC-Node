@@ -42,6 +42,9 @@ CODEMAP = {
     'delegate': 18,
     'undelegate': 19,
     'penalize_liveness': 20,
+    'create_timelock': 21,
+    'claim_timelock': 22,
+    'refund_timelock': 23,
 }
 
 

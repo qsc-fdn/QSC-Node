@@ -6,6 +6,7 @@ from qsc.core.PaginatedData import PaginatedData
 from qsc.core.PaginatedBitfield import PaginatedBitfield
 from qsc.core.misc import db, logger
 from qsc.core.policy import POLICY_ADDRESS, policy_from_value
+from qsc.core.timelock import TIMELOCK_SET_ADDRESS, set_from_value as timelock_set_from_value
 from qsc.core.policy import empty_record as policy_record_empty
 from qsc.core.policy import value_at as policy_value_at
 from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_from_value
@@ -67,6 +68,7 @@ class StateContainer:
 
         self.validator_registry = self._load_validator_registry(my_db)
         self.delegation_book = self._load_delegation_book(my_db)
+        self.timelock_set = self._load_timelock_set(my_db)
 
         # Governance policy (design §3). The record is read from the committed
         # leaf; an absent record means the compiled defaults are in force.
@@ -93,6 +95,14 @@ class StateContainer:
 
     def policy_value_at(self, namespace: str, key: str, height: int, default: bytes = None):
         return policy_value_at(self.policy_record, namespace, key, height, default)
+
+    def _load_timelock_set(self, my_db) -> qsc_pb2.TimelockSet:
+        try:
+            return timelock_set_from_value(bytes(my_db.get_raw(TIMELOCK_SET_ADDRESS)))
+        except KeyError:
+            return qsc_pb2.TimelockSet()
+        except Exception:
+            return qsc_pb2.TimelockSet()
 
     def _load_delegation_book(self, my_db) -> qsc_pb2.DelegationBook:
         try:
