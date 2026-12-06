@@ -193,13 +193,18 @@ class TestMultiSigVoteExpiry(MultiSigExpiryTestCase):
         self.state.write_batch(batch)
         return spends
 
-    def make_vote(self, spend, fee=1):
+    def make_vote(self, spend, fee=1, nonce=None):
         tx = MultiSigVote.create(shared_key=spend.txhash,
                                  unvote=False,
                                  fee=fee,
                                  xmss_pk=self.alice.pk)
-        # Before signing: the nonce is committed by the signature.
-        tx.pbdata.nonce = self.chain_manager.get_optimized_address_state(self.alice.address).nonce + 1
+        # Before signing: the nonce is committed by the signature. Two votes in
+        # the pool need distinct nonces: the second one could never be mined
+        # while the first is still there, so the pool treats it as a
+        # replacement.
+        if nonce is None:
+            nonce = self.chain_manager.get_optimized_address_state(self.alice.address).nonce + 1
+        tx.pbdata.nonce = nonce
         tx.sign(self.alice)
         return tx
 
@@ -219,7 +224,7 @@ class TestMultiSigVoteExpiry(MultiSigExpiryTestCase):
 
     def test_miner_removes_expired_vote_and_executes_vote_at_expiry(self):
         expired_spend, valid_spend = self.confirm_spends([self.tip, self.tip + 1])
-        expired = self.make_vote(expired_spend, fee=5)
+        expired = self.make_vote(expired_spend, fee=5, nonce=2)
         valid = self.make_vote(valid_spend)
         self.assertTrue(self.pool.add_tx_to_pool(expired, self.tip))
         self.assertTrue(self.pool.add_tx_to_pool(valid, self.tip))
@@ -256,7 +261,7 @@ class TestMultiSigVoteExpiry(MultiSigExpiryTestCase):
 
     def test_stale_cleanup_validates_next_block_and_records_current_tip(self):
         expired_spend, valid_spend = self.confirm_spends([self.tip + 3, self.tip + 4])
-        expired = self.make_vote(expired_spend, fee=5)
+        expired = self.make_vote(expired_spend, fee=5, nonce=2)
         valid = self.make_vote(valid_spend)
         for tx in (expired, valid):
             self.assertTrue(self.chain_manager.validate_all(tx, check_nonce=False))
