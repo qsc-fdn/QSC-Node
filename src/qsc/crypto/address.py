@@ -4,7 +4,7 @@
 """
 QRL 2.0 address format: a 64-byte Keccak-512 hash.
 
-    address = Keccak-512("QRL-ADDR-v1" || public_key)[-64:]
+    address = Keccak-512("QSC-ADDR-v1" || public_key)[-64:]
 
 The address carries no descriptor or in-band checksum (SLH-DSA is stateless, so
 there is no tree height/signature scheme to encode). The string form is ``Q``
@@ -15,7 +15,7 @@ import hashlib
 
 from Crypto.Hash import keccak
 
-ADDRESS_DOMAIN = b'QRL-ADDR-v1'
+ADDRESS_DOMAIN = b'QSC-ADDR-v1'
 ADDRESS_LENGTH = 64
 ADDRESS_PREFIX = 'Q'
 

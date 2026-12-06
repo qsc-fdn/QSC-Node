@@ -873,7 +873,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "q/HI3qqP+oA/HCjPODVz1TQDrK/sCmYez2fUrC+/3eY=" # NOTE: needs change if genesis.pb changed!
+base64_string = "1YuH1c6gIvEvRQbS182Z91Y0Z7VMrsnEUFU2RPcya+8=" # NOTE: needs change if genesis.pb changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string

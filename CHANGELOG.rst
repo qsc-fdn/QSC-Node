@@ -10,6 +10,19 @@ Dynamic fee market.
 Changed
 -------
 
+- The account address is derived under this chain's own domain tag. The
+  preimage moves from ``Keccak-512("QRL-ADDR-v1" || pk)[-64:]`` to
+  ``Keccak-512("QSC-ADDR-v1" || pk)[-64:]``, so a key that hashed to one address
+  on QRL no longer does here and the two chains cannot share an address space.
+  Nothing else about the format changes: still one bare 64-byte hash with no
+  descriptor, no version byte and no in-band checksum, and still scheme-free —
+  the tag is a namespace, not a security parameter. Every derived address moves,
+  so regenerating the genesis is mandatory rather than optional: the fixture,
+  the pinned ``base64_string`` and the packaged ``genesis.pb`` are rebuilt in
+  the same commit with the same premine keys, so the same ten founders and the
+  treasury hold the same allocation at new addresses. Anything that stored a
+  literal address derived under the old tag — an allocation file, a published
+  QR code, a saved contact — has to be re-derived from its public key.
 - The minimum bond drops from 10,000 to 1,000 QSC. ``pos.MIN_STAKE`` is also
   ``REGISTRATION_BOND``, so the same number is both the proposal threshold and
   the price of a registry slot: a full 1,024-entry registry now locks 1.024M QSC

@@ -93,7 +93,7 @@ State leaves
 Accounts and reserved records share one sparse Merkle tree. Leaves are addressed
 by ``address_key(key)``, a 32-byte tree key over either kind of key:
 
-* accounts — a 64-byte address, ``Keccak-512("QRL-ADDR-v1" ‖ public key)[-64:]``,
+* accounts — a 64-byte address, ``Keccak-512("QSC-ADDR-v1" ‖ public key)[-64:]``,
   committed as a ``QSC-ACCOUNT-V3`` value;
 * validator registry, delegation book, policy — one reserved key each, holding
   one protobuf record;

@@ -174,7 +174,7 @@ public-key length (SLH-DSA 64 B; ML-DSA 1,312/1,952/2,592 B; XMSS/XMSS^MT
 * ``qsc.crypto.slhdsa`` is the scheme registry (``SCHEMES``, ``SIGNATURE_TYPES``,
   ``scheme_from_public_key``) and provides a wallet-shaped ``KeyPair`` for all
   four schemes. ``qsc.crypto.address`` implements the QRL 2.0 64-byte address
-  (``Keccak-512("QRL-ADDR-v1" || pk)[-64:]``) and its QIP-55 string form.
+  (``Keccak-512("QSC-ADDR-v1" || pk)[-64:]``) and its QIP-55 string form.
 * Transactions with a stateless public key have ``ots_key is None``; OTS
   validation, reservation and the reserved-key sweep apply only to
   XMSS / XMSS^MT.
