@@ -62,7 +62,19 @@ LIVE_SET_ACTIVATION_HEIGHT = 0
 # round's own signer signed it; the ordering between two blocks at the same
 # height is left to fork choice (attestations), not to validity. The point is
 # only that a missing proposer no longer halts the chain.
-MAX_PROPOSAL_ROUND = 8
+#
+# The bound is finite on purpose: an uncapped round would let any bonded
+# validator pick a round far in the future and sign a block for a height that is
+# not its turn, so a header's round has to stop somewhere. That same bound is
+# what limits the fallback, though: once a height is overdue by more rounds than
+# the cap, the round (and with it the proposer) stops moving, so a height whose
+# capped proposer is offline can never be produced. Pinning one takes every drawn
+# round landing on that validator, so the cap has to be wide enough that the draw
+# is effectively certain to find a live one: at 64 rounds a three-validator set
+# pins a height with probability (1/3)**65, where the eight rounds this replaced
+# needed a single unlucky height to halt the chain. At this chain's 60s interval
+# the horizon is a full hour of silence.
+MAX_PROPOSAL_ROUND = 64
 
 # Validator exit. A registered validator signs a deregistration transaction and
 # leaves the proposer and finality sets ``EXIT_DELAY_BLOCKS`` later. The delay is
