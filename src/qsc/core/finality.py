@@ -584,8 +584,18 @@ class FinalityManager:
             self._seen_votes.popitem(last=False)
         if height > self._chain_manager.height + FINALITY_VOTE_WINDOW:
             return False
-        if height <= self._chain_manager.finalized_height():
+        finalized_height = int(self._chain_manager.finalized_height())
+        if height < finalized_height:
             return False
+        if height == finalized_height:
+            # A vote for the finalized tip cannot change finality, but it is
+            # still evidence the next proposer needs: the certificate for the
+            # tip rides in the child's header. Dropping it is what leaves a
+            # restarted proposer holding only its own vote and wedged one short
+            # of quorum. Only the finalized hash is accepted here.
+            finalized_block = self._chain_manager.get_block_by_number(finalized_height)
+            if finalized_block is None or bytes(finalized_block.headerhash) != headerhash:
+                return False
         if vote.key_id in self._equivocated:
             return False
         if not verify_vote(vote, keyring, policy_record=self._policy_at(max(0, height - 1))):
@@ -720,6 +730,11 @@ class FinalityManager:
         self._votes.setdefault((height, headerhash), set()).add(key_id)
         self._last_voted = (height, headerhash)
         self._last_voted_height = height
+        # Peers rebroadcast the vote they last signed when a connection opens.
+        # A node restored from disk has just re-signed its tip, so it must be
+        # able to answer the same way or a restart leaves every peer one vote
+        # short of the certificate they need to build on that tip.
+        self._last_vote_message = vote
         return True
 
     def rebroadcastable_vote(self):
@@ -733,19 +748,20 @@ class FinalityManager:
         return self._last_vote_message
 
     def _prune_vote_history(self):
-        # Keep first votes for everything above the finalized height: pruning
+        # Keep first votes for everything from the finalized height up: pruning
         # inside the un-finalized window destroys the evidence needed to punish
-        # an equivocation that was only seen once.
+        # an equivocation that was only seen once, and pruning the finalized
+        # height itself drops the votes the child's certificate is built from.
         cutoff = int(self._chain_manager.finalized_height())
         for key in list(self._first_vote):
-            if key[0] <= cutoff:
+            if key[0] < cutoff:
                 self._first_vote.pop(key, None)
                 self._first_vote_obj.pop(key, None)
         for key in list(self._votes):
-            if key[0] <= cutoff:
+            if key[0] < cutoff:
                 self._votes.pop(key, None)
         for key in list(self._seen_votes):
-            if key[0] <= cutoff:
+            if key[0] < cutoff:
                 self._seen_votes.pop(key, None)
         # A stalled finality must not turn the equivocation record into an
         # unbounded memory leak; drop the oldest entries beyond the cap.
