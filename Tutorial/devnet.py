@@ -192,7 +192,7 @@ def _write_config(directory, key_path, keyring_path, block_interval, base_port):
         'finality_key_file': key_path,
         'finality_keyring_file': keyring_path,
 
-        'state_root_retention_blocks': 200,
+                'state_root_retention_blocks': 200,
         'state_prune_interval_blocks': 100,
         'prune_state_history_on_load': True,
     }
@@ -370,6 +370,7 @@ def address_state(address_hex, rpc=DEFAULT_RPC):
             'balance_shor': int(state.balance),
             'staked_qsc': int(state.staked_balance) / SHOR,
             'unbonding_qsc': int(state.unbonding_balance) / SHOR,
+            'unbonding_height': int(state.unbonding_height),
             'nonce': int(state.nonce),
             'pending_reward_qsc': int(info.pending_reward) / SHOR,
             'pending_reward_shor': int(info.pending_reward),
@@ -477,6 +478,34 @@ def delegate(directory, key_path, validator_hex, amount_qsc, fee_qsc=0.0,
     return _push(tx, rpc)
 
 
+def undelegate(directory, key_path, validator_hex, amount_qsc, fee_qsc=0.0,
+               rpc=DEFAULT_RPC):
+    """Take delegated stake back: it enters the unbonding queue, then withdraw."""
+    from qsc.core.txs.UndelegateTransaction import UndelegateTransaction
+    prepare_signing(directory)
+    key = load_key(key_path)
+    tx = UndelegateTransaction.create(xmss_pk=key.pk,
+                                      validator=addr_bytes(validator_hex),
+                                      amount=int(round(amount_qsc * SHOR)),
+                                      fee=int(round(fee_qsc * SHOR)))
+    tx._data.nonce = _next_nonce(key.address, rpc)
+    tx.sign(key)
+    return _push(tx, rpc)
+
+
+def withdraw_stake(directory, key_path, amount_qsc, fee_qsc=0.0, rpc=DEFAULT_RPC):
+    """Move matured unbonding stake into the spendable balance."""
+    from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
+    prepare_signing(directory)
+    key = load_key(key_path)
+    tx = WithdrawStakeTransaction.create(xmss_pk=key.pk,
+                                         amount=int(round(amount_qsc * SHOR)),
+                                         fee=int(round(fee_qsc * SHOR)))
+    tx._data.nonce = _next_nonce(key.address, rpc)
+    tx.sign(key)
+    return _push(tx, rpc)
+
+
 def cmd_send(args):
     code, detail = send(args.dir, args.key, args.to, args.amount,
                         fee_qsc=args.fee, rpc=rpc_for(args))
@@ -496,6 +525,22 @@ def cmd_delegate(args):
     validator = args.validator or meta['address']
     code, detail = delegate(args.dir, args.key, validator, args.amount,
                             fee_qsc=args.fee, rpc=rpc_for(args))
+    print('push: %s (%s)' % (code, detail))
+    return 0 if code in OK_CODES else 1
+
+
+def cmd_undelegate(args):
+    meta = read_meta(os.path.abspath(os.path.expanduser(args.dir)))
+    validator = args.validator or meta['address']
+    code, detail = undelegate(args.dir, args.key, validator, args.amount,
+                              fee_qsc=args.fee, rpc=rpc_for(args))
+    print('push: %s (%s)' % (code, detail))
+    return 0 if code in OK_CODES else 1
+
+
+def cmd_withdraw_stake(args):
+    code, detail = withdraw_stake(args.dir, args.key, args.amount,
+                                  fee_qsc=args.fee, rpc=rpc_for(args))
     print('push: %s (%s)' % (code, detail))
     return 0 if code in OK_CODES else 1
 
@@ -569,6 +614,25 @@ def build_parser():
     tx_delegate.add_argument('--fee', type=float, default=0.0, help='QSC')
     tx_delegate.add_argument('--rpc', default=None)
     tx_delegate.set_defaults(func=cmd_delegate)
+
+    tx_undelegate = subs.add_parser('undelegate', help='take delegated stake back')
+    tx_undelegate.add_argument('--dir', required=True)
+    tx_undelegate.add_argument('--key', required=True)
+    tx_undelegate.add_argument('--validator', default=None,
+                               help='validator address hex (default: devnet validator)')
+    tx_undelegate.add_argument('--amount', type=float, required=True, help='QSC')
+    tx_undelegate.add_argument('--fee', type=float, default=0.0, help='QSC')
+    tx_undelegate.add_argument('--rpc', default=None)
+    tx_undelegate.set_defaults(func=cmd_undelegate)
+
+    tx_withdraw = subs.add_parser('withdraw-stake',
+                                  help='move matured unbonding stake to balance')
+    tx_withdraw.add_argument('--dir', required=True)
+    tx_withdraw.add_argument('--key', required=True)
+    tx_withdraw.add_argument('--amount', type=float, required=True, help='QSC')
+    tx_withdraw.add_argument('--fee', type=float, default=0.0, help='QSC')
+    tx_withdraw.add_argument('--rpc', default=None)
+    tx_withdraw.set_defaults(func=cmd_withdraw_stake)
     return parser
 
 

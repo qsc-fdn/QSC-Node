@@ -78,6 +78,8 @@ python Tutorial/devnet.py addr     --dir /content/qsc-devnet --address <hex>
 python Tutorial/devnet.py keygen   --out /content/qsc-devnet/staker.json
 python Tutorial/devnet.py send     --dir /content/qsc-devnet --key <key> --to <addr> --amount 100
 python Tutorial/devnet.py delegate --dir /content/qsc-devnet --key <key> --amount 1000
+python Tutorial/devnet.py undelegate     --dir /content/qsc-devnet --key <key> --amount 1000
+python Tutorial/devnet.py withdraw-stake --dir /content/qsc-devnet --key <key> --amount 1000
 python Tutorial/devnet.py wallet-send --dir /content/qsc-devnet --wallet-dir <dir> --to <addr> --amount 25
 ```
 
