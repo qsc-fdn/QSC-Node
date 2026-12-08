@@ -297,17 +297,24 @@ class P2PPeerManager(P2PBaseObserver):
         source._peer_list_already_handled = True
         P2PBaseObserver._validate_message(message, qsclegacy_pb2.LegacyMessage.PL)
 
+        # Record the announced listening port before anything else can return:
+        # it is the only way a dialled peer's configured ``ip:port`` becomes
+        # recognisable in get_connected_peer_endpoints, and a node with peer
+        # discovery off (or with nothing to announce) otherwise leaves it unset
+        # and gets re-dialled by every peer on each monitor_connections tick.
+        # Each of those redundant dials cost a full PQ handshake and made the
+        # two ends keep closing each other's channels, which is how votes and
+        # block broadcasts went missing.
+        if not (0 < message.plData.public_port < 65536):
+            # Invalid port: nothing else in the message can be trusted either.
+            return
+        source.set_public_port(message.plData.public_port)
+
         if not config.user.enable_peer_discovery:
             return
 
         if not message.plData.peer_ips:
             return
-
-        # If public port is invalid, ignore rest of the data
-        if not (0 < message.plData.public_port < 65536):
-            return
-
-        source.set_public_port(message.plData.public_port)
 
         self.insert_to_last_connected_peer(source.ip_public_port, True)
 
