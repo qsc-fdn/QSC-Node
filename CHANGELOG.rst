@@ -7,6 +7,23 @@ Version 1.5.0
 
 Dynamic fee market.
 
+Added
+-----
+
+- Four runnable tutorials in ``Tutorial/``: run a node, create a wallet, mine
+  without staking, and stake to earn (delegation, un-staking and what the two
+  penalties cost). They run on a throwaway one-validator devnet built by
+  ``Tutorial/devnet.py`` - the packaged mainnet chain has three validators whose
+  signing keys are not shipped, so a fresh checkout cannot mine or stake on it -
+  and every notebook step is also a ``devnet.py`` subcommand for shell use. The
+  helper signs transactions against the devnet's own genesis because the shipped
+  CLI derives its signing chain ID from the packaged mainnet genesis, which any
+  other chain rejects.
+- ``tests/tutorials`` runs each notebook end to end, in its own process and on
+  its own devnet and port, as a separate CI step. The notebooks assert the
+  numbers they print, so a change that breaks a documented step fails the
+  revision that broke it rather than a reader's Colab session.
+
 Changed
 -------
 
