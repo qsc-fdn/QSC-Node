@@ -1,7 +1,7 @@
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.core.uint256 import uint256_to_string
 
-from qsc.core import config
+from qsc.core import config, pos
 from qsc.core.misc import logger
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
@@ -135,6 +135,14 @@ class P2PChainManager(P2PBaseObserver):
 
         logger.info('>>>Rebuilt compact block from %s %s %s',
                     source.peer.full_address, block.block_number, bin2hstr(block.headerhash))
+
+        if block.block_number >= pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
+            # From the certificate activation the parent's finality certificate
+            # rides in the block body, and a compact block has no field for it:
+            # the rebuilt block could only fail validation, and scoring the peer
+            # for that banned our own validators. Ask for the full block.
+            self._request_full_block(source, compact)
+            return
 
         try:
             coinbase = CoinBase.from_pbdata(compact.coinbase)
