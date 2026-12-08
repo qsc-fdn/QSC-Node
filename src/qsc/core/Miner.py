@@ -164,6 +164,11 @@ class Miner:
                                                            tx_pool=tx_pool,
                                                            miner_address=reward_address,
                                                            proposal_round=round_number)
+                    if self._mining_block is None:
+                        # create_block already logged why (no certificate for the
+                        # parent, invalid reward address, ...). Returning keeps
+                        # the miner waiting instead of failing on a None block.
+                        return
                     if parent_block.block_number + 1 >= pos.SIGNED_ACTIVATION_HEIGHT:
                         if self._pos_key is None:
                             raise ValueError('PoS signed block requires pos_proposer_key')
