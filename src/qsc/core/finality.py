@@ -690,6 +690,38 @@ class FinalityManager:
             self._broadcast(vote)
         return vote
 
+    def confirm_loaded_tip(self, block) -> bool:
+        """Make the loaded tip certifiable by this node.
+
+        A certificate for height N is committed by the header of N+1, so the
+        node that proposes N+1 must hold a quorum of votes for N. Those votes
+        live in memory only, and ``on_vote`` drops anything at or below
+        ``finalized_height`` (it cannot change finality) -- so a restarted
+        validator would reload a finalized tip, have no votes for it, and wedge
+        the chain behind a parent nobody can extend. Re-signing the same height
+        and hash we already accepted is not equivocation; record it straight in
+        the vote set the certificate builder reads.
+        """
+        if self._key is None or block is None:
+            return False
+        height = int(block.block_number)
+        if height <= 0:
+            return False
+        if height > int(self._chain_manager.finalized_height()):
+            return self.vote_tip(block) is not None
+        headerhash = bytes(block.headerhash)
+        key_id = self._key['key_id']
+        if key_id in self._votes.get((height, headerhash), set()):
+            return True
+        vote = make_vote(key_id, self._key['algorithm'], self._key['secret_key'],
+                         height, headerhash)
+        self._first_vote.setdefault((height, key_id), headerhash)
+        self._first_vote_obj.setdefault((height, key_id), vote)
+        self._votes.setdefault((height, headerhash), set()).add(key_id)
+        self._last_voted = (height, headerhash)
+        self._last_voted_height = height
+        return True
+
     def rebroadcastable_vote(self):
         """The vote we already signed for the current tip, if any.
 

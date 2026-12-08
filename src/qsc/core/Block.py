@@ -312,6 +312,12 @@ class Block(object):
             coinbase_txn = Transaction.from_pbdata(self.transactions[0])
             coinbase_amount = coinbase_txn.amount
 
+            # Load the reward/proposer accounts before validating the coinbase:
+            # its payout/stake split may draw on an accumulated pending pool
+            # (Mode 2 auto-stake), and an empty state container would look like
+            # a zero pool and reject the promotion block.
+            if not chain_manager.update_state_container(coinbase_txn, state_container):
+                return False
             if not coinbase_txn.validate_all(state_container):
                 return False
 

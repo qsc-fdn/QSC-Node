@@ -149,8 +149,19 @@ class CoinBase(Transaction):
             logger.warning('Coinbase rewards exceed the block reward')
             return False
         proposer_credit = int(self.amount) - total_rewards
-        if int(self.proposer_payout) + int(self.proposer_stake) > proposer_credit:
+        # Payout can only spend this block's credit; stake may also claim the
+        # accumulated pending pool, which is how Mode 2 auto-stakes in full when
+        # the pool reaches MIN_STAKE. Without that second source the promotion
+        # block is rejected and the chain stops at the threshold.
+        proposer_pending = self._pending_reward(state_container, self.addr_to)
+        if int(self.proposer_payout) > proposer_credit:
             logger.warning('Coinbase proposer payout exceeds the proposer credit')
+            return False
+        if int(self.proposer_payout) + int(self.proposer_stake) > proposer_credit + proposer_pending:
+            logger.warning('Coinbase proposer payout exceeds the proposer credit '
+                           '(credit=%s pending=%s payout=%s stake=%s)',
+                           proposer_credit, proposer_pending, self.proposer_payout,
+                           self.proposer_stake)
             return False
         if int(self.proposer_payout) < 0 or int(self.proposer_stake) < 0:
             return False
@@ -158,7 +169,8 @@ class CoinBase(Transaction):
             if not OptimizedAddressState.address_is_valid(address):
                 logger.warning('Invalid coinbase reward address')
                 return False
-            if payout < 0 or stake < 0 or payout + stake > reward:
+            pending = self._pending_reward(state_container, address)
+            if payout < 0 or stake < 0 or payout > reward or payout + stake > reward + pending:
                 logger.warning('Coinbase reward payout exceeds the reward')
                 return False
 
@@ -168,6 +180,22 @@ class CoinBase(Transaction):
             return False
 
         return self._validate_custom()
+
+    @staticmethod
+    def _pending_reward(state_container, address) -> int:
+        """Accumulated Mode 2 pool for ``address`` before this coinbase applies.
+
+        A coinbase validated without a loaded state container (unit tests, or a
+        caller that only checks totals) has no pool to read; treat it as empty
+        rather than failing the block.
+        """
+        try:
+            accounts = state_container.addresses_state
+            state = accounts.get(bytes(address)) if accounts is not None else None
+        except Exception:
+            return 0
+        return int(getattr(state, 'pending_reward', 0) or 0)
+
 
     def set_affected_address(self, addresses_set: set):
         addresses_set.add(self.master_addr)

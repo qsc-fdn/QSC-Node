@@ -333,7 +333,23 @@ class QRLNode:
                         mining_address=self.mining_address)
 
         self._wire_certificate_provider()
+        self._confirm_loaded_tip()
         self._block_processor.start()
+
+    def _confirm_loaded_tip(self):
+        """Sign our own chain tip so a restart can propose on top of it.
+
+        The certificate for the tip is committed by the next block's header,
+        but votes for already-finalized heights are dropped on receipt. Without
+        this a restarted validator has a finalized tip and no certificate for
+        it, and the chain stalls until a peer hands it votes it cannot accept.
+        """
+        if self.finality_manager is None or self._chain_manager is None:
+            return
+        try:
+            self.finality_manager.confirm_loaded_tip(self._chain_manager.last_block)
+        except Exception as exc:
+            logger.warning('Could not sign the loaded chain tip: %s', exc)
 
     def start_listening(self):
         self._p2pfactory = P2PFactory(chain_manager=self._chain_manager,

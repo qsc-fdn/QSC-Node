@@ -1141,9 +1141,13 @@ class ChainManager:
 
         last_block_difficulty = int(uint256_to_string(last_block_metadata.cumulative_difficulty))
 
-        if pos_mode and self._last_block.headerhash != block.prev_headerhash:
+        # Fork choice is a chain rule, not a property of whether this node
+        # produces blocks. Gating it on ``pos_enabled`` let a follower accept a
+        # losing side block, store it and gossip it as if it were the
+        # mainchain; the branch rule has to run on every node.
+        if self._last_block.headerhash != block.prev_headerhash:
             if not self._pos_branch_should_win(block):
-                logger.debug('Ignoring PoS side block #%s (loses fork choice)',
+                logger.debug('Ignoring side block #%s (loses fork choice)',
                              block.block_number)
                 return False
 

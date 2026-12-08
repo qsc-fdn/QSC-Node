@@ -1,0 +1,111 @@
+QSC tutorials
+=============
+
+Four Colab-ready notebooks that take a new user from "no node" to "earning from
+stake", using the node in this repository.
+
+| # | Notebook | What you do | Run time |
+|---|----------|-------------|----------|
+| 1 | `1-run-a-node.ipynb` | Generate a validator key, build a chain, run a node, read blocks/certificates/finality from the API, stop and restart it | ~1 min |
+| 2 | `2-create-a-wallet.ipynb` | Create an ML-DSA wallet, back it up, restore it into a fresh wallet, receive and spend coins | ~1 min |
+| 3 | `3-mining-without-staking.ipynb` | Mine with rewards paid to an unstaked account, watch the `pending_reward` pool grow, see it auto-stake at 1,000 QSC and become spendable | ~3 min |
+| 4 | `4-stake-to-earn.ipynb` | Delegate 1,000 QSC to a validator and watch the delegation pay out | ~1 min |
+
+`devnet.py` is the helper all four notebooks use. It writes a one-validator
+chain into a directory: validator key, `genesis.yml`, finality keyring and
+`config.yml`.
+
+Why a devnet
+------------
+
+The packaged mainnet chain has exactly three registered validators
+(`validator-a`, `validator-e`, `validator-f`), each bonded with 1,000 QSC, and
+finality needs two of the three. Their signing keys are not in the repository,
+so you cannot mine or stake on mainnet from a fresh checkout. Every tutorial
+therefore runs a private chain that behaves exactly like mainnet - signed
+headers, parent quorum certificates, two thirds stake finality, two-mode
+rewards, bonded staking, delegation - with keys generated on the spot.
+
+Coins on that chain have no value and cannot be moved to mainnet.
+
+Running them
+------------
+
+**Colab.** Open the notebook (File → Open notebook → GitHub, or upload it) and
+choose *Runtime → Run all*. The first cell clones the repository and installs
+its dependencies, which takes a couple of minutes; the rest runs in seconds.
+If the repository is private, set `QSC_REPO_URL` to a clone URL that includes
+your token, or upload a checkout and start the notebook from its parent
+directory.
+
+**Locally.**
+
+```sh
+python -m pip install -r requirements.txt
+python -m pip install --no-deps -e .
+jupyter lab            # then open Tutorial/1-run-a-node.ipynb
+```
+
+The notebook cells are plain Python (no shell magics), so the same steps can be
+pasted into a Python session started from the repository root, or replaced by
+the `devnet.py` commands listed below.
+
+Environment variables
+---------------------
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `QSC_DEVNET_DIR` | `/content/qsc-devnet` | Where the devnet data and keys live |
+| `QSC_DEVNET_PORT` | `19501` | P2P port; the gRPC API uses the port 8 higher |
+| `QSC_REPO_URL` | `https://github.com/jimheapps/QSC-Node.git` | Clone URL used when no checkout is present |
+| `QSC_SKIP_INSTALL` | unset | `1` skips `pip install` in the setup cell |
+
+Ports 19501/19509 are used so that an existing node on the default
+19001/19009 (for example a local mainnet validator) is left alone. Change
+`QSC_DEVNET_PORT` if the port is taken.
+
+Command-line equivalents
+-----------------------
+
+Each notebook step is also a `devnet.py` subcommand, so the same flow can be
+scripted:
+
+```sh
+python Tutorial/devnet.py init     --dir /content/qsc-devnet --block-interval 2
+python Tutorial/devnet.py run      --dir /content/qsc-devnet --mining
+python Tutorial/devnet.py status   --dir /content/qsc-devnet
+python Tutorial/devnet.py addr     --dir /content/qsc-devnet --address <hex>
+python Tutorial/devnet.py keygen   --out /content/qsc-devnet/staker.json
+python Tutorial/devnet.py send     --dir /content/qsc-devnet --key <key> --to <addr> --amount 100
+python Tutorial/devnet.py delegate --dir /content/qsc-devnet --key <key> --amount 1000
+python Tutorial/devnet.py wallet-send --dir /content/qsc-devnet --wallet-dir <dir> --to <addr> --amount 25
+```
+
+`devnet.py` loads the devnet genesis before signing, which is why it is used for
+transactions: `qsc-cli tx_transfer` derives the signing chain ID from the
+packaged mainnet genesis and the node rejects such a signature on another chain.
+`qsc-cli wallet_gen`, `wallet_ls`, `wallet_secret` and `wallet_recover` are used
+as-is; they do not depend on a chain.
+
+Troubleshooting
+---------------
+
+* `failed to connect to all addresses` — the node is not running yet; the
+  notebooks wait for a height before querying the API.
+* Port already in use — set `QSC_DEVNET_PORT` to a free port and rerun from the
+  first cell; the devnet is recreated with that port.
+* Node will not start — read `<devnet dir>/node.log`. A `pos_proposer_id` that
+  does not match the registry, a missing finality key or a mismatched genesis
+  state root all stop startup with a specific message.
+* Reruns reuse an existing devnet (same chain, same validator key); the wallet
+  steps recreate their own wallet, so a second run behaves like the first.
+* Start over — delete the devnet directory; nothing outside it is touched.
+
+Going further
+-------------
+
+* `docs/deployment.rst`, `docs/pos-production.rst` — running a real node, the
+  three-validator production topology, API exposure and the signed manifest.
+* `docs/staking.rst`, `docs/governance.rst` — bonds, unbonding, slashing,
+  delegation and policy changes.
+* `docs/scheme-adoption.rst` — how a new signature scheme is added.
