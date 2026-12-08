@@ -319,7 +319,30 @@ class P2PProtocol(Protocol):
                 self._observable.notify(message)
         self.send_peer_list()
         self.send_version_request()
+        self.send_finality_vote()
         self.send_next()
+
+    def send_finality_vote(self):
+        """Give a fresh channel our finality vote for the current tip.
+
+        Votes are gossiped when they are cast, so a peer that was banned or
+        restarted at that moment never receives one, and a block can stay a
+        vote short of quorum with the chain unable to propose its successor.
+        Sending the stored message is safe: it is the vote already signed for
+        that height and hash, and receivers dedupe on the signature.
+        """
+        node = getattr(self.factory, '_qsc_node', None)
+        finality = getattr(node, 'finality_manager', None)
+        if finality is None:
+            return
+        vote = finality.rebroadcastable_vote()
+        if not isinstance(vote, qsclegacy_pb2.FinalityVote):
+            # Nothing signed yet (a node that has just started): vote for the
+            # tip we hold. vote_tip is a no-op once this height is voted on.
+            finality.vote_tip(self.factory.last_block)
+            return
+        self.send(qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.FV,
+                                              fvData=vote))
 
     def _preferred_duplicate(self, peer_fingerprint: str) -> bool:
         """Whether this channel is the duplicate both ends should keep.
