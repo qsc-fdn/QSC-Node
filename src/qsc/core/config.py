@@ -46,7 +46,8 @@ NON_NEGATIVE_FIELDS = {
     'pos_signed_activation_height', 'pos_min_stake', 'pos_attester_fraction',
     'stake_unbonding_blocks', 'chain_id_activation_height',
     'max_redundant_connections', 'peer_q_size',
-    'block_download_window', 'fast_sync_enabled', 'fast_sync_threshold_blocks',
+    'block_download_window', 'block_download_stall_seconds',
+    'fast_sync_enabled', 'fast_sync_threshold_blocks',
     'fast_sync_peer_api_port', 'peer_rate_limit', 'p2p_q_size',
     'outgoing_message_expiry', 'max_ignore_tx_ip_limit',
     'ignore_tx_duration_seconds', 'ban_minutes', 'public_api_threads',
@@ -239,6 +240,10 @@ class UserConfig(object):
 
         self.peer_q_size = 10000
         self.block_download_window = 16
+        # A download whose target peer goes away can leave the window waiting on
+        # blocks that will never arrive. After this long without a block applied,
+        # the next chain comparison drops it and starts a fresh download.
+        self.block_download_stall_seconds = 120
         # A node that falls further behind than this starts again from the
         # newest signed checkpoint instead of replaying history it cannot verify
         # any more: certificates below that checkpoint are pruned once it ships
@@ -873,7 +878,7 @@ class DevConfig(object):
 
 
 # Base64 string
-base64_string = "1YuH1c6gIvEvRQbS182Z91Y0Z7VMrsnEUFU2RPcya+8=" # NOTE: needs change if genesis.pb changed!
+base64_string = "2HwlUVLHEApC7eQCEMYclFdAh/5I7Bjj3Hd4r3oJd/c=" # NOTE: needs change if genesis.pb changed!
 # Decode Base64 to bytes
 byte_data = base64.b64decode(base64_string)
 # Convert bytes to hex string

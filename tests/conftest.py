@@ -14,6 +14,7 @@ import shutil
 import tempfile
 
 import pytest  # noqa
+import yaml
 
 
 @pytest.fixture(autouse=True, scope='session')
@@ -31,6 +32,16 @@ def _packaged_genesis_fixture():
 
     fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            'data', 'core', 'genesis.yml')
+    # The packaged genesis commits the bootstrap validator registry in its state
+    # root, so a node must seed it before applying block 0. ``main`` does that
+    # from validators.yml; the suite has to do the same, or a config.yml left in
+    # the developer's ~/.qsc decides whether the roots agree.
+    validators_path = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(genesis_block_module.__file__)),
+        '..', 'network', 'mainnet', 'validators.yml'))
+    previous_validators = list(getattr(config.user, 'pos_validators', None) or [])
+    with open(validators_path) as handle:
+        config.user.pos_validators = (yaml.safe_load(handle) or {}).get('pos_validators') or []
     original = genesis_block_module._packaged_path
 
     def patched(package_directory, network_type):
@@ -46,6 +57,7 @@ def _packaged_genesis_fixture():
         yield
     finally:
         config.user.qsc_dir = previous_qsc_dir
+        config.user.pos_validators = previous_validators
         genesis_block_module._packaged_path = original
         shutil.rmtree(home_dir, ignore_errors=True)
 
