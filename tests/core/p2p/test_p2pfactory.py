@@ -665,9 +665,14 @@ class TestP2PFactoryCompareAndSync(TestCase):
         )
         # Set our state as being on the 2nd block of the NodeHeaderHash
         self.factory._chain_manager._last_block = self.blocks[1]
+        # The peer chain is longer and forks below our tip, so our unfinalized
+        # tip has to go before its blocks can be applied on top.
+        self.factory._chain_manager.rollback_to_block = Mock(return_value=([self.blocks[1]], True))
 
         self.factory.compare_and_sync(self.channel_1, self.node_header_hash)
 
+        self.factory._chain_manager.rollback_to_block.assert_called_once_with(
+            self.blocks[0].headerhash)
         self.factory.peer_fetch_block.assert_called_once()
 
     def test_compare_and_sync_nonsense_block_number(self, m_reactor, m_logger):

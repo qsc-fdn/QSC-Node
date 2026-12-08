@@ -10,7 +10,7 @@ from qsc.core.uint256 import uint256_to_string
 from twisted.internet import reactor
 from twisted.internet.protocol import ServerFactory
 
-from qsc.core import config
+from qsc.core import config, pos
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
@@ -84,6 +84,7 @@ class P2PFactory(ServerFactory):
 
         self._syncing_enabled = False
         self._target_channel = None
+        self._sync_last_progress = 0.0
         self._target_node_header_hash = None
         self._block_download = None
         self._fast_sync_in_progress = False
@@ -316,6 +317,7 @@ class P2PFactory(ServerFactory):
                 return
 
             if self._chain_manager.add_block(ready_block, check_stale=False):
+                self._sync_last_progress = ntp.getTime()
                 finality_manager = getattr(self._qsc_node, 'finality_manager', None)
                 if finality_manager is not None:
                     finality_manager.note_block(ready_block)
@@ -374,6 +376,16 @@ class P2PFactory(ServerFactory):
             self.is_syncing_finished(force_finish=True)
             return
 
+        channel = self._target_channel
+        if channel is None:
+            # The peer we were downloading from went away. Without this the
+            # window keeps its outstanding numbers, the retry timer below dies
+            # with the failed send, and _syncing_enabled stays true for good:
+            # every later chain comparison is ignored and the node stops syncing.
+            logger.warning('Block download target disappeared; abandoning the download')
+            self.is_syncing_finished(force_finish=True)
+            return
+
         window = self._block_download
         node_header_hash = self._target_node_header_hash
         start = node_header_hash.block_number
@@ -383,7 +395,7 @@ class P2PFactory(ServerFactory):
             if self._chain_manager.get_block(expected) is not None:
                 window.skip(number)
             else:
-                self._target_channel.send_fetch_block(number)
+                channel.send_fetch_block(number)
 
         window.ready()
         if window.finished:
@@ -399,7 +411,15 @@ class P2PFactory(ServerFactory):
         reactor.download_monitor = reactor.callLater(100, self.peer_fetch_block, retry + 1)
 
     def compare_and_sync(self, source_peer, node_header_hash: qsc_pb2.NodeHeaderHash):
-        if self._syncing_enabled or self._fast_sync_in_progress:
+        if self._syncing_enabled:
+            stalled = (ntp.getTime() - self._sync_last_progress) > config.user.block_download_stall_seconds
+            if not stalled:
+                logger.info('>> Ignoring compare_and_sync Syncing Enabled')
+                return
+            logger.warning('Block download applied nothing for %ds; restarting it with %s',
+                           int(ntp.getTime() - self._sync_last_progress), source_peer.peer)
+            self.is_syncing_finished(force_finish=True)
+        if self._fast_sync_in_progress:
             logger.info('>> Ignoring compare_and_sync Syncing Enabled')
             return
         last_block = self.get_last_block()
@@ -420,11 +440,32 @@ class P2PFactory(ServerFactory):
         if fork_found or (last_block.block_number < node_last_block_number):
             if self._maybe_start_fast_sync(source_peer, node_last_block_number):
                 return
+            # The peer chain is longer but it forks below our tip: its first
+            # block sits at a height we already hold, so validation against the
+            # state those blocks built would fail and the download would abort
+            # forever with the fork in place. Drop our unfinalized blocks back
+            # to the fork point first; _rollback refuses to cross the finalized
+            # height, so this can never abandon settled blocks.
+            if fork_block_number <= last_block.block_number \
+                    and node_last_block_number > last_block.block_number:
+                parent_block = self._chain_manager.get_block_by_number(fork_block_number - 1)
+                if parent_block is None:
+                    logger.warning('No local block at #%d to roll back to', fork_block_number - 1)
+                    return
+                removed, ok = self._chain_manager.rollback_to_block(parent_block.headerhash)
+                if not ok:
+                    logger.warning('Refusing to roll back to #%d for %s (finalized height %d)',
+                                   parent_block.block_number, source_peer.peer,
+                                   self._chain_manager.finalized_height())
+                    return
+                logger.info('Rolled back %d unfinalized block(s) to #%d to follow %s',
+                            len(removed), parent_block.block_number, source_peer.peer)
             self._target_channel = source_peer
             self._target_node_header_hash = node_header_hash
             self._block_download = BlockDownloadWindow(
                 fork_block_number, node_last_block_number, config.user.block_download_window)
             self._syncing_enabled = True
+            self._sync_last_progress = ntp.getTime()
             self.peer_fetch_block()
 
     def _maybe_start_fast_sync(self, source_peer, peer_height: int) -> bool:
@@ -583,12 +624,18 @@ class P2PFactory(ServerFactory):
         data.prev_headerhash = bytes(block.prev_headerhash)
 
         self.master_mr.register(qsclegacy_pb2.LegacyMessage.BK, block.headerhash, block.pbdata)
-        try:
-            compact = build_compact(block)
-            self.master_mr.register(qsclegacy_pb2.LegacyMessage.CB, compact.hash, compact)
-        except Exception as exc:
-            logger.warning('Could not build compact block for #%s: %s', block.block_number, exc)
-            compact = None
+        compact = None
+        # A compact block cannot carry the finality certificate the body holds
+        # from the certificate activation, so those blocks go out in full rather
+        # than costing a peer a round trip and a misbehaviour score for a relay
+        # the format cannot express.
+        if block.block_number < pos.CERTIFICATE_DIGEST_ACTIVATION_HEIGHT:
+            try:
+                compact = build_compact(block)
+                self.master_mr.register(qsclegacy_pb2.LegacyMessage.CB, compact.hash, compact)
+            except Exception as exc:
+                logger.warning('Could not build compact block for #%s: %s', block.block_number, exc)
+                compact = None
 
         full_request = self.master_mr.get_msg_request(block.headerhash)
         full_ignore = set(full_request.peers_connection_list) if full_request else set()

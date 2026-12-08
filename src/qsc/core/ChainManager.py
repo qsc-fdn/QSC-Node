@@ -647,6 +647,15 @@ class ChainManager:
         with self.lock:
             return Block.get_block_size_limit(self._state, block, dev_config)
 
+    def rollback_to_block(self, headerhash: bytes):
+        """Drop unfinalized blocks down to the given hash, for fork recovery.
+
+        Returns (removed_hashes, ok). It refuses to cross the finalized height,
+        so a node can only ever abandon blocks the network has not settled on.
+        """
+        with self.lock:
+            return self._rollback(headerhash)
+
     def get_block_is_duplicate(self, block: Block) -> bool:
         with self.lock:
             return block.get_block(self._state, block.headerhash) is not None
