@@ -35,6 +35,13 @@ jobs:
         run: |
           PYTHONPATH=src pytest tests/core tests/services -q -o addopts="" -p no:cacheprovider
 
+      # The tutorials are documentation that must keep working: each notebook
+      # builds a devnet, mines, stakes and unstakes on it, and asserts its own
+      # numbers. They run separately because they take minutes, not seconds.
+      - name: Run tutorial notebooks
+        run: |
+          PYTHONPATH=src pytest tests/tutorials -q -o addopts="" -p no:cacheprovider
+
       - name: Run P2P smoke tests
         run: |
           for mode in secure fallback required pin; do

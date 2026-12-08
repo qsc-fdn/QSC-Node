@@ -103,6 +103,21 @@ Troubleshooting
   steps recreate their own wallet, so a second run behaves like the first.
 * Start over — delete the devnet directory; nothing outside it is touched.
 
+Verifying the notebooks
+-----------------------
+
+Each notebook runs end to end in CI on every push, so a change that breaks a
+step fails on the revision that broke it rather than in a reader's Colab
+session. Locally (about four minutes, one devnet per notebook on its own port):
+
+::
+
+    PYTHONPATH=src pytest tests/tutorials -q -o addopts=""
+
+`tests/tutorials/notebook_runner.py` executes one notebook's code cells in a
+separate process; the cells assert the numbers they print, so the run also
+checks the stake, delegation and unbonding behaviour the tutorials describe.
+
 Going further
 -------------
 
