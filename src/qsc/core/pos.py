@@ -241,6 +241,40 @@ REGISTRATION_BOND = MIN_STAKE
 # constant rather than a local setting: changing it is a hard fork.
 ATTESTER_FRACTION_BPS = 2000
 
+# Attester tier: bond-free finality signers.
+#
+# A new chain has no coin in circulation, so no new address can post
+# REGISTRATION_BOND and the finality set can never grow. An attester registers
+# its key with no bond and no balance, signs the same finality vote as a
+# proposer with zero weight, and is paid an equal share of the attester-only
+# slice of the block reward. Zero weight is what makes a free key safe: it can
+# earn, but it cannot move finality. The slice bounds the cost of the tier.
+#
+# These gate block validity, so they are protocol constants, not settings.
+ATTESTER_ONLY_ACTIVATION_HEIGHT = 0
+
+# Bond-free registry entries allowed. The tier is free, so its size is its only
+# anti-sybil limit: with 64 slots one operator can hold at most 64 shares, and
+# only by registering that many distinct keys.
+MAX_FREE_ATTESTERS = 64
+
+# Attester entries in one certificate. A certificate pays one entry per signer,
+# so the cap keeps the certificate (and the coinbase) bounded.
+MAX_ATTESTER_SIGNERS = 64
+
+# Share of the attester pool paid to the attesters that signed, in basis points.
+# 25% of the pool, that is 5% of the block reward. Equal shares are the only
+# fair split without stake.
+ATTESTER_ONLY_SHARE_BPS = 2500
+
+# Seconds a proposer waits for attester votes before certifying the parent.
+# Local timing, not a consensus rule: it only decides which votes are included
+# in the certificate. It exists because a proposer whose own stake already
+# meets the quorum would otherwise certify the instant it sees the parent, and
+# a vote from another machine cannot arrive that fast, so attesters that are
+# eligible to be paid would never be paid.
+ATTESTER_VOTE_GRACE = 1.5
+
 # Stake delegation. A delegator keeps its coin staked on its own account and the
 # delegation book records which validator that stake backs; the validator's
 # weight, and therefore its share of the attester pool, includes it. Zero: the
@@ -845,6 +879,49 @@ def distribute_attester_rewards(pool: int, validators: Mapping[str, Validator],
         return {}
     return {signer: pool * validators[signer].stake // total
             for signer in signers if signer in validators}
+
+
+def attester_only_split(pool: int) -> tuple:
+    """Divide the attester pool into its bonded and its unstaked part.
+
+    Returns ``(bonded_pool, attester_slice)``. The bonded part keeps the
+    existing stake-weighted split, so a chain with no attester signature pays
+    exactly what it paid before.
+    """
+    pool = max(0, int(pool))
+    attester_slice = pool * int(ATTESTER_ONLY_SHARE_BPS) // 10000
+    return pool - attester_slice, attester_slice
+
+
+def attester_only_distribution(addresses: Iterable[bytes], amount: int,
+                               seen: Iterable[bytes] = ()) -> list:
+    """Equal split of the attester slice over the signers of one certificate.
+
+    Returns ``[(address, share, payout, stake), ...]`` sorted by address, in the
+    same shape as ``attester_distribution``. ``stake`` is always 0 and
+    ``payout == share``: an attester never bonds, so Mode-2 auto-stake has
+    nothing to protect and the coin is spendable at once. Dust from the
+    division is not paid here; the caller credits it to the proposer.
+
+    ``seen`` holds addresses already paid by the same coinbase (the bonded
+    split), so one address cannot be paid twice.
+    """
+    amount = max(0, int(amount))
+    if amount <= 0:
+        return []
+    taken = {bytes(address) for address in seen}
+    unique = []
+    for address in sorted({bytes(address) for address in addresses or []}):
+        if address in taken:
+            continue
+        taken.add(address)
+        unique.append(address)
+    if not unique:
+        return []
+    share = amount // len(unique)
+    if share <= 0:
+        return []
+    return [(address, share, share, 0) for address in unique]
 
 
 def attester_distribution(validators: Iterable[Validator], pool: int,

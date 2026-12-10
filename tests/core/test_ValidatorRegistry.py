@@ -113,6 +113,86 @@ class TestValidatorRegistry(TestCase):
         self.assertEqual('ml_dsa_44', tx.algorithm)
         self.assertTrue(tx._validate_custom())
 
+    def _registration_state(self, tx, block_number=10):
+        """State a registration is validated against, with a zero-balance sender."""
+        state_container = Mock()
+        state_container.block_number = block_number
+        state_container.current_dev_config.stake_activation_height = 0
+        state_container.policy_record = None
+        state_container.validator_registry = qsc_pb2.ValidatorRegistry()
+        address_state = Mock(balance=0, staked_balance=0)
+        state_container.addresses_state = {tx.addr_from: address_state}
+        state_container.paginated_tx_hash = Mock()
+        return state_container, address_state
+
+    def test_attester_registers_with_zero_balance(self):
+        """A key with no coin at all can join the attester tier and earn."""
+        key = self._key('att')
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'att', 0,
+                                                attester_only=True)
+        self.assertTrue(tx.attester_only)
+        tx._data.nonce = 0
+        tx.sign(key)
+        self.assertTrue(tx._validate_custom())
+
+        state_container, address_state = self._registration_state(tx)
+        self.assertTrue(tx._validate_extended(state_container))
+
+        state = Mock()
+        self.assertTrue(tx.apply(state, state_container))
+        entry = state_container.validator_registry.entries[0]
+        self.assertEqual(tx.addr_from, bytes(entry.address))
+        self.assertTrue(entry.attester_only)
+        # No bond was posted and the balance was never read or moved.
+        address_state.update_balance.assert_not_called()
+        address_state.update_staked_balance.assert_not_called()
+
+    def test_zero_balance_cannot_register_without_the_attester_flag(self):
+        key = self._key('v0')
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'v0', 0)
+        tx._data.nonce = 0
+        tx.sign(key)
+        state_container, _ = self._registration_state(tx)
+        self.assertFalse(tx._validate_extended(state_container))
+
+    def test_attester_tier_is_capped(self):
+        registry = qsc_pb2.ValidatorRegistry()
+        for index in range(pos.MAX_FREE_ATTESTERS):
+            add_entry(registry, bytes([index]) * 32, b'\x02', 'ml_dsa_44',
+                      'free%d' % index, attester_only=True)
+        key = self._key('late')
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'late', 0,
+                                                attester_only=True)
+        tx._data.nonce = 0
+        tx.sign(key)
+        state_container, _ = self._registration_state(tx)
+        state_container.validator_registry = registry
+        self.assertFalse(tx._validate_extended(state_container))
+
+    def test_attester_flag_is_signed(self):
+        key = self._key('att')
+        plain = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'att', 0)
+        attester = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'att', 0,
+                                                      attester_only=True)
+        self.assertNotEqual(plain.get_data_bytes(), attester.get_data_bytes())
+
+    def test_attester_slice_is_split_equally(self):
+        bonded, attester_slice = pos.attester_only_split(10_000)
+        self.assertEqual(10_000 - 10_000 * pos.ATTESTER_ONLY_SHARE_BPS // 10000, bonded)
+        self.assertEqual(10_000 * pos.ATTESTER_ONLY_SHARE_BPS // 10000, attester_slice)
+        addresses = [bytes([3]) * 32, bytes([1]) * 32, bytes([2]) * 32]
+        shares = pos.attester_only_distribution(addresses, 10)
+        self.assertEqual([bytes([1]) * 32, bytes([2]) * 32, bytes([3]) * 32],
+                         [entry[0] for entry in shares])
+        # Equal shares, spendable at once: payout == share and stake == 0.
+        self.assertEqual({(3, 3, 0)}, {(entry[1], entry[2], entry[3]) for entry in shares})
+        # A duplicate address is paid once, and an address already paid by the
+        # bonded split is skipped.
+        self.assertEqual(1, len(pos.attester_only_distribution(
+            [bytes([1]) * 32, bytes([1]) * 32], 10)))
+        self.assertEqual([], pos.attester_only_distribution(
+            [bytes([1]) * 32], 10, seen=[bytes([1]) * 32]))
+
     def test_register_validator_apply_revert(self):
         key = self._key('v0')
         tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'v0', 0)

@@ -101,6 +101,13 @@ class TestMinerWithRealTransactionPool(TestCase):
 
         self.chain_manager._pos_state = Mock()
         self.chain_manager.get_pending_reward.return_value = 0
+        self.chain_manager.expected_coinbase_rewards.side_effect = (
+            lambda parent, reward_total, certificate=b'':
+            pos.attester_distribution(
+                [validator],
+                pos.attester_only_split(
+                    reward_total * pos.ATTESTER_FRACTION_BPS // 10000)[0],
+                lambda address: 0, pos.MIN_STAKE))
         proposer_state = Mock()
         proposer_state.staked_balance = pos.MIN_STAKE
         self.chain_manager.get_optimized_address_state.return_value = proposer_state
@@ -111,8 +118,9 @@ class TestMinerWithRealTransactionPool(TestCase):
         kwargs = m_create.call_args.kwargs
         reward_total = int(block_reward(self.parent_block.block_number + 1, config.dev))
         pool = reward_total * pos.ATTESTER_FRACTION_BPS // 10000
-        self.assertEqual([(validator.address, pool, pool, 0)], kwargs['coinbase_rewards'])
-        self.assertEqual(reward_total - pool, kwargs['proposer_payout'])
+        bonded = pos.attester_only_split(pool)[0]
+        self.assertEqual([(validator.address, bonded, bonded, 0)], kwargs['coinbase_rewards'])
+        self.assertEqual(reward_total - bonded, kwargs['proposer_payout'])
         self.assertEqual(0, kwargs['proposer_stake'])
 
     @patch('qsc.core.Miner.Block.create')
@@ -134,6 +142,7 @@ class TestMinerWithRealTransactionPool(TestCase):
         self.chain_manager._pos_state = Mock()
         self.chain_manager._pos_state.latest_votes = {}
         self.chain_manager.get_pending_reward.return_value = 0
+        self.chain_manager.expected_coinbase_rewards.return_value = []
         proposer_state = Mock()
         proposer_state.staked_balance = pos.MIN_STAKE
         self.chain_manager.get_optimized_address_state.return_value = proposer_state

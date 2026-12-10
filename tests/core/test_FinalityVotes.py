@@ -134,6 +134,38 @@ class TestFinalityVotes(TestCase):
         cert = build_certificate(1, self.block_one.headerhash, votes, self.keyring)
         self.assertEqual(['v0'], [entry['key_id'] for entry in cert['signers']])
 
+    def test_attester_vote_is_listed_apart_and_cannot_certify(self):
+        """A zero-weight signature is recorded and paid, but never quorum."""
+        bonded = 1_000 * 10 ** 9
+        weights = {'v0': bonded, 'v1': bonded}
+        votes = [self._vote(0), self._vote(2)]
+        cert = build_certificate(1, self.block_one.headerhash, votes, self.keyring,
+                                 weights=weights)
+        self.assertEqual(['v0'], [entry['key_id'] for entry in cert['signers']])
+        self.assertEqual(['v2'], [entry['key_id'] for entry in cert['attesters']])
+        # v0 holds half the bonded stake: the attester signature does not help.
+        self.assertFalse(verify_certificate(cert, self.keyring, stake_weights=weights,
+                                            eligible_attesters={'v2'}))
+        # A bonded signer brings the certificate to quorum.
+        cert = build_certificate(1, self.block_one.headerhash,
+                                 [self._vote(0), self._vote(1), self._vote(2)],
+                                 self.keyring, weights=weights)
+        self.assertTrue(verify_certificate(cert, self.keyring, stake_weights=weights,
+                                           eligible_attesters={'v2'}))
+        # An attester entry is checked strictly, whatever the quorum.
+        self.assertFalse(verify_certificate(cert, self.keyring, stake_weights=weights,
+                                            eligible_attesters=set()))
+        cert['attesters'][0]['signature'] = b'\x00' * 64
+        self.assertFalse(verify_certificate(cert, self.keyring, stake_weights=weights,
+                                            eligible_attesters={'v2'}))
+        # A key cannot be in both lists.
+        cert = build_certificate(1, self.block_one.headerhash,
+                                 [self._vote(0), self._vote(1), self._vote(2)],
+                                 self.keyring, weights=weights)
+        cert['attesters'] = [dict(cert['attesters'][0], key_id='v0')]
+        self.assertFalse(verify_certificate(cert, self.keyring, stake_weights=weights,
+                                            eligible_attesters={'v0'}))
+
     def test_certificate_without_matching_votes_raises(self):
         with self.assertRaises(FinalityError):
             build_certificate(1, b'\x00' * 32, [self._vote(0)], self.keyring)

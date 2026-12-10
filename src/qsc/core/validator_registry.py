@@ -90,12 +90,17 @@ def registry_from_records(records) -> qsc_pb2.ValidatorRegistry:
 
 
 def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
-              public_key: bytes, algorithm: str, key_id: str):
+              public_key: bytes, algorithm: str, key_id: str,
+              attester_only: bool = False):
     """Append a validator if it is not already registered.
 
     Both the address and the ``key_id`` must be unique: ``key_id`` is the
     lookup key of the finality keyring, so allowing duplicates would let one
     entry shadow another signer.
+
+    ``attester_only`` records a bond-free join. It is not the role: the role
+    follows stake, so an attester that later stakes ``pos.MIN_STAKE`` becomes a
+    proposer with no new registration.
     """
     if len(pbdata.entries) >= MAX_VALIDATORS:
         return False
@@ -108,7 +113,15 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     entry.public_key = bytes(public_key)
     entry.algorithm = str(algorithm)
     entry.key_id = str(key_id)
+    if attester_only:
+        entry.attester_only = True
     return True
+
+
+def count_free_attesters(pbdata: qsc_pb2.ValidatorRegistry) -> int:
+    """Bond-free entries in the registry, for the ``MAX_FREE_ATTESTERS`` cap."""
+    return sum(1 for entry in getattr(pbdata, 'entries', []) or []
+               if bool(getattr(entry, 'attester_only', False)))
 
 
 def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:

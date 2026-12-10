@@ -57,6 +57,7 @@ Contents
    Governance <governance>
    Upgrade and fork activation <upgrades>
    Bonded staking <staking>
+   Attesters (design draft) <attesters>
    PQ key rotation <key-rotation>
    Adopting a new security primitive <scheme-adoption>
    Compact blocks <compact-blocks>

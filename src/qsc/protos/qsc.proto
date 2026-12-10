@@ -1095,6 +1095,13 @@ message FinalityCertificate {
     uint64 height = 2;
     bytes headerhash = 3;
     repeated CertificateSigner signers = 4;
+    // Unstaked signers (the attester tier). They sign the same message as the
+    // bonded signers but carry zero weight, so they never count toward the
+    // quorum. They are listed apart so the coinbase can pay them and so a
+    // zero-weight signature can never be mistaken for a quorum vote. Every
+    // attester entry must belong to a registered key that holds less than
+    // pos.MIN_STAKE at the state before the certified block.
+    repeated CertificateSigner attesters = 5;
 }
 
 message GenesisBalance
@@ -1337,6 +1344,10 @@ message Transaction {
     message RegisterValidator {
         string algorithm = 1;
         string key_id = 2;
+        // An attester joins without a bond and earns the attester-only slice of
+        // the reward. It may hold no balance at all, which is the point: a new
+        // address has no coin to stake at the start of the chain.
+        bool attester_only = 3;
     }
 
     // Voluntary exit from the validator set. The message is empty on purpose:
@@ -1531,6 +1542,11 @@ message ValidatorRegistryEntry {
     // charged at most once per liveness window, so the same missed heights are
     // never paid for twice.
     uint64 last_penalized_height = 7;
+    // The entry joined as an attester: no bond was paid and no balance was
+    // required. It says how the key joined, not what it may do now; the role
+    // follows stake, so an attester that later stakes MIN_STAKE becomes a
+    // proposer without a new registration.
+    bool attester_only = 8;
 }
 
 // One delegator's stake attributed to one validator. The delegator keeps the

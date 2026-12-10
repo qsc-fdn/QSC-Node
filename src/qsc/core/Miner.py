@@ -2,6 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import threading
+import time
 from typing import Optional
 
 from qsc.core import config
@@ -40,15 +41,31 @@ class Miner:
         if getattr(config.user, 'pos_proposer_key', ''):
             self._pos_key = pos.load_signing_key(config.user.pos_proposer_key)
         elif getattr(config.user, 'pos_enabled', False):
-            # PoS is the only block-production rule. Without a proposer key the
-            # node silently rejects every block it receives and can never mine,
-            # which looks like a network fault. Say so at startup instead.
-            logger.error('pos_enabled is true but pos_proposer_key is not configured: '
-                         'this node cannot sign or validate PoS blocks. Set '
-                         'pos_proposer_key (and register the validator) before mining.')
+            # A node without a proposer key can still follow the chain and sign
+            # attester votes; it just cannot propose. That is exactly what an
+            # attester node is, so this is only an error when the node is meant
+            # to mine.
+            if getattr(config.user, 'mining_enabled', False):
+                logger.error('pos_enabled and mining are on but pos_proposer_key is not '
+                             'configured: this node cannot propose. Set pos_proposer_key '
+                             '(and register the validator) before mining.')
+            else:
+                logger.info('No pos_proposer_key: this node follows the chain and signs '
+                            'finality votes only (attester node).')
 
     def set_certificate_provider(self, provider):
         self._certificate_provider = provider
+
+    def _attesters_expected(self, parent_block) -> bool:
+        """Whether any registered key could sign the parent as an attester."""
+        eligible = getattr(self._chain_manager, 'eligible_attesters', None)
+        if eligible is None:
+            return False
+        try:
+            return bool(eligible(bytes(parent_block.prev_headerhash),
+                                 int(parent_block.block_number)))
+        except Exception:
+            return False
 
     def _certificate_for(self, parent_block):
         """Encoded, quorum-checked certificate for ``parent_block``, or None."""
@@ -70,6 +87,24 @@ class Miner:
             logger.info('No finality votes for block #%s yet; not proposing on top of it',
                         parent_block.block_number)
             return None
+        # Attester votes arrive from other machines, so they can come a moment
+        # after this node saw the parent. Its own bonded vote is already enough
+        # for the quorum, so without this wait a proposer would certify before
+        # any attester vote lands and the attesters would never be paid. The
+        # wait changes what is included, never what is valid.
+        if not cert.get('attesters') and self._attesters_expected(parent_block):
+            logger.info('Waiting for attester votes on #%s', parent_block.block_number)
+            deadline = time.monotonic() + float(pos.ATTESTER_VOTE_GRACE)
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+                try:
+                    later = provider(int(parent_block.block_number),
+                                     bytes(parent_block.headerhash))
+                except Exception:
+                    break
+                if later and later.get('attesters'):
+                    cert = later
+                    break
         try:
             encoded = finality.encode_certificate(cert)
         except Exception as exc:
@@ -272,6 +307,20 @@ class Miner:
             block_size += tx.size + dev_config.tx_extra_overhead
             transactions.append(tx)
 
+        # The certificate comes first: the attester slice of the reward is paid
+        # to the attesters that signed the parent, so the payout is a function of
+        # the certificate this block carries. Peers read the same two inputs.
+        certificate = None
+        if int(last_block.block_number) + 1 >= pos.CERTIFICATE_ACTIVATION_HEIGHT:
+            # The certificate covers the parent and is committed by the child's
+            # header hash, so it must be in place before the header is hashed
+            # and signed. No quorum, no block: proposing on top of an
+            # unfinalised parent is exactly the local-only finality this rule
+            # replaces.
+            certificate = self._certificate_for(last_block)
+            if certificate is None:
+                return None
+
         coinbase_rewards = None
         proposer_payout = None
         proposer_stake = None
@@ -284,20 +333,13 @@ class Miner:
             if total_coin_supply is not None:
                 reward_total += int(tail_emission_reward(total_coin_supply, dev_config))
             fee_total = sum(tx.fee for tx in transactions)
-            pool = reward_total * int(pos.ATTESTER_FRACTION_BPS) // 10000
 
-            # The pool is split deterministically over the bonded validator set
-            # of this parent block. Validators recompute the same list from
-            # committed state and reject any other distribution, so the split
-            # is consensus, not proposer discretion.
-            validators = pos.validators_from_registry(
-                self._chain_manager, last_block.block_number,
-                min_stake=pos.MIN_STAKE, parent_hash=last_block.headerhash)
-            book = self._chain_manager.get_delegation_book_at_hash(last_block.headerhash)
-            coinbase_rewards = pos.attester_distribution(
-                validators, pool, self._chain_manager.get_pending_reward, pos.MIN_STAKE,
-                delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
-                commission_bps=pos.DELEGATION_COMMISSION_BPS)
+            # The split is a pure function of the parent's committed state and
+            # the certificate above. Validators recompute it with the same
+            # function and reject any other distribution, so it is consensus,
+            # not proposer discretion.
+            coinbase_rewards = self._chain_manager.expected_coinbase_rewards(
+                last_block, reward_total, certificate or b'')
 
             proposer_credit = (reward_total -
                                sum(entry[1] for entry in coinbase_rewards)) + fee_total
@@ -321,16 +363,7 @@ class Miner:
                              proposer_stake=proposer_stake,
                              total_coin_supply=total_coin_supply)
 
-        certificate = None
-        if int(last_block.block_number) + 1 >= pos.CERTIFICATE_ACTIVATION_HEIGHT:
-            # The certificate covers the parent and is committed by the child's
-            # header hash, so it must be in place before the header is hashed
-            # and signed. No quorum, no block: proposing on top of an
-            # unfinalised parent is exactly the local-only finality this rule
-            # replaces.
-            certificate = self._certificate_for(last_block)
-            if certificate is None:
-                return None
+        if certificate is not None:
             # Certificates only exist from CERTIFICATE_ACTIVATION_HEIGHT, which is
             # also the digest activation height, so the header never carries the
             # bytes: it commits the digest and the certificate rides in the block

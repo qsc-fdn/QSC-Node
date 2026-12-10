@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.serialization import (Encoding,
                                                           PublicFormat)
 
 from qsc.core import finality, pos
+from qsc.core.ChainManager import ChainManager
 
 HEIGHT = pos.CERTIFICATE_ACTIVATION_HEIGHT + 400
 HEADERHASH = bytes(range(32))
@@ -94,8 +95,13 @@ class TestCommitteeSelection(TestCase):
         weights['validator-0000'] = 300 * BOND
         committee = finality.committee_draws(keyring, weights, HEIGHT, HEADERHASH)
         slots = sum(committee.values())
-        self.assertGreater(committee.get('validator-0000', 0), slots // 3)
-        self.assertLess(committee.get('validator-0000', 0), slots // 2 + 10)
+        # The whale holds 300/599 of the stake, so about half the slots, and the
+        # draw is binomial with a standard deviation of sqrt(slots)/2. Allow a
+        # four-sigma band: a fair draw must not fail because the seed changed.
+        # A count-based sample would give the whale almost no slots at all.
+        spread = 4 * int((slots ** 0.5) / 2)
+        self.assertGreater(committee.get('validator-0000', 0), slots // 2 - spread)
+        self.assertLess(committee.get('validator-0000', 0), slots // 2 + spread)
 
     def test_unbonded_and_unknown_keys_get_no_slots(self):
         keyring, _ = make_keyring(150)
@@ -105,6 +111,29 @@ class TestCommitteeSelection(TestCase):
         committee = finality.committee_draws(keyring, weights, HEIGHT, HEADERHASH)
         self.assertNotIn('stranger', committee)
         self.assertNotIn('validator-0001', committee)
+
+
+class TestCommitteeSeed(TestCase):
+    def setUp(self):
+        self.keyring, _ = make_keyring(150)
+        self.weights = equal_weights(self.keyring)
+        manager = ChainManager.__new__(ChainManager)
+        manager._certificate_signers = lambda state_hash: (self.keyring, self.weights)
+        self.manager = manager
+        self.state = bytes([9]) * 32
+
+    def test_the_certified_hashes_do_not_change_the_committee(self):
+        """The draw is seeded by the ancestor, not by the block it certifies.
+
+        A proposer picks its own hash, so a hash-based seed let it retry until
+        the committee favoured it. Both forks at one height must draw the same
+        committee, and it must equal the draw on the ancestor hash.
+        """
+        first = self.manager.finality_committee(self.state, HEIGHT, bytes([1]) * 32)
+        second = self.manager.finality_committee(self.state, HEIGHT, bytes([2]) * 32)
+        self.assertEqual(first, second)
+        self.assertEqual(first, finality.committee_draws(self.keyring, self.weights,
+                                                         HEIGHT, self.state))
 
 
 class TestCommitteeCertificate(TestCase):
