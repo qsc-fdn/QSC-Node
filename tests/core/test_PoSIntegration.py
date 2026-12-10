@@ -11,7 +11,7 @@ registration and the two-mode reward allocation.
 from unittest import TestCase
 from unittest.mock import patch
 
-from qsc.core import chainid, config, delegation, pos
+from qsc.core import chainid, config, delegation, finality, pos
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.ChainManager import ChainManager
@@ -146,15 +146,7 @@ class TestPoSIntegration(TestCase):
         reward_total = int(BlockHeader.block_reward_calc(
             parent.block_number + 1, config.dev,
             self.chain_manager.total_coin_supply))
-        pool = reward_total * pos.ATTESTER_FRACTION_BPS // 10000
-        validators = pos.validators_from_registry(
-            self.chain_manager, parent.block_number,
-            min_stake=pos.MIN_STAKE, parent_hash=parent.headerhash)
-        book = self.chain_manager.get_delegation_book_at_hash(parent.headerhash)
-        return pos.attester_distribution(
-            validators, pool, self.chain_manager.get_pending_reward, pos.MIN_STAKE,
-            delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
-            commission_bps=pos.DELEGATION_COMMISSION_BPS)
+        return self.chain_manager.expected_coinbase_rewards(parent, reward_total, b'')
 
     def test_delegation_adds_weight_and_pays_the_delegator(self):
         previous = pos.DELEGATION_ACTIVATION_HEIGHT
@@ -502,6 +494,75 @@ class TestPoSIntegration(TestCase):
             producers.append(proposer.key_id)
             parent = block
         self.assertIn('v9', producers)
+
+    def test_zero_balance_attester_registers_and_is_paid(self):
+        """The bootstrapping case: no coin, no bond, and still earns."""
+        parent = self.genesis
+        for height in range(1, self.NUM_VALIDATORS + 1):
+            block, _ = self._produce_block(height, parent)
+            parent = block
+
+        attester = slhdsa.KeyPair.generate('ml_dsa_44')
+        attester_address = address_from_pk(attester.pk)
+        # The genesis funds no address for this key: the sender has no balance
+        # and no staked balance at all.
+        self.assertEqual(0, self.chain_manager.get_optimized_address_state(
+            attester_address).balance)
+
+        tx = RegisterValidatorTransaction.create(attester.pk, 'ml_dsa_44', 'att', 0,
+                                                attester_only=True)
+        tx._data.nonce = 1
+        tx.sign(attester)
+
+        join_height = self.NUM_VALIDATORS + 1
+        proposer = pos.proposer_for(self.chain_manager, join_height, parent.headerhash)
+        join_block = Block.create(config.dev, join_height, parent.headerhash,
+                                  parent.timestamp, [tx], proposer.address,
+                                  None, None, base_fee=0,
+                                  coinbase_rewards=self._coinbase_rewards(parent),
+                                  total_coin_supply=self.chain_manager.total_coin_supply)
+        join_block.set_state_root(config.dev,
+                                  self.chain_manager.compute_block_state_root(join_block))
+        self._sign(join_block, proposer)
+        self.assertTrue(join_block.validate(self.chain_manager, {}))
+        self.assertTrue(self.chain_manager.add_block(join_block))
+
+        registry = self.chain_manager.get_validator_registry()
+        self.assertIn(attester_address,
+                      {bytes(entry.address) for entry in registry.entries})
+        self.assertEqual(0, self.chain_manager.get_staked_balance_at(
+            join_height, attester_address))
+
+        # A key can sign from the block after the one that registered it, so the
+        # attester signs the join block's child. The block after that pays it:
+        # its vote is one certificate entry and carries no quorum weight.
+        signed_height = join_height + 1
+        signed_block, _ = self._produce_block(signed_height, join_block)
+        votes = [finality.make_vote(v['key_id'], 'ml_dsa_44',
+                                    self.key_by_id[v['key_id']].sk,
+                                    signed_height, signed_block.headerhash)
+                 for v in self.pos_validators]
+        votes.append(finality.make_vote('att', 'ml_dsa_44', attester.sk,
+                                        signed_height, signed_block.headerhash))
+        keyring, weights = self.chain_manager.certificate_signers(
+            signed_block.prev_headerhash)
+        self.assertIn('att', keyring)
+        self.assertNotIn('att', weights)
+        cert = finality.build_certificate(signed_height, signed_block.headerhash, votes,
+                                          keyring, weights=weights)
+        self.assertIn('att', [entry['key_id'] for entry in cert['attesters']])
+
+        reward_total = int(BlockHeader.block_reward_calc(
+            signed_height + 1, config.dev, self.chain_manager.total_coin_supply))
+        pool = reward_total * pos.ATTESTER_FRACTION_BPS // 10000
+        _, attester_slice = pos.attester_only_split(pool)
+        rewards = self.chain_manager.expected_coinbase_rewards(
+            signed_block, reward_total, finality.encode_certificate(cert))
+        paid = {address: payout for address, _, payout, stake in rewards if stake == 0}
+        self.assertEqual(attester_slice, paid.get(attester_address))
+        # The slice comes out of the pool, not out of the proposer's part: the
+        # bonded split and the attester slice still add up to the whole pool.
+        self.assertEqual(pool, sum(entry[1] for entry in rewards))
 
 
 class TestPoSCheckpointBootstrap(TestCase):

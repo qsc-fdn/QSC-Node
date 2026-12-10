@@ -54,27 +54,41 @@ def quorum_threshold(keyring: dict) -> int:
     return max(1, (2 * count + 2) // 3)
 
 
-COMMITTEE_DOMAIN = b'QSC-FINALITY-COMMITTEE-V1'
+COMMITTEE_DOMAIN = b'QSC-FINALITY-COMMITTEE-V2'
 COMMITTEE_SLOT_DOMAIN = b'QSC-FINALITY-COMMITTEE-SLOT-V1'
 
 
-def committee_applies(keyring: dict, height: int) -> bool:
-    """Whether ``height`` certifies with a bounded committee rather than the set."""
+def committee_applies(keyring: dict, height: int, weights: dict = None) -> bool:
+    """Whether ``height`` certifies with a bounded committee rather than the set.
+
+    The count is the bonded set, not the registry: an unstaked attester takes no
+    committee slot, so it must not push the chain into bounded certification
+    either.
+    """
+    count = len(keyring or {}) if weights is None else len(weights or {})
     return (int(height) >= int(pos.CERTIFICATE_ACTIVATION_HEIGHT) and
-            len(keyring or {}) > int(pos.CERTIFICATE_COMMITTEE_THRESHOLD))
+            count > int(pos.CERTIFICATE_COMMITTEE_THRESHOLD))
 
 
-def committee_draws(keyring: dict, weights: dict, height: int, headerhash: bytes,
+def committee_draws(keyring: dict, weights: dict, height: int, seed_hash: bytes,
                     slots: int = None):
-    """Slots each validator holds in the committee certifying ``(height, hash)``.
+    """Slots each validator holds in the committee certifying ``height``.
 
     A certificate carries one full signature per signer, so its size is linear
     in the validator set and every block repeats it. Above
     ``pos.CERTIFICATE_COMMITTEE_THRESHOLD`` registered validators, the right to
     certify a height is decided by a deterministic draw of
     ``pos.CERTIFICATE_COMMITTEE_SIZE`` slots among the bonded validators, seeded
-    by the height and block hash: every node derives the same committee from
-    the same committed state without exchanging anything.
+    by the height and the hash the certified block builds on: every node derives
+    the same committee from the same committed state without exchanging
+    anything.
+
+    The seed must not be the hash of the block being certified. Its proposer
+    picks that hash (the timestamp, and one of its own transactions in the state
+    root), so it could retry until the draw favours it: at half the stake a
+    single draw almost never reaches two thirds of the slots, but thousands of
+    tries make it likely and cost only fees. The ancestor hash is fixed before
+    the certified block is proposed, so the proposer cannot choose it.
 
     Draws are weighted by stake and the quorum is counted in slots, so a
     validator's influence is its stake and nothing else. A count-based sample
@@ -85,18 +99,19 @@ def committee_draws(keyring: dict, weights: dict, height: int, headerhash: bytes
     and callers must use the unbounded rule.
     """
     keyring = keyring or {}
-    if not committee_applies(keyring, height):
+    if not committee_applies(keyring, height, weights):
         return None
-    headerhash = bytes(headerhash)
-    if len(headerhash) != 32:
-        raise FinalityError('committee header hash must be 32 bytes')
+    seed_hash = bytes(seed_hash)
+    if len(seed_hash) != 32:
+        raise FinalityError('committee seed hash must be 32 bytes')
     weights = {str(key_id): int(stake) for key_id, stake in (weights or {}).items()
                if int(stake) > 0 and str(key_id) in keyring}
     if not weights:
         return None
     if slots is None:
         slots = int(pos.CERTIFICATE_COMMITTEE_SIZE)
-    seed = hashlib.sha256(COMMITTEE_DOMAIN + struct.pack('>Q', int(height)) + headerhash).digest()
+    seed = hashlib.sha256(COMMITTEE_DOMAIN + struct.pack('>Q', int(height))
+                          + bytes(seed_hash)).digest()
     ordered = sorted(weights)
     cumulative = []
     running = 0
@@ -206,6 +221,10 @@ def certificate_bytes(cert: dict) -> bytes:
     signer's algorithm is not carried: it is the registry entry for ``key_id``,
     which a verifier has to look up anyway to get the public key, so encoding it
     here would only create a second copy that can disagree.
+
+    ``attesters`` (field 5) lists the unstaked signers. The field is written only
+    when the list is not empty, so a certificate with no attester signature is
+    byte-identical to one built before the attester tier existed.
     """
     message = qsc_pb2.FinalityCertificate(version=CERTIFICATE_VERSION,
                                           height=int(cert['height']),
@@ -214,6 +233,11 @@ def certificate_bytes(cert: dict) -> bytes:
     for entry in signers:
         message.signers.add(key_id=str(entry.get('key_id', '')).encode(),
                             signature=bytes(entry.get('signature', b'')))
+    attesters = sorted(cert.get('attesters') or [],
+                       key=lambda entry: str(entry.get('key_id', '')))
+    for entry in attesters:
+        message.attesters.add(key_id=str(entry.get('key_id', '')).encode(),
+                              signature=bytes(entry.get('signature', b'')))
     return CERTIFICATE_DOMAIN + message.SerializeToString(deterministic=True)
 
 
@@ -247,6 +271,8 @@ def decode_certificate(raw: bytes):
         return None
     if not message.signers or len(message.signers) > MAX_CERTIFICATE_SIGNERS:
         return None
+    if len(message.attesters) > pos.MAX_ATTESTER_SIGNERS:
+        return None
     signers = []
     for entry in message.signers:
         try:
@@ -256,8 +282,19 @@ def decode_certificate(raw: bytes):
         if not key_id:
             return None
         signers.append({'key_id': key_id, 'signature': bytes(entry.signature)})
+    attesters = []
+    for entry in message.attesters:
+        try:
+            key_id = bytes(entry.key_id).decode('utf-8')
+        except UnicodeDecodeError:
+            return None
+        if not key_id:
+            return None
+        attesters.append({'key_id': key_id, 'signature': bytes(entry.signature)})
     cert = {'height': int(message.height), 'headerhash': headerhash,
             'signers': signers}
+    if attesters:
+        cert['attesters'] = attesters
     if certificate_bytes(cert) != raw:
         return None
     return cert
@@ -274,8 +311,15 @@ def certificate_id(cert: dict) -> str:
 
 
 def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
-                      verify: bool = True, committee: dict = None) -> dict:
-    """Collect valid votes for ``(height, headerhash)`` into a certificate."""
+                      verify: bool = True, committee: dict = None,
+                      weights: dict = None) -> dict:
+    """Collect valid votes for ``(height, headerhash)`` into a certificate.
+
+    ``weights`` is the bonded stake of each key. With it, a signer below
+    ``pos.MIN_STAKE`` is recorded in the attester list instead of the quorum
+    list: it signed the same message, but its vote cannot count. Without it, or
+    when a committee applies, every vote is a quorum vote, as before.
+    """
     height = int(height)
     headerhash = bytes(headerhash)
     if len(headerhash) != 32:
@@ -283,6 +327,7 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
     eligible = committee if committee is not None else keyring
 
     signers = {}
+    attesters = {}
     for vote in votes:
         if int(getattr(vote, 'height', -1)) != height:
             continue
@@ -296,7 +341,7 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
         # in this certificate: including it would grow the block for nothing.
         if committee is not None and key_id not in eligible:
             continue
-        if key_id in signers:
+        if key_id in signers or key_id in attesters:
             continue
         if verify:
             try:
@@ -306,14 +351,25 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
             if not verify_vote_signature(public_key, vote.algorithm, height, headerhash,
                                          bytes(vote.signature)):
                 continue
-        signers[key_id] = {'key_id': key_id, 'signature': bytes(vote.signature)}
+        record = {'key_id': key_id, 'signature': bytes(vote.signature)}
+        unstaked = (weights is not None
+                    and int(weights.get(key_id, 0)) < int(pos.MIN_STAKE))
+        if unstaked:
+            # Zero weight: the vote is a signal, and the coinbase pays for it.
+            if len(attesters) < int(pos.MAX_ATTESTER_SIGNERS):
+                attesters[key_id] = record
+            continue
+        signers[key_id] = record
         if len(signers) >= MAX_CERTIFICATE_SIGNERS:
             break
 
     if not signers:
         raise FinalityError('certificate has no valid signers')
-    return {'height': height, 'headerhash': headerhash,
+    cert = {'height': height, 'headerhash': headerhash,
             'signers': [signers[key_id] for key_id in sorted(signers)]}
+    if attesters:
+        cert['attesters'] = [attesters[key_id] for key_id in sorted(attesters)]
+    return cert
 
 
 def _quorum_reached(signer_count: int, signed_stake: int, threshold: int,
@@ -325,13 +381,20 @@ def _quorum_reached(signer_count: int, signed_stake: int, threshold: int,
 
 def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
                        threshold: int = None, early_exit: bool = False,
-                       committee: dict = None, policy_record=None) -> bool:
+                       committee: dict = None, policy_record=None,
+                       eligible_attesters=None) -> bool:
     """Verify a quorum certificate.
 
     By default every signer is checked. ``early_exit=True`` stops once a count
     or stake quorum is reached, which is only safe for locally built
     certificates: a certificate carrying invalid signatures after the quorum
     would otherwise verify.
+
+    ``eligible_attesters`` is the set of key ids that may appear as unstaked
+    signers at this height (registered, not slashed, not exited and below
+    ``pos.MIN_STAKE``). The attester list never changes the quorum: it is
+    checked for shape and signature only, so a free key cannot move finality.
+    An empty set makes any attester entry invalid.
     """
     try:
         height = int(cert['height'])
@@ -364,6 +427,10 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
             return signed_slots >= threshold
         return _quorum_reached(signed, signed_stake, threshold, need_stake)
 
+    attesters = cert.get('attesters') or []
+    if len(attesters) > int(pos.MAX_ATTESTER_SIGNERS):
+        return False
+
     signed = 0
     signed_stake = 0
     signed_slots = 0
@@ -394,11 +461,41 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
             signed_slots += int(slots.get(key_id, 0))
         if early_exit and reached():
             return True
+
+    # The unstaked signers are listed apart and paid from the attester slice.
+    # They are checked strictly (no early exit): a bad entry makes the block
+    # invalid, it does not merely go unpaid.
+    seen_attesters = set()
+    for entry in sorted(attesters, key=lambda item: str(item.get('key_id', ''))):
+        key_id = str(entry.get('key_id', ''))
+        if not key_id or key_id in seen_attesters or key_id in seen:
+            return False
+        seen_attesters.add(key_id)
+        if eligible_attesters is not None and key_id not in eligible_attesters:
+            return False
+        known = keyring.get(key_id)
+        if not isinstance(known, dict) or not known.get('algorithm'):
+            return False
+        try:
+            public_key = bytes.fromhex(known.get('public_key', ''))
+        except (TypeError, ValueError):
+            return False
+        if not verify_vote_signature(public_key, known['algorithm'], height, headerhash,
+                                     bytes(entry.get('signature', b'')),
+                                     policy_record=policy_record):
+            return False
     return reached()
 
 
-def load_finality_key(path: str, keyring: dict) -> dict:
-    """Load a local signing key and check it against the manifest keyring."""
+def load_finality_key(path: str, keyring: dict, require_member: bool = True) -> dict:
+    """Load a local signing key and check it against the manifest keyring.
+
+    ``require_member=False`` accepts a key the manifest does not list. That is
+    what lets an attester sign: its key is registered on chain, with no bond and
+    no balance, and the on-chain registry -- not the manifest -- decides whether
+    its votes count. An unregistered key still signs, and every peer drops its
+    votes.
+    """
     if os.stat(path).st_mode & 0o077:
         raise FinalityError('finality key file must not be readable by group/others')
     with open(path) as key_file:
@@ -414,12 +511,18 @@ def load_finality_key(path: str, keyring: dict) -> dict:
     except (TypeError, ValueError):
         raise FinalityError('finality secret_key must be hex')
     entry = (keyring or {}).get(key_id)
-    if not isinstance(entry, dict) or entry.get('algorithm') != algorithm:
-        raise FinalityError('finality key %s is not in the manifest keyring' % key_id)
-    try:
-        expected_public = bytes.fromhex(entry.get('public_key', ''))
-    except (TypeError, ValueError):
-        raise FinalityError('invalid manifest public key for %s' % key_id)
+    if not isinstance(entry, dict):
+        if require_member:
+            raise FinalityError('finality key %s is not in the manifest keyring' % key_id)
+        entry = None
+    elif entry.get('algorithm') != algorithm:
+        raise FinalityError('finality key %s uses a different algorithm' % key_id)
+    expected_public = None
+    if entry is not None:
+        try:
+            expected_public = bytes.fromhex(entry.get('public_key', ''))
+        except (TypeError, ValueError):
+            raise FinalityError('invalid manifest public key for %s' % key_id)
 
     if algorithm == 'ed25519':
         from cryptography.hazmat.primitives import serialization
@@ -435,7 +538,7 @@ def load_finality_key(path: str, keyring: dict) -> dict:
     else:
         public_key = secret_key[64:]
 
-    if public_key != expected_public:
+    if expected_public is not None and public_key != expected_public:
         raise FinalityError('finality key does not match the manifest public key')
     return {'key_id': key_id, 'algorithm': algorithm, 'secret_key': secret_key}
 
@@ -605,12 +708,20 @@ class FinalityManager:
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
         if first != headerhash:
             self._equivocated.add(vote.key_id)
-            if hasattr(self._chain_manager, 'record_equivocation'):
-                self._chain_manager.record_equivocation(vote.key_id)
             for signers in self._votes.values():
                 signers.discard(vote.key_id)
             logger.error('Validator %s equivocated at #%d; ignoring its votes',
                          vote.key_id, height)
+            # An attester holds no stake, so there is nothing to slash and no
+            # evidence worth a transaction: drop its votes and stop there.
+            try:
+                weighted = int(self._stake_weights(height).get(vote.key_id, 0))
+            except Exception:
+                weighted = 1
+            if weighted <= 0:
+                return False
+            if hasattr(self._chain_manager, 'record_equivocation'):
+                self._chain_manager.record_equivocation(vote.key_id)
             first_vote = self._first_vote_obj.get((height, vote.key_id))
             if first_vote is not None and hasattr(self._chain_manager, 'record_slash_evidence'):
                 self._chain_manager.record_slash_evidence(first_vote, vote)
@@ -672,11 +783,24 @@ class FinalityManager:
         try:
             keyring = self._keyring_at(max(0, height - 1))
             committee = None
+            # Stake weights decide signer from attester, so they must come from
+            # the same committed state the validator checks the certificate
+            # against: the state the certified block builds on.
+            weights = None
             block = self._chain_manager.get_block_by_number(height)
             if block is not None:
                 committee = self._committee_for(block, height, headerhash)
+                derive = getattr(self._chain_manager, 'certificate_signers', None)
+                # Below the attester fork every signer is a quorum vote, even
+                # one below the bond: the split is a rule of that height.
+                if (derive is not None and
+                        int(height) >= int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT)):
+                    try:
+                        _, weights = derive(bytes(block.prev_headerhash))
+                    except Exception:
+                        weights = None
             return build_certificate(height, headerhash, votes, keyring,
-                                     committee=committee)
+                                     committee=committee, weights=weights)
         except FinalityError:
             return None
 

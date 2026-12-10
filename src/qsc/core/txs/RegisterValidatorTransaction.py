@@ -4,8 +4,8 @@
 from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, find_by_address,
-                                         find_by_key_id)
+from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, count_free_attesters,
+                                         find_by_address, find_by_key_id)
 from qsc.crypto.misc import address_from_pk
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
@@ -31,20 +31,32 @@ class RegisterValidatorTransaction(Transaction):
     def key_id(self):
         return self._data.register_validator.key_id
 
+    @property
+    def attester_only(self) -> bool:
+        return bool(self._data.register_validator.attester_only)
+
     def get_data_bytes(self):
-        return (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
-                self.algorithm.encode() + b'\x00' + self.key_id.encode() +
-                self.fee.to_bytes(8, 'big'))
+        signed = (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
+                  self.algorithm.encode() + b'\x00' + self.key_id.encode() +
+                  self.fee.to_bytes(8, 'big'))
+        # The attester flag decides whether a bond is paid, so the signature must
+        # cover it: without this byte a relayer could turn a bonded registration
+        # into a free one. Only the true case adds it, so an ordinary proposer
+        # registration signs exactly the bytes it signed before.
+        if self.attester_only:
+            return signed + b'\x01'
+        return signed
 
     @staticmethod
     def create(xmss_pk, algorithm: str, key_id: str, fee: int = 0,
-               master_addr: bytes = None):
+               master_addr: bytes = None, attester_only: bool = False):
         transaction = RegisterValidatorTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
         transaction._data.public_key = bytes(xmss_pk)
         transaction._data.register_validator.algorithm = algorithm
         transaction._data.register_validator.key_id = key_id
+        transaction._data.register_validator.attester_only = bool(attester_only)
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)
         return transaction
@@ -93,6 +105,13 @@ class RegisterValidatorTransaction(Transaction):
             logger.warning('[RegisterValidatorTransaction] algorithm %s is retired',
                            self.algorithm)
             return False
+        # The attester tier is a fork-gated field: a node that predates the rule
+        # must not accept it, and a node that has it must not read it below the
+        # fork height.
+        if self.attester_only and \
+                state_container.block_number < pos.ATTESTER_ONLY_ACTIVATION_HEIGHT:
+            logger.warning('[RegisterValidatorTransaction] attester tier not activated')
+            return False
         registry = state_container.validator_registry
         if find_by_address(registry, self.addr_from) is not None:
             logger.warning('[RegisterValidatorTransaction] already registered')
@@ -108,6 +127,16 @@ class RegisterValidatorTransaction(Transaction):
             if len(registry.entries) >= MAX_VALIDATORS:
                 logger.warning('[RegisterValidatorTransaction] registry is full')
                 return False
+            if self.attester_only:
+                # An attester posts no bond and needs no coin at all. Its key
+                # must still be its own (checked in _validate_custom), so the
+                # earning address is bound to the key that signs the vote. The
+                # tier is free, so a full tier is a hard rejection: the sender
+                # keeps its nonce instead of spending it on a silent skip.
+                if count_free_attesters(registry) >= int(pos.MAX_FREE_ATTESTERS):
+                    logger.warning('[RegisterValidatorTransaction] attester tier is full')
+                    return False
+                return True
             # Registration bond (H-1). Free registration let an attacker fill
             # the registry with keys generated offline, and every validator then
             # pays a state proof per entry on every block. The bond is credited
@@ -128,14 +157,14 @@ class RegisterValidatorTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         added = add_entry(state_container.validator_registry, self.addr_from,
-                          self.PK, self.algorithm, self.key_id)
+                          self.PK, self.algorithm, self.key_id, self.attester_only)
         if not added and self._bond_active(state_container):
             # Validation already rejected a full or duplicate registry, so this
             # can only be an inconsistent batch: fail closed.
             logger.warning('[RegisterValidatorTransaction] registry rejected the entry')
             return False
         address_state = state_container.addresses_state[self.addr_from]
-        if added and self._bond_active(state_container):
+        if added and self._bond_active(state_container) and not self.attester_only:
             bond = int(pos.REGISTRATION_BOND)
             address_state.update_balance(state_container, bond, subtract=True)
             address_state.update_staked_balance(bond)
@@ -149,7 +178,7 @@ class RegisterValidatorTransaction(Transaction):
                 del registry.entries[index]
                 break
         address_state = state_container.addresses_state[self.addr_from]
-        if self._bond_active(state_container):
+        if self._bond_active(state_container) and not self.attester_only:
             bond = int(pos.REGISTRATION_BOND)
             address_state.update_staked_balance(bond, subtract=True)
             address_state.update_balance(state_container, bond)

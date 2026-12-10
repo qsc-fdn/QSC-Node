@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-from qsc.generated import qsc_pb2 as qsc__pb2
+import qsc.generated.qsc_pb2 as qsc__pb2
 
 GRPC_GENERATED_VERSION = '1.85.1'
 GRPC_VERSION = grpc.__version__

@@ -721,12 +721,84 @@ class ChainManager:
                                                             address_from_pk(public_key)))
             except Exception:
                 stake = 0
-            if stake > 0:
+            # Only a bonded key carries weight. A registered key below the bond
+            # is an attester: it signs, but its vote cannot certify a block.
+            if stake >= int(pos.MIN_STAKE):
                 weights[key_id] = stake + int(delegated.get(address_from_pk(public_key), 0))
         cache[state_hash] = (keyring, weights)
         while len(cache) > 16:
             cache.pop(next(iter(cache)))
         return keyring, weights
+
+    def certificate_signers(self, state_hash: bytes):
+        """Public form of ``_certificate_signers`` for the finality manager."""
+        return self._certificate_signers(bytes(state_hash))
+
+    def eligible_attesters(self, state_hash: bytes, height: int) -> set:
+        """Key ids that may sign ``height`` as an unstaked attester.
+
+        Read from the state before the certified block, so every node derives
+        the same set on every branch: registered, not slashed, not exited at
+        that height, and holding less than ``pos.MIN_STAKE``. An entry at or
+        above the bond is a proposer and cannot also be paid as an attester.
+        """
+        from qsc.core import validator_registry
+
+        eligible = set()
+        try:
+            registry = self.get_validator_registry_at_hash(bytes(state_hash))
+        except Exception:
+            return eligible
+        for entry in getattr(registry, 'entries', []) or []:
+            key_id = str(getattr(entry, 'key_id', '') or '')
+            if not key_id:
+                continue
+            if not validator_registry.entry_is_active(entry, int(height)):
+                continue
+            try:
+                stake = int(self.get_staked_balance_at_hash(bytes(state_hash),
+                                                            bytes(entry.address)))
+            except Exception:
+                stake = 0
+            if stake < int(pos.MIN_STAKE):
+                eligible.add(key_id)
+        return eligible
+
+    def attester_addresses(self, parent_block, certificate: bytes) -> list:
+        """Addresses to pay for the attester signatures in ``certificate``.
+
+        The certificate is the one the child block carries for ``parent_block``,
+        so the key ids are read from it and the addresses from the registry the
+        parent was built on. Only eligible attesters are paid: the same set the
+        certificate check used, in the same order.
+        """
+        from qsc.core import finality
+
+        if parent_block is None:
+            return []
+        if int(parent_block.block_number) < int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
+            return []
+        try:
+            cert = finality.decode_certificate(bytes(certificate or b''))
+        except Exception:
+            cert = None
+        if not cert:
+            return []
+        key_ids = [str(entry.get('key_id', '')) for entry in cert.get('attesters') or []]
+        if not key_ids:
+            return []
+        try:
+            registry = self.get_validator_registry_at_hash(bytes(parent_block.prev_headerhash))
+        except Exception:
+            return []
+        eligible = self.eligible_attesters(parent_block.prev_headerhash,
+                                          parent_block.block_number)
+        by_key = {}
+        for entry in getattr(registry, 'entries', []) or []:
+            key_id = str(getattr(entry, 'key_id', '') or '')
+            if key_id and key_id in eligible:
+                by_key[key_id] = bytes(entry.address)
+        return [by_key[key_id] for key_id in key_ids if key_id in by_key]
 
     def finality_committee(self, state_hash: bytes, height: int, block_hash: bytes):
         """Committee that may certify ``block_hash`` at ``height``, or ``None``.
@@ -735,6 +807,12 @@ class ChainManager:
         finalisation. They must agree on membership or two nodes disagree about
         whether the chain is final; and they hold different stake snapshots if
         each computes its own.
+
+        The draw is seeded by ``state_hash``, the ancestor the certified block
+        builds on, and not by ``block_hash``: a proposer chooses its own hash,
+        so a hash-based seed lets it retry until the committee favours it. Both
+        forks at one height therefore share a committee; the vote message still
+        binds the hash, so signing two of them stays attributable.
         """
         from qsc.core import finality
         state_hash = bytes(state_hash)
@@ -749,13 +827,13 @@ class ChainManager:
                 self._finality_committee_cache = cache
             except AttributeError:
                 pass
-        cache_key = (state_hash, height, block_hash)
+        cache_key = (state_hash, height)
         if cache_key in cache:
             return cache[cache_key]
         keyring, weights = self._certificate_signers(state_hash)
         committee = None
-        if finality.committee_applies(keyring, height):
-            committee = finality.committee_draws(keyring, weights, height, block_hash)
+        if finality.committee_applies(keyring, height, weights):
+            committee = finality.committee_draws(keyring, weights, height, state_hash)
         cache[cache_key] = committee
         while len(cache) > 8:
             cache.pop(next(iter(cache)))
@@ -810,10 +888,17 @@ class ChainManager:
         committee = self.finality_committee(parent_block.prev_headerhash,
                                             parent_block.block_number,
                                             bytes(parent_block.headerhash))
+        # Before the attester tier exists no attester entry is valid; from its
+        # activation only a registered key below the bond may be listed.
+        eligible_attesters = set()
+        if int(parent_block.block_number) >= int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
+            eligible_attesters = self.eligible_attesters(parent_block.prev_headerhash,
+                                                         parent_block.block_number)
         if not finality.verify_certificate(
                 cert, keyring, stake_weights=weights, committee=committee,
                 policy_record=self._policy_at_root(
-                    parent_block.blockheader.state_root)):
+                    parent_block.blockheader.state_root),
+                eligible_attesters=eligible_attesters):
             logger.warning('Finality certificate at block #%s does not meet the quorum',
                            height)
             return False
@@ -873,6 +958,40 @@ class ChainManager:
         # PoS-only: block validity is the proposer signature, not a PoW nonce.
         return self._validate_pos_proposer(blockheader)
 
+    def expected_coinbase_rewards(self, parent_block, reward_total: int,
+                                 certificate: bytes = b'') -> list:
+        """Protocol split of one block's reward, from the parent's committed state.
+
+        The miner and the validator both call this, so the two derivations
+        cannot drift. The attester pool is a fixed fraction of the reward; its
+        bonded part is split by stake over the validator set, and its attester
+        slice is split equally over the attesters that signed the parent's
+        certificate -- the certificate the child block carries.
+        """
+        parent_hash = bytes(parent_block.headerhash)
+        pool = int(reward_total) * int(pos.ATTESTER_FRACTION_BPS) // 10000
+        if int(parent_block.block_number) < int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
+            # Before the tier exists the whole pool is the bonded split, exactly
+            # as it was: a fork height must not change an older block's coinbase.
+            bonded_pool, attester_slice = pool, 0
+        else:
+            bonded_pool, attester_slice = pos.attester_only_split(pool)
+        validators = pos.validators_from_registry(self, parent_block.block_number,
+                                                  min_stake=pos.MIN_STAKE,
+                                                  parent_hash=parent_hash)
+        pending_lookup = (lambda address:
+                          self.get_pending_reward_at_hash(parent_hash, address))
+        book = self.get_delegation_book_at_hash(parent_hash)
+        expected = pos.attester_distribution(
+            validators, bonded_pool, pending_lookup, pos.MIN_STAKE,
+            delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
+            commission_bps=pos.DELEGATION_COMMISSION_BPS)
+        if attester_slice <= 0:
+            return expected
+        attesters = self.attester_addresses(parent_block, certificate)
+        return expected + pos.attester_only_distribution(
+            attesters, attester_slice, seen=[entry[0] for entry in expected])
+
     def validate_coinbase_rewards(self, block: Block, parent_block: Block,
                                   fee_reward: int) -> bool:
         """Check the coinbase against the protocol reward distribution.
@@ -895,19 +1014,11 @@ class ChainManager:
 
         parent_hash = bytes(parent_block.headerhash)
         reward_total = int(block.blockheader.block_reward)
-        pool = reward_total * int(pos.ATTESTER_FRACTION_BPS) // 10000
-        validators = pos.validators_from_registry(self, parent_block.block_number,
-                                                  min_stake=pos.MIN_STAKE,
-                                                  parent_hash=parent_hash)
-        pending_lookup = (lambda address:
-                          self.get_pending_reward_at_hash(parent_hash, address))
-        # The split is recomputed from the parent's committed book, so a
-        # proposer cannot pay a delegator differently from the rule.
-        book = self.get_delegation_book_at_hash(parent_hash)
-        expected = pos.attester_distribution(
-            validators, pool, pending_lookup, pos.MIN_STAKE,
-            delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
-            commission_bps=pos.DELEGATION_COMMISSION_BPS)
+        # The split is recomputed from the parent's committed book and from the
+        # certificate this block carries, so a proposer cannot pay a delegator
+        # or an attester differently from the rule.
+        expected = self.expected_coinbase_rewards(
+            parent_block, reward_total, bytes(block.pbdata.pos_certificate or b''))
         actual = sorted(coinbase.rewards)
         if actual != sorted(expected):
             logger.warning('Coinbase rewards do not match the protocol distribution: '
