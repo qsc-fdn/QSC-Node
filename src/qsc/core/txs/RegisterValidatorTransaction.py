@@ -172,7 +172,15 @@ class RegisterValidatorTransaction(Transaction):
                 # earning address is bound to the key that signs the vote. The
                 # tier is free, so a full tier is a hard rejection: the sender
                 # keeps its nonce instead of spending it on a silent skip.
-                if count_free_attesters(registry) >= int(pos.MAX_FREE_ATTESTERS):
+                # A key whose pay auto-staked to the bond is a proposer now, so
+                # it does not hold a free slot any more.
+                free = count_free_attesters(
+                    registry,
+                    staked_lookup=(lambda address: getattr(
+                        state_container.addresses_state.get(bytes(address)),
+                        'staked_balance', 0)),
+                    min_stake=pos.MIN_STAKE)
+                if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False
                 # A free key must not be free to multiply. A bonded validator

@@ -174,10 +174,27 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     return True
 
 
-def count_free_attesters(pbdata: qsc_pb2.ValidatorRegistry) -> int:
-    """Bond-free entries in the registry, for the ``MAX_FREE_ATTESTERS`` cap."""
-    return sum(1 for entry in getattr(pbdata, 'entries', []) or []
-               if bool(getattr(entry, 'attester_only', False)))
+def count_free_attesters(pbdata: qsc_pb2.ValidatorRegistry, staked_lookup=None,
+                         min_stake: int = None) -> int:
+    """Bond-free entries in the registry, for the ``MAX_FREE_ATTESTERS`` cap.
+
+    ``staked_lookup(address)`` lets the caller leave out a key whose stake now
+    meets ``min_stake``: its pay auto-staked to the bond, so it is a proposer
+    and no longer holds a free attester slot. Without a lookup every flagged
+    entry counts, which is the conservative answer.
+    """
+    total = 0
+    for entry in getattr(pbdata, 'entries', []) or []:
+        if not bool(getattr(entry, 'attester_only', False)):
+            continue
+        if staked_lookup is not None and min_stake is not None:
+            try:
+                if int(staked_lookup(bytes(entry.address)) or 0) >= int(min_stake):
+                    continue
+            except Exception:
+                pass
+        total += 1
+    return total
 
 
 def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:

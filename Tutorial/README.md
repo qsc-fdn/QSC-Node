@@ -20,13 +20,16 @@ Finality is settled by votes. Two kinds of key sign the same vote message:
 * an **attester** is a registered key that holds less than `MIN_STAKE`, down to no
   coin at all. Its vote goes into the same certificate, carries zero weight, and
   is paid: 25% of the attester pool, that is 5% of the block reward, split over
-  the attesters named in the certificate the block carries.
+  the attesters named in the certificate the block carries. The pay goes to the
+  key's `pending_reward` pool. At 1,000 QSC that pool auto-stakes and the key
+  becomes a bonded proposer.
 
 The attester tier exists for the start of a chain, when nobody holds coin and
 nobody can post the bond. A key with no balance can register with
 `tx_register_validator --attester` and earn from its first signed vote. It never
-proposes a block and never joins the quorum. Notebooks 3 and 4 describe the
-rule; `docs/attesters.rst` gives the full one.
+joins the quorum. Its earnings build its own bond, so it proposes a block only
+after the pool reaches 1,000 QSC. Notebooks 3 and 4 describe the rule;
+`docs/attesters.rst` gives the full one.
 
 A registration may also claim the public IP of the node it runs on (`--ip`).
 One IP backs one node, at either tier: a host that already holds an address

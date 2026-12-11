@@ -920,18 +920,26 @@ def attester_only_split(pool: int) -> tuple:
 
 
 def attester_only_distribution(addresses: Iterable[bytes], amount: int,
-                               seen: Iterable[bytes] = ()) -> list:
+                               seen: Iterable[bytes] = (), pending_lookup=None,
+                               min_stake: int = None) -> list:
     """Equal split of the attester slice over the signers of one certificate.
 
     Returns ``[(address, share, payout, stake), ...]`` sorted by address, in the
-    same shape as ``attester_distribution``. ``stake`` is always 0 and
-    ``payout == share``: an attester never bonds, so Mode-2 auto-stake has
-    nothing to protect and the coin is spendable at once. Dust from the
+    same shape as ``attester_distribution``. An attester holds less than the
+    bond, so its share follows the same two-mode rule as any other reward: the
+    share goes into the pending pool and is not spendable. When
+    ``pending + share`` reaches ``min_stake``, that whole pool is staked in one
+    block. The key then meets the bond, so the registry makes it a proposer and
+    ``eligible_attesters`` stops paying it an attester slice. Dust from the
     division is not paid here; the caller credits it to the proposer.
 
+    ``pending_lookup(address)`` reads the pool from the parent's committed
+    state, so a validating node derives the same ``stake`` as the proposer.
     ``seen`` holds addresses already paid by the same coinbase (the bonded
     split), so one address cannot be paid twice.
     """
+    if min_stake is None:
+        min_stake = MIN_STAKE
     amount = max(0, int(amount))
     if amount <= 0:
         return []
@@ -947,7 +955,17 @@ def attester_only_distribution(addresses: Iterable[bytes], amount: int,
     share = amount // len(unique)
     if share <= 0:
         return []
-    return [(address, share, share, 0) for address in unique]
+    entries = []
+    for address in unique:
+        pending = 0
+        if pending_lookup is not None:
+            try:
+                pending = int(pending_lookup(address) or 0)
+            except Exception:
+                pending = 0
+        payout, stake = reward_allocation(0, pending, share, min_stake)
+        entries.append((address, share, int(payout), int(stake)))
+    return entries
 
 
 def attester_distribution(validators: Iterable[Validator], pool: int,

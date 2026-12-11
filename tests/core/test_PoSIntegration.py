@@ -561,8 +561,11 @@ class TestPoSIntegration(TestCase):
         _, attester_slice = pos.attester_only_split(pool)
         rewards = self.chain_manager.expected_coinbase_rewards(
             signed_block, reward_total, finality.encode_certificate(cert))
-        paid = {address: payout for address, _, payout, stake in rewards if stake == 0}
-        self.assertEqual(attester_slice, paid.get(attester_address))
+        paid = {address: (amount, payout, stake)
+                for address, amount, payout, stake in rewards}
+        # The share accrues in the pending pool; it is not paid out or staked
+        # until the pool reaches the bond.
+        self.assertEqual((attester_slice, 0, 0), paid.get(attester_address))
         # The slice comes out of the pool, not out of the proposer's part: the
         # bonded split and the attester slice still add up to the whole pool.
         self.assertEqual(pool, sum(entry[1] for entry in rewards))

@@ -157,12 +157,16 @@ Promotion and demotion
 The proposer set is still ``validator_registry.to_validators(..., min_stake=
 pos.MIN_STAKE)``. Membership follows the stake, not the flag:
 
-* An attester that stakes 1,000 QSC joins the proposer set at the next height.
-  It needs no new transaction and no registry change. It leaves the attester
-  pay list because its stake is now at or above the minimum.
+* An attester that reaches 1,000 QSC joins the proposer set at the next height.
+  It needs no new transaction and no registry change. Its pay is not
+  spendable, so the stake comes from the pending pool: the coinbase stakes the
+  whole pool on the block where it reaches the bond. It leaves the attester
+  pay list because its stake is now at or above the minimum, and it holds no
+  free attester slot any more.
 * A proposer that unstakes below 1,000 QSC leaves the proposer set and becomes
   eligible for the attester share, with no new registration. It paid a bond
-  before, so it does not consume a free slot.
+  before, so it does not consume a free slot, and its pay is credited to the
+  pending pool until the bond is met again.
 
 ``attester_only`` therefore records *how* an entry joined (with or without a
 bond). It is not the eligibility rule. Eligibility is read from the state
@@ -253,17 +257,40 @@ Equal shares are the only fair split without stake. The tier cap is what bounds
 the sybil gain: with 64 free slots, one operator can hold at most 64 shares, and
 only by registering 64 distinct keys before anyone else.
 
-The attester share is credited to the **spendable balance**, not to the pending
-pool. Mode 2 exists to stop an unstaked key from spending a reward before it
-bonds; an attester never bonds, so that rule has nothing to protect here. The
-coinbase entry for an attester is ``(address, amount, payout=amount, stake=0)``.
-The address may hold zero and need not exist in state: the credit creates it,
-as a coinbase already does for a fresh reward address.
+The attester share follows the same two-mode rule as every other reward, so it
+does not arrive as spendable coin. The coinbase entry is
+``(address, amount, payout=0, stake=0)`` and the ``amount`` goes into the
+attester's ``pending_reward`` pool. The address may hold zero and need not exist
+in state: the credit creates it, as a coinbase already does for a fresh reward
+address.
+
+When ``pending + this block's share`` reaches ``pos.MIN_STAKE``, the coinbase
+stakes that whole pool in one block. The entry then reads
+``(address, amount, payout=0, stake=pending+amount)``. Two state changes follow
+from that block, and both are automatic:
+
+* The key's stake now meets the bond, so ``validators_from_registry`` puts it in
+  the proposer set. It proposes a block when the draw selects it.
+* ``eligible_attesters`` stops listing the key, so the certificate no longer
+  pays it an attester slice. From then on the key earns by stake, like any
+  bonded validator, and its bonded share is paid to its spendable balance.
+
+Nothing is registered again and no coin is moved by hand. The ``attester_only``
+flag on the entry is history, not the role: the role follows the stake at every
+height. A promoted key also holds no free slot in ``MAX_FREE_ATTESTERS``, so a
+new free key can take its place.
+
+The node still has to be ready to propose. It needs ``pos_proposer_key`` and
+``pos_proposer_id`` set to the same key, and ``mining_enabled`` on, before the
+pool reaches the bond. Until then the key is never selected, so enabling the
+proposer path early costs nothing. A node without them keeps its registry slot
+and its stake, but passes every proposal turn to the next round.
 
 The split is a pure function of the state before the parent (registry, stake,
 pending rewards) and the certificate in the same block. A validator recomputes
-it and rejects a coinbase that pays a different list. Nothing depends on local
-vote state.
+it and rejects a coinbase that pays a different list or stakes another amount,
+so the proposer and every validating node derive the same ``stake``. Nothing
+depends on local vote state.
 
 Sizing, with a 10.2 QSC block reward and 60-second blocks:
 
@@ -287,11 +314,13 @@ Sizing, with a 10.2 QSC block reward and 60-second blocks:
      - about 125,000
      - about 87 days
 
-An attester earns this while it signs. The pay is spendable, so nothing
-auto-stakes it and the address can spend what it earns. Becoming a proposer is
-a separate, voluntary step: stake 1,000 QSC, by hand or from that balance. The
-slice size is a design parameter: raise ``ATTESTER_ONLY_SHARE_BPS`` to
-bootstrap faster, at the cost of the bonded pool.
+An attester earns this while it signs. Its pay builds the bond first: the pool
+auto-stakes at 1,000 QSC and the key becomes a proposer, so the tier is a path
+to stake, not a second way to spend. The pool is not spendable before that: a
+key that wants liquid coin sooner must find another way to hold coin, such as
+buying it, because the slice is the only income a free key has. The slice size
+is a design parameter: raise ``ATTESTER_ONLY_SHARE_BPS`` to bootstrap faster,
+at the cost of the bonded pool.
 
 Censorship
 ----------
@@ -400,6 +429,10 @@ Done, in the code:
   ``pos.ATTESTER_DEPOSIT`` (50 QSC), ``pos.attester_deposit``,
   ``validator_registry.count_by_voucher``, the entry fields 10 to 12, the debit
   at registration and the refund at exit.
+* The pending-pool rule: ``attester_only_distribution`` takes the parent's
+  pending pool and calls ``reward_allocation`` with ``staked=0``, so the share
+  accrues and auto-stakes at the bond. ``count_free_attesters`` takes a stake
+  lookup, so a promoted key frees its free slot.
 * Tests: zero-balance registration under a voucher, the two-slot cap, the
   deposit on the second slot, the refund at exit, the tier cap, the signed
   flag, the reach of the IP rule, the split, the certificate list, and an

@@ -7,10 +7,10 @@ from unittest.mock import Mock, patch
 from qsc.core import pos
 from qsc.core.txs.DeregisterValidatorTransaction import DeregisterValidatorTransaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
-from qsc.core.validator_registry import (add_entry, deregistered_height,
-                                         find_by_address, registry_from_records,
-                                         registry_from_value, registry_value,
-                                         to_validators)
+from qsc.core.validator_registry import (add_entry, count_free_attesters,
+                                         deregistered_height, find_by_address,
+                                         registry_from_records, registry_from_value,
+                                         registry_value, to_validators)
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk
 from qsc.generated import qsc_pb2
@@ -401,14 +401,54 @@ class TestValidatorRegistry(TestCase):
         shares = pos.attester_only_distribution(addresses, 10)
         self.assertEqual([bytes([1]) * 32, bytes([2]) * 32, bytes([3]) * 32],
                          [entry[0] for entry in shares])
-        # Equal shares, spendable at once: payout == share and stake == 0.
-        self.assertEqual({(3, 3, 0)}, {(entry[1], entry[2], entry[3]) for entry in shares})
+        # Equal shares, none spendable yet: the pay accrues in the pending pool.
+        self.assertEqual({(3, 0, 0)}, {(entry[1], entry[2], entry[3]) for entry in shares})
         # A duplicate address is paid once, and an address already paid by the
         # bonded split is skipped.
         self.assertEqual(1, len(pos.attester_only_distribution(
             [bytes([1]) * 32, bytes([1]) * 32], 10)))
         self.assertEqual([], pos.attester_only_distribution(
             [bytes([1]) * 32], 10, seen=[bytes([1]) * 32]))
+
+    def test_attester_share_auto_stakes_at_the_bond(self):
+        address = bytes([1]) * 32
+        # Below the bond the pool keeps growing and nothing is paid or staked.
+        below = pos.attester_only_distribution(
+            [address], 10, pending_lookup=lambda _address: pos.MIN_STAKE - 11)
+        self.assertEqual([(address, 10, 0, 0)], below)
+        # The block whose share reaches the bond stakes the whole pool, so the
+        # key's stake meets the bond and it becomes a proposer.
+        promote = pos.attester_only_distribution(
+            [address], 10, pending_lookup=lambda _address: pos.MIN_STAKE - 10)
+        self.assertEqual([(address, 10, 0, pos.MIN_STAKE)], promote)
+
+    def test_an_attester_joins_the_proposer_set_at_the_bond(self):
+        key = self._key('att')
+        reg = qsc_pb2.ValidatorRegistry()
+        add_entry(reg, address_from_pk(key.pk), key.pk, 'ml_dsa_44', 'att',
+                  attester_only=True)
+        cm = Mock()
+        # Below the bond the key is an attester only: no proposal slot.
+        cm.get_staked_balance_at.return_value = pos.MIN_STAKE - 1
+        self.assertEqual([], [v.key_id for v in
+                              to_validators(reg, cm, 10, min_stake=pos.MIN_STAKE)])
+        # The auto-stake brings the stake to the bond, so the role follows it.
+        cm.get_staked_balance_at.return_value = pos.MIN_STAKE
+        self.assertEqual(['att'], [v.key_id for v in
+                                   to_validators(reg, cm, 10, min_stake=pos.MIN_STAKE)])
+
+    def test_a_promoted_attester_frees_its_free_slot(self):
+        registry = qsc_pb2.ValidatorRegistry()
+        first, second = bytes([1]) * 32, bytes([2]) * 32
+        add_entry(registry, first, b'pk1', 'ml_dsa_44', 'a1', attester_only=True)
+        add_entry(registry, second, b'pk2', 'ml_dsa_44', 'a2', attester_only=True)
+        stakes = {first: pos.MIN_STAKE, second: 0}
+        lookup = lambda address: stakes.get(bytes(address), 0)  # noqa: E731
+        # Without a lookup every flagged entry counts; with one, the promoted
+        # key no longer holds a free slot.
+        self.assertEqual(2, count_free_attesters(registry))
+        self.assertEqual(1, count_free_attesters(registry, staked_lookup=lookup,
+                                                min_stake=pos.MIN_STAKE))
 
     def test_register_validator_apply_revert(self):
         key = self._key('v0')
