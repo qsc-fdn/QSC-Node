@@ -509,8 +509,11 @@ class TestPoSIntegration(TestCase):
         self.assertEqual(0, self.chain_manager.get_optimized_address_state(
             attester_address).balance)
 
+        # A bonded validator of this chain vouches for the free key: the first
+        # slot of a voucher needs no coin.
         tx = RegisterValidatorTransaction.create(attester.pk, 'ml_dsa_44', 'att', 0,
-                                                attester_only=True)
+                                                attester_only=True,
+                                                voucher_key_id='v0')
         tx._data.nonce = 1
         tx.sign(attester)
 

@@ -108,9 +108,30 @@ def registry_from_records(records) -> qsc_pb2.ValidatorRegistry:
     return reg
 
 
+def count_by_voucher(pbdata: qsc_pb2.ValidatorRegistry, voucher_key_id: str) -> int:
+    """Active attesters backed by ``voucher_key_id``.
+
+    A voluntary exit frees the slot it held, so a voucher can back a new key
+    after one of its attesters leaves. A slashed entry keeps its slot: the
+    voucher of a key caught in an offence does not get to try again.
+    """
+    voucher_key_id = str(voucher_key_id or '')
+    if not voucher_key_id:
+        return 0
+    total = 0
+    for entry in getattr(pbdata, 'entries', []) or []:
+        if str(getattr(entry, 'voucher_key_id', '') or '') != voucher_key_id:
+            continue
+        if int(getattr(entry, 'deregistered_height', 0) or 0) != 0:
+            continue
+        total += 1
+    return total
+
+
 def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
               public_key: bytes, algorithm: str, key_id: str,
-              attester_only: bool = False, ip: bytes = b''):
+              attester_only: bool = False, ip: bytes = b'',
+              voucher_key_id: str = '', deposit: int = 0):
     """Append a validator if it is not already registered.
 
     Both the address and the ``key_id`` must be unique: ``key_id`` is the
@@ -124,6 +145,10 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     ``ip`` is the public P2P address the node claims. One active entry holds a
     given address, so one host runs one node of either tier. An empty ``ip``
     claims nothing and never conflicts.
+
+    ``voucher_key_id`` is the bonded validator that backs an attester, and
+    ``deposit`` is the coin held on the entry for a second slot under one
+    voucher. Both are zero or empty for an ordinary bonded registration.
     """
     if len(pbdata.entries) >= MAX_VALIDATORS:
         return False
@@ -142,6 +167,10 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
         entry.attester_only = True
     if ip:
         entry.ip = bytes(ip)
+    if voucher_key_id:
+        entry.voucher_key_id = str(voucher_key_id)
+    if deposit:
+        entry.deposit = int(deposit)
     return True
 
 

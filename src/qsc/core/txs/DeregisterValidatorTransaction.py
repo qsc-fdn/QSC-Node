@@ -93,18 +93,33 @@ class DeregisterValidatorTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         effective_height = int(state_container.block_number) + int(pos.EXIT_DELAY_BLOCKS)
+        entry = find_by_address(state_container.validator_registry, self.addr_from)
+        deposit = 0
+        if entry is not None and not bool(getattr(entry, 'deposit_refunded', False)):
+            deposit = int(getattr(entry, 'deposit', 0) or 0)
         if not mark_deregistered(state_container.validator_registry, self.addr_from,
                                  effective_height):
             logger.warning('[DeregisterValidatorTransaction] registry rejected the exit')
             return False
         address_state = state_container.addresses_state[self.addr_from]
+        if deposit:
+            # The attester deposit is not stake, so it comes back at the exit
+            # rather than through the unbonding path. The amount stays on the
+            # entry, flag set, so a reverted exit can take it back.
+            address_state.update_balance(state_container, deposit)
+            entry.deposit_refunded = True
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
     def revert(self, state, state_container) -> bool:
         entry = find_by_address(state_container.validator_registry, self.addr_from)
+        address_state = state_container.addresses_state[self.addr_from]
         if entry is not None:
             entry.deregistered_height = 0
-        address_state = state_container.addresses_state[self.addr_from]
+            if bool(getattr(entry, 'deposit_refunded', False)):
+                deposit = int(getattr(entry, 'deposit', 0) or 0)
+                if deposit:
+                    address_state.update_balance(state_container, deposit, subtract=True)
+                entry.deposit_refunded = False
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)

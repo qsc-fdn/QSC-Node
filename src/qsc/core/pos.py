@@ -253,10 +253,25 @@ ATTESTER_FRACTION_BPS = 2000
 # These gate block validity, so they are protocol constants, not settings.
 ATTESTER_ONLY_ACTIVATION_HEIGHT = 0
 
-# Bond-free registry entries allowed. The tier is free, so its size is its only
-# anti-sybil limit: with 64 slots one operator can hold at most 64 shares, and
-# only by registering that many distinct keys.
+# Bond-free registry entries allowed, whichever vouchers back them.
 MAX_FREE_ATTESTERS = 64
+
+# Attesters one bonded validator may back. The tier is the free door into a
+# chain that has just started, so a single host must not walk through it twice
+# per validator: the tier can grow only as fast as the bonded set that vouches
+# for it. A voucher is a bonding validator's key_id, named in the registration.
+MAX_ATTESTERS_PER_VOUCHER = 2
+
+# Deposit for the second attester under one voucher, in shor. The first slot is
+# free, because a new user with no coin must be able to join. The second costs
+# capital that is held on the registry entry and returned on a voluntary exit,
+# so a host that wants two attester nodes pays twice: once in coin, once in the
+# bond of the validator that has to vouch for the pair.
+ATTESTER_DEPOSIT = 50 * 10 ** 9  # 50 QSC
+
+# The voucher and deposit rules gate block validity, so they belong to the
+# chain that starts with them, like the tier itself.
+ATTESTER_VOUCHER_ACTIVATION_HEIGHT = 0
 
 # Attester entries in one certificate. A certificate pays one entry per signer,
 # so the cap keeps the certificate (and the coinbase) bounded.
@@ -879,6 +894,17 @@ def distribute_attester_rewards(pool: int, validators: Mapping[str, Validator],
         return {}
     return {signer: pool * validators[signer].stake // total
             for signer in signers if signer in validators}
+
+
+def attester_deposit(slots_used: int) -> int:
+    """Deposit for one more attester under a voucher that already backs ``slots_used``.
+
+    The first slot of a voucher is free and every later one costs
+    ``ATTESTER_DEPOSIT``. ``slots_used`` counts the active attesters that name
+    the same voucher, so the rule is a property of the registry, not of the
+    transaction that happens to arrive first.
+    """
+    return 0 if int(slots_used) < 1 else int(ATTESTER_DEPOSIT)
 
 
 def attester_only_split(pool: int) -> tuple:
