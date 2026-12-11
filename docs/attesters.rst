@@ -83,10 +83,9 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
 * The existing rules still apply: one registration per address, a chain-wide
   unique ``key_id``, an active signature scheme, and the
   ``pos.MAX_VALIDATORS`` cap on the whole registry.
-* The tier is free, so its size is not the only anti-sybil limit: a bond-free
-  key must name a bonded validator that vouches for it, and the first slot of
-  that voucher is free while each later one holds a deposit. See *Vouchers and
-  deposits* below.
+* The tier is open: a key joins on its own signature. It needs no bond, no
+  voucher and no deposit. The cap and the one-IP rule bound it. See *What
+  bounds the tier* below.
 * Free transactions are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block,
   so filling 64 slots takes at least 32 blocks.
 
@@ -113,43 +112,32 @@ uniqueness, which is enough to stop one host from running a validator and 64
 free attester keys on the same address. A host with several real addresses can
 still run several nodes, one per address; that is the limit of this rule.
 
-Vouchers and deposits
----------------------
+What bounds the tier
+--------------------
 
-A free key that is free to multiply is not a size limit. Two rules bound it,
-and both live in the registry, so every node checks them the same way.
+A free key that is free to multiply is not a size limit. Three rules bound it,
+and every node checks them the same way.
 
-**A voucher.** An attester names the ``key_id`` of the bonded validator that
-backs it (``RegisterValidator.voucher_key_id``, field 5, stored as
-``ValidatorRegistryEntry.voucher_key_id``, field 10). The voucher must be
-registered, not slashed, not past a voluntary exit, and hold at least
-``pos.MIN_STAKE`` at the height the registration applies. One voucher backs at
-most ``pos.MAX_ATTESTERS_PER_VOUCHER`` (2) **active** attesters; a voluntary
-exit frees the slot it held. On a chain with three bonded validators the tier
-holds six entries, not 64: it grows only as fast as the set that vouches for
-it, and every slot is tied to 1,000 QSC of stake.
+**The cap.** ``pos.MAX_FREE_ATTESTERS`` (64) limits the entries below the bond.
+A full tier is a hard rejection, not a silent skip, so the sender keeps its
+nonce.
 
-The link is a declaration, not a co-signature: the voucher does not have to
-sign the registration, so a stranger can use a validator's two slots. The cap
-still holds, because it counts entries, not senders. A later version can add
-the voucher's signature over the registration.
+**One IP, one node.** A registration may claim the address its node runs on, and
+a second active entry on that address is rejected at either tier. See *One IP,
+one node* above.
 
-**A deposit.** The first slot of a voucher is free, because a new user with no
-coin has to be able to join. Every later slot holds ``pos.ATTESTER_DEPOSIT``
-(50 QSC) on the entry (``ValidatorRegistryEntry.deposit``, field 11), taken from
-the registrant's spendable balance. It is not stake: it earns nothing, carries
-no weight and cannot be withdrawn while the entry lives. A voluntary exit
-returns it to the spendable balance and sets ``deposit_refunded``, so a reverted
-exit takes it back. A slashed entry does not get its deposit back.
+**A small slice.** The attester share is 25% of the attester pool, that is 5% of
+the block reward, split equally. So 1 key and 20 keys on one host pay that host
+the same total: extra keys buy no extra income, only a bigger share of the same
+5%. The first 64 keys taken before anyone else can hold the tier, but they buy
+no more than 5% of the reward.
 
-With these two rules one machine that wants many attester keys must, for each
-pair of keys, either find another bonded validator to vouch or fund a second
-slot. Both cost coin, and neither can be repeated for free.
-
-The slice stays small on purpose. The attester share is 25% of the attester pool,
-that is 5% of the block reward, split equally. So 1 key and 20 keys on one host
-pay that host the same total: extra keys buy no extra income, only a bigger
-share of the same 5%. That is what keeps the deposit small.
+The tier needs no voucher. An earlier plan asked a bonded validator to back each
+attester, with a deposit on the second slot of one voucher. That rule is gone:
+a new user must be able to join alone, with no coin and no help. The registry
+entry still has the ``voucher_key_id`` and ``deposit`` fields, so older entries
+and blocks parse, but a new registration sets neither. An entry that still holds
+a deposit gets it back at a voluntary exit.
 
 Promotion and demotion
 ----------------------
@@ -422,19 +410,18 @@ Done, in the code:
   ``eligible_attesters``, ``attester_addresses`` and
   ``expected_coinbase_rewards`` give the miner and the validator one derivation.
 * ``Miner.create_block``: the certificate is built before the coinbase.
-* ``cli``: ``tx_register_validator --attester --voucher-key-id <id> [--ip <address>]``.
+* ``cli``: ``tx_register_validator --attester [--ip <address>]``.
 * The IP claim: the field is signed, a duplicate active address is rejected on
   both tiers, and a voluntary exit frees it.
-* The voucher and deposit rules: ``pos.MAX_ATTESTERS_PER_VOUCHER`` (2),
-  ``pos.ATTESTER_DEPOSIT`` (50 QSC), ``pos.attester_deposit``,
-  ``validator_registry.count_by_voucher``, the entry fields 10 to 12, the debit
-  at registration and the refund at exit.
+* The registry entry fields 10 to 12 (``voucher_key_id``, ``deposit``,
+  ``deposit_refunded``) stay, so older state parses. No new registration sets
+  them, and the exit still refunds a deposit an older entry holds.
 * The pending-pool rule: ``attester_only_distribution`` takes the parent's
   pending pool and calls ``reward_allocation`` with ``staked=0``, so the share
   accrues and auto-stakes at the bond. ``count_free_attesters`` takes a stake
   lookup, so a promoted key frees its free slot.
-* Tests: zero-balance registration under a voucher, the two-slot cap, the
-  deposit on the second slot, the refund at exit, the tier cap, the signed
+* Tests: zero-balance registration with no voucher, several keys joining
+  alone, the refund of a stored deposit at exit, the tier cap, the signed
   flag, the reach of the IP rule, the split, the certificate list, and an
   attester that registers with no coin and is paid.
 
@@ -458,14 +445,10 @@ Not done:
 Open questions
 --------------
 
-* **Two slots per validator.** The tier can hold at most ``2 x bonded
-  validators`` entries, so a chain with three validators holds six attesters.
-  Growing the tier means bonding more validators, which is the intended path,
-  but a wider tier needs a wider bonded set first.
-* **Slots can still be taken.** A stranger can fill a validator's two slots
-  with keys it controls; the cap bounds the loss to two entries. A voucher
-  signature would tie each slot to consent, at the cost of one more signature
-  in the registration.
+* **Slots can still be taken.** A stranger can fill all 64 slots with keys it
+  controls; the cap bounds the loss to 5% of the reward. A voucher rule would
+  tie each slot to a bonded validator, but it also keeps a new user out when no
+  one vouches, so it was dropped.
 * **Certificate size.** 64 attester signatures add about 154 kB per block with
   ML-DSA-44 and about 500 kB with SLH-DSA. The block limit is 16 MB, so this
   fits, but it is a cost on every block. Lower ``MAX_FREE_ATTESTERS`` to 32 if
@@ -493,13 +476,13 @@ The two models differ in where power sits:
 
    * - Question
      - DPoS
-     - This draft
+     - BDPoS
    * - Who proposes a block
      - A small elected producer set
      - Anyone that holds the bond, no election
    * - How a newcomer joins
      - Wins votes from holders
-     - Registers a key, no bond, while slots remain
+     - Posts the 1,000 QSC registration bond, while slots remain
    * - What a vote is worth
      - 1 token = 1 vote, it elects and removes
      - Zero. An attester vote is a signal
@@ -535,12 +518,17 @@ later, in two phases:
 * **Phase 0, genesis to the election height.** Today's rule: any bonded key
   proposes, the quorum is 2/3 of bonded stake, certificate version 1. The
   attester tier from this draft can run here, at zero weight.
-* **Phase 1, from ``pos.ELECTION_ACTIVATION_HEIGHT``.** Holders elect a
+* **Phase 1, from a new ``pos.ELECTION_ACTIVATION_HEIGHT``.** Holders elect a
   committee of about 21 keys from delegation weight. That committee signs
   finality only; block production stays permissionless. Certificate version 2
   carries the elected set.
-* **Phase 2, from ``pos.DPOS_ACTIVATION_HEIGHT``.** The elected producers
+* **Phase 2, from a new ``pos.DPOS_ACTIVATION_HEIGHT``.** The elected producers
   propose and finalise, with 2/3+1 of the elected set. Certificate version 3.
+
+Neither constant exists in ``pos.py`` today, and no election phase is
+implemented. Stake delegation is: a holder can back a validator and add to its
+weight, but nothing in the chain elects a producer set. Add the constants, the
+vote transaction and the committed tally with phase 1, not before.
 
 **Do not make the switch automatic on a condition.** "Stable and mature" has no
 on-chain definition. A rule such as "switch when 60% of stake votes" can fire

@@ -4,7 +4,7 @@
 from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, count_by_voucher,
+from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry,
                                          count_free_attesters, find_by_address,
                                          find_by_ip, find_by_key_id)
 from qsc.crypto.misc import address_from_pk
@@ -43,7 +43,11 @@ class RegisterValidatorTransaction(Transaction):
 
     @property
     def voucher_key_id(self) -> str:
-        """key_id of the bonded validator that backs this attester."""
+        """key_id of the bonded validator that backed this attester, if any.
+
+        The field is kept for the entries and blocks that carry it. It no longer
+        decides whether a registration is accepted: a free key needs no voucher.
+        """
         return str(self._data.register_validator.voucher_key_id)
 
     def get_data_bytes(self):
@@ -57,10 +61,10 @@ class RegisterValidatorTransaction(Transaction):
         #
         # The claimed IP is signed for the same reason: it decides whether the
         # registration is accepted at all, so a relayer must not be able to move
-        # one node's claim onto another node's address. The voucher is signed
-        # too, because it decides which bonded validator spends a slot on this
-        # key. Each part carries its own length, so two different splits of the
-        # same bytes cannot encode the same registration.
+        # one node's claim onto another node's address. The voucher is still
+        # covered when a transaction carries one, so an older transaction keeps
+        # the digest it signed. Each part carries its own length, so two
+        # different splits of the same bytes cannot encode the same registration.
         if not self.attester_only and not self.ip and not self.voucher_key_id:
             return signed
         voucher = self.voucher_key_id.encode()
@@ -183,35 +187,8 @@ class RegisterValidatorTransaction(Transaction):
                 if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False
-                # A free key must not be free to multiply. A bonded validator
-                # backs at most pos.MAX_ATTESTERS_PER_VOUCHER attesters, so one
-                # host cannot fill the tier on its own, and the tier can grow
-                # only as fast as the set that vouches for it.
-                if not self.voucher_key_id:
-                    logger.warning('[RegisterValidatorTransaction] attester needs a voucher')
-                    return False
-                voucher = find_by_key_id(registry, self.voucher_key_id)
-                if voucher is None:
-                    logger.warning('[RegisterValidatorTransaction] voucher is not registered')
-                    return False
-                if bool(getattr(voucher, 'slashed', False)) or \
-                        int(getattr(voucher, 'deregistered_height', 0) or 0) != 0:
-                    logger.warning('[RegisterValidatorTransaction] voucher is not active')
-                    return False
-                voucher_state = state_container.addresses_state[bytes(voucher.address)]
-                if int(getattr(voucher_state, 'staked_balance', 0) or 0) < int(pos.MIN_STAKE):
-                    logger.warning('[RegisterValidatorTransaction] voucher is not bonded')
-                    return False
-                used = count_by_voucher(registry, self.voucher_key_id)
-                if used >= int(pos.MAX_ATTESTERS_PER_VOUCHER):
-                    logger.warning('[RegisterValidatorTransaction] voucher is full')
-                    return False
-                # The first slot of a voucher is free. Every later one is paid
-                # for: the deposit is held on the entry and returns on exit.
-                if int(state_container.addresses_state[self.addr_from].balance) < \
-                        pos.attester_deposit(used):
-                    logger.warning('[RegisterValidatorTransaction] attester deposit not met')
-                    return False
+                # No voucher and no deposit: a key with no coin joins the tier
+                # as it is. The tier cap and the one-IP rule are the limits.
                 return True
             # Registration bond (H-1). Free registration let an attacker fill
             # the registry with keys generated offline, and every validator then
@@ -233,16 +210,9 @@ class RegisterValidatorTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         bond_active = self._bond_active(state_container)
-        voucher = self.voucher_key_id if self.attester_only else ''
-        deposit = 0
-        if bond_active and self.attester_only:
-            # The slot count is read here as well: apply must move the same coin
-            # that validation required, whatever the batch order was.
-            deposit = pos.attester_deposit(
-                count_by_voucher(state_container.validator_registry, voucher))
         added = add_entry(state_container.validator_registry, self.addr_from,
                           self.PK, self.algorithm, self.key_id, self.attester_only,
-                          self.ip, voucher, deposit)
+                          self.ip)
         if not added and bond_active:
             # Validation already rejected a full or duplicate registry, so this
             # can only be an inconsistent batch: fail closed.
@@ -253,9 +223,6 @@ class RegisterValidatorTransaction(Transaction):
             bond = int(pos.REGISTRATION_BOND)
             address_state.update_balance(state_container, bond, subtract=True)
             address_state.update_staked_balance(bond)
-        if added and deposit:
-            # Held, not staked: the deposit earns nothing and carries no weight.
-            address_state.update_balance(state_container, deposit, subtract=True)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 

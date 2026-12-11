@@ -125,38 +125,30 @@ class TestValidatorRegistry(TestCase):
         state_container.paginated_tx_hash = Mock()
         return state_container, address_state
 
-    def _attester_state(self, tx, voucher, registry=None, stake=None, balance=0):
-        """Registration state with a bonded voucher and the sender's balance."""
+    def _attester_state(self, tx, registry=None, balance=0):
+        """Registration state for a key that holds no coin and claims no IP."""
         if registry is None:
             registry = qsc_pb2.ValidatorRegistry()
-            add_entry(registry, address_from_pk(voucher.pk), voucher.pk,
-                      'ml_dsa_44', 'v0')
-        if stake is None:
-            stake = int(pos.MIN_STAKE)
         state_container, address_state = self._registration_state(tx)
         state_container.validator_registry = registry
-        state_container.addresses_state[address_from_pk(voucher.pk)] = Mock(staked_balance=stake)
         address_state.balance = balance
         return state_container, address_state
 
-    def _attester_tx(self, key, key_id='att', voucher='v0'):
+    def _attester_tx(self, key, key_id='att'):
         tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', key_id, 0,
-                                                attester_only=True,
-                                                voucher_key_id=voucher)
+                                                attester_only=True)
         tx._data.nonce = 0
         tx.sign(key)
         return tx
 
     def test_attester_registers_with_zero_balance(self):
-        """The first attester of a voucher joins with no coin and posts nothing."""
-        voucher = self._key('v0')
+        """A free key joins with no coin, no voucher and no deposit."""
         key = self._key('att')
         tx = self._attester_tx(key)
         self.assertTrue(tx.attester_only)
-        self.assertEqual('v0', tx.voucher_key_id)
         self.assertTrue(tx._validate_custom())
 
-        state_container, address_state = self._attester_state(tx, voucher)
+        state_container, address_state = self._attester_state(tx)
         self.assertTrue(tx._validate_extended(state_container))
 
         state = Mock()
@@ -164,92 +156,32 @@ class TestValidatorRegistry(TestCase):
         entry = find_by_address(state_container.validator_registry, tx.addr_from)
         self.assertEqual(tx.addr_from, bytes(entry.address))
         self.assertTrue(entry.attester_only)
-        self.assertEqual('v0', entry.voucher_key_id)
+        self.assertEqual('', entry.voucher_key_id)
         # No bond was posted, the coin was never moved, and no deposit is held.
         self.assertEqual(0, int(entry.deposit))
         address_state.update_balance.assert_not_called()
         address_state.update_staked_balance.assert_not_called()
 
-    def test_attester_needs_a_voucher(self):
-        key = self._key('att')
-        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'att', 0,
-                                                attester_only=True)
-        tx._data.nonce = 0
-        tx.sign(key)
-        state_container, _ = self._registration_state(tx)
-        self.assertFalse(tx._validate_extended(state_container))
-
-    def test_voucher_must_be_registered_and_bonded(self):
-        voucher = self._key('v0')
-        tx = self._attester_tx(self._key('att'))
-
-        # Unknown key_id.
-        state_container, _ = self._attester_state(tx, voucher, registry=qsc_pb2.ValidatorRegistry())
-        self.assertFalse(tx._validate_extended(state_container))
-
-        # Registered but below the bond.
-        state_container, _ = self._attester_state(tx, voucher,
-                                                  stake=int(pos.MIN_STAKE) - 1)
-        self.assertFalse(tx._validate_extended(state_container))
-
-        # A voucher that has left cannot back anyone.
+    def test_several_keys_join_without_a_voucher(self):
+        """The tier is open: no bonded validator has to back a new key."""
         registry = qsc_pb2.ValidatorRegistry()
-        add_entry(registry, address_from_pk(voucher.pk), voucher.pk, 'ml_dsa_44', 'v0')
-        registry.entries[0].deregistered_height = 5
-        state_container, _ = self._attester_state(tx, voucher, registry=registry)
-        self.assertFalse(tx._validate_extended(state_container))
-
-        # Bonded and active: accepted.
-        state_container, _ = self._attester_state(tx, voucher)
-        self.assertTrue(tx._validate_extended(state_container))
-
-    def test_a_voucher_backs_at_most_two_attesters(self):
-        voucher = self._key('v0')
-        registry = qsc_pb2.ValidatorRegistry()
-        add_entry(registry, address_from_pk(voucher.pk), voucher.pk, 'ml_dsa_44', 'v0')
-        for index in range(pos.MAX_ATTESTERS_PER_VOUCHER):
+        for index in range(3):
             key = self._key('a%d' % index)
-            add_entry(registry, address_from_pk(key.pk), key.pk, 'ml_dsa_44',
-                      'a%d' % index, True, b'', 'v0', 0)
+            tx = self._attester_tx(key, 'a%d' % index)
+            state_container, _ = self._attester_state(tx, registry=registry)
+            self.assertTrue(tx._validate_extended(state_container))
+            self.assertTrue(tx.apply(Mock(), state_container))
+        self.assertEqual(3, count_free_attesters(registry))
 
-        late = self._attester_tx(self._key('late'), 'late')
-        state_container, _ = self._attester_state(tx=late, voucher=voucher,
-                                                  registry=registry,
-                                                  balance=int(pos.ATTESTER_DEPOSIT))
-        self.assertFalse(late._validate_extended(state_container))
-
-        # One exit frees the slot: the voucher can back the next key.
-        registry.entries[1].deregistered_height = 9
-        self.assertTrue(late._validate_extended(state_container))
-
-    def test_the_second_attester_of_a_voucher_pays_a_deposit(self):
-        voucher = self._key('v0')
-        first = self._key('a0')
-        registry = qsc_pb2.ValidatorRegistry()
-        add_entry(registry, address_from_pk(voucher.pk), voucher.pk, 'ml_dsa_44', 'v0')
-        add_entry(registry, address_from_pk(first.pk), first.pk, 'ml_dsa_44',
-                  'a0', True, b'', 'v0', 0)
-
-        key = self._key('att')
-        tx = self._attester_tx(key)
-        state_container, address_state = self._attester_state(
-            tx=tx, voucher=voucher, registry=registry, balance=0)
-        self.assertEqual(int(pos.ATTESTER_DEPOSIT), pos.attester_deposit(1))
-        self.assertFalse(tx._validate_extended(state_container))
-
-        address_state.balance = int(pos.ATTESTER_DEPOSIT)
-        self.assertTrue(tx._validate_extended(state_container))
-        self.assertTrue(tx.apply(Mock(), state_container))
-        entry = find_by_address(state_container.validator_registry, tx.addr_from)
-        self.assertEqual(int(pos.ATTESTER_DEPOSIT), int(entry.deposit))
-        address_state.update_balance.assert_called_with(
-            state_container, int(pos.ATTESTER_DEPOSIT), subtract=True)
-
-    def test_an_exit_returns_the_attester_deposit(self):
+    def test_an_exit_returns_a_deposit_stored_on_the_entry(self):
+        # A key registered under the older rule may still carry a deposit on its
+        # entry. The exit pays that coin back, so no one loses it.
         key = self._key('att')
         registry = qsc_pb2.ValidatorRegistry()
+        deposit = 50 * 10 ** 9
         add_entry(registry, address_from_pk(key.pk), key.pk, 'ml_dsa_44', 'att',
-                  True, b'\x01\x02\x03\x04', 'v0', int(pos.ATTESTER_DEPOSIT))
+                  True, b'\x01\x02\x03\x04')
+        registry.entries[0].deposit = deposit
         tx = DeregisterValidatorTransaction.create(key.pk, 0)
         tx._data.nonce = 0
         tx.sign(key)
@@ -261,14 +193,13 @@ class TestValidatorRegistry(TestCase):
         state_container.paginated_tx_hash = Mock()
 
         self.assertTrue(tx.apply(Mock(), state_container))
-        address_state.update_balance.assert_called_with(
-            state_container, int(pos.ATTESTER_DEPOSIT))
+        address_state.update_balance.assert_called_with(state_container, deposit)
         entry = find_by_address(registry, tx.addr_from)
         self.assertTrue(entry.deposit_refunded)
 
         self.assertTrue(tx.revert(Mock(), state_container))
         address_state.update_balance.assert_called_with(
-            state_container, int(pos.ATTESTER_DEPOSIT), subtract=True)
+            state_container, deposit, subtract=True)
         self.assertFalse(entry.deposit_refunded)
 
     def test_zero_balance_cannot_register_without_the_attester_flag(self):
