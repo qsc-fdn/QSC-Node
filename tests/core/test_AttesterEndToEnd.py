@@ -176,10 +176,13 @@ class TestAttesterEndToEnd(TestCase):
         self.assertEqual(1, len(entries))
         _, amount, payout, stake = entries[0]
         self.assertGreater(amount, 0)
-        # Spendable at once: the address is created by the credit.
-        self.assertEqual((amount, 0), (payout, stake))
-        self.assertEqual(amount, self.chain_manager.get_optimized_address_state(
-            attester_address).balance)
+        # The share accrues in the pending pool: nothing is paid out and nothing
+        # is staked below the bond. It is not spendable, so the balance stays 0.
+        self.assertEqual((0, 0), (payout, stake))
+        state = self.chain_manager.get_optimized_address_state(attester_address)
+        self.assertEqual(0, state.balance)
+        self.assertEqual(amount, state.pending_reward)
+        self.assertEqual(0, state.staked_balance)
         pool = int(paid.blockheader.block_reward) * int(pos.ATTESTER_FRACTION_BPS) // 10000
         self.assertEqual(int(pos.attester_only_split(pool)[1]), amount)
         # The attester vote added no weight: the bonded set alone certifies.

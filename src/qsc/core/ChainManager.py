@@ -966,7 +966,9 @@ class ChainManager:
         cannot drift. The attester pool is a fixed fraction of the reward; its
         bonded part is split by stake over the validator set, and its attester
         slice is split equally over the attesters that signed the parent's
-        certificate -- the certificate the child block carries.
+        certificate -- the certificate the child block carries. An attester
+        share is paid by Mode 2, so it accrues in the pending pool and stakes
+        in full when the pool reaches the bond.
         """
         parent_hash = bytes(parent_block.headerhash)
         pool = int(reward_total) * int(pos.ATTESTER_FRACTION_BPS) // 10000
@@ -990,7 +992,8 @@ class ChainManager:
             return expected
         attesters = self.attester_addresses(parent_block, certificate)
         return expected + pos.attester_only_distribution(
-            attesters, attester_slice, seen=[entry[0] for entry in expected])
+            attesters, attester_slice, seen=[entry[0] for entry in expected],
+            pending_lookup=pending_lookup, min_stake=pos.MIN_STAKE)
 
     def validate_coinbase_rewards(self, block: Block, parent_block: Block,
                                   fee_reward: int) -> bool:
