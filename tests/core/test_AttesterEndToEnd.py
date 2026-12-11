@@ -145,11 +145,9 @@ class TestAttesterEndToEnd(TestCase):
         self.assertTrue(self.chain_manager.add_block(block))
 
         # The key holds no coin: registration must still pass and post nothing.
-        # The bonded validator vouches for it, which is what lets a free key on
-        # this chain exist at all.
+        # No voucher and no deposit stand in the way of a free key.
         tx = RegisterValidatorTransaction.create(attester.pk, 'ml_dsa_44', 'att', 0,
-                                                attester_only=True,
-                                                voucher_key_id='v0')
+                                                attester_only=True)
         tx._data.nonce = 1
         tx.sign(attester)
         block = self._mine(block, transactions=[tx])

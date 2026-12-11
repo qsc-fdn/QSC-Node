@@ -1313,10 +1313,8 @@ def tx_withdraw_stake(ctx, src, amount, fee, ots_key_index):
               help='join the bond-free attester tier instead of the bonded set')
 @click.option('--ip', default='',
               help='public P2P address this node claims; one IP backs one node')
-@click.option('--voucher-key-id', default='',
-              help='attester only: key_id of the bonded validator that backs this key')
 @click.pass_context
-def tx_register_validator(ctx, proposer_key, key_id, fee, attester, ip, voucher_key_id):
+def tx_register_validator(ctx, proposer_key, key_id, fee, attester, ip):
     """Register this key in the on-chain registry, as proposer or attester."""
     try:
         ip_bytes = b''
@@ -1335,8 +1333,7 @@ def tx_register_validator(ctx, proposer_key, key_id, fee, attester, ip, voucher_
         # to an address that has never held a coin.
         tx = RegisterValidatorTransaction.create(public_key, algorithm, key_id,
                                                  _quanta_to_shor(fee),
-                                                 attester_only=attester, ip=ip_bytes,
-                                                 voucher_key_id=voucher_key_id)
+                                                 attester_only=attester, ip=ip_bytes)
         stub = ctx.obj.get_stub_public_api()
         request = qsc_pb2.GetAddressStateReq(address=address)
         optimized = stub.GetOptimizedAddressState(request, timeout=CONNECTION_TIMEOUT)
