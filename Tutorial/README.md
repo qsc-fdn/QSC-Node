@@ -92,6 +92,22 @@ Ports 19501/19509 are used so that an existing node on the default
 19001/19009 (for example a local mainnet validator) is left alone. Change
 `QSC_DEVNET_PORT` if the port is taken.
 
+Roles on a running chain
+------------------------
+
+The notebooks build a private devnet, so `devnet.py` writes every file. On a
+chain that already runs, one command names the role and does the rest:
+
+```sh
+qsc-run-node --role validator     # bonded proposer, mines
+qsc-run-node --role attester      # free key, votes only
+qsc-run-node --role follower      # no key, serves the public API
+```
+
+It writes the key, `config.yml` and the P2P identity, then starts the node. It
+prints the identity fingerprint: each peer needs that line under
+`p2p_pq_trusted_identities`. `docs/deployment.rst` gives the details.
+
 Command-line equivalents
 -----------------------
 

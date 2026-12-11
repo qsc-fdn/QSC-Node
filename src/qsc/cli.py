@@ -1307,7 +1307,8 @@ def tx_withdraw_stake(ctx, src, amount, fee, ots_key_index):
 @qrl.command(name='tx_register_validator')
 @click.option('--proposer-key', type=str, required=True,
               help='path to the proposer key JSON (pos-*.json)')
-@click.option('--key-id', type=str, required=True, help='validator key id')
+@click.option('--key-id', type=str, default='',
+              help='signer name in the registry; default: the key_id in the key file')
 @click.option('--fee', type=Decimal, default=0.0, help='fee in Quanta')
 @click.option('--attester', is_flag=True, default=False,
               help='join the bond-free attester tier instead of the bonded set')
@@ -1328,6 +1329,9 @@ def tx_register_validator(ctx, proposer_key, key_id, fee, attester, ip):
         public_key = bytes.fromhex(key_data['public_key'])
         secret_key = bytes.fromhex(key_data['secret_key'])
         address = address_from_pk(public_key)
+        key_id = ((key_id or '').strip()
+                  or str(key_data.get('key_id') or '').strip()
+                  or 'validator-' + address.hex()[:10])
 
         # An attester posts no bond and needs no balance, so the key may belong
         # to an address that has never held a coin.

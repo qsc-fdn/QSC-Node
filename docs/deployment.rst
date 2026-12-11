@@ -1,3 +1,5 @@
+.. _deployment:
+
 Deployment
 ==========
 
@@ -53,6 +55,35 @@ Shutdown is hard: ``stop`` sends ``SIGTERM`` then ``SIGKILL``, and additionally
 because a node started manually with ``nohup`` may hold its LevelDB lock after a
 pid file goes stale; without the extra ``pkill`` the next ``up`` fails with
 ``lock ... LOCK: Resource temporarily unavailable``.
+
+
+One command per role
+--------------------
+
+``qsc-run-node`` writes a node home for one role (the key, ``config.yml`` and
+the P2P identity), then starts the node.
+
+.. code-block:: sh
+
+    qsc-run-node --role validator     # bonded proposer, mines
+    qsc-run-node --role attester      # free key, votes only
+    qsc-run-node --role follower      # no key, serves the public API
+
+* **validator** — bonded proposer. Signs blocks and finality votes, and needs
+  ``pos.REGISTRATION_BOND`` of balance before it registers.
+* **attester** — free key. Signs finality votes only; no bond, no balance.
+* **follower** — no key. Follows the chain and serves the public API.
+
+Without the script installed, ``PYTHONPATH=src python -m qsc.run_node`` is the
+same command.
+
+Leave ``--name`` out and the tool takes the first free ``<role>-<n>`` from the
+base directory, so the name never collides. The signer name comes from the key
+file, so no id is typed twice. The command prints the fingerprint of the new
+P2P identity: add it under ``p2p_pq_trusted_identities`` on every peer, or the
+peers drop the new node at the handshake. Ports default to the first free pair
+from 19501 (p2p) and port + 8 (API). ``--register`` also registers the key on
+chain; ``--no-start`` writes the files and leaves the node stopped.
 
 
 Parameters

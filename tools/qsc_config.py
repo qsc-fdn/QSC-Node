@@ -42,12 +42,22 @@ def _write_json(path, value, force=False, mode=None):
         os.chmod(path, mode)
 
 
+def _default_key_id(path):
+    """Name the key after its file, so a caller can leave --key-id out."""
+    name = os.path.basename(path)
+    for suffix in ('.json', '.key'):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+    return name or 'dev-key'
+
+
 def _cmd_keygen(args):
     if os.path.abspath(args.out).startswith(REPO_ROOT + os.sep):
         raise SystemExit('refusing to write a secret key inside the repository')
     public_key, secret_key = nm.generate_signing_key(args.algorithm)
+    key_id = (args.key_id or '').strip() or _default_key_id(args.out)
     _write_json(args.out, {
-        'key_id': args.key_id,
+        'key_id': key_id,
         'algorithm': args.algorithm,
         'public_key': public_key.hex(),
         'secret_key': secret_key.hex(),
@@ -155,7 +165,8 @@ def main(argv=None):
 
     keygen = subparsers.add_parser('keygen', help='generate a development signing key')
     keygen.add_argument('--algorithm', choices=nm.SIGNATURE_ALGORITHMS, default='ed25519')
-    keygen.add_argument('--key-id', required=True)
+    keygen.add_argument('--key-id', default='',
+                        help='default: the output file name, without .key/.json')
     keygen.add_argument('--out', required=True)
     keygen.add_argument('--force', action='store_true')
     keygen.set_defaults(func=_cmd_keygen)
