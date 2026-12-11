@@ -1353,6 +1353,11 @@ message Transaction {
         // entry already holds is rejected. Empty means no claim; the genesis
         // validators claim none.
         bytes ip = 4;
+        // key_id of the bonded validator that backs this attester. A bonded
+        // validator backs at most pos.MAX_ATTESTERS_PER_VOUCHER attesters, so
+        // the free tier can grow only as fast as the set that vouches for it.
+        // Required for an attester, ignored otherwise.
+        string voucher_key_id = 5;
     }
 
     // Voluntary exit from the validator set. The message is empty on purpose:
@@ -1556,6 +1561,16 @@ message ValidatorRegistryEntry {
     // active entry may hold a given IP, so a host runs one node, not a set of
     // them. A voluntary exit returns the IP to the pool.
     bytes ip = 9;
+    // key_id of the bonded validator that vouched for this attester, empty for
+    // a bond-joining entry. A voluntary exit frees the slot it held.
+    string voucher_key_id = 10;
+    // Coin held on the entry for a second attester under one voucher. It is not
+    // stake: it earns nothing and is not withdrawable while the entry lives. A
+    // voluntary exit returns it to the spendable balance.
+    uint64 deposit = 11;
+    // Set when the deposit has been returned, so the value stays known for a
+    // revert of the exit. Cleared when the exit is reverted.
+    bool deposit_refunded = 12;
 }
 
 // One delegator's stake attributed to one validator. The delegator keeps the

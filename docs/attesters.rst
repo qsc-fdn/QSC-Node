@@ -83,9 +83,12 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
 * The existing rules still apply: one registration per address, a chain-wide
   unique ``key_id``, an active signature scheme, and the
   ``pos.MAX_VALIDATORS`` cap on the whole registry.
-* The tier is free, so its size is its only anti-sybil limit. Free transactions
-  are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block, so filling 64
-  slots takes at least 32 blocks.
+* The tier is free, so its size is not the only anti-sybil limit: a bond-free
+  key must name a bonded validator that vouches for it, and the first slot of
+  that voucher is free while each later one holds a deposit. See *Vouchers and
+  deposits* below.
+* Free transactions are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block,
+  so filling 64 slots takes at least 32 blocks.
 
 One IP, one node
 ----------------
@@ -109,6 +112,44 @@ nothing checks that the node really answers there. What consensus enforces is
 uniqueness, which is enough to stop one host from running a validator and 64
 free attester keys on the same address. A host with several real addresses can
 still run several nodes, one per address; that is the limit of this rule.
+
+Vouchers and deposits
+---------------------
+
+A free key that is free to multiply is not a size limit. Two rules bound it,
+and both live in the registry, so every node checks them the same way.
+
+**A voucher.** An attester names the ``key_id`` of the bonded validator that
+backs it (``RegisterValidator.voucher_key_id``, field 5, stored as
+``ValidatorRegistryEntry.voucher_key_id``, field 10). The voucher must be
+registered, not slashed, not past a voluntary exit, and hold at least
+``pos.MIN_STAKE`` at the height the registration applies. One voucher backs at
+most ``pos.MAX_ATTESTERS_PER_VOUCHER`` (2) **active** attesters; a voluntary
+exit frees the slot it held. On a chain with three bonded validators the tier
+holds six entries, not 64: it grows only as fast as the set that vouches for
+it, and every slot is tied to 1,000 QSC of stake.
+
+The link is a declaration, not a co-signature: the voucher does not have to
+sign the registration, so a stranger can use a validator's two slots. The cap
+still holds, because it counts entries, not senders. A later version can add
+the voucher's signature over the registration.
+
+**A deposit.** The first slot of a voucher is free, because a new user with no
+coin has to be able to join. Every later slot holds ``pos.ATTESTER_DEPOSIT``
+(50 QSC) on the entry (``ValidatorRegistryEntry.deposit``, field 11), taken from
+the registrant's spendable balance. It is not stake: it earns nothing, carries
+no weight and cannot be withdrawn while the entry lives. A voluntary exit
+returns it to the spendable balance and sets ``deposit_refunded``, so a reverted
+exit takes it back. A slashed entry does not get its deposit back.
+
+With these two rules one machine that wants many attester keys must, for each
+pair of keys, either find another bonded validator to vouch or fund a second
+slot. Both cost coin, and neither can be repeated for free.
+
+The slice stays small on purpose. The attester share is 25% of the attester pool,
+that is 5% of the block reward, split equally. So 1 key and 20 keys on one host
+pay that host the same total: extra keys buy no extra income, only a bigger
+share of the same 5%. That is what keeps the deposit small.
 
 Promotion and demotion
 ----------------------
@@ -352,12 +393,17 @@ Done, in the code:
   ``eligible_attesters``, ``attester_addresses`` and
   ``expected_coinbase_rewards`` give the miner and the validator one derivation.
 * ``Miner.create_block``: the certificate is built before the coinbase.
-* ``cli``: ``tx_register_validator --attester --ip <address>``.
+* ``cli``: ``tx_register_validator --attester --voucher-key-id <id> [--ip <address>]``.
 * The IP claim: the field is signed, a duplicate active address is rejected on
   both tiers, and a voluntary exit frees it.
-* Tests: zero-balance registration, the tier cap, the signed flag, the reach of
-  the IP rule, the split, the certificate list, and an attester that registers
-  with no coin and is paid.
+* The voucher and deposit rules: ``pos.MAX_ATTESTERS_PER_VOUCHER`` (2),
+  ``pos.ATTESTER_DEPOSIT`` (50 QSC), ``pos.attester_deposit``,
+  ``validator_registry.count_by_voucher``, the entry fields 10 to 12, the debit
+  at registration and the refund at exit.
+* Tests: zero-balance registration under a voucher, the two-slot cap, the
+  deposit on the second slot, the refund at exit, the tier cap, the signed
+  flag, the reach of the IP rule, the split, the certificate list, and an
+  attester that registers with no coin and is paid.
 
 Timing limit. A block pays the attesters listed in the certificate it
 carries, so an attester is paid only if its vote reaches the proposer before
@@ -379,11 +425,14 @@ Not done:
 Open questions
 --------------
 
-* **Free slots can be taken.** A first-come cap of 64 lets one operator hold
-  every free slot. Options: a small balance floor (for example 10 QSC, which a
-  new address can earn by mining), a small refundable bond, or a queue with
-  voluntary exits. A 1,000 QSC bond is rejected: it repeats the problem this
-  design exists to solve.
+* **Two slots per validator.** The tier can hold at most ``2 x bonded
+  validators`` entries, so a chain with three validators holds six attesters.
+  Growing the tier means bonding more validators, which is the intended path,
+  but a wider tier needs a wider bonded set first.
+* **Slots can still be taken.** A stranger can fill a validator's two slots
+  with keys it controls; the cap bounds the loss to two entries. A voucher
+  signature would tie each slot to consent, at the cost of one more signature
+  in the registration.
 * **Certificate size.** 64 attester signatures add about 154 kB per block with
   ML-DSA-44 and about 500 kB with SLH-DSA. The block limit is 16 MB, so this
   fits, but it is a cost on every block. Lower ``MAX_FREE_ATTESTERS`` to 32 if

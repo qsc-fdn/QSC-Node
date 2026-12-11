@@ -4,8 +4,9 @@
 from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, count_free_attesters,
-                                         find_by_address, find_by_ip, find_by_key_id)
+from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, count_by_voucher,
+                                         count_free_attesters, find_by_address,
+                                         find_by_ip, find_by_key_id)
 from qsc.crypto.misc import address_from_pk
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
@@ -40,6 +41,11 @@ class RegisterValidatorTransaction(Transaction):
         """The public P2P address this node claims, 4 or 16 bytes."""
         return bytes(self._data.register_validator.ip)
 
+    @property
+    def voucher_key_id(self) -> str:
+        """key_id of the bonded validator that backs this attester."""
+        return str(self._data.register_validator.voucher_key_id)
+
     def get_data_bytes(self):
         signed = (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
                   self.algorithm.encode() + b'\x00' + self.key_id.encode() +
@@ -51,17 +57,20 @@ class RegisterValidatorTransaction(Transaction):
         #
         # The claimed IP is signed for the same reason: it decides whether the
         # registration is accepted at all, so a relayer must not be able to move
-        # one node's claim onto another node's address. The flag byte is present
-        # whenever either part is set; the total length separates "no IP" from
-        # a 4-byte or 16-byte one.
-        if not self.attester_only and not self.ip:
+        # one node's claim onto another node's address. The voucher is signed
+        # too, because it decides which bonded validator spends a slot on this
+        # key. Each part carries its own length, so two different splits of the
+        # same bytes cannot encode the same registration.
+        if not self.attester_only and not self.ip and not self.voucher_key_id:
             return signed
-        return signed + (b'\x01' if self.attester_only else b'\x00') + self.ip
+        voucher = self.voucher_key_id.encode()
+        return (signed + (b'\x01' if self.attester_only else b'\x00') +
+                bytes([len(self.ip)]) + self.ip + bytes([len(voucher)]) + voucher)
 
     @staticmethod
     def create(xmss_pk, algorithm: str, key_id: str, fee: int = 0,
                master_addr: bytes = None, attester_only: bool = False,
-               ip: bytes = b''):
+               ip: bytes = b'', voucher_key_id: str = ''):
         transaction = RegisterValidatorTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
@@ -71,6 +80,8 @@ class RegisterValidatorTransaction(Transaction):
         transaction._data.register_validator.attester_only = bool(attester_only)
         if ip:
             transaction._data.register_validator.ip = bytes(ip)
+        if voucher_key_id:
+            transaction._data.register_validator.voucher_key_id = str(voucher_key_id)
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)
         return transaction
@@ -91,6 +102,9 @@ class RegisterValidatorTransaction(Transaction):
         # is not an address, so it can never match another entry's claim.
         if self.ip and len(self.ip) not in (4, 16):
             logger.warning('[RegisterValidatorTransaction] invalid ip length')
+            return False
+        if self.voucher_key_id and len(self.voucher_key_id) > 64:
+            logger.warning('[RegisterValidatorTransaction] invalid voucher_key_id')
             return False
         if self.fee != 0:
             logger.warning('[RegisterValidatorTransaction] non-zero fee')
@@ -161,6 +175,35 @@ class RegisterValidatorTransaction(Transaction):
                 if count_free_attesters(registry) >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False
+                # A free key must not be free to multiply. A bonded validator
+                # backs at most pos.MAX_ATTESTERS_PER_VOUCHER attesters, so one
+                # host cannot fill the tier on its own, and the tier can grow
+                # only as fast as the set that vouches for it.
+                if not self.voucher_key_id:
+                    logger.warning('[RegisterValidatorTransaction] attester needs a voucher')
+                    return False
+                voucher = find_by_key_id(registry, self.voucher_key_id)
+                if voucher is None:
+                    logger.warning('[RegisterValidatorTransaction] voucher is not registered')
+                    return False
+                if bool(getattr(voucher, 'slashed', False)) or \
+                        int(getattr(voucher, 'deregistered_height', 0) or 0) != 0:
+                    logger.warning('[RegisterValidatorTransaction] voucher is not active')
+                    return False
+                voucher_state = state_container.addresses_state[bytes(voucher.address)]
+                if int(getattr(voucher_state, 'staked_balance', 0) or 0) < int(pos.MIN_STAKE):
+                    logger.warning('[RegisterValidatorTransaction] voucher is not bonded')
+                    return False
+                used = count_by_voucher(registry, self.voucher_key_id)
+                if used >= int(pos.MAX_ATTESTERS_PER_VOUCHER):
+                    logger.warning('[RegisterValidatorTransaction] voucher is full')
+                    return False
+                # The first slot of a voucher is free. Every later one is paid
+                # for: the deposit is held on the entry and returns on exit.
+                if int(state_container.addresses_state[self.addr_from].balance) < \
+                        pos.attester_deposit(used):
+                    logger.warning('[RegisterValidatorTransaction] attester deposit not met')
+                    return False
                 return True
             # Registration bond (H-1). Free registration let an attacker fill
             # the registry with keys generated offline, and every validator then
@@ -181,26 +224,39 @@ class RegisterValidatorTransaction(Transaction):
         return height >= int(pos.HARDENING_ACTIVATION_HEIGHT)
 
     def apply(self, state, state_container) -> bool:
+        bond_active = self._bond_active(state_container)
+        voucher = self.voucher_key_id if self.attester_only else ''
+        deposit = 0
+        if bond_active and self.attester_only:
+            # The slot count is read here as well: apply must move the same coin
+            # that validation required, whatever the batch order was.
+            deposit = pos.attester_deposit(
+                count_by_voucher(state_container.validator_registry, voucher))
         added = add_entry(state_container.validator_registry, self.addr_from,
                           self.PK, self.algorithm, self.key_id, self.attester_only,
-                          self.ip)
-        if not added and self._bond_active(state_container):
+                          self.ip, voucher, deposit)
+        if not added and bond_active:
             # Validation already rejected a full or duplicate registry, so this
             # can only be an inconsistent batch: fail closed.
             logger.warning('[RegisterValidatorTransaction] registry rejected the entry')
             return False
         address_state = state_container.addresses_state[self.addr_from]
-        if added and self._bond_active(state_container) and not self.attester_only:
+        if added and bond_active and not self.attester_only:
             bond = int(pos.REGISTRATION_BOND)
             address_state.update_balance(state_container, bond, subtract=True)
             address_state.update_staked_balance(bond)
+        if added and deposit:
+            # Held, not staked: the deposit earns nothing and carries no weight.
+            address_state.update_balance(state_container, deposit, subtract=True)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
     def revert(self, state, state_container) -> bool:
         registry = state_container.validator_registry
+        deposit = 0
         for index, entry in enumerate(registry.entries):
             if bytes(entry.address) == self.addr_from:
+                deposit = int(getattr(entry, 'deposit', 0) or 0)
                 del registry.entries[index]
                 break
         address_state = state_container.addresses_state[self.addr_from]
@@ -208,5 +264,7 @@ class RegisterValidatorTransaction(Transaction):
             bond = int(pos.REGISTRATION_BOND)
             address_state.update_staked_balance(bond, subtract=True)
             address_state.update_balance(state_container, bond)
+        if deposit:
+            address_state.update_balance(state_container, deposit)
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)

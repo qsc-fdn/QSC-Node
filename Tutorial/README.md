@@ -33,6 +33,12 @@ One IP backs one node, at either tier: a host that already holds an address
 cannot register a second key on it. A voluntary exit frees the address. A node
 behind NAT leaves the claim empty.
 
+A free key also needs a bonded validator to vouch for it
+(`--voucher-key-id`). One voucher backs at most two attesters. Its first slot is
+free; its second holds a 50 QSC deposit, returned when the attester exits. So a
+single host cannot fill the tier: each pair of keys needs a second voucher or
+coin.
+
 `devnet.py` is the helper all four notebooks use. It writes a one-validator
 chain into a directory: validator key, `genesis.yml`, finality keyring and
 `config.yml`.
