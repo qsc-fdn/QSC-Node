@@ -410,7 +410,9 @@ Done, in the code:
   ``eligible_attesters``, ``attester_addresses`` and
   ``expected_coinbase_rewards`` give the miner and the validator one derivation.
 * ``Miner.create_block``: the certificate is built before the coinbase.
-* ``cli``: ``tx_register_validator --attester [--ip <address>]``.
+* ``cli``: ``tx_register_validator --attester [--ip <address>]``. The signer
+  name comes from the ``key_id`` field of the key file; ``--key-id`` overrides
+  it, and the fallback is ``validator-<address prefix>``.
 * The IP claim: the field is signed, a duplicate active address is rejected on
   both tiers, and a voluntary exit frees it.
 * The registry entry fields 10 to 12 (``voucher_key_id``, ``deposit``,

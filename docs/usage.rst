@@ -26,6 +26,23 @@ Native POSIX process (runs at nice priority 10 by default)::
 Set ``QSC_NICE=0`` to run at normal priority. Block production is
 Proof-of-Stake, so there are no hashing threads to tune.
 
+Run a node in a role
+--------------------
+
+One command names the role, writes the key, `config.yml` and the P2P identity,
+then starts the node::
+
+    qsc-run-node --role validator     # bonded proposer, mines
+    qsc-run-node --role attester      # free key, votes only
+    qsc-run-node --role follower      # no key, serves the public API
+
+Without ``--name`` the first free ``<role>-<n>`` is used as the key id and the
+directory name. The command prints the P2P identity fingerprint: add it under
+``p2p_pq_trusted_identities`` on every peer, or the peers drop the node at the
+handshake. ``--register`` also registers the key on chain; ``--no-start``
+writes the files and leaves the node stopped. See :ref:`deployment` for the
+files it writes and the ports it picks.
+
 Running the node
 ----------------
 
@@ -167,7 +184,10 @@ base fee, uptime and finality equivocations.
 A signed checkpoint plus a verified state snapshot can bootstrap a node; blocks
 after the checkpoint are validated normally. Validator nodes that hold a manifest keyring key can add
 ``--finality-key finality.json`` to sign per-block finality votes; the key file
-must be mode ``0600`` and match the manifest keyring.
+must be mode ``0600`` and match the manifest keyring. An attester key needs no
+keyring entry: it is registered on chain, and the registry decides whether its
+zero-weight vote counts. A node with no keyring at all starts with
+``--finality-key`` and signs as an attester.
 
 Nodes archive a verified snapshot
 at signed checkpoint heights, so the provider may be past the checkpoint (an
