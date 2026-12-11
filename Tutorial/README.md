@@ -28,6 +28,11 @@ nobody can post the bond. A key with no balance can register with
 proposes a block and never joins the quorum. Notebooks 3 and 4 describe the
 rule; `docs/attesters.rst` gives the full one.
 
+A registration may also claim the public IP of the node it runs on (`--ip`).
+One IP backs one node, at either tier: a host that already holds an address
+cannot register a second key on it. A voluntary exit frees the address. A node
+behind NAT leaves the claim empty.
+
 `devnet.py` is the helper all four notebooks use. It writes a one-validator
 chain into a directory: validator key, `genesis.yml`, finality keyring and
 `config.yml`.

@@ -68,6 +68,25 @@ def find_by_key_id(pbdata: qsc_pb2.ValidatorRegistry, key_id: str):
     return None
 
 
+def find_by_ip(pbdata: qsc_pb2.ValidatorRegistry, ip: bytes, active_only: bool = True):
+    """Return the entry that claimed ``ip``, or None.
+
+    Entries with an empty ``ip`` make no claim. With ``active_only`` (the
+    default) a tombstoned entry, one past a voluntary exit, no longer holds its
+    address: the host is free to run a new key there.
+    """
+    ip = bytes(ip or b'')
+    if not ip:
+        return None
+    for entry in getattr(pbdata, 'entries', []) or []:
+        if bytes(getattr(entry, 'ip', b'') or b'') != ip:
+            continue
+        if active_only and int(getattr(entry, 'deregistered_height', 0) or 0) != 0:
+            continue
+        return entry
+    return None
+
+
 def registry_from_records(records) -> qsc_pb2.ValidatorRegistry:
     """Seed the registry from the bootstrap ``pos_validators`` config records."""
     reg = qsc_pb2.ValidatorRegistry()
@@ -91,7 +110,7 @@ def registry_from_records(records) -> qsc_pb2.ValidatorRegistry:
 
 def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
               public_key: bytes, algorithm: str, key_id: str,
-              attester_only: bool = False):
+              attester_only: bool = False, ip: bytes = b''):
     """Append a validator if it is not already registered.
 
     Both the address and the ``key_id`` must be unique: ``key_id`` is the
@@ -101,12 +120,18 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     ``attester_only`` records a bond-free join. It is not the role: the role
     follows stake, so an attester that later stakes ``pos.MIN_STAKE`` becomes a
     proposer with no new registration.
+
+    ``ip`` is the public P2P address the node claims. One active entry holds a
+    given address, so one host runs one node of either tier. An empty ``ip``
+    claims nothing and never conflicts.
     """
     if len(pbdata.entries) >= MAX_VALIDATORS:
         return False
     if find_by_address(pbdata, address) is not None:
         return False
     if find_by_key_id(pbdata, key_id) is not None:
+        return False
+    if find_by_ip(pbdata, ip) is not None:
         return False
     entry = pbdata.entries.add()
     entry.address = bytes(address)
@@ -115,6 +140,8 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     entry.key_id = str(key_id)
     if attester_only:
         entry.attester_only = True
+    if ip:
+        entry.ip = bytes(ip)
     return True
 
 

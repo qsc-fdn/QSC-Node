@@ -87,6 +87,29 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
   are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block, so filling 64
   slots takes at least 32 blocks.
 
+One IP, one node
+----------------
+
+A registration may claim the public P2P address the node runs on:
+``RegisterValidator.ip`` (protobuf field 4, 4 bytes for IPv4 or 16 for IPv6),
+stored as ``ValidatorRegistryEntry.ip`` (field 9). The rule is one node per
+address, for both tiers:
+
+* a registration that claims an address an **active** entry already holds is
+  rejected (``ip already registered``);
+* a voluntary exit sets ``deregistered_height`` and returns the address to the
+  pool, so a host that left can come back under a new key;
+* a slashed entry keeps its address, so a key that was caught cannot free the
+  address for its own return;
+* an empty ``ip`` claims nothing and never conflicts. The genesis validators
+  hold no IP, and a node behind NAT with no public address leaves it empty.
+
+The address is a **claim**, not a proof: the chain does not see the network, so
+nothing checks that the node really answers there. What consensus enforces is
+uniqueness, which is enough to stop one host from running a validator and 64
+free attester keys on the same address. A host with several real addresses can
+still run several nodes, one per address; that is the limit of this rule.
+
 Promotion and demotion
 ----------------------
 
@@ -329,9 +352,12 @@ Done, in the code:
   ``eligible_attesters``, ``attester_addresses`` and
   ``expected_coinbase_rewards`` give the miner and the validator one derivation.
 * ``Miner.create_block``: the certificate is built before the coinbase.
-* ``cli``: ``tx_register_validator --attester``.
-* Tests: zero-balance registration, the tier cap, the signed flag, the split,
-  the certificate list, and an attester that registers with no coin and is paid.
+* ``cli``: ``tx_register_validator --attester --ip <address>``.
+* The IP claim: the field is signed, a duplicate active address is rejected on
+  both tiers, and a voluntary exit frees it.
+* Tests: zero-balance registration, the tier cap, the signed flag, the reach of
+  the IP rule, the split, the certificate list, and an attester that registers
+  with no coin and is paid.
 
 Timing limit. A block pays the attesters listed in the certificate it
 carries, so an attester is paid only if its vote reaches the proposer before

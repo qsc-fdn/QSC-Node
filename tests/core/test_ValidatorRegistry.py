@@ -176,6 +176,99 @@ class TestValidatorRegistry(TestCase):
                                                       attester_only=True)
         self.assertNotEqual(plain.get_data_bytes(), attester.get_data_bytes())
 
+    def _ip_registry(self, key, key_id='v0', ip=b'\x22\x29\x07\x1d',
+                     attester_only=False):
+        registry = qsc_pb2.ValidatorRegistry()
+        self.assertTrue(add_entry(registry, address_from_pk(key.pk), key.pk,
+                                  'ml_dsa_44', key_id, attester_only, ip))
+        return registry
+
+    def _ip_tx(self, key, key_id='v1', ip=b'\x22\x29\x07\x1d', attester_only=False):
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', key_id, 0,
+                                                attester_only=attester_only, ip=ip)
+        tx._data.nonce = 0
+        tx.sign(key)
+        return tx
+
+    def test_registration_records_its_ip(self):
+        key = self._key('v0')
+        tx = self._ip_tx(key, 'v0')
+        state_container, _ = self._registration_state(tx)
+        state_container.addresses_state[tx.addr_from] = Mock()
+        self.assertTrue(tx.apply(Mock(), state_container))
+        self.assertEqual(b'\x22\x29\x07\x1d',
+                         bytes(state_container.validator_registry.entries[0].ip))
+
+    def test_one_ip_backs_one_node(self):
+        """A second key on the same IP is rejected, at either tier."""
+        registry = self._ip_registry(self._key('v0'), 'v0')
+        tx = self._ip_tx(self._key('v1'))
+        state_container, _ = self._registration_state(tx)
+        # Funded, so the only reason left to reject is the address.
+        state_container.addresses_state[tx.addr_from] = Mock(balance=int(pos.REGISTRATION_BOND))
+        state_container.validator_registry = registry
+        self.assertFalse(tx._validate_extended(state_container))
+
+        # The attester tier shares the same address space: a host that already
+        # runs a validator cannot add free attester keys beside it.
+        attester = self._ip_tx(self._key('att'), 'att', attester_only=True)
+        state_container, _ = self._registration_state(attester)
+        state_container.validator_registry = registry
+        self.assertFalse(attester._validate_extended(state_container))
+
+        # And a registered attester blocks a second node on its host.
+        attester_registry = self._ip_registry(self._key('att'), 'att',
+                                              attester_only=True)
+        bonded = self._ip_tx(self._key('v2'), 'v2')
+        state_container, _ = self._registration_state(bonded)
+        state_container.addresses_state[bonded.addr_from] = Mock(balance=int(pos.REGISTRATION_BOND))
+        state_container.validator_registry = attester_registry
+        self.assertFalse(bonded._validate_extended(state_container))
+
+    def test_a_free_ip_still_registers(self):
+        registry = self._ip_registry(self._key('v0'), 'v0')
+        tx = self._ip_tx(self._key('v1'), ip=b'\x22\x29\x07\x1e')
+        state_container, _ = self._registration_state(tx)
+        state_container.addresses_state[tx.addr_from] = Mock(balance=int(pos.REGISTRATION_BOND))
+        state_container.validator_registry = registry
+        self.assertTrue(tx._validate_extended(state_container))
+
+    def test_a_voluntary_exit_returns_the_ip(self):
+        registry = self._ip_registry(self._key('v0'), 'v0')
+        registry.entries[0].deregistered_height = 5
+        tx = self._ip_tx(self._key('v1'))
+        state_container, _ = self._registration_state(tx)
+        state_container.addresses_state[tx.addr_from] = Mock(balance=int(pos.REGISTRATION_BOND))
+        state_container.validator_registry = registry
+        self.assertTrue(tx._validate_extended(state_container))
+
+    def test_an_empty_ip_claims_nothing(self):
+        registry = self._ip_registry(self._key('v0'), 'v0')
+        tx = self._ip_tx(self._key('v1'), ip=b'')
+        state_container, _ = self._registration_state(tx)
+        state_container.addresses_state[tx.addr_from] = Mock(balance=int(pos.REGISTRATION_BOND))
+        state_container.validator_registry = registry
+        self.assertTrue(tx._validate_extended(state_container))
+        self.assertEqual(b'', tx.ip)
+
+    def test_ip_length_is_checked(self):
+        tx = self._ip_tx(self._key('v0'), 'v0')
+        tx._data.register_validator.ip = b'\x01\x02'
+        self.assertFalse(tx._validate_custom())
+        tx._data.register_validator.ip = b'\x01' * 16
+        self.assertTrue(tx._validate_custom())
+
+    def test_ip_is_signed(self):
+        key = self._key('v0')
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'v0', 0,
+                                                ip=b'\x01\x02\x03\x04')
+        tx._data.nonce = 0
+        tx.sign(key)
+        signed = tx.get_data_bytes()
+        tx._data.register_validator.ip = b'\x01\x02\x03\x05'
+        self.assertNotEqual(signed, tx.get_data_bytes())
+        self.assertFalse(tx.validate(verify_signature=True))
+
     def test_attester_slice_is_split_equally(self):
         bonded, attester_slice = pos.attester_only_split(10_000)
         self.assertEqual(10_000 - 10_000 * pos.ATTESTER_ONLY_SHARE_BPS // 10000, bonded)
