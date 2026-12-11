@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.13-slim-bookworm AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive \
     SETUPTOOLS_SCM_PRETEND_VERSION=1.5.0 \
@@ -53,7 +53,7 @@ RUN SP=/usr/local/lib/python3.12/site-packages \
  && find "$SP" -name '*.so' -exec strip --strip-unneeded {} +
 
 
-FROM python:3.12-slim-bookworm
+FROM python:3.13-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive \
     QSC_DIR=/data \
