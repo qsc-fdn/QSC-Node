@@ -1348,6 +1348,11 @@ message Transaction {
         // the reward. It may hold no balance at all, which is the point: a new
         // address has no coin to stake at the start of the chain.
         bool attester_only = 3;
+        // The node's public P2P address, 4 bytes (IPv4) or 16 bytes (IPv6). One
+        // IP backs one node: a registration that claims an IP another active
+        // entry already holds is rejected. Empty means no claim; the genesis
+        // validators claim none.
+        bytes ip = 4;
     }
 
     // Voluntary exit from the validator set. The message is empty on purpose:
@@ -1547,6 +1552,10 @@ message ValidatorRegistryEntry {
     // follows stake, so an attester that later stakes MIN_STAKE becomes a
     // proposer without a new registration.
     bool attester_only = 8;
+    // The public P2P address claimed at registration, empty if none. Only one
+    // active entry may hold a given IP, so a host runs one node, not a set of
+    // them. A voluntary exit returns the IP to the pool.
+    bytes ip = 9;
 }
 
 // One delegator's stake attributed to one validator. The delegator keeps the

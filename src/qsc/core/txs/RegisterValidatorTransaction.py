@@ -5,7 +5,7 @@ from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry, count_free_attesters,
-                                         find_by_address, find_by_key_id)
+                                         find_by_address, find_by_ip, find_by_key_id)
 from qsc.crypto.misc import address_from_pk
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
@@ -35,6 +35,11 @@ class RegisterValidatorTransaction(Transaction):
     def attester_only(self) -> bool:
         return bool(self._data.register_validator.attester_only)
 
+    @property
+    def ip(self) -> bytes:
+        """The public P2P address this node claims, 4 or 16 bytes."""
+        return bytes(self._data.register_validator.ip)
+
     def get_data_bytes(self):
         signed = (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
                   self.algorithm.encode() + b'\x00' + self.key_id.encode() +
@@ -43,13 +48,20 @@ class RegisterValidatorTransaction(Transaction):
         # cover it: without this byte a relayer could turn a bonded registration
         # into a free one. Only the true case adds it, so an ordinary proposer
         # registration signs exactly the bytes it signed before.
-        if self.attester_only:
-            return signed + b'\x01'
-        return signed
+        #
+        # The claimed IP is signed for the same reason: it decides whether the
+        # registration is accepted at all, so a relayer must not be able to move
+        # one node's claim onto another node's address. The flag byte is present
+        # whenever either part is set; the total length separates "no IP" from
+        # a 4-byte or 16-byte one.
+        if not self.attester_only and not self.ip:
+            return signed
+        return signed + (b'\x01' if self.attester_only else b'\x00') + self.ip
 
     @staticmethod
     def create(xmss_pk, algorithm: str, key_id: str, fee: int = 0,
-               master_addr: bytes = None, attester_only: bool = False):
+               master_addr: bytes = None, attester_only: bool = False,
+               ip: bytes = b''):
         transaction = RegisterValidatorTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
@@ -57,6 +69,8 @@ class RegisterValidatorTransaction(Transaction):
         transaction._data.register_validator.algorithm = algorithm
         transaction._data.register_validator.key_id = key_id
         transaction._data.register_validator.attester_only = bool(attester_only)
+        if ip:
+            transaction._data.register_validator.ip = bytes(ip)
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)
         return transaction
@@ -72,6 +86,11 @@ class RegisterValidatorTransaction(Transaction):
             return False
         if not self.key_id or len(self.key_id) > 64:
             logger.warning('[RegisterValidatorTransaction] invalid key_id')
+            return False
+        # An IPv4 address is 4 bytes and an IPv6 address is 16. Any other length
+        # is not an address, so it can never match another entry's claim.
+        if self.ip and len(self.ip) not in (4, 16):
+            logger.warning('[RegisterValidatorTransaction] invalid ip length')
             return False
         if self.fee != 0:
             logger.warning('[RegisterValidatorTransaction] non-zero fee')
@@ -121,6 +140,12 @@ class RegisterValidatorTransaction(Transaction):
         if find_by_key_id(registry, self.key_id) is not None:
             logger.warning('[RegisterValidatorTransaction] duplicate key_id')
             return False
+        # One IP backs one node. Without this, a single host could register a
+        # bonded validator and up to 64 attester keys that all run on the same
+        # machine and take the whole attester share.
+        if self.ip and find_by_ip(registry, self.ip) is not None:
+            logger.warning('[RegisterValidatorTransaction] ip already registered')
+            return False
         if state_container.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
             # A full registry must reject the transaction rather than consume a
             # nonce and silently not register (L-3).
@@ -157,7 +182,8 @@ class RegisterValidatorTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         added = add_entry(state_container.validator_registry, self.addr_from,
-                          self.PK, self.algorithm, self.key_id, self.attester_only)
+                          self.PK, self.algorithm, self.key_id, self.attester_only,
+                          self.ip)
         if not added and self._bond_active(state_container):
             # Validation already rejected a full or duplicate registry, so this
             # can only be an inconsistent batch: fail closed.
