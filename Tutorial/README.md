@@ -6,10 +6,27 @@ stake", using the node in this repository.
 
 | # | Notebook | What you do | Run time |
 |---|----------|-------------|----------|
-| 1 | `1-run-a-node.ipynb` | Generate a validator key, build a chain, run a node, read blocks/certificates/finality from the API, stop and restart it | ~1 min |
+| 1 | `1-run-a-node.ipynb` | Generate a validator key, build a chain, run a node, read blocks/certificates/finality from the API, see the two kinds of signer, stop and restart it | ~1 min |
 | 2 | `2-create-a-wallet.ipynb` | Create an ML-DSA wallet, back it up, restore it into a fresh wallet, receive and spend coins | ~1 min |
 | 3 | `3-mining-without-staking.ipynb` | Mine with rewards paid to an unstaked account, watch the `pending_reward` pool grow, see it auto-stake at 1,000 QSC and become spendable | ~3 min |
 | 4 | `4-stake-to-earn.ipynb` | Delegate 1,000 QSC to a validator and watch the delegation pay out | ~1 min |
+
+## How a block gets attested
+
+Finality is settled by votes. Two kinds of key sign the same vote message:
+
+* a **bonded validator** votes with the weight of its stake, and that vote is
+  what the two-thirds quorum is counted from;
+* an **attester** is a registered key that holds less than `MIN_STAKE`, down to no
+  coin at all. Its vote goes into the same certificate, carries zero weight, and
+  is paid: 25% of the attester pool, that is 5% of the block reward, split over
+  the attesters named in the certificate the block carries.
+
+The attester tier exists for the start of a chain, when nobody holds coin and
+nobody can post the bond. A key with no balance can register with
+`tx_register_validator --attester` and earn from its first signed vote. It never
+proposes a block and never joins the quorum. Notebooks 3 and 4 describe the
+rule; `docs/attesters.rst` gives the full one.
 
 `devnet.py` is the helper all four notebooks use. It writes a one-validator
 chain into a directory: validator key, `genesis.yml`, finality keyring and
