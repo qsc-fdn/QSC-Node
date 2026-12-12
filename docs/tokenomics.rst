@@ -97,15 +97,20 @@ attestors), not to PoW miners. Main-emission rewards are a *redistribution of
 the fixed emission pool*; the perpetual tail emission (see `Tail emission`_)
 mints a small amount of new coin on top of the 100M main cap.
 
+QSC calls this model Bonded Draw Proof-of-Stake (BDPoS): a bond buys a place in
+the validator set, and a stake-weighted draw gives the turn.
+
 Proposer selection
 ~~~~~~~~~~~~~~~~~~
 
 The proposer for a block is chosen **by stake weight** among the bonded
 validators registered at the parent block's committed state. Only validators
 with at least ``MIN_STAKE`` (1,000 QSC) are eligible, so consensus power costs a
-bond even though no fee is charged for the key. Selection is deterministic: the seed combines
-the chain ID, height, parent hash and the ordered validator set, so every node
-computes the same proposer and a proposer cannot grind for a favourable turn.
+bond even though no fee is charged for the key. Selection is deterministic: the seed combines an epoch anchor hash, the height
+and the ordered validator set, so every node computes the same proposer. The
+anchor is a block hash at least ``EPOCH_SEED_DELAY`` (8) blocks below the height
+and is shared by every height of a 288-block epoch. The parent hash is not part
+of the seed, so a proposer cannot retry parents to steer the draw.
 
 Reward split
 ~~~~~~~~~~~~
@@ -116,6 +121,12 @@ Each block's reward is divided by the protocol constant
 * **Bonded validator pool** receives ``ATTESTER_FRACTION_BPS`` of the reward,
   split **by stake** over the bonded validator set of the parent block.
 * **Proposer** receives the remainder plus all transaction fees.
+
+A validator's share follows its weight, which includes the stake delegated to
+it. That share is split into ``pos.DELEGATION_COMMISSION_BPS`` (10%) commission,
+which the validator keeps, and the rest, paid pro rata to its delegators as
+further coinbase entries. Delegation does not move the coin to the validator's
+account, so the split changes who is paid, not who holds the stake.
 
 Because the split is a pure function of committed parent state, validating
 nodes recompute it and reject any coinbase that pays a different distribution.
@@ -153,12 +164,17 @@ Staking economics
 * ``MIN_STAKE`` - protocol bond required to propose and to count toward the
   finality quorum (1,000 QSC); also the Mode-1 threshold and the registration
   bond, so one bond buys one registry slot.
-* Finality weight is read from bonded stake only; unbonded keys have no weight.
+* Finality weight is read from bonded stake, including the stake delegated to a
+  validator; unbonded keys have no weight.
 * Finality quorum is **two thirds of total stake** in the voted block's state.
 * **Slashing**: equivocation (double-signing) slashes **100%** of the
   validator's bonded and unbonding stake.
 * **Unbonding**: stake must pass ``stake_unbonding_blocks`` (14 days at the
   60 s target) before withdrawal.
+* **Delegation**: any holder can move coin into its own ``staked_balance`` and
+  name an active validator. That stake adds to the validator's weight, and the
+  validator keeps a 10% commission on the attester share it earned. Delegated
+  principal is not slashed; delegators lose only rewards they did not earn.
 
 Fees and tokens
 ---------------

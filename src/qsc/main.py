@@ -294,19 +294,21 @@ def main():
         qrlnode.set_finality_keyring(keyring)
     finality_key_path = args.finality_key or config.user.finality_key_file
     if finality_key_path:
-        if keyring is None:
-            logger.error('--finality-key requires a manifest or finality keyring')
-            return False
         try:
             # An attester key is registered on chain, not in the manifest, so the
             # manifest is not required to list it. Whether its votes count is
-            # decided by the on-chain registry when they are verified.
+            # decided by the on-chain registry when they are verified, and a node
+            # with no keyring at all can still run an attester.
             finality_key = load_finality_key(finality_key_path, keyring,
                                              require_member=False)
         except (OSError, ValueError, FinalityError) as exc:
             logger.error('Failed to load the finality key: %s', exc)
             return False
-        if str(finality_key.get('key_id')) not in keyring:
+        if keyring is None:
+            logger.info('No manifest keyring: the on-chain registry decides '
+                        'whether key %s takes part in finality',
+                        finality_key.get('key_id'))
+        elif str(finality_key.get('key_id')) not in keyring:
             logger.warning('Finality key %s is not in the manifest keyring; it '
                            'votes only if it is registered on chain',
                            finality_key.get('key_id'))

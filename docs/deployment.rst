@@ -116,12 +116,36 @@ Proposer selection and zero-stake validators
 Proposers are chosen **by stake** and validators below ``MIN_STAKE`` (1,000 QSC)
 are not eligible (``qsc.core.pos.proposer_for``). Registration moves the bond into
 the registrant's staked balance, so a freshly registered validator starts eligible
-to propose; a validator whose stake has been burned below the bond by liveness
-penalties keeps attesting (earning into its Mode-2 pending pool) but does not
-propose again until it is back above ``MIN_STAKE``. The equal-turn helper
+to propose. A validator whose stake a liveness charge burns below the bond leaves
+the proposer set. From block 1,200 that same block also deregisters the key, so
+it cannot restake and return: rejoining needs a new key. A voluntary unstake is
+not an eviction. The equal-turn helper
 ``pos.select_proposer_equal`` is not wired into the live selection path; enabling
 it for zero-stake proposers is a consensus change and would need a versioned fork
 height.
+
+
+Eviction from block 1,200
+-------------------------
+
+``pos.EVICTION_ACTIVATION_HEIGHT`` is 1,200. It is a hard fork, and it covers two
+rules:
+
+* A free attester that misses 90% of its drawn slots in a window is deregistered
+  when the window closes. The counters start at 1,200, so the first attester
+  judgement is at height 10,080.
+* A liveness charge that burns a validator's bond below ``MIN_STAKE`` deregisters
+  the key at that block.
+
+Every node must run a binary with this rule before block 1,200. An older binary
+writes a different registry leaf and a different state root from that block, so
+it stops following the chain. Build the image, roll it out to every validator
+and every attester, and check that each node reports a ``block_height`` at or
+above 1,200.
+
+A node that ran the old code past 1,200, or that was down across it, does not
+rejoin by catching up. Roll it back to a block before 1,200 and replay it with
+the new code, or resync it from a peer.
 
 
 Updating a running network

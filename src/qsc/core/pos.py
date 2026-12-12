@@ -20,11 +20,12 @@ from qsc.core.misc.helper import parse_qaddress
 # two nodes with different values would disagree about block validity.
 #
 # One bond buys one registry slot: REGISTRATION_BOND is this value, so entry and
-# eligibility are the same number and cannot drift apart. At 1,000 QSC a full
-# registry (MAX_VALIDATORS = 1024) locks 1.024M QSC -- 2.56% of the 40M genesis
-# supply -- rather than the 10.24M (25.6%) a 10,000 bond demands, which is what
-# kept the set from ever filling on a small network. It is a consensus constant
-# and is therefore frozen at genesis.
+# eligibility are the same number and cannot drift apart. At 1,000 QSC the 1,024
+# bonded slots (MAX_VALIDATORS is 2,048, which also holds the free attester
+# tier) lock 1.024M QSC -- 2.56% of the 40M genesis supply -- rather than the
+# 10.24M (25.6%) a 10,000 bond demands, which is what kept the set from ever
+# filling on a small network. It is a consensus constant and is therefore
+# frozen at genesis.
 #
 # A schedule that decayed the number with height was considered and rejected:
 # the bond is what gates entry (a fresh registrant's staked balance starts at
@@ -254,12 +255,52 @@ ATTESTER_FRACTION_BPS = 2000
 ATTESTER_ONLY_ACTIVATION_HEIGHT = 0
 
 # Bond-free registry entries allowed. The tier is open: any key may join, so
-# the cap and the one-IP rule are what bound it.
-MAX_FREE_ATTESTERS = 64
+# the cap and the one-IP rule are what bound it. The cap is a registration
+# limit only: the chain does not pay every entry, it pays the drawn committee.
+MAX_FREE_ATTESTERS = 1000
+
+# Attesters drawn to sign and earn in one epoch. The tier holds far more keys
+# than an epoch pays, so each epoch draws this many from the active entries and
+# only those keys sign. The draw reads the committed epoch seed (see
+# ``epoch_seed_for``), which is anchored at least ``EPOCH_SEED_DELAY`` blocks
+# back, so no proposer can steer it with the block it is building.
+ATTESTER_COMMITTEE_SIZE = 64
+
+# Height from which the epoch draw applies. Before it every active attester may
+# sign, which is the rule a chain with history was built under. Raising this is
+# a fork: a node that applies the draw earlier than its peers rejects their
+# certificates.
+ATTESTER_DRAW_ACTIVATION_HEIGHT = 0
 
 # Attester entries in one certificate. A certificate pays one entry per signer,
 # so the cap keeps the certificate (and the coinbase) bounded.
 MAX_ATTESTER_SIGNERS = 64
+
+# Eviction. A key that stops working is removed from the registry instead of
+# keeping its slot, and the rule covers both roles. The activation height is a
+# hard fork: a node that does not run it computes a different registry leaf and
+# a different state root from this block on, so every node must upgrade before
+# it. Like the other hardening boundaries, it is a protocol constant and not a
+# setting.
+#
+# * A free attester that is drawn and does not sign is paid nothing, which was
+#   the whole penalty: a key could stay registered and never work. One block is
+#   one drawn slot, and a key that misses more than ATTESTER_EVICTION_MISS_BPS of
+#   its slots in a window is deregistered by that block, on the spot: the slot
+#   returns to the pool and the IP is free again, while the entry stays as a
+#   tombstone so the key cannot rejoin. A window is 35 epochs, about a week at
+#   60 s blocks, so a reboot or a short outage costs nothing. The floor stops a
+#   barely-drawn key from being judged on one or two slots.
+# * A bonded validator that loses the bond to liveness charges leaves the set the
+#   moment its stake drops below MIN_STAKE. From this height that block also
+#   deregisters the key, so the entry cannot sit in the registry holding an IP
+#   for a key that can no longer propose. A voluntary unstake still is not an
+#   eviction: the key stays registered and may restake.
+EVICTION_ACTIVATION_HEIGHT = 1200
+ATTESTER_EVICTION_WINDOW_BLOCKS = 35 * EPOCH_LENGTH
+ATTESTER_EVICTION_MIN_SLOTS = 10
+ATTESTER_EVICTION_MISS_BPS = 9000
+
 
 # Share of the attester pool paid to the attesters that signed, in basis points.
 # 25% of the pool, that is 5% of the block reward. Equal shares are the only
@@ -878,6 +919,61 @@ def distribute_attester_rewards(pool: int, validators: Mapping[str, Validator],
         return {}
     return {signer: pool * validators[signer].stake // total
             for signer in signers if signer in validators}
+
+
+ATTESTER_DRAW_DOMAIN = b'QSC-ATTESTER-DRAW-V1'
+
+
+def attester_epoch_start(height: int) -> int:
+    """First height of the attester draw epoch that holds ``height``."""
+    return (int(height) // int(EPOCH_LENGTH)) * int(EPOCH_LENGTH)
+
+
+def attester_eviction_window(height: int) -> int:
+    """Index of the liveness window that holds ``height``."""
+    return int(height) // int(ATTESTER_EVICTION_WINDOW_BLOCKS)
+
+
+def attester_is_evictable(signed: int, missed: int) -> bool:
+    """Whether a drawn attester missed enough of its slots to be removed.
+
+    ``signed`` and ``missed`` are the counters of one window. A key is judged
+    only after ``ATTESTER_EVICTION_MIN_SLOTS`` drawn slots, so a key that was
+    rarely drawn is not removed on one bad block.
+    """
+    signed = max(0, int(signed))
+    missed = max(0, int(missed))
+    total = signed + missed
+    if total < int(ATTESTER_EVICTION_MIN_SLOTS):
+        return False
+    return missed * 10000 >= total * int(ATTESTER_EVICTION_MISS_BPS)
+
+
+def attester_committee(key_ids: Iterable[str], seed: bytes,
+                       size: int = None) -> set:
+    """The attesters drawn to sign and earn in one epoch.
+
+    A pure function of the committed epoch seed and the active key ids, so
+    every node draws the same keys from a tier that holds up to
+    ``MAX_FREE_ATTESTERS``. Each key is ranked by
+    ``sha256(domain + seed + key_id)``, which the seed fixes an epoch ahead, and
+    every key has the same chance. A tier smaller than ``size`` gives every key
+    a place.
+    """
+    if size is None:
+        size = int(ATTESTER_COMMITTEE_SIZE)
+    if int(size) <= 0:
+        return set()
+    seed = bytes(seed or b'')
+    ranked = []
+    for key_id in key_ids:
+        key_id = str(key_id or '')
+        if not key_id:
+            continue
+        ranked.append((sha256(ATTESTER_DRAW_DOMAIN + seed + key_id.encode()),
+                       key_id))
+    ranked.sort()
+    return {key_id for _, key_id in ranked[:int(size)]}
 
 
 def attester_only_split(pool: int) -> tuple:

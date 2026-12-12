@@ -28,10 +28,12 @@ POS_REGISTRY_ADDRESS = hashlib.sha256(b'QSC-POS-VALIDATOR-REGISTRY').digest()
 
 REGISTRY_VALUE_VERSION = b'QSC-VALIDATOR-REGISTRY-V1'
 
-# Hard cap on registered validators. Every registry entry costs a state proof
-# per block during proposer selection, so an unbounded registry is a cheap way
-# to stall the chain.
-MAX_VALIDATORS = 1024
+# Hard cap on registry entries. Every entry costs a state proof per block
+# during proposer selection, so an unbounded registry is a cheap way to stall
+# the chain. The cap covers bonded validators and free attesters together, so
+# it sits above ``pos.MAX_FREE_ATTESTERS`` (1,000) plus the 1,024 validator
+# slots the bond was sized for.
+MAX_VALIDATORS = 2048
 
 
 def registry_value(pbdata: qsc_pb2.ValidatorRegistry) -> bytes:
@@ -149,17 +151,24 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
 
 
 def count_free_attesters(pbdata: qsc_pb2.ValidatorRegistry, staked_lookup=None,
-                         min_stake: int = None) -> int:
+                         min_stake: int = None, height: int = None) -> int:
     """Bond-free entries in the registry, for the ``MAX_FREE_ATTESTERS`` cap.
 
     ``staked_lookup(address)`` lets the caller leave out a key whose stake now
     meets ``min_stake``: its pay auto-staked to the bond, so it is a proposer
     and no longer holds a free attester slot. Without a lookup every flagged
     entry counts, which is the conservative answer.
+
+    ``height`` lets the caller count only entries that are still active. A
+    slashed key and a key whose exit height has passed hold no slot, so the
+    tier cannot be filled for good by keys that left or were punished. The
+    entry stays in the registry, so neither key can register again.
     """
     total = 0
     for entry in getattr(pbdata, 'entries', []) or []:
         if not bool(getattr(entry, 'attester_only', False)):
+            continue
+        if height is not None and not entry_is_active(entry, int(height)):
             continue
         if staked_lookup is not None and min_stake is not None:
             try:
@@ -203,6 +212,38 @@ def mark_deregistered(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
         return False
     entry.deregistered_height = int(effective_height)
     return True
+
+
+def record_attester_slot(entry, signed: bool, height: int) -> bool:
+    """Count one drawn slot for a free attester; True if it is evicted.
+
+    ``signed`` says whether its signature was in the certificate for that slot.
+    The counters cover one eviction window and are judged when the window rolls
+    over, so a key that misses a few blocks is safe and a key that is down for
+    most of a window leaves the tier. The window index is stored with the
+    counters, so every node judges the same window at the same block.
+    """
+    from qsc.core import pos
+    window = int(pos.attester_eviction_window(height))
+    evicted = False
+    if int(getattr(entry, 'attester_window', 0) or 0) != window:
+        # The window that just closed is judged on its own counters, then the
+        # new window starts empty. An entry from before the activation height
+        # carries window 0 and empty counters, so it is simply moved forward.
+        if int(pos.attester_is_evictable(
+                int(getattr(entry, 'attester_signed', 0) or 0),
+                int(getattr(entry, 'attester_missed', 0) or 0))):
+            entry.deregistered_height = int(height)
+            evicted = True
+        entry.attester_window = window
+        entry.attester_signed = 0
+        entry.attester_missed = 0
+    if not evicted:
+        if signed:
+            entry.attester_signed = int(getattr(entry, 'attester_signed', 0) or 0) + 1
+        else:
+            entry.attester_missed = int(getattr(entry, 'attester_missed', 0) or 0) + 1
+    return evicted
 
 
 def deregistered_height(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> int:

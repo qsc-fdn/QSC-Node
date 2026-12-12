@@ -168,6 +168,7 @@ class PenalizeLivenessTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         address_state = state_container.addresses_state[self.validator]
+        staked_before = int(address_state.staked_balance)
         if self.burned_staked:
             address_state.update_staked_balance(self.burned_staked, subtract=True)
         if self.burned_unbonding:
@@ -177,6 +178,19 @@ class PenalizeLivenessTransaction(Transaction):
             address_state.update_unbonding_balance(self.burned_unbonding, subtract=True)
         mark_penalized(state_container.validator_registry, self.validator,
                        int(state_container.block_number) - 1)
+        # A charge that burns the bond away is also an eviction from this height:
+        # the key can no longer propose, so its entry must not keep an IP or a
+        # registry slot for it. The condition reads the drop, not the level, so a
+        # validator that unstaked on its own is not caught by the next charge.
+        if (int(state_container.block_number) >= int(pos.EVICTION_ACTIVATION_HEIGHT)
+                and staked_before >= int(pos.MIN_STAKE)
+                and int(address_state.staked_balance) < int(pos.MIN_STAKE)):
+            entry = find_by_address(state_container.validator_registry, self.validator)
+            if entry is not None and int(getattr(entry, 'deregistered_height', 0)) == 0:
+                entry.deregistered_height = int(state_container.block_number)
+                logger.info('Deregistered validator %s at block #%s: the charge '
+                            'burned the bond', self.validator.hex()[:16],
+                            state_container.block_number)
         state_container.total_supply_delta = (
             int(getattr(state_container, 'total_supply_delta', 0)) - self.burned)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
@@ -184,6 +198,12 @@ class PenalizeLivenessTransaction(Transaction):
 
     def revert(self, state, state_container) -> bool:
         address_state = state_container.addresses_state[self.validator]
+        entry = find_by_address(state_container.validator_registry, self.validator)
+        if (entry is not None and
+                int(getattr(entry, 'deregistered_height', 0)) == int(state_container.block_number)):
+            # Validation only accepts an active entry, so the exit this charge
+            # wrote is the only one that can be cleared here.
+            entry.deregistered_height = 0
         if self.burned_unbonding:
             address_state.update_unbonding_balance(self.burned_unbonding)
         if self.burned_staked:

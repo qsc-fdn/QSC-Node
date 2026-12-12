@@ -30,12 +30,56 @@ not cleared by unstaking or withdrawing. Unstake and withdraw only move
 it is converted into stake — by the automatic Mode-2-to-Mode-1 promotion or by a
 ``StakeTransaction`` carrying a ``pending_flush``.
 
+Delegation
+----------
+``DelegateTransaction`` names a registered, active validator and an amount. The
+amount leaves the delegator's spendable balance and becomes the delegator's own
+``staked_balance``; the coin never moves to the validator's account. What the
+chain records in the delegation book (``core/delegation.py``, committed under a
+reserved state-tree leaf) is the attribution: whose weight that stake backs.
+``UndelegateTransaction`` removes the attribution and takes the stake back.
+
+* Self-delegation is refused. It is what ``StakeTransaction`` does, and counting
+  it twice would inflate the weight for free.
+* A validator's consensus weight is its own stake plus the stake delegated to
+  it, in proposer selection, block validation and the finality quorum. Entry into
+  the set stays an own-bond rule: ``MIN_STAKE`` is checked against the
+  validator's own stake, so nobody joins on other people's money.
+* The book is capped at ``delegation.MAX_DELEGATIONS`` (1024) entries, because
+  every entry is a coinbase recipient and costs a state proof per block.
+* ``UndelegateTransaction`` moves the amount into ``unbonding_balance`` and
+  starts the same 14-day unbonding as ``UnstakeTransaction``, with the same
+  one-request-per-account rule. ``UnstakeTransaction`` refuses to move stake that
+  is delegated out, so a delegation cannot release coin faster than a
+  self-unstake.
+* Slashing burns the offender's own bonded and unbonding stake. Delegated
+  principal is staked on the delegators' own accounts, so it is not slashed:
+  delegators lose only the rewards they would have earned. A slash also drops the
+  offender's own outgoing delegations from the book.
+* The liveness penalty is charged from the validator's own stake and unbonding
+  balance, never from delegated principal.
+* Both effects are pure functions of a historical state root, so any node can
+  recompute the weight and the reward split for any block and reject a coinbase
+  that differs.
+
+A validator's attester share is split into a protocol commission,
+``pos.DELEGATION_COMMISSION_BPS`` (10%), which the validator keeps, and the rest,
+paid pro rata to its delegators as additional coinbase entries. Rounding dust
+stays with the validator, so the split is a closed sum. The commission is a
+consensus constant rather than a per-validator setting, because every node must
+compute the same coinbase.
+
+``GetStakingInfo`` reports ``delegated_in`` and ``delegated_out`` for an address.
+There is no ``qsc-cli`` command for either transaction yet; build them from the
+Python API, as with validator exit.
+
 Finality weight
 ---------------
-The finality quorum is two thirds of the sum of validator ``staked_balance`` in
-the voted block's state root, counting only keyring validators whose stake is at
-least the minimum. Using the historical root means later unstaking cannot change
-an earlier block's quorum. A keyring with no eligible stake falls back to the phase-1 key-count
+The finality quorum is two thirds of the sum of each validator's own
+``staked_balance`` plus the stake delegated to it, in the voted block's state
+root, counting only keyring validators whose stake is at least the minimum.
+Using the historical root means later unstaking cannot change an earlier block's
+quorum. A keyring with no eligible stake falls back to the phase-1 key-count
 quorum, so existing keyring-only deployments keep working. Unbonding balances
 do not count toward finality weight.
 
@@ -55,6 +99,27 @@ Because phase 2 uses bonded stake rather than the phase-1 trusted key set, a
 validator's finality key must be a PQ key supported by the address encoding
 (SLH-DSA or ML-DSA); ed25519 keyring entries remain usable for phase-1
 key-count finality but have no stake weight.
+
+Liveness penalty
+----------------
+A validator pays for each height it was the round-0 proposer for and did not
+produce. ``PenalizeLivenessTransaction`` carries no evidence: every header
+records who signed and in which round, so any node recomputes the missed count
+from the parent chain and rejects a charge whose numbers differ.
+
+* ``pos.LIVENESS_PENALTY_PER_MISS`` is 10% of ``MIN_STAKE`` (100 QSC) per missed
+  height, capped at what the account holds. Ten misses exhaust a whole bond.
+* The charge comes from the validator's own stake first, then its unbonding
+  balance. Delegated principal is untouched.
+* A validator is charged at most once per
+  ``pos.LIVENESS_PENALTY_INTERVAL_BLOCKS`` (288) window, so the same missed
+  heights cannot be burned twice.
+* The transaction must carry ``fee == 0`` and counts against the two-zero-fee
+  transaction budget for a block.
+* From block 1,200, a charge that burns the bond below ``MIN_STAKE`` also
+  deregisters the key at that block: it leaves the registry for good, frees its
+  IP and needs a new key to return. A voluntary unstake is not an eviction. See
+  ``docs/attesters.rst``, *Eviction: a key that stops signing*.
 
 API
 ---

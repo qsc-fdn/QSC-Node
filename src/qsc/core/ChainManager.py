@@ -764,6 +764,58 @@ class ChainManager:
                 eligible.add(key_id)
         return eligible
 
+    def attester_committee(self, state_hash: bytes, height: int,
+                           parent_hash: bytes = b'') -> set:
+        """Attesters drawn to sign and earn in the epoch that holds ``height``.
+
+        The tier holds up to ``pos.MAX_FREE_ATTESTERS`` keys, but an epoch pays
+        only ``pos.ATTESTER_COMMITTEE_SIZE`` of them. The draw reads the
+        committed epoch seed and the registry and stakes at the epoch anchor,
+        so one set stands for the whole epoch and every node derives the same
+        one. Before ``pos.ATTESTER_DRAW_ACTIVATION_HEIGHT`` every active key
+        may sign, which is the rule a chain with history was built under.
+        """
+        from qsc.core import pos
+
+        height = int(height)
+        if height < int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
+            return set()
+        epoch_start = pos.attester_epoch_start(height)
+        anchor_hash = self._attester_draw_state_hash(epoch_start, state_hash)
+        eligible = self.eligible_attesters(anchor_hash, epoch_start)
+        if not eligible:
+            return set()
+        if height < int(pos.ATTESTER_DRAW_ACTIVATION_HEIGHT):
+            return eligible
+        seed = pos.epoch_seed_for(self, height, bytes(parent_hash or b''))
+        cache = getattr(self, '_attester_draw_cache', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                self._attester_draw_cache = cache
+            except AttributeError:
+                pass
+        key = (epoch_start, bytes(anchor_hash), bytes(seed))
+        drawn = cache.get(key)
+        if drawn is None:
+            size = min(int(pos.ATTESTER_COMMITTEE_SIZE), len(eligible))
+            drawn = pos.attester_committee(eligible, seed, size=size)
+            cache[key] = drawn
+            while len(cache) > 8:
+                cache.pop(next(iter(cache)))
+        return drawn
+
+    def _attester_draw_state_hash(self, anchor_height: int,
+                                  fallback: bytes) -> bytes:
+        """State hash the attester draw reads: the epoch anchor block's."""
+        try:
+            block = self.get_block_by_number(int(anchor_height))
+        except Exception:
+            block = None
+        if block is None:
+            return bytes(fallback or b'')
+        return bytes(block.headerhash)
+
     def attester_addresses(self, parent_block, certificate: bytes) -> list:
         """Addresses to pay for the attester signatures in ``certificate``.
 
@@ -791,14 +843,73 @@ class ChainManager:
             registry = self.get_validator_registry_at_hash(bytes(parent_block.prev_headerhash))
         except Exception:
             return []
-        eligible = self.eligible_attesters(parent_block.prev_headerhash,
-                                          parent_block.block_number)
+        eligible = self.attester_committee(
+            parent_block.prev_headerhash, parent_block.block_number,
+            parent_block.prev_headerhash)
         by_key = {}
         for entry in getattr(registry, 'entries', []) or []:
             key_id = str(getattr(entry, 'key_id', '') or '')
             if key_id and key_id in eligible:
                 by_key[key_id] = bytes(entry.address)
         return [by_key[key_id] for key_id in key_ids if key_id in by_key]
+
+    def count_attester_liveness(self, block, state_container) -> list:
+        """Count the drawn attester slots of ``block``; return evicted key ids.
+
+        A block carries the certificate of its parent, so the draw for the
+        parent height says which attester keys were expected to sign and the
+        certificate says which did. Both are in the block, so the counters are
+        maintained from the block itself: no node has to keep certificates from
+        the rest of the window to check the rule. The counters live on the entry
+        and are judged when a window rolls over (see ``record_attester_slot``).
+        """
+        from qsc.core import finality
+        from qsc.core.validator_registry import entry_is_active, record_attester_slot
+
+        height = int(block.block_number)
+        if height < int(pos.EVICTION_ACTIVATION_HEIGHT):
+            return []
+        registry = getattr(state_container, 'validator_registry', None)
+        if registry is None or not len(getattr(registry, 'entries', []) or []):
+            return []
+        try:
+            parent = self.get_block(bytes(block.prev_headerhash))
+        except Exception:
+            parent = None
+        if parent is None:
+            return []
+        drawn = self.attester_committee(bytes(parent.prev_headerhash),
+                                        int(parent.block_number),
+                                        bytes(parent.prev_headerhash))
+        if not drawn:
+            return []
+        try:
+            cert = finality.decode_certificate(bytes(block.pos_certificate or b''))
+        except Exception:
+            cert = None
+        if not cert:
+            # No certificate, no evidence: a block that carries none (genesis, or
+            # one built by a node that could not collect votes) must not count as
+            # a miss for a whole tier.
+            return []
+        signed = {str(item.get('key_id', ''))
+                  for item in cert.get('attesters') or []}
+        by_key = {str(getattr(entry, 'key_id', '') or ''): entry
+                  for entry in registry.entries}
+        evicted = []
+        for key_id in drawn:
+            entry = by_key.get(str(key_id))
+            if entry is None:
+                continue
+            if bool(getattr(entry, 'slashed', False)):
+                continue
+            if not entry_is_active(entry, height):
+                continue
+            if record_attester_slot(entry, str(key_id) in signed, height):
+                logger.info('Evicted attester %s at block #%s: it missed its '
+                            'slots in the window', key_id, height)
+                evicted.append(str(key_id))
+        return evicted
 
     def finality_committee(self, state_hash: bytes, height: int, block_hash: bytes):
         """Committee that may certify ``block_hash`` at ``height``, or ``None``.
@@ -889,11 +1000,12 @@ class ChainManager:
                                             parent_block.block_number,
                                             bytes(parent_block.headerhash))
         # Before the attester tier exists no attester entry is valid; from its
-        # activation only a registered key below the bond may be listed.
-        eligible_attesters = set()
-        if int(parent_block.block_number) >= int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
-            eligible_attesters = self.eligible_attesters(parent_block.prev_headerhash,
-                                                         parent_block.block_number)
+        # activation only a registered key below the bond, drawn for this
+        # block, may be listed. The draw keeps the certificate at 64 attester
+        # entries however many keys the tier holds.
+        eligible_attesters = self.attester_committee(
+            parent_block.prev_headerhash, parent_block.block_number,
+            parent_block.prev_headerhash)
         if not finality.verify_certificate(
                 cert, keyring, stake_weights=weights, committee=committee,
                 policy_record=self._policy_at_root(
@@ -2191,6 +2303,12 @@ class ChainManager:
         # to be added
         VoteStats.put_all(self._state, state_container)
 
+        # Attester liveness changes the registry leaf, so it runs before the
+        # registry is committed. Every node derives the same counters from the
+        # block and its certificate, so the same key is evicted at the same
+        # height everywhere.
+        self.count_attester_liveness(block, state_container)
+
         if self._state_tree is None:
             self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         self._state_tree.set_batch(batch)
@@ -2276,6 +2394,10 @@ class ChainManager:
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
                 self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+        # The candidate block must carry the same attester liveness update the
+        # block will get when it is applied, or the state root it publishes is
+        # not the root its peers compute.
+        self.count_attester_liveness(block, state_container)
         self._commit_validator_registry(state_container)
         self._commit_delegation_book(state_container)
         self._commit_timelock_set(state_container)
@@ -2324,6 +2446,18 @@ class ChainManager:
 
             if not tx.revert(self._state, state_container):
                 return False
+
+        # The block also advanced the attester liveness counters and may have
+        # evicted a key; no transaction reverts that. The registry committed at
+        # the parent's root is the exact state before this block, so take it
+        # from there instead of inverting the arithmetic.
+        if int(block.block_number) >= int(pos.EVICTION_ACTIVATION_HEIGHT):
+            restored = self.get_validator_registry_at_hash(bytes(block.prev_headerhash))
+            if restored is not None and len(getattr(restored, 'entries', []) or []):
+                state_container.validator_registry = restored
+            else:
+                logger.warning('Cannot restore the validator registry for block #%s '
+                               'from its parent', block.block_number)
 
         # Undo the block reward mint in the same accumulated counter used by
         # _apply_state_changes, so a reorg restores the exact prior supply.

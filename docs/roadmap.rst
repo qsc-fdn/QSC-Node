@@ -27,8 +27,9 @@ Tier 1
    signed-checkpoint finality (`finalized_height`, reorg rejection, API) and
    phase-1 keyring attestation votes (2/3 quorum, persisted finality
    certificate, `--finality-key`) plus bonded staking (1,000 QSC minimum,
-   14-day unbonding, 2/3 stake-weighted quorum) and 100% equivocation
-   slashing; governance of the parameters and validator operations remain.
+   14-day unbonding, 2/3 stake-weighted quorum), stake delegation to validators
+   and 100% equivocation slashing; governance of the parameters and validator
+   operations remain.
 5. **P2P modernization** (libp2p/discv5, gossipsub, compact blocks,
    headers-first sync, peer scoring). *In progress:* header-hash inventory sync
    now pipelines block downloads through a 16-block window with in-order
