@@ -108,6 +108,16 @@ It writes the key, `config.yml` and the P2P identity, then starts the node. It
 prints the identity fingerprint: each peer needs that line under
 `p2p_pq_trusted_identities`. `docs/deployment.rst` gives the details.
 
+Keep the node online from block 1,200. From that height the chain removes keys
+that stop working:
+
+- a free attester that misses 90% of its drawn slots in a window;
+- a validator whose bond a liveness charge burns below 1,000 QSC.
+
+A removed key cannot come back. It needs a new key. Every node must run a binary
+with this rule before block 1,200, or the chain splits. See
+`docs/deployment.rst`, section "Eviction from block 1,200".
+
 Command-line equivalents
 -----------------------
 

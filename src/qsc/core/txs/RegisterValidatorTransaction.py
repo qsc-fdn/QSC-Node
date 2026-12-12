@@ -177,13 +177,16 @@ class RegisterValidatorTransaction(Transaction):
                 # tier is free, so a full tier is a hard rejection: the sender
                 # keeps its nonce instead of spending it on a silent skip.
                 # A key whose pay auto-staked to the bond is a proposer now, so
-                # it does not hold a free slot any more.
+                # it does not hold a free slot any more. A key that exited or
+                # was slashed holds no slot either: otherwise 64 keys could fill
+                # the tier for good and freeze it.
                 free = count_free_attesters(
                     registry,
                     staked_lookup=(lambda address: getattr(
                         state_container.addresses_state.get(bytes(address)),
                         'staked_balance', 0)),
-                    min_stake=pos.MIN_STAKE)
+                    min_stake=pos.MIN_STAKE,
+                    height=int(state_container.block_number))
                 if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False

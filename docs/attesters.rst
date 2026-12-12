@@ -67,8 +67,8 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
   ``pos.REGISTRATION_BOND`` and the bond moves to its staked balance.
 * ``attester_only = true``: the sender pays no bond and its staked balance does
   not change. The transaction is refused when the number of bond-free entries
-  is already ``pos.MAX_FREE_ATTESTERS`` (64). A full tier is a hard rejection,
-  not a silent skip, so the sender keeps its nonce.
+  is already ``pos.MAX_FREE_ATTESTERS`` (1,000). A full tier is a hard
+  rejection, not a silent skip, so the sender keeps its nonce.
 * **A zero-balance address can register.** With ``attester_only = true`` the
   bond check is skipped entirely: the sender needs no spendable balance, no
   staked balance and no earlier transaction. Today
@@ -87,7 +87,7 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
   voucher and no deposit. The cap and the one-IP rule bound it. See *What
   bounds the tier* below.
 * Free transactions are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block,
-  so filling 64 slots takes at least 32 blocks.
+  so filling 1,000 slots takes at least 500 blocks, about eight hours.
 
 One IP, one node
 ----------------
@@ -108,8 +108,8 @@ address, for both tiers:
 
 The address is a **claim**, not a proof: the chain does not see the network, so
 nothing checks that the node really answers there. What consensus enforces is
-uniqueness, which is enough to stop one host from running a validator and 64
-free attester keys on the same address. A host with several real addresses can
+uniqueness, which is enough to stop one host from running a validator and the
+free attester keys behind one address. A host with several real addresses can
 still run several nodes, one per address; that is the limit of this rule.
 
 What bounds the tier
@@ -118,19 +118,32 @@ What bounds the tier
 A free key that is free to multiply is not a size limit. Three rules bound it,
 and every node checks them the same way.
 
-**The cap.** ``pos.MAX_FREE_ATTESTERS`` (64) limits the entries below the bond.
-A full tier is a hard rejection, not a silent skip, so the sender keeps its
-nonce.
+**The cap.** ``pos.MAX_FREE_ATTESTERS`` (1,000) limits the entries below the
+bond. A full tier is a hard rejection, not a silent skip, so the sender keeps
+its nonce.
+
+**A slot comes back.** The cap counts active entries, so the tier cannot be
+filled for good by keys that left. A slashed key frees its slot at once, and a
+voluntary exit frees it at the exit height. The entry itself stays in the
+registry, so neither key can register again. A key whose pay auto-staked to the
+bond is a proposer, so it holds no slot either. A bonded validator that loses
+its bond to a liveness charge is deregistered by that block; see *Bonded
+validators* under *Eviction: a key that stops signing*.
 
 **One IP, one node.** A registration may claim the address its node runs on, and
 a second active entry on that address is rejected at either tier. See *One IP,
 one node* above.
 
 **A small slice.** The attester share is 25% of the attester pool, that is 5% of
-the block reward, split equally. So 1 key and 20 keys on one host pay that host
-the same total: extra keys buy no extra income, only a bigger share of the same
-5%. The first 64 keys taken before anyone else can hold the tier, but they buy
-no more than 5% of the reward.
+the block reward, split equally among the keys that sign. So 1 key and 20 keys
+on one host pay that host about the same total: the same 5% can only be split,
+never grown. The whole tier together buys no more than 5% of the reward.
+
+**Only a drawn committee earns.** The tier holds many more keys than an epoch
+pays. Each epoch draws ``pos.ATTESTER_COMMITTEE_SIZE`` (64) keys from the active
+entries with the committed epoch seed, and only those keys sign and share the
+slice. A key is drawn about once every ``tier / 64`` epochs: with 1,000 keys
+registered, about once every 16 epochs, or three days.
 
 The tier needs no voucher. An earlier plan asked a bonded validator to back each
 attester, with a deposit on the second slot of one voucher. That rule is gone:
@@ -160,6 +173,51 @@ pos.MIN_STAKE)``. Membership follows the stake, not the flag:
 bond). It is not the eligibility rule. Eligibility is read from the state
 before the parent -- the certificate is verified against the parent's
 ``prev_headerhash`` -- so every node computes the same set.
+
+Eviction: a key that stops signing
+-----------------------------------
+
+A key that is registered and never signs is of no use to the chain, and before
+height 1,200 it kept its slot forever. From block 1,200
+(``pos.EVICTION_ACTIVATION_HEIGHT``) the chain removes it by itself. No
+transaction and no operator action is involved.
+
+One block is one drawn slot. A block carries the certificate of its parent, so
+the draw for the parent height says which keys were expected to sign and the
+certificate says which did. Every block counts one signed or one missed slot for
+each drawn free attester, in two counters on the registry entry
+(``attester_signed`` and ``attester_missed``).
+
+A window is ``pos.ATTESTER_EVICTION_WINDOW_BLOCKS`` (35 epochs, about a week at
+60 s blocks). The counters cover one window and are judged when the window rolls
+over, so a short outage costs nothing: a key that signs for most of the window
+ends the window with a few misses, far below the limit. When the window closes a
+key is removed if it missed ``pos.ATTESTER_EVICTION_MISS_BPS`` (90%) of its drawn
+slots. At least ``pos.ATTESTER_EVICTION_MIN_SLOTS`` (10) slots must have been
+counted, so a key that was rarely drawn is not judged on one bad block.
+
+The removal is an exit, not a slash: the block that judges the window sets
+``deregistered_height`` to its own height, so the key leaves the tier at once
+with no 288-block delay. Its slot returns to the pool, its IP is free for a new
+key, and the entry stays as a tombstone, so the key itself cannot rejoin. Only a
+free attester is counted; a bonded validator is charged through
+``PenalizeLiveness`` instead.
+
+The same fork covers a bonded validator. A liveness charge burns 10% of the bond
+per miss. When a charge takes the stake from at least ``pos.MIN_STAKE`` to below
+it, the key has no bond left and leaves the proposer set. From block 1,200 that
+same block also sets ``deregistered_height`` and the key is deregistered: it is
+out of the registry for good and its IP is free. A voluntary unstake is not an
+eviction. It keeps the entry and may restake.
+
+Three things follow from this rule:
+
+* A key that goes offline is removed at the next window boundary, so the delay
+  after the last missed slot is up to one window.
+* The counters start at block 1,200, so the first window closes at height 10,080
+  and no attester can be removed before then.
+* The rule is a hard fork. Every node must run a binary with it before block
+  1,200, or the state roots split at that block.
 
 Finality weight
 ---------------
@@ -241,9 +299,9 @@ attester pool:
   own.
 * Division dust (fewer than one unit per signer) goes to the proposer credit.
 
-Equal shares are the only fair split without stake. The tier cap is what bounds
-the sybil gain: with 64 free slots, one operator can hold at most 64 shares, and
-only by registering 64 distinct keys before anyone else.
+Equal shares are the only fair split without stake. The epoch draw is what
+bounds the sybil gain: an operator that registers many keys gains no more than
+the 64 seats one epoch hands out, and each seat pays 1/64 of a 5% slice.
 
 The attester share follows the same two-mode rule as every other reward, so it
 does not arrive as spendable coin. The coinbase entry is
@@ -366,8 +424,14 @@ are not local settings:
      - 1,000 QSC
      - unchanged; the proposer gate
    * - ``MAX_FREE_ATTESTERS``
-     - 64
+     - 1,000
      - bond-free registry entries
+   * - ``ATTESTER_COMMITTEE_SIZE``
+     - 64
+     - attesters drawn per epoch
+   * - ``ATTESTER_DRAW_ACTIVATION_HEIGHT``
+     - 0
+     - height from which the draw applies
    * - ``MAX_ATTESTER_SIGNERS``
      - 64
      - attester entries in one certificate
@@ -394,9 +458,17 @@ Done, in the code:
 * ``qsc.proto``: ``RegisterValidator.attester_only`` (field 3),
   ``ValidatorRegistryEntry.attester_only`` (field 8) and
   ``FinalityCertificate.attesters`` (field 5). The generated modules are rebuilt.
-* ``pos``: ``ATTESTER_ONLY_ACTIVATION_HEIGHT`` (0), ``MAX_FREE_ATTESTERS`` (64),
-  ``MAX_ATTESTER_SIGNERS`` (64), ``ATTESTER_ONLY_SHARE_BPS`` (2500),
-  ``attester_only_split`` and ``attester_only_distribution``.
+* ``pos``: ``ATTESTER_ONLY_ACTIVATION_HEIGHT`` (0), ``MAX_FREE_ATTESTERS``
+  (1,000), ``ATTESTER_COMMITTEE_SIZE`` (64),
+  ``ATTESTER_DRAW_ACTIVATION_HEIGHT``, ``MAX_ATTESTER_SIGNERS`` (64),
+  ``ATTESTER_ONLY_SHARE_BPS`` (2500), ``attester_epoch_start``,
+  ``attester_committee``, ``attester_only_split`` and
+  ``attester_only_distribution``.
+* ``ChainManager.attester_committee``: the epoch draw. It reads the registry and
+  stakes at the epoch anchor and the seed from ``epoch_seed_for``, so the set is
+  the same for the whole epoch on every node. ``attester_addresses`` and the
+  certificate check both use it, and ``finality.build_certificate`` leaves out a
+  free key that was not drawn.
 * ``RegisterValidatorTransaction``: the flag is signed and copied to the entry,
   the bond and the balance check are skipped, and a full tier is a hard
   rejection.
@@ -421,7 +493,8 @@ Done, in the code:
 * The pending-pool rule: ``attester_only_distribution`` takes the parent's
   pending pool and calls ``reward_allocation`` with ``staked=0``, so the share
   accrues and auto-stakes at the bond. ``count_free_attesters`` takes a stake
-  lookup, so a promoted key frees its free slot.
+  lookup and the block height, so a promoted, exited or slashed key frees its
+  free slot.
 * Tests: zero-balance registration with no voucher, several keys joining
   alone, the refund of a stored deposit at exit, the tier cap, the signed
   flag, the reach of the IP rule, the split, the certificate list, and an
@@ -440,25 +513,31 @@ Not done:
   validators, because a committee slot is drawn by stake only. The tier pays
   nothing once the bonded set passes 100, so a separate attester sample is
   needed before then.
-* No slashing or liveness charge applies to an attester. A zero-weight key
-  cannot be penalised, so the tier stays advisory.
-* The 64 free slots are first come, first served. See Open questions.
+* No slashing charge applies to an attester: a zero-weight key cannot be
+  slashed. Liveness is handled by eviction instead (see *Eviction: a key that
+  stops signing*).
+* The 1,000 free slots are first come, first served, and 64 of them are drawn
+  each epoch. See Open questions.
 
 Open questions
 --------------
 
-* **Slots can still be taken.** A stranger can fill all 64 slots with keys it
-  controls; the cap bounds the loss to 5% of the reward. A voucher rule would
-  tie each slot to a bonded validator, but it also keeps a new user out when no
-  one vouches, so it was dropped.
+* **Slots can still be taken.** A stranger can fill all 1,000 slots with keys it
+  controls; the epoch draw bounds the loss to 5% of the reward, because only 64
+  seats are paid. A voucher rule would tie each slot to a bonded validator, but
+  it also keeps a new user out when no one vouches, so it was dropped.
+* **Eviction is judged per window.** A key is removed when a window closes, not
+  at the first missed block after the limit, because a sliding window would need
+  a history of every height. The price is a delay of up to one window.
 * **Certificate size.** 64 attester signatures add about 154 kB per block with
   ML-DSA-44 and about 500 kB with SLH-DSA. The block limit is 16 MB, so this
-  fits, but it is a cost on every block. Lower ``MAX_FREE_ATTESTERS`` to 32 if
-  the size matters more than the tier.
+  fits, but it is a cost on every block. Lower
+  ``ATTESTER_COMMITTEE_SIZE`` to 32 if the size matters more than the draw.
 * **Slice size.** 25% of the attester pool is a starting point, not a measured
   optimum. It trades boot speed for the bonded reward.
-* **No penalty.** An attester that signs nothing loses only the pay it did not
-  earn. A zero-weight key cannot be slashed, so the tier stays advisory.
+* **No slash.** An attester that signs nothing loses the pay it did not earn and
+  then its slot. A zero-weight key cannot be slashed, so the tier stays
+  advisory.
 
 
 Alternatives: DPoS, and a staged rollout

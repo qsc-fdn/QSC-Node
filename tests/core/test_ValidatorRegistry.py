@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import hashlib
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -9,6 +10,7 @@ from qsc.core.txs.DeregisterValidatorTransaction import DeregisterValidatorTrans
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.validator_registry import (add_entry, count_free_attesters,
                                          deregistered_height, find_by_address,
+                                         mark_deregistered, mark_slashed,
                                          registry_from_records, registry_from_value,
                                          registry_value, to_validators)
 from qsc.crypto import slhdsa
@@ -213,7 +215,8 @@ class TestValidatorRegistry(TestCase):
     def test_attester_tier_is_capped(self):
         registry = qsc_pb2.ValidatorRegistry()
         for index in range(pos.MAX_FREE_ATTESTERS):
-            add_entry(registry, bytes([index]) * 32, b'\x02', 'ml_dsa_44',
+            address = hashlib.sha256(b'free%d' % index).digest()
+            add_entry(registry, address, b'\x02', 'ml_dsa_44',
                       'free%d' % index, attester_only=True)
         key = self._key('late')
         tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'late', 0,
@@ -380,6 +383,61 @@ class TestValidatorRegistry(TestCase):
         self.assertEqual(2, count_free_attesters(registry))
         self.assertEqual(1, count_free_attesters(registry, staked_lookup=lookup,
                                                 min_stake=pos.MIN_STAKE))
+
+    def test_an_exited_or_slashed_attester_frees_its_free_slot(self):
+        """A key that left or was punished cannot hold the tier full for good."""
+        registry = qsc_pb2.ValidatorRegistry()
+        live, exited, slashed = bytes([3]) * 32, bytes([4]) * 32, bytes([5]) * 32
+        add_entry(registry, live, b'pk3', 'ml_dsa_44', 'a3', attester_only=True)
+        add_entry(registry, exited, b'pk4', 'ml_dsa_44', 'a4', attester_only=True)
+        add_entry(registry, slashed, b'pk5', 'ml_dsa_44', 'a5', attester_only=True)
+        mark_deregistered(registry, exited, 5)
+        mark_slashed(registry, slashed)
+        # A slashed key loses its slot at once; the exit waits for its height.
+        self.assertEqual(2, count_free_attesters(registry, height=4))
+        # Once the exit takes effect only the live key holds a slot.
+        self.assertEqual(1, count_free_attesters(registry, height=5))
+        # The entries stay, so neither key can register again.
+        self.assertIsNotNone(find_by_address(registry, exited))
+        self.assertIsNotNone(find_by_address(registry, slashed))
+
+    def test_a_full_tier_takes_a_freed_slot(self):
+        registry = qsc_pb2.ValidatorRegistry()
+        for index in range(pos.MAX_FREE_ATTESTERS):
+            address = hashlib.sha256(b'free%d' % index).digest()
+            add_entry(registry, address, b'\x02', 'ml_dsa_44',
+                      'free%d' % index, attester_only=True)
+        key = self._key('late')
+        tx = RegisterValidatorTransaction.create(key.pk, 'ml_dsa_44', 'late', 0,
+                                                attester_only=True)
+        tx._data.nonce = 0
+        tx.sign(key)
+        state_container, _ = self._registration_state(tx)
+        state_container.validator_registry = registry
+        self.assertFalse(tx._validate_extended(state_container))
+        # One slashed key gives its slot back, so the new key joins.
+        registry.entries[0].slashed = True
+        self.assertTrue(tx._validate_extended(state_container))
+
+    def test_attester_draw_is_one_committee_per_epoch(self):
+        """The draw fills 64 seats from a tier of 1,000, the same way on every
+        node, from a seed that is fixed an epoch ahead."""
+        keys = ['att%04d' % index for index in range(pos.MAX_FREE_ATTESTERS)]
+        seed = hashlib.sha256(b'epoch-seed').digest()
+        drawn = pos.attester_committee(keys, seed)
+        self.assertEqual(pos.ATTESTER_COMMITTEE_SIZE, len(drawn))
+        # Order of the tier must not matter: every node holds a set.
+        self.assertEqual(drawn, pos.attester_committee(reversed(keys), seed))
+        self.assertTrue(drawn <= set(keys))
+        # A different epoch seed draws a different committee.
+        other = pos.attester_committee(keys, hashlib.sha256(b'other').digest())
+        self.assertNotEqual(drawn, other)
+        # A tier smaller than the committee seats every key.
+        self.assertEqual({'a', 'b'}, pos.attester_committee(['a', 'b'], seed))
+        # The epoch is the window the seed is fixed for.
+        self.assertEqual(288, pos.attester_epoch_start(300))
+        self.assertEqual(288, pos.attester_epoch_start(575))
+        self.assertEqual(576, pos.attester_epoch_start(576))
 
     def test_register_validator_apply_revert(self):
         key = self._key('v0')

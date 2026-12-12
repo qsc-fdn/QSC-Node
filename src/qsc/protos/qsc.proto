@@ -1571,6 +1571,17 @@ message ValidatorRegistryEntry {
     // Set when the deposit has been returned, so the value stays known for a
     // revert of the exit. Cleared when the exit is reverted.
     bool deposit_refunded = 12;
+    // Attester liveness, maintained by every block from
+    // pos.EVICTION_ACTIVATION_HEIGHT. A free attester is drawn to sign
+    // one block, so a block where it was drawn and its signature is absent from
+    // the certificate is a miss. The counters restart every
+    // pos.ATTESTER_EVICTION_WINDOW_BLOCKS; a key that misses most of a window is
+    // deregistered by the block that counted the last miss, with
+    // ``deregistered_height`` set to that height. Only free attesters carry
+    // them: a bonded validator is charged through PenalizeLiveness instead.
+    uint64 attester_window = 13;
+    uint32 attester_signed = 14;
+    uint32 attester_missed = 15;
 }
 
 // One delegator's stake attributed to one validator. The delegator keeps the

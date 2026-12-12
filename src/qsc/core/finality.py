@@ -312,13 +312,18 @@ def certificate_id(cert: dict) -> str:
 
 def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
                       verify: bool = True, committee: dict = None,
-                      weights: dict = None) -> dict:
+                      weights: dict = None,
+                      attester_set: set = None) -> dict:
     """Collect valid votes for ``(height, headerhash)`` into a certificate.
 
     ``weights`` is the bonded stake of each key. With it, a signer below
     ``pos.MIN_STAKE`` is recorded in the attester list instead of the quorum
     list: it signed the same message, but its vote cannot count. Without it, or
     when a committee applies, every vote is a quorum vote, as before.
+
+    ``attester_set`` is the draw for this block (``pos.attester_committee``). A
+    vote from a free key outside the draw is left out: the block does not pay
+    it, so listing it would grow the certificate for nothing.
     """
     height = int(height)
     headerhash = bytes(headerhash)
@@ -356,6 +361,9 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
                     and int(weights.get(key_id, 0)) < int(pos.MIN_STAKE))
         if unstaked:
             # Zero weight: the vote is a signal, and the coinbase pays for it.
+            # Only a key drawn for this block is paid, so only it is listed.
+            if attester_set is not None and key_id not in attester_set:
+                continue
             if len(attesters) < int(pos.MAX_ATTESTER_SIGNERS):
                 attesters[key_id] = record
             continue
@@ -788,8 +796,18 @@ class FinalityManager:
             # against: the state the certified block builds on.
             weights = None
             block = self._chain_manager.get_block_by_number(height)
+            attester_set = None
             if block is not None:
                 committee = self._committee_for(block, height, headerhash)
+                draw = getattr(self._chain_manager, 'attester_committee', None)
+                if (draw is not None and int(height) >=
+                        int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT)):
+                    try:
+                        attester_set = draw(bytes(block.prev_headerhash),
+                                            int(height),
+                                            bytes(block.prev_headerhash))
+                    except Exception:
+                        attester_set = None
                 derive = getattr(self._chain_manager, 'certificate_signers', None)
                 # Below the attester fork every signer is a quorum vote, even
                 # one below the bond: the split is a rule of that height.
@@ -800,7 +818,8 @@ class FinalityManager:
                     except Exception:
                         weights = None
             return build_certificate(height, headerhash, votes, keyring,
-                                     committee=committee, weights=weights)
+                                     committee=committee, weights=weights,
+                                     attester_set=attester_set)
         except FinalityError:
             return None
 
@@ -809,10 +828,35 @@ class FinalityManager:
             return False
         return self._try_finalize(block.block_number, bytes(block.headerhash))
 
+    def _in_attester_draw(self, block) -> bool:
+        """Whether this node may vote for ``block`` as a free attester.
+
+        A key below the bond carries no weight, so skipping its vote takes
+        nothing from finality. Without the gate every registered key would sign
+        every block, which a tier of up to ``pos.MAX_FREE_ATTESTERS`` keys
+        cannot afford. A bonded validator always votes.
+        """
+        key_id = str(self._key.get('key_id', ''))
+        draw = getattr(self._chain_manager, 'attester_committee', None)
+        eligible = getattr(self._chain_manager, 'eligible_attesters', None)
+        if not key_id or draw is None or eligible is None:
+            return True
+        try:
+            parent_hash = bytes(block.prev_headerhash)
+            height = int(block.block_number)
+            if key_id not in eligible(parent_hash, height):
+                return True
+            drawn = draw(parent_hash, height, parent_hash)
+        except Exception:
+            return True
+        return key_id in drawn
+
     def vote_tip(self, block):
         if self._key is None or block is None:
             return None
         if block.block_number <= self._last_voted_height:
+            return None
+        if not self._in_attester_draw(block):
             return None
         vote = make_vote(self._key['key_id'], self._key['algorithm'],
                          self._key['secret_key'], block.block_number, block.headerhash)

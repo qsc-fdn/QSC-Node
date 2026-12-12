@@ -1,6 +1,10 @@
 Proof-of-Stake production activation
 ====================================
 
+QSC calls its consensus Bonded Draw Proof-of-Stake (BDPoS): one bond buys one
+registry slot, and a stake-weighted draw gives the turn at each height. No vote
+elects a producer set.
+
 This page documents how to take the implemented PoS consensus stack to a
 production network. The code is complete; production activation is an
 operations and security process.
@@ -56,6 +60,8 @@ consensus and economic parameters:
 * protocol ``MIN_STAKE`` (1,000 QSC) for proposal and finality weight
 * protocol ``ATTESTER_FRACTION_BPS`` (2000 bp / 20%)
 * ``stake_activation_height`` (0) and ``stake_unbonding_blocks`` (20,160)
+* ``pos.DELEGATION_COMMISSION_BPS`` (1000 bp / 10%) and the delegation book cap
+  (``delegation.MAX_DELEGATIONS``, 1024 entries)
 * ``max_coin_supply`` (100M), ``supplied_coins`` (40M),
   ``complete_emission_time_span_in_years`` (200) and ``tail_emission_rate``
   (200 bp / 2%)
@@ -108,13 +114,34 @@ To bootstrap a Mode-1 validator set from block 0, genesis accounts can carry a
 ``{"qaddress": "...", "balance": ..., "staked_balance": ...}`` and regenerates
 the genesis with those accounts pre-staked.
 
+Proposal rounds
+---------------
+
+Every height has a round-0 proposer. If that proposer has not produced a block
+one interval after the parent, the right to propose moves to the round-1 signer,
+then round 2, and so on. The round is a header field (``BlockHeader.round``)
+committed in the header hash, so two proposals at one height cannot share an
+identity by differing only in their round.
+
+A validating node accepts any round up to ``pos.MAX_PROPOSAL_ROUND`` (64) as
+long as the round's own signer signed the block. The order between two blocks at
+one height is left to fork choice, not to validity; the rule only stops a silent
+proposer from halting the chain.
+
+The cap is finite on purpose: without it any bonded validator could claim a
+far-future round and sign a height that is not its turn. The same cap limits the
+fallback, because a height whose capped proposer is offline can never be
+produced. Pinning one takes every drawn round landing on that validator -- at 64
+rounds a three-validator set pins a height with probability (1/3)**65 -- so at
+the 60 s interval the horizon is a full hour of silence.
+
 Liveness accounting
 -------------------
 
 A validator **misses** a height when it held the round-0 proposal for that
-height and the block was signed in a later round (the fallback described in
-``docs/finality.rst``). ``pos.missed_proposals()`` counts those heights over the
-last ``pos.LIVENESS_WINDOW_BLOCKS`` (288) blocks.
+height and the block was signed in a later round (see `Proposal rounds`_).
+``pos.missed_proposals()`` counts those heights over the last
+``pos.LIVENESS_WINDOW_BLOCKS`` (288) blocks.
 
 The count is **derived from headers, not committed state**. The header records
 who signed and which round, and the round-0 proposer is recomputable from the
@@ -159,9 +186,16 @@ against whatever is canonical.
   ``fee == 0``; it counts against the two-zero-fee-transaction block budget, so
   reporting cannot be used to fill blocks for free.
 
-Activation is ``pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT`` (80 000), separate from
-the other boundaries: a node that charged penalties early would burn stake its
-peers still hold and diverge at the next state root.
+Activation is ``pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT`` (0), a separate
+boundary from the other rules: a node that charged penalties at a different
+height would burn stake its peers still hold and diverge at the next state
+root.
+
+From block 1,200 (``pos.EVICTION_ACTIVATION_HEIGHT``) a charge that takes the
+bond from ``MIN_STAKE`` to below it also sets ``deregistered_height``. The key
+leaves the registry for good instead of sitting below the bond and restaking
+later, and its IP is free. Only a charge does that: a voluntary unstake keeps
+the entry. See ``docs/attesters.rst``.
 
 Two limits are worth stating plainly. Heights that were **never produced** have
 no header and so are not counted -- the rule prices slots that were filled late,
@@ -179,7 +213,7 @@ Validator exit
 A registered validator leaves the set by signing a ``DeregisterValidator``
 transaction with its proposer key. The exit is effective
 ``pos.EXIT_DELAY_BLOCKS`` (288) blocks after the block that carries it, and the
-transaction is accepted from ``pos.DEREGISTRATION_ACTIVATION_HEIGHT`` (20 000).
+transaction is accepted from ``pos.DEREGISTRATION_ACTIVATION_HEIGHT`` (0).
 
 * The delay is a protocol constant, not a transaction field: the sender cannot
   choose when the set shrinks, and every node derives the same effective height
@@ -201,7 +235,8 @@ Stake delegation
 Delegation lets an account back a registered validator with stake it owns. A
 ``Delegate`` transaction names a validator and an amount; an ``Undelegate``
 transaction takes it back. Both are accepted from
-``pos.DELEGATION_ACTIVATION_HEIGHT`` (60 000).
+``pos.DELEGATION_ACTIVATION_HEIGHT`` (0): the book starts empty on this chain, so
+no older state root or coinbase has to stay compatible.
 
 * **The coin does not move to the validator.** Delegated stake is staked on the
   delegator's own account, so the supply invariant, the slashing rule and the
@@ -251,7 +286,8 @@ Timelocked payments
 
 A payment can be locked until a height, and optionally until a secret is
 revealed. Three transactions make up the primitive and all are accepted from
-``pos.TIMELOCK_ACTIVATION_HEIGHT`` (90 000):
+``pos.TIMELOCK_ACTIVATION_HEIGHT`` (0), like the other rules this chain starts
+with:
 
 * ``CreateTimelock`` moves ``amount`` from the sender's balance into an escrow
   account and records the conditions. The lock must open **after** the block
