@@ -40,13 +40,13 @@ class TestStateRoot(TestCase):
                                      [], alice.address, None, None)
 
                 block.set_state_root(config.dev, bytes(32))
-                self.assertFalse(chain_manager.add_block(block))
+                self.assertFalse(chain_manager.add_block(block, check_admission=False))
                 self.assertEqual(0, chain_manager.height)
 
                 root = chain_manager.compute_block_state_root(block)
                 self.assertIsNotNone(root)
                 block.set_state_root(config.dev, root)
-                self.assertTrue(chain_manager.add_block(block))
+                self.assertTrue(chain_manager.add_block(block, check_admission=False))
                 self.assertEqual(1, chain_manager.height)
                 self.assertEqual(root, chain_manager._state_tree.root)
                 self.assertEqual(root, state._db.get_raw(b'state_root'))
@@ -69,13 +69,13 @@ class TestStatePruning(TestCase):
                                          [], alice.address, None, None)
                 root_one = chain_manager.compute_block_state_root(block_one)
                 block_one.set_state_root(config.dev, root_one)
-                self.assertTrue(chain_manager.add_block(block_one))
+                self.assertTrue(chain_manager.add_block(block_one, check_admission=False))
 
                 block_two = Block.create(config.dev, 2, block_one.headerhash, block_one.timestamp,
                                          [], alice.address, None, None)
                 root_two = chain_manager.compute_block_state_root(block_two)
                 block_two.set_state_root(config.dev, root_two)
-                self.assertTrue(chain_manager.add_block(block_two))
+                self.assertTrue(chain_manager.add_block(block_two, check_admission=False))
 
                 config.user.state_root_retention_blocks = 1
                 deleted = chain_manager.prune_state_history()
@@ -107,14 +107,14 @@ class TestTrustedLocalStateRoot(TestCase):
                                          [], alice.address, None, None, base_fee=0)
                 root_one = chain_manager.compute_block_state_root(block_one)
                 block_one.set_state_root(config.dev, root_one)
-                self.assertTrue(chain_manager.add_block(block_one))
+                self.assertTrue(chain_manager.add_block(block_one, check_admission=False))
                 self.assertEqual(root_one, chain_manager._state_tree.root)
 
                 block_two = Block.create(config.dev, 2, block_one.headerhash, block_one.timestamp,
                                          [], alice.address, None, None, base_fee=0)
                 root_two = chain_manager.compute_block_state_root(block_two)
                 block_two.set_state_root(config.dev, root_two)
-                self.assertTrue(chain_manager.add_block(block_two))
+                self.assertTrue(chain_manager.add_block(block_two, check_admission=False))
                 self.assertEqual(root_two, chain_manager._state_tree.root)
         finally:
             GenesisBlock.instance = None

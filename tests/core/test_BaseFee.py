@@ -60,13 +60,13 @@ class TestBaseFee(TestCase):
                 wrong = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                      [], alice.address, None, None, base_fee=1)
                 wrong.set_state_root(config.dev, chain_manager.compute_block_state_root(wrong))
-                self.assertFalse(chain_manager.add_block(wrong))
+                self.assertFalse(chain_manager.add_block(wrong, check_admission=False))
                 self.assertEqual(0, chain_manager.height)
 
                 correct = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                        [], alice.address, None, None, base_fee=0)
                 correct.set_state_root(config.dev, chain_manager.compute_block_state_root(correct))
-                self.assertTrue(chain_manager.add_block(correct))
+                self.assertTrue(chain_manager.add_block(correct, check_admission=False))
                 self.assertEqual(1, chain_manager.height)
         finally:
             GenesisBlock.instance = None

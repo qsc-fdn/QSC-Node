@@ -7,43 +7,80 @@ QSC borrows proven ideas from advanced chains, adapted to a small Python/PoW/
 post-quantum L1. Items are executed **one at a time**; consensus changes are
 hard-fork gated, with a new genesis/state migration where required.
 
+How to read an item
+-------------------
+
+Every Tier 1 item gives the work, the state today, and one **Done when** test.
+An item is complete only when that test passes on the live chain, not only in
+unit tests. Items have no dates or owners yet. Add them when the work starts.
+
+One rule limits every release. A node rejects and bans a peer that reports a
+different version, when that peer has a major version below 2. So all nodes
+must run the same build, or a major of 2 or higher. Item 10 covers this.
+
 Tier 1
 ------
 
 1. **State root + Merkle proofs + light clients + snap sync** (Ethereum,
-   Bitcoin). Add a `state_root` to headers, serve account proofs, support
-   snapshot/headers-first sync. *Phases 1-2 done (primitive, persistent tree,
-   header/genesis/block validation, miner, reorg, V2 auxiliary leaf,
+   Bitcoin). Add a ``state_root`` to headers, serve account proofs, support
+   snapshot and headers-first sync. *Phases 1-2 done:* primitive, persistent
+   tree, header/genesis/block validation, miner, reorg, V2 auxiliary leaf,
    GetAccountProof/verifier, content-addressed historical proofs, verified
-   snapshot export/import, paged snapshot transfer, retention pruning,
-   checkpoint-snapshot bootstrap); P2P headers-first streaming next.*
+   snapshot export/import, paged snapshot transfer, retention pruning and
+   checkpoint-snapshot bootstrap. *Left:* light-client header proofs, and the
+   header stream that item 5 runs. The header stream is item 5, not this item.
+   **Done when:** a node with no blocks syncs from a snapshot plus headers, a
+   light client checks an account proof against a header without the full
+   state, and a reorg of 32 blocks keeps every tree root correct.
+
 2. **Fee market + sustainable security budget** (EIP-1559-lite). *Done:* per-byte
    base fee in the header, adjusted by parent fullness, paid to miners; no burn
-   or tail emission.
+   or tail emission. Signature-check cost is charged through the same field.
+   **Done when:** the base fee stays inside the configured band for 10,000
+   blocks with mixed load, and the fee for one transaction is the same on all
+   nodes.
+
 3. **Parallel transaction/signature verification.** *Measured and deferred:*
    Python threads (~0.8x) and process pools (~0.1x) regress ML-DSA verification
    (0.13 ms); native/Rust or parallel state execution is required.
+   **Done when:** a benchmark shows at least 2x throughput on an 8-core host
+   against the single-thread baseline, with no change to the state or to the
+   fee rules.
+
 4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). *In progress:*
-   signed-checkpoint finality (`finalized_height`, reorg rejection, API) and
+   signed-checkpoint finality (``finalized_height``, reorg rejection, API) and
    phase-1 keyring attestation votes (2/3 quorum, persisted finality
-   certificate, `--finality-key`) plus bonded staking (1,000 QSC minimum,
+   certificate, ``--finality-key``) plus bonded staking (1,000 QSC minimum,
    14-day unbonding, 2/3 stake-weighted quorum), stake delegation to validators
-   and 100% equivocation slashing; governance of the parameters and validator
-   operations remain.
+   and 100% equivocation slashing. *Left:* governance of the parameters, and
+   validator operations (add, exit, key change).
+   **Done when:** a node that joins late finalizes without a full sync, and a
+   slashed validator stops signing without a manual step.
+
 5. **P2P modernization** (libp2p/discv5, gossipsub, compact blocks,
    headers-first sync, peer scoring). *In progress:* header-hash inventory sync
-   now pipelines block downloads through a 16-block window with in-order
-   application and requests the next header-hash chunk immediately when the
-   peer is still ahead; compact-block relay with mempool reconstruction and
-   fallback, checkpoint snapshot archives, and per-peer misbehavior scoring
-   are in place. libp2p/discv5 and gossipsub remain.
-6. **PQ key management** (ERC-4337, Cosmos vesting). Native rotation/recovery,
-   on-chain vesting for founders/treasury, multisig treasury. The one-time
-   signature lifecycle is item 9. Consensus transaction validation already
-   takes the signature budget from the public key, so it does not read the
-   address format. A stable account ID plus an on-chain scheme/rotation record
-   is still needed to remove the remaining address-only lookup in the ``GetOTS``
-   RPC, which interprets legacy descriptor heights.
+   pipelines block downloads through a 16-block window with in-order
+   application and requests the next header-hash chunk when the peer is still
+   ahead; compact-block relay with mempool reconstruction and fallback,
+   checkpoint snapshot archives, per-peer misbehavior scoring, and a 8,192
+   signature-check budget per block are in place. *Left:* libp2p/discv5 and
+   gossipsub. The QUIC transport is item 8, not this item. Item 5 changes how
+   nodes find and talk to peers. Item 8 changes what protects the bytes.
+   **Done when:** a node joins from a peer list only, syncs 10,000 blocks
+   through the header stream without a stall over 30 seconds, and a peer with a
+   bad score is dropped before it delays a block.
+
+6. **PQ key management** (ERC-4337, Cosmos vesting). Native recovery and
+   on-chain vesting for founders and treasury, plus a multisig treasury. The
+   one-time signature lifecycle is item 9, not this item. Consensus transaction
+   validation already takes the signature budget from the public key, so it
+   does not read the address format. A stable account ID plus an on-chain
+   scheme record is still needed to remove the remaining address-only lookup in
+   the ``GetOTS`` RPC, which interprets legacy descriptor heights.
+   **Done when:** a restored account recovers its funds with the recovery key
+   only, and vesting and treasury spends are enforced by consensus, not by a
+   server.
+
 7. **Finality vote aggregation** (lean consensus, EIP-8292 aggregators, Aerie
    lattice SNARKs). One post-quantum attestation per validator per height is
    the dominant byte cost of a certificate. *Phase 1a started:* canonical
@@ -53,27 +90,50 @@ Tier 1
    sample of ``pos.CERTIFICATE_COMMITTEE_SIZE`` signs each height and the
    quorum is counted over that sample, so the certificate stops growing with
    the set; below the threshold certificates are byte-identical to before.
+   The sample uses one seed per epoch, so all nodes pick the same signers.
    *Phase 1b:* aggregate the sampled signer set into one succinct proof, which
-   is the only form that removes the per-signer signature entirely. Consensus
-   rules stay unchanged until that lands behind an activation height.
+   is the only form that removes the per-signer signature.
+   **Done when:** a certificate for 1,000 validators is under 10 KB and one
+   verification verifies all signers, behind an activation height.
+
 8. **Mandatory post-quantum transport** (QUIC with hybrid X25519+ML-KEM).
-   *Default done:* ``p2p_pq_required`` now defaults to ``true`` and plaintext
+   *Default done:* ``p2p_pq_required`` defaults to ``true`` and plaintext
    fallback is an explicit opt-out. *Next:* move the encrypted stream onto QUIC
-   so PQ transport is mandatory by construction and multiplexing, loss
-   recovery and connection migration come from the transport.
+   so PQ transport is mandatory by construction, and multiplexing, loss
+   recovery and connection migration come from the transport. Discovery stays
+   with item 5.
+   **Done when:** a node with ``p2p_pq_required`` set refuses a plaintext peer,
+   a QUIC connection survives a network change, and a capture shows no
+   plaintext block or attestation bytes.
+
 9. **PQ key lifecycle: rotation and recovery** (RFC 10033 state and backup
    management). *Started:* ``qsc.core.key_rotation`` plus
    ``qrl address_key_health`` report the remaining signature budget, the
    reserved band and rotation/recovery plans from a scheme-independent key
-   profile. *Next:* an on-chain recovery policy (pre-delegated recovery key
-   with an inactivity delay) and automatic rotation before exhaustion.
+   profile. *Next:* automatic rotation before exhaustion. The on-chain
+   recovery policy is item 6, not this item.
+   **Done when:** a key rotates by rule before the budget runs out, a node
+   rejects a signature from a retired key, and a restart keeps the rotation
+   history.
+
+10. **Release and rollout discipline.** Today a node bans a peer with a
+    different version when that peer has a major below 2. A fleet must
+    therefore upgrade all nodes on the same build, or move to major 2. The 16
+    audit findings also showed that a fix that stays in memory does not reach
+    the chain.
+    **Done when:** the project has a written upgrade order for a 4-node set,
+    a version rule that lets one node fall behind for one hour without a ban,
+    and a release check that prints the running build and the build on disk
+    and fails when they differ.
 
 Tier 2
 ------
 
+These items have no order yet. Sort them when one enters Tier 1.
+
 * On-chain governance, timelocks and treasury spending (Cosmos/Tezos).
-* Encrypted mempool / commit-reveal ordering (Shutter, Osmosis).
 * State/history expiry and pruning (EIP-4444, Erigon).
+* Encrypted mempool and commit-reveal ordering (Shutter, Osmosis).
 * HTLC/atomic swaps and light-client bridges (Bitcoin/Cosmos).
 * Prometheus/OpenTelemetry, fuzzing, TLA+/formal consensus checks.
 

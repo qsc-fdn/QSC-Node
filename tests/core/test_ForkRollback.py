@@ -30,19 +30,19 @@ class TestForkRollback(TestCase):
                 bob = get_bob_xmss(4)
 
                 first = _mine(chain, genesis, alice)
-                self.assertTrue(chain.add_block(first))
+                self.assertTrue(chain.add_block(first, check_admission=False))
 
                 # Built on the common parent, the way a peer on another fork
                 # would build it.
                 theirs = _mine(chain, first, bob)
 
                 ours = _mine(chain, first, alice)
-                self.assertTrue(chain.add_block(ours))
+                self.assertTrue(chain.add_block(ours, check_admission=False))
                 self.assertEqual(2, chain.height)
 
                 # Applying the competing block fails while our own tip is in
                 # place: the state already reflects our block.
-                self.assertFalse(chain.add_block(theirs))
+                self.assertFalse(chain.add_block(theirs, check_admission=False))
 
                 removed, ok = chain.rollback_to_block(first.headerhash)
                 self.assertTrue(ok)
@@ -51,7 +51,7 @@ class TestForkRollback(TestCase):
 
                 # With the losing tip gone the competing block extends the
                 # chain and is accepted.
-                self.assertTrue(chain.add_block(theirs))
+                self.assertTrue(chain.add_block(theirs, check_admission=False))
                 self.assertEqual(theirs.headerhash, chain.last_block.headerhash)
         finally:
             GenesisBlock.instance = None
@@ -66,7 +66,7 @@ class TestForkRollback(TestCase):
                 alice = get_alice_xmss(4)
 
                 first = _mine(chain, genesis, alice)
-                self.assertTrue(chain.add_block(first))
+                self.assertTrue(chain.add_block(first, check_admission=False))
                 chain.set_finalized(1, first.headerhash)
 
                 removed, ok = chain.rollback_to_block(genesis.headerhash)

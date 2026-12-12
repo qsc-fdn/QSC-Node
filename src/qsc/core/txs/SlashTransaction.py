@@ -41,6 +41,17 @@ class SlashTransaction(Transaction):
     def evidence_kind(self):
         return int(self._data.slash.evidence_kind)
 
+    @property
+    def reporter(self):
+        return bytes(self._data.slash.reporter)
+
+    def set_affected_address(self, addresses_set: set):
+        """Load the reporter's account too: the reward credits it on apply."""
+        super().set_affected_address(addresses_set)
+        reporter = self.reporter
+        if reporter:
+            addresses_set.add(reporter)
+
     def get_data_bytes(self):
         slash = self._data.slash
         data = (SLASH_DOMAIN + slash.public_key + slash.algorithm.encode() +
@@ -64,6 +75,10 @@ class SlashTransaction(Transaction):
             for entry in slash.dropped_delegations:
                 data += (bytes(entry.delegator) + bytes(entry.validator) +
                          int(entry.amount).to_bytes(8, 'big'))
+        # Appended only when a reporter is named, so every pre-reward evidence
+        # transaction keeps its historical hash.
+        if slash.reporter:
+            data += bytes(slash.reporter)
         return data
 
     def generate_txhash(self, chain_id=None):
@@ -73,7 +88,8 @@ class SlashTransaction(Transaction):
 
     @staticmethod
     def create(public_key, algorithm, height, hash_a, signature_a, hash_b, signature_b,
-               staked_amount, unbonding_amount, unbonding_height=0, fee=0):
+               staked_amount, unbonding_amount, unbonding_height=0, fee=0,
+               reporter=b''):
         transaction = SlashTransaction()
         slash = transaction._data.slash
         slash.public_key = bytes(public_key)
@@ -88,6 +104,7 @@ class SlashTransaction(Transaction):
         slash.staked_amount = int(staked_amount)
         slash.unbonding_amount = int(unbonding_amount)
         slash.unbonding_height = int(unbonding_height)
+        slash.reporter = bytes(reporter)
         transaction._data.fee = int(fee)
         transaction._data.transaction_hash = transaction.generate_txhash()
         transaction.validate_or_raise(verify_signature=False)
@@ -95,7 +112,8 @@ class SlashTransaction(Transaction):
 
     @staticmethod
     def create_header_evidence(public_key, algorithm, header_a: bytes, header_b: bytes,
-                               staked_amount, unbonding_amount, unbonding_height=0, fee=0):
+                               staked_amount, unbonding_amount, unbonding_height=0, fee=0,
+                               reporter=b''):
         """Build evidence of one proposer signing two headers at the same height."""
         parsed = []
         for raw in (header_a, header_b):
@@ -116,6 +134,7 @@ class SlashTransaction(Transaction):
         slash.staked_amount = int(staked_amount)
         slash.unbonding_amount = int(unbonding_amount)
         slash.unbonding_height = int(unbonding_height)
+        slash.reporter = bytes(reporter)
         transaction._data.fee = int(fee)
         transaction._data.transaction_hash = transaction.generate_txhash()
         transaction.validate_or_raise(verify_signature=False)
@@ -128,6 +147,8 @@ class SlashTransaction(Transaction):
         if slash.algorithm not in slhdsa.SUPPORTED_ALGORITHMS:
             return False
         if not slash.public_key:
+            return False
+        if slash.reporter and len(slash.reporter) != 32:
             return False
         if self.evidence_kind == EVIDENCE_HEADERS:
             return self._validate_header_evidence_fields()
@@ -254,8 +275,16 @@ class SlashTransaction(Transaction):
             return False
         if staked + unbonding == 0:
             return False
-        if self.fee > staked + unbonding:
-            return False
+        reporter = self.reporter
+        if reporter:
+            # A reward is a consensus change: old nodes would burn the stake
+            # the new ones pay out, so it waits for its activation height.
+            if state_container.block_number < pos.SLASH_REPORTER_ACTIVATION_HEIGHT:
+                logger.warning('[SlashTransaction] reporter reward is not active')
+                return False
+            if reporter == offender:
+                logger.warning('[SlashTransaction] reporter must not be the offender')
+                return False
         # A key can only be slashed once. Requiring it makes the revert exact:
         # the flag it clears can only have been clear before this transaction.
         if is_slashed(state_container.validator_registry, self.addr_from):
@@ -291,7 +320,11 @@ class SlashTransaction(Transaction):
         # longer pay for. The transaction carries what it drops, so the revert
         # restores it from the transaction rather than from container memory.
         delegation.drop_delegator(state_container.delegation_book, self.addr_from)
-        self._adjust_supply(state, state_container, -burned)
+        reporter = self.reporter
+        reward = pos.slash_reporter_reward(burned, state_container.block_number) if reporter else 0
+        if reporter and reward:
+            state_container.addresses_state[reporter].update_balance(state_container, reward)
+        self._adjust_supply(state, state_container, -(burned - (reward if reporter else 0)))
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return True
 
@@ -306,14 +339,18 @@ class SlashTransaction(Transaction):
         entry = find_by_address(state_container.validator_registry, self.addr_from)
         if entry is not None:
             entry.slashed = False
+        burned = int(self._data.slash.staked_amount) + int(self._data.slash.unbonding_amount)
+        reporter = self.reporter
+        reward = pos.slash_reporter_reward(burned, state_container.block_number) if reporter else 0
+        if reporter and reward:
+            state_container.addresses_state[reporter].update_balance(state_container,
+                                                                    reward, subtract=True)
         for dropped in self._data.slash.dropped_delegations:
             if not delegation.add(state_container.delegation_book, bytes(dropped.delegator),
                                   bytes(dropped.validator), int(dropped.amount)):
                 logger.warning('[SlashTransaction] cannot restore a dropped delegation')
                 return False
-        self._adjust_supply(state, state_container,
-                            int(self._data.slash.staked_amount) +
-                            int(self._data.slash.unbonding_amount))
+        self._adjust_supply(state, state_container, burned - (reward if reporter else 0))
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return True
 

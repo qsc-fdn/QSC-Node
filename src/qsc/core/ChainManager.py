@@ -671,7 +671,7 @@ class ChainManager:
                 dev_config = config.DevConfig(dev_config_pb_data, True, True)
             return dev_config
 
-    def _certificate_signers(self, state_hash: bytes):
+    def _certificate_signers(self, state_hash: bytes, height: int = None):
         """Keyring and stake weights a certificate for that state must satisfy.
 
         Read from the parent's parent state, which is committed: a validator
@@ -687,8 +687,18 @@ class ChainManager:
                 self._certificate_signer_cache = cache
             except AttributeError:
                 pass
-        if state_hash in cache:
-            return cache[state_hash]
+        # The weight rule depends on the height, so a caller that knows it must
+        # pass it. A state hash that names a stored block gives it too.
+        basis = None if height is None else int(height)
+        if basis is None:
+            try:
+                state_block = self.get_block(bytes(state_hash))
+                basis = int(state_block.block_number) if state_block is not None else 0
+            except Exception:
+                basis = 0
+        cache_key = (bytes(state_hash), int(basis))
+        if cache_key in cache:
+            return cache[cache_key]
         keyring = {}
         weights = {}
         try:
@@ -696,12 +706,18 @@ class ChainManager:
         except Exception:
             registry = None
         try:
+            book = self.get_delegation_book_at_hash(state_hash)
+        except Exception:
+            book = None
+        try:
             # Delegated stake is weight the validator was given, so it counts
             # toward the certificate quorum, like it does for the proposer draw.
-            delegated = delegation.delegated_totals(
-                self.get_delegation_book_at_hash(state_hash))
+            delegated = delegation.delegated_totals(book) if book is not None else {}
+            delegated_out = (delegation.delegated_out_totals(book)
+                             if book is not None else {})
         except Exception:
             delegated = {}
+            delegated_out = {}
         for entry in getattr(registry, 'entries', []) or []:
             key_id = str(getattr(entry, 'key_id', '') or '')
             if not key_id or key_id in keyring:
@@ -716,23 +732,30 @@ class ChainManager:
                 continue
             keyring[key_id] = {'algorithm': str(entry.algorithm),
                                'public_key': public_key.hex()}
+            address = address_from_pk(public_key)
             try:
-                stake = int(self.get_staked_balance_at_hash(state_hash,
-                                                            address_from_pk(public_key)))
+                stake = int(self.get_staked_balance_at_hash(state_hash, address))
             except Exception:
                 stake = 0
             # Only a bonded key carries weight. A registered key below the bond
             # is an attester: it signs, but its vote cannot certify a block.
-            if stake >= int(pos.MIN_STAKE):
-                weights[key_id] = stake + int(delegated.get(address_from_pk(public_key), 0))
-        cache[state_hash] = (keyring, weights)
+            # The bond is the key's own stake: the principal it delegated out
+            # stays in its balance but already backs another validator.
+            own = stake
+            if int(basis) >= int(pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT):
+                own = max(0, stake - int(delegated_out.get(address, 0)))
+            if own >= int(pos.MIN_STAKE):
+                weights[key_id] = pos.delegated_weight(
+                    stake, delegated.get(address, 0), delegated_out.get(address, 0),
+                    basis)
+        cache[cache_key] = (keyring, weights)
         while len(cache) > 16:
             cache.pop(next(iter(cache)))
         return keyring, weights
 
-    def certificate_signers(self, state_hash: bytes):
+    def certificate_signers(self, state_hash: bytes, height: int = None):
         """Public form of ``_certificate_signers`` for the finality manager."""
-        return self._certificate_signers(bytes(state_hash))
+        return self._certificate_signers(bytes(state_hash), height)
 
     def eligible_attesters(self, state_hash: bytes, height: int) -> set:
         """Key ids that may sign ``height`` as an unstaked attester.
@@ -741,6 +764,8 @@ class ChainManager:
         the same set on every branch: registered, not slashed, not exited at
         that height, and holding less than ``pos.MIN_STAKE``. An entry at or
         above the bond is a proposer and cannot also be paid as an attester.
+        From ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` an entry also needs
+        ``pos.ATTESTER_MIN_STAKE``, so an empty key is not drawn.
         """
         from qsc.core import validator_registry
 
@@ -761,7 +786,11 @@ class ChainManager:
             except Exception:
                 stake = 0
             if stake < int(pos.MIN_STAKE):
-                eligible.add(key_id)
+                # A bond-free key still has to hold the small attester stake,
+                # or the tier would cost nothing to farm with empty keys.
+                if (int(height) < int(pos.ATTESTER_REWARD_ACTIVATION_HEIGHT) or
+                        stake >= int(pos.ATTESTER_MIN_STAKE)):
+                    eligible.add(key_id)
         return eligible
 
     def attester_committee(self, state_hash: bytes, height: int,
@@ -781,7 +810,12 @@ class ChainManager:
         if height < int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
             return set()
         epoch_start = pos.attester_epoch_start(height)
-        anchor_hash = self._attester_draw_state_hash(epoch_start, state_hash)
+        # Read the anchor along the branch only from the fork height on: an
+        # older block keeps the canonical read it was built under.
+        branch_parent = (bytes(parent_hash or b'')
+                         if height >= int(pos.EVICTION_ACTIVATION_HEIGHT) else b'')
+        anchor_hash = self._attester_draw_state_hash(
+            epoch_start, state_hash, branch_parent)
         eligible = self.eligible_attesters(anchor_hash, epoch_start)
         if not eligible:
             return set()
@@ -806,13 +840,38 @@ class ChainManager:
         return drawn
 
     def _attester_draw_state_hash(self, anchor_height: int,
-                                  fallback: bytes) -> bytes:
-        """State hash the attester draw reads: the epoch anchor block's."""
+                                  fallback: bytes,
+                                  parent_hash: bytes = b'') -> bytes:
+        """State hash the attester draw reads: the epoch anchor block's.
+
+        With a parent hash the anchor is read along that branch, not from the
+        canonical chain: a side branch near an epoch boundary must not be drawn
+        with the main chain's seed.
+        """
+        anchor_height = int(anchor_height)
+        parent_hash = bytes(parent_hash or b'')
+        if not parent_hash:
+            try:
+                block = self.get_block_by_number(anchor_height)
+            except Exception:
+                block = None
+            if block is None:
+                return bytes(fallback or b'')
+            return bytes(block.headerhash)
         try:
-            block = self.get_block_by_number(int(anchor_height))
+            block = self.get_block(parent_hash)
         except Exception:
             block = None
-        if block is None:
+        steps = 0
+        limit = int(pos.EPOCH_LENGTH) + int(pos.EPOCH_SEED_DELAY)
+        while block is not None and int(block.block_number) > anchor_height and steps < limit:
+            try:
+                block = self.get_block(bytes(block.prev_headerhash))
+            except Exception:
+                block = None
+            steps += 1
+        if block is None or int(block.block_number) > anchor_height:
+            # The anchor is not on this branch. Do not read the canonical block.
             return bytes(fallback or b'')
         return bytes(block.headerhash)
 
@@ -941,7 +1000,7 @@ class ChainManager:
         cache_key = (state_hash, height)
         if cache_key in cache:
             return cache[cache_key]
-        keyring, weights = self._certificate_signers(state_hash)
+        keyring, weights = self._certificate_signers(state_hash, height)
         committee = None
         if finality.committee_applies(keyring, height, weights):
             committee = finality.committee_draws(keyring, weights, height, state_hash)
@@ -992,7 +1051,8 @@ class ChainManager:
         if bytes(cert['headerhash']) != bytes(parent_block.headerhash):
             logger.warning('Finality certificate at block #%s is for another hash', height)
             return False
-        keyring, weights = self._certificate_signers(parent_block.prev_headerhash)
+        keyring, weights = self._certificate_signers(parent_block.prev_headerhash,
+                                                     parent_block.block_number)
         # Above the committee threshold only the sampled set may certify, which
         # is what keeps the certificate (and so every block header) from growing
         # with the validator set.
@@ -1105,7 +1165,8 @@ class ChainManager:
         attesters = self.attester_addresses(parent_block, certificate)
         return expected + pos.attester_only_distribution(
             attesters, attester_slice, seen=[entry[0] for entry in expected],
-            pending_lookup=pending_lookup, min_stake=pos.MIN_STAKE)
+            pending_lookup=pending_lookup, min_stake=pos.MIN_STAKE,
+            height=int(parent_block.block_number))
 
     def validate_coinbase_rewards(self, block: Block, parent_block: Block,
                                   fee_reward: int) -> bool:
@@ -1158,6 +1219,64 @@ class ChainManager:
         with self.lock:
             self._pos_state = pos_state
 
+    def _committed_votes(self, blocks) -> dict:
+        """Latest vote per key, taken from the certificates in ``blocks``.
+
+        A block carries the certificate of its parent, so the vote a validator
+        cast is committed data, not local P2P state. Fork choice reads this map
+        instead of ``PoSState.latest_votes``: two honest nodes that received
+        different votes then still derive the same head from the same chain.
+        """
+        from qsc.core import finality
+
+        latest = {}
+        cache = getattr(self, '_committed_vote_cache', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            try:
+                self._committed_vote_cache = cache
+            except AttributeError:
+                pass
+        for header_hash in dict(blocks):
+            header_hash = bytes(header_hash)
+            signers = cache.get(header_hash)
+            if signers is None:
+                signers = []
+                try:
+                    block = self.get_block(header_hash)
+                    certificate = b''
+                    if block is not None:
+                        certificate, problem = block.finality_certificate()
+                        if problem:
+                            certificate = b''
+                    cert = (finality.decode_certificate(bytes(certificate))
+                            if certificate else None)
+                    if cert:
+                        signers = [str(item.get('key_id', ''))
+                                   for item in cert.get('signers') or ()]
+                except Exception:
+                    signers = []
+                cache[header_hash] = signers
+                while len(cache) > 512:
+                    cache.pop(next(iter(cache)))
+            if not signers:
+                continue
+            try:
+                vote_block = self.get_block(header_hash)
+            except Exception:
+                vote_block = None
+            if vote_block is None:
+                continue
+            height = int(vote_block.block_number) - 1
+            voted_hash = bytes(vote_block.prev_headerhash)
+            for key_id in signers:
+                if not key_id:
+                    continue
+                previous = latest.get(key_id)
+                if previous is None or height > previous[0]:
+                    latest[key_id] = (height, voted_hash)
+        return latest
+
     def _pos_branch_should_win(self, block) -> bool:
         if self._pos_state is None or self._last_block is None:
             return block.block_number > self.height
@@ -1203,8 +1322,21 @@ class ChainManager:
 
         combined = dict(blocks)
         combined.update(side)
+        if int(block.block_number) < int(pos.EVICTION_ACTIVATION_HEIGHT):
+            # Before the fork the historical rule applies, so an old block is
+            # judged exactly as it was when it was produced.
+            try:
+                head = self._pos_state.head(validators, combined)
+            except Exception:
+                return block.block_number > self.height
+            return head in side
+        # Score the branches from the certificates committed in the blocks, so
+        # every node derives the same head from the same chain.
+        votes = self._committed_votes(combined)
+        if not votes:
+            return block.block_number > self.height
         try:
-            head = self._pos_state.head(validators, combined)
+            head = pos.ghost_head(validators, combined, votes)
         except Exception:
             return block.block_number > self.height
         return head in side
@@ -1963,12 +2095,16 @@ class ChainManager:
                 return False
         return True
 
-    def add_block(self, block: Block, check_stale=True) -> bool:
+    def add_block(self, block: Block, check_stale=True, check_admission=True) -> bool:
         """
         Add a block to the chain (thread-safe entry point).
 
-        Skips blocks below the re-org limit or already known, then delegates to
+        Skips blocks below the re-org limit or already known, runs the header
+        admission checks (see ``Block.validate_admission``) and delegates to
         _add_block. Returns True only if the block was added.
+
+        ``check_admission=False`` exists for unit tests that build a header
+        without a proposer signature; production callers leave it on.
         """
         with self.lock:
             try:
@@ -1992,6 +2128,21 @@ class ChainManager:
 
             if self.get_block_is_duplicate(block):
                 logger.warning("Duplicate Block found #%s", block.block_number)
+                return False
+
+            # Defence in depth: the header-level consensus checks run here too,
+            # so a new caller (fast sync, an RPC path, tooling) cannot reach
+            # _add_block with unchecked bytes. Transaction and coinbase
+            # economics are re-checked in _apply_state_changes. This pass is
+            # cheap: it does not rebuild the state or verify every transaction.
+            try:
+                if check_admission and not block.validate_admission(self, OrderedDict()):
+                    logger.warning('Rejecting block #%s: failed admission checks',
+                                   block.block_number)
+                    return False
+            except Exception as exc:
+                logger.warning('Rejecting block #%s: admission checks raised %s',
+                               block.block_number, exc)
                 return False
 
             try:

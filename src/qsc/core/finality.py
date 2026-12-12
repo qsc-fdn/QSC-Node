@@ -814,7 +814,7 @@ class FinalityManager:
                 if (derive is not None and
                         int(height) >= int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT)):
                     try:
-                        _, weights = derive(bytes(block.prev_headerhash))
+                        _, weights = derive(bytes(block.prev_headerhash), int(height))
                     except Exception:
                         weights = None
             return build_certificate(height, headerhash, votes, keyring,
@@ -948,19 +948,27 @@ class FinalityManager:
         # counts toward the proposer draw; before the delegation activation the
         # book is empty and the weights are the pre-delegation ones.
         delegated = {}
+        delegated_out = {}
         try:
-            delegated = delegation.delegated_totals(
-                self._chain_manager.get_delegation_book_at(height))
+            book = self._chain_manager.get_delegation_book_at(height)
+            delegated = delegation.delegated_totals(book)
+            delegated_out = delegation.delegated_out_totals(book)
         except Exception:
             delegated = {}
+            delegated_out = {}
         for key_id, entry in keyring.items():
             try:
                 address = address_from_pk(bytes.fromhex(entry.get('public_key', '')))
                 staked = self._chain_manager.get_staked_balance_at(height, address)
             except Exception:
                 continue
-            if staked >= int(pos.MIN_STAKE):
-                weights[key_id] = staked + int(delegated.get(address, 0))
+            own = staked
+            if int(height) >= int(pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT):
+                own = max(0, staked - int(delegated_out.get(address, 0)))
+            if own >= int(pos.MIN_STAKE):
+                weights[key_id] = pos.delegated_weight(
+                    staked, delegated.get(address, 0), delegated_out.get(address, 0),
+                    height)
         self._stake_weights_cache[cache_key] = weights
         while len(self._stake_weights_cache) > MAX_STAKE_CACHE:
             self._stake_weights_cache.popitem(last=False)

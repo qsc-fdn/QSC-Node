@@ -39,7 +39,7 @@ class TestAccountProofAPI(TestCase):
                 root = chain_manager.compute_block_state_root(block)
                 self.assertIsNotNone(root)
                 block.set_state_root(config.dev, root)
-                self.assertTrue(chain_manager.add_block(block))
+                self.assertTrue(chain_manager.add_block(block, check_admission=False))
 
                 historical = service.GetAccountProof(
                     qsc_pb2.GetAccountProofReq(address=address, header_hash=genesis.headerhash),

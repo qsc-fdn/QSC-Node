@@ -7,6 +7,31 @@ QSC has two finality paths: threshold-signed network-manifest checkpoints
 (operator cadence) and, as a phase-1 step toward bonded finality, signed
 attestation votes from the manifest keyring.
 
+What "final" means here
+------------------------
+
+Finality in this phase is an attestation by a **trusted key set**, not an
+economic guarantee. Read the limits before you rely on it:
+
+* The keys that decide finality come from the network manifest keyring. They
+  are not required to hold stake, and they are not slashed by the staking
+  code. The set that decides finality and the set that loses money when it
+  misbehaves are therefore not the same set.
+* The proposer set and the finality set also differ. A party can influence
+  block production without holding a finality key, and a finality key can
+  sign without proposing. Bribing one set does not automatically pay the
+  other, and an observer must watch both.
+* Equivocation is attributable: two votes for one height, or two headers from
+  one proposer, are evidence anyone can verify. Since block 1,200 the
+  reporter of valid evidence is paid a capped share of the burned stake
+  (``pos.SLASH_REPORTER_REWARD_BPS``), so publishing it is not pure altruism.
+  A key that is slashed cannot rejoin the registry.
+* Bonded finality is the target, not the current state: the attester tier
+  signs with zero weight, and stake-weighted finality waits for the election
+  phases described in :doc:`attesters`. Treat a phase-1 "final" block as a
+  promise by the operators whose keys are in your manifest. Choose those
+  operators, and the manifest file, with that in mind.
+
 Attestation votes (phase 1)
 ---------------------------
 * The validator set is the manifest keyring (``--manifest-keyring``); the quorum

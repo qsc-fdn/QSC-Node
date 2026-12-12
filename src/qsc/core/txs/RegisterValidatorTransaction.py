@@ -171,11 +171,12 @@ class RegisterValidatorTransaction(Transaction):
                 logger.warning('[RegisterValidatorTransaction] registry is full')
                 return False
             if self.attester_only:
-                # An attester posts no bond and needs no coin at all. Its key
-                # must still be its own (checked in _validate_custom), so the
-                # earning address is bound to the key that signs the vote. The
-                # tier is free, so a full tier is a hard rejection: the sender
-                # keeps its nonce instead of spending it on a silent skip.
+                # An attester posts no bond, but it must hold
+                # ``pos.ATTESTER_MIN_STAKE`` of its own stake. Its key must still
+                # be its own (checked in _validate_custom), so the earning
+                # address is bound to the key that signs the vote. A full tier
+                # is a hard rejection: the sender keeps its nonce instead of
+                # spending it on a silent skip.
                 # A key whose pay auto-staked to the bond is a proposer now, so
                 # it does not hold a free slot any more. A key that exited or
                 # was slashed holds no slot either: otherwise 64 keys could fill
@@ -190,8 +191,16 @@ class RegisterValidatorTransaction(Transaction):
                 if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False
-                # No voucher and no deposit: a key with no coin joins the tier
-                # as it is. The tier cap and the one-IP rule are the limits.
+                # Entry costs a small stake of its own, so keys that hold
+                # nothing cannot fill the tier and earn from it. It stays below
+                # the bond: the key is an attester, not a proposer.
+                if (int(state_container.block_number) >=
+                        int(pos.ATTESTER_REWARD_ACTIVATION_HEIGHT) and
+                        int(getattr(state_container.addresses_state.get(
+                            bytes(self.addr_from)), 'staked_balance', 0)) <
+                        int(pos.ATTESTER_MIN_STAKE)):
+                    logger.warning('[RegisterValidatorTransaction] attester stake is too small')
+                    return False
                 return True
             # Registration bond (H-1). Free registration let an attacker fill
             # the registry with keys generated offline, and every validator then

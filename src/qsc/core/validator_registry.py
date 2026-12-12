@@ -127,8 +127,9 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     given address, so one host runs one node of either tier. An empty ``ip``
     claims nothing and never conflicts.
 
-    A free attester needs no voucher and pays no deposit. The tier cap
-    (``pos.MAX_FREE_ATTESTERS``) and the one-IP rule are the limits.
+    A free attester needs no voucher. It must hold ``pos.ATTESTER_MIN_STAKE``
+    of its own, which the caller checks; the tier cap
+    (``pos.MAX_FREE_ATTESTERS``) and the one-IP rule are the other limits.
     """
     if len(pbdata.entries) >= MAX_VALIDATORS:
         return False
@@ -279,7 +280,8 @@ def entry_is_active(entry, height: int) -> bool:
 
 
 def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
-                  min_stake: int = 0, staked_lookup=None, delegated_lookup=None):
+                  min_stake: int = 0, staked_lookup=None, delegated_lookup=None,
+                  delegated_out_lookup=None):
     """Convert a registry into a sorted list of ``pos.Validator`` objects.
 
     ``staked_lookup(height, address)`` may be supplied to reuse a batched or
@@ -289,6 +291,10 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
     at the same height. It is added to the validator's weight *after* the
     ``min_stake`` filter, so entry into the proposer set stays an own-bond rule:
     a validator cannot qualify on other people's money.
+
+    ``delegated_out_lookup(address)`` returns the stake that account delegated
+    to other validators. That principal already counts in the target's weight,
+    so it is removed from the delegator's own stake: each coin is counted once.
     """
     from qsc.core import pos
     if staked_lookup is None:
@@ -307,10 +313,17 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
             stake = int(staked_lookup(int(height), address))
         except Exception:
             stake = 0
+        own = stake
+        if delegated_out_lookup is not None and int(height) >= int(
+                pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT):
+            try:
+                own = max(0, stake - int(delegated_out_lookup(address) or 0))
+            except Exception:
+                own = stake
         validators.append(pos.Validator(
             key_id=str(entry.key_id),
             address=address,
-            stake=stake,
+            stake=own,
             public_key=bytes(entry.public_key),
             algorithm=str(entry.algorithm)))
     if min_stake:

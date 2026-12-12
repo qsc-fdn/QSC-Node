@@ -120,6 +120,21 @@ def delegated_totals(pbdata: qsc_pb2.DelegationBook) -> dict:
     return totals
 
 
+def delegated_out_totals(pbdata: qsc_pb2.DelegationBook) -> dict:
+    """``{delegator_address: delegated_stake}`` for every delegator with stake.
+
+    Used to keep a validator's own weight from counting the principal it gave
+    to another validator a second time.
+    """
+    totals = {}
+    for entry in pbdata.entries:
+        if int(entry.amount) <= 0:
+            continue
+        delegator = bytes(entry.delegator)
+        totals[delegator] = totals.get(delegator, 0) + int(entry.amount)
+    return totals
+
+
 def add(pbdata: qsc_pb2.DelegationBook, delegator: bytes, validator: bytes,
         amount: int) -> bool:
     """Add ``amount`` to a delegation, merging into an existing entry.

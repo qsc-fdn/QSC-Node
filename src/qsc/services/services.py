@@ -10,6 +10,7 @@ from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.misc.grpc_config import SERVER_OPTIONS
 from qsc.core.qrlnode import QRLNode
+from qsc.core.security import BearerAuthInterceptor, bind_api_port
 from qsc.generated.qsc_pb2_grpc import add_PublicAPIServicer_to_server, add_AdminAPIServicer_to_server
 from qsc.generated.qscbase_pb2_grpc import add_BaseServicer_to_server
 from qsc.generated.qscdebug_pb2_grpc import add_DebugAPIServicer_to_server
@@ -30,22 +31,8 @@ def _add_health(server, service_names, serving=True):
     return servicer
 
 
-class _BearerAuthInterceptor(grpc.ServerInterceptor):
-    """Require a bearer token for non-health public API calls."""
-
-    def __init__(self, token):
-        self._token = token
-
-    def intercept_service(self, continuation, handler_call_details):
-        method = handler_call_details.method or ''
-        if not self._token or method.startswith('/grpc.health.'):
-            return continuation(handler_call_details)
-        metadata = dict(handler_call_details.invocation_metadata or ())
-        if metadata.get('authorization') != 'Bearer ' + self._token:
-            def abort(request, context):
-                context.abort(grpc.StatusCode.UNAUTHENTICATED, 'authentication required')
-            return grpc.unary_unary_rpc_method_handler(abort)
-        return continuation(handler_call_details)
+# Kept under the old private name: callers and tests import it here.
+_BearerAuthInterceptor = BearerAuthInterceptor
 
 
 def start_services(node: QRLNode):
@@ -61,46 +48,37 @@ def start_services(node: QRLNode):
                 config.user.public_api_enabled)
 
     if config.user.public_api_enabled:
-        address = "{0}:{1}".format(config.user.public_api_host, config.user.public_api_port)
-        tls_cert = getattr(config.user, 'public_api_tls_cert', '')
-        tls_key = getattr(config.user, 'public_api_tls_key', '')
-        if bool(tls_cert) != bool(tls_key):
-            raise ValueError('public_api_tls_cert and public_api_tls_key must both be set')
-        if tls_cert:
-            with open(tls_cert, 'rb') as cert_file:
-                certificate = cert_file.read()
-            with open(tls_key, 'rb') as key_file:
-                private_key = key_file.read()
-            public_server.add_secure_port(address,
-                                          grpc.ssl_server_credentials([(private_key, certificate)]))
-        else:
-            public_server.add_insecure_port(address)
+        bind_api_port(public_server, config.user, 'public')
         public_server.start()
 
         logger.info("grpc public service - started !")
 
+    admin_token = getattr(config.user, 'admin_api_auth_token', '')
     admin_server = grpc.server(ThreadPoolExecutor(max_workers=config.user.admin_api_threads),
                                maximum_concurrent_rpcs=config.user.admin_api_max_concurrent_rpc,
-                               options=SERVER_OPTIONS)
+                               options=SERVER_OPTIONS,
+                               interceptors=[BearerAuthInterceptor(admin_token)]
+                               if admin_token else ())
     add_AdminAPIServicer_to_server(AdminAPIService(node), admin_server)
     _add_health(admin_server, ('qsc.AdminAPI',), config.user.admin_api_enabled)
 
     if config.user.admin_api_enabled:
-        admin_server.add_insecure_port("{0}:{1}".format(config.user.admin_api_host,
-                                                        config.user.admin_api_port))
+        bind_api_port(admin_server, config.user, 'admin')
         admin_server.start()
 
         logger.info("grpc admin service - started !")
 
+    debug_token = getattr(config.user, 'debug_api_auth_token', '')
     debug_server = grpc.server(ThreadPoolExecutor(max_workers=config.user.debug_api_threads),
                                maximum_concurrent_rpcs=config.user.debug_api_max_concurrent_rpc,
-                               options=SERVER_OPTIONS)
+                               options=SERVER_OPTIONS,
+                               interceptors=[BearerAuthInterceptor(debug_token)]
+                               if debug_token else ())
     add_DebugAPIServicer_to_server(DebugAPIService(node), debug_server)
     _add_health(debug_server, ('qsc.DebugAPI',), config.user.debug_api_enabled)
 
     if config.user.debug_api_enabled:
-        debug_server.add_insecure_port("{0}:{1}".format(config.user.debug_api_host,
-                                                        config.user.debug_api_port))
+        bind_api_port(debug_server, config.user, 'debug')
         debug_server.start()
 
         logger.info("grpc debug service - started !")

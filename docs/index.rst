@@ -52,6 +52,8 @@ Contents
    Tokenomics <tokenomics>
    Fee market <fee-market>
    Finality <finality>
+   Consensus specification <consensus-spec>
+   Security audit report <audit-report>
    Wire format <wire-format>
    Chain identity <chain-id>
    Governance <governance>

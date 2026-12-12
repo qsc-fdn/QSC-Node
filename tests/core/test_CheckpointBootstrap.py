@@ -29,7 +29,7 @@ class TestCheckpointBootstrap(TestCase):
                                          [], alice.address, None, None)
                 root_one = chain_manager.compute_block_state_root(block_one)
                 block_one.set_state_root(config.dev, root_one)
-                self.assertTrue(chain_manager.add_block(block_one))
+                self.assertTrue(chain_manager.add_block(block_one, check_admission=False))
 
                 metadata = BlockMetadata.get_block_metadata(state, block_one.headerhash)
                 self.assertIsNotNone(metadata)
@@ -57,7 +57,7 @@ class TestCheckpointBootstrap(TestCase):
                 root_two = bootstrapped.compute_block_state_root(block_two)
                 self.assertIsNotNone(root_two)
                 block_two.set_state_root(config.dev, root_two)
-                self.assertTrue(bootstrapped.add_block(block_two))
+                self.assertTrue(bootstrapped.add_block(block_two, check_admission=False))
                 self.assertEqual(2, bootstrapped.height)
                 self.assertEqual(root_two, bootstrapped._state_tree.root)
 

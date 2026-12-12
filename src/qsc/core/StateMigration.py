@@ -165,6 +165,16 @@ class StateMigration:
         coinbase.put_optimized_addresses_state(state, {config.dev.coinbase_address: coinbase})
         state.put_state_version()
 
+    @staticmethod
+    def migrate_to_v4(chain_manager, migration, from_version):
+        """Version 4 adds no state layout change; record the version explicitly.
+
+        Without a step the runner stamped the current version as a side effect
+        of finding nothing to do. An explicit step makes the transition visible
+        in the log and in ``state_migrations()``.
+        """
+        chain_manager._state.put_state_version()
+
 
 def migration_steps():
     """The ordered migration plan consumed by :mod:`qsc.core.upgrades`."""
@@ -177,4 +187,7 @@ def migration_steps():
         MigrationStep(3, 'restore_legacy_coinbase_reward', StateMigration.migrate_to_v3,
                       None,
                       'credit the reward lost in the duplicate-coinbase block'),
+        MigrationStep(4, 'record_state_v4', StateMigration.migrate_to_v4,
+                      None,
+                      'record the current state layout version'),
     )
