@@ -68,8 +68,9 @@ class TestTransactionPool(TestCase):
         self.txpool.add_tx_to_pool(tx2, 1, replacement_getTime())
         self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size + tx2.size)
 
-        self.assertFalse(self.txpool.add_tx_to_pool(tx3, 1, replacement_getTime()))
-        self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size + tx2.size)
+        # A full pool evicts its cheapest entry for a better fee rate.
+        self.assertTrue(self.txpool.add_tx_to_pool(tx3, 1, replacement_getTime()))
+        self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size + tx3.size)
 
         result = self.txpool.is_full_transaction_pool()
         self.assertTrue(result)
@@ -84,7 +85,8 @@ class TestTransactionPool(TestCase):
 
         tx1 = make_tx(fee=1, size=5)
         tx2 = make_tx(fee=2, size=15)
-        tx3 = make_tx(fee=3, size=10)
+        # Large enough that the pool is still over its byte limit after eviction.
+        tx3 = make_tx(fee=3, size=20)
 
         self.txpool.add_tx_to_pool(tx1, 1, replacement_getTime())
         self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size)
@@ -92,8 +94,9 @@ class TestTransactionPool(TestCase):
         self.txpool.add_tx_to_pool(tx2, 1, replacement_getTime())
         self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size + tx2.size)
 
-        self.assertFalse(self.txpool.add_tx_to_pool(tx3, 1, replacement_getTime()))
-        self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size + tx2.size)
+        # A full pool evicts its cheapest entry for a better fee rate.
+        self.assertTrue(self.txpool.add_tx_to_pool(tx3, 1, replacement_getTime()))
+        self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx1.size + tx3.size)
 
         result = self.txpool.is_full_transaction_pool()
         self.assertTrue(result)
@@ -224,21 +227,31 @@ class TestTransactionPool(TestCase):
         self.txpool.update_pending_tx_pool(tx2, ip)
         self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes, tx1.size + tx2.size)
 
+        # A full pool evicts its cheapest entry (tx2: 1/20) for tx3 (1/10).
         result = self.txpool.update_pending_tx_pool(tx3, ip, ignore_reserve=True)
-        self.assertFalse(result)
-        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes, tx1.size + tx2.size)
-
-        result = self.txpool.update_pending_tx_pool(tx3, ip, ignore_reserve=False)
         self.assertTrue(result)
-        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes, tx1.size + tx2.size + tx3.size)
+        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes, tx1.size + tx3.size)
+        self.assertNotIn(tx2.txhash, self.txpool.pending_tx_pool_hash)
 
-        result = self.txpool.update_pending_tx_pool(tx4, ip, ignore_reserve=True)
-        self.assertFalse(result)
-        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes, tx1.size + tx2.size + tx3.size)
-
+        # The hard limit still has room for one entry.
         result = self.txpool.update_pending_tx_pool(tx4, ip, ignore_reserve=False)
+        self.assertTrue(result)
+        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes,
+                         tx1.size + tx3.size + tx4.size)
+
+        # At the hard limit tx5 (1/5) beats tx1 (1/15) and displaces it.
+        tx5 = make_tx(txhash=b'grey', size=5)
+        result = self.txpool.update_pending_tx_pool(tx5, ip, ignore_reserve=False)
+        self.assertTrue(result)
+        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes,
+                         tx3.size + tx4.size + tx5.size)
+
+        # Equal fee rate does not win: a full pool still refuses it.
+        tx6 = make_tx(txhash=b'black', size=10)
+        result = self.txpool.update_pending_tx_pool(tx6, ip, ignore_reserve=False)
         self.assertFalse(result)
-        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes, tx1.size + tx2.size + tx3.size)
+        self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes,
+                         tx3.size + tx4.size + tx5.size)
 
     @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
     def test_get_pending_transaction(self):

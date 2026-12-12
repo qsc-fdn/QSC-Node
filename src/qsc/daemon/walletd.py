@@ -18,7 +18,8 @@ from qsc.crypto.misc import address_from_pk
 
 from qsc.core import config
 from qsc.core.misc.grpc_config import channel
-from qsc.core.security import validate_api_security
+from qsc.core.security import (BearerAuthInterceptor, bind_api_port,
+                               validate_api_security)
 from qsc.core.AddressState import AddressState
 from qsc.daemon.helper import logger
 from qsc.daemon.helper.DaemonHelper import WalletDecryptionError, Wallet, UNRESERVED_OTS_INDEX_START
@@ -986,12 +987,14 @@ def run():
     logger.set_unhandled_exception_handler()
 
     walletd = WalletD()  # noqa
+    wallet_token = getattr(config.user, 'wallet_api_auth_token', '')
     wallet_server = grpc.server(ThreadPoolExecutor(max_workers=config.user.wallet_api_threads),
-                                maximum_concurrent_rpcs=config.user.wallet_api_max_concurrent_rpc)
+                                maximum_concurrent_rpcs=config.user.wallet_api_max_concurrent_rpc,
+                                interceptors=[BearerAuthInterceptor(wallet_token)]
+                                if wallet_token else ())
     add_WalletAPIServicer_to_server(WalletAPIService(walletd), wallet_server)
 
-    wallet_server.add_insecure_port("{0}:{1}".format(config.user.wallet_api_host,
-                                                     config.user.wallet_api_port))
+    bind_api_port(wallet_server, config.user, 'wallet')
     wallet_server.start()
 
     logger.info("WalletAPIService Started")

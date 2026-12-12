@@ -37,10 +37,10 @@ Roles
 
    * - Action
      - Proposer (stake >= 1,000 QSC)
-     - Attester (stake = 0)
+     - Attester (stake < 1,000 QSC)
    * - Register a key
      - yes, with the registration bond
-     - yes, with no bond, while free slots remain
+     - yes, with 50 QSC of its own stake, while free slots remain
    * - Propose a block
      - yes
      - no
@@ -65,17 +65,18 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
 
 * ``attester_only = false`` keeps today's rule: the sender pays
   ``pos.REGISTRATION_BOND`` and the bond moves to its staked balance.
-* ``attester_only = true``: the sender pays no bond and its staked balance does
-  not change. The transaction is refused when the number of bond-free entries
-  is already ``pos.MAX_FREE_ATTESTERS`` (1,000). A full tier is a hard
-  rejection, not a silent skip, so the sender keeps its nonce.
-* **A zero-balance address can register.** With ``attester_only = true`` the
-  bond check is skipped entirely: the sender needs no spendable balance, no
-  staked balance and no earlier transaction. Today
-  ``RegisterValidatorTransaction._validate_extended`` refuses the sender when
-  its balance is below ``pos.REGISTRATION_BOND``; for an attester that check
-  must not run. The registration fee is already zero for this kind, so a
-  sender with no coins can send it.
+* ``attester_only = true``: the sender pays no registration bond, but it must
+  already hold ``pos.ATTESTER_MIN_STAKE`` (50 QSC) in its staked balance. From
+  block 1,200 that check applies; below it the old rule stays. The transaction
+  is refused when the number of bond-free entries is already
+  ``pos.MAX_FREE_ATTESTERS`` (1,000). A full tier is a hard rejection, not a
+  silent skip, so the sender keeps its nonce.
+* **An attester needs the small stake.** With ``attester_only = true`` the
+  registration-bond check is skipped, but the sender must hold
+  ``pos.ATTESTER_MIN_STAKE`` of its own. It needs no spendable balance beyond
+  the zero registration fee. Without the stake, a key with no coin could fill
+  the tier and earn from it. The registration fee is already zero for this
+  kind.
 * The sender must still sign the registration with the key it registers
   (``addr_from == address_from_pk(PK)``), so the earning address is bound to the
   attester key. No other binding is added, and the address may not exist in
@@ -83,9 +84,10 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
 * The existing rules still apply: one registration per address, a chain-wide
   unique ``key_id``, an active signature scheme, and the
   ``pos.MAX_VALIDATORS`` cap on the whole registry.
-* The tier is open: a key joins on its own signature. It needs no bond, no
-  voucher and no deposit. The cap and the one-IP rule bound it. See *What
-  bounds the tier* below.
+* The tier is open: a key joins on its own signature. It needs no
+  registration bond, no voucher and no deposit, but it holds
+  ``pos.ATTESTER_MIN_STAKE`` of its own. The cap and the one-IP rule bound it.
+  See *What bounds the tier* below.
 * Free transactions are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block,
   so filling 1,000 slots takes at least 500 blocks, about eight hours.
 
@@ -125,7 +127,7 @@ its nonce.
 **A slot comes back.** The cap counts active entries, so the tier cannot be
 filled for good by keys that left. A slashed key frees its slot at once, and a
 voluntary exit frees it at the exit height. The entry itself stays in the
-registry, so neither key can register again. A key whose pay auto-staked to the
+registry, so neither key can register again. A key whose stake now meets the
 bond is a proposer, so it holds no slot either. A bonded validator that loses
 its bond to a liveness charge is deregistered by that block; see *Bonded
 validators* under *Eviction: a key that stops signing*.
@@ -360,13 +362,12 @@ Sizing, with a 10.2 QSC block reward and 60-second blocks:
      - about 125,000
      - about 87 days
 
-An attester earns this while it signs. Its pay builds the bond first: the pool
-auto-stakes at 1,000 QSC and the key becomes a proposer, so the tier is a path
-to stake, not a second way to spend. The pool is not spendable before that: a
-key that wants liquid coin sooner must find another way to hold coin, such as
-buying it, because the slice is the only income a free key has. The slice size
-is a design parameter: raise ``ATTESTER_ONLY_SHARE_BPS`` to bootstrap faster,
-at the cost of the bonded pool.
+An attester earns this while it signs. From block 1,200 its share is paid to
+its spendable balance, so a reward alone never stakes the key into the
+proposer set: the key must stake on purpose. Below that height the share
+accrued in the pending pool and auto-staked at 1,000 QSC. The slice size is a
+design parameter: raise ``ATTESTER_ONLY_SHARE_BPS`` to bootstrap faster, at the
+cost of the bonded pool.
 
 Censorship
 ----------
@@ -490,9 +491,9 @@ Done, in the code:
 * The registry entry fields 10 to 12 (``voucher_key_id``, ``deposit``,
   ``deposit_refunded``) stay, so older state parses. No new registration sets
   them, and the exit still refunds a deposit an older entry holds.
-* The pending-pool rule: ``attester_only_distribution`` takes the parent's
-  pending pool and calls ``reward_allocation`` with ``staked=0``, so the share
-  accrues and auto-stakes at the bond. ``count_free_attesters`` takes a stake
+* The reward rule: from block 1,200 ``attester_only_distribution`` pays the
+  share to the spendable balance; below it the share accrues in the pending
+  pool and auto-stakes at the bond. ``count_free_attesters`` takes a stake
   lookup and the block height, so a promoted, exited or slashed key frees its
   free slot.
 * Tests: zero-balance registration with no voucher, several keys joining

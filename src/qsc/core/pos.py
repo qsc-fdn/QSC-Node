@@ -301,6 +301,52 @@ ATTESTER_EVICTION_WINDOW_BLOCKS = 35 * EPOCH_LENGTH
 ATTESTER_EVICTION_MIN_SLOTS = 10
 ATTESTER_EVICTION_MISS_BPS = 9000
 
+# Per-block ceiling on signature checks. A 16 MiB block can hold thousands of
+# post-quantum signatures, and verifying them all in Python can take longer than
+# the block interval, which stalls the chain. The budget counts one check per
+# transaction envelope plus one per certificate signer, so a block that packs
+# tiny transactions cannot force unbounded verification work. It is a
+# consensus rule (a block above the budget is invalid), so it shares the
+# eviction fork height and every node must apply it from the same block.
+MAX_BLOCK_SIGNATURE_CHECKS = 8192
+SIGNATURE_BUDGET_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+
+# Equivocation evidence pays the reporter a share of the burned stake, capped
+# so publishing a real offence is worth the fee and block space while faking
+# one stays unprofitable. Empty reporter means the historical behaviour: burn it
+# all. The reward is paid from the burn, never minted, so supply still falls.
+SLASH_REPORTER_REWARD_BPS = 500
+SLASH_REPORTER_REWARD_CAP = MIN_STAKE // 10
+SLASH_REPORTER_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+
+
+def slash_reporter_reward(burned: int, height: int) -> int:
+    """Stake paid to the reporter at ``height`` for ``burned`` stake."""
+    if int(height) < SLASH_REPORTER_ACTIVATION_HEIGHT:
+        return 0
+    burned = max(0, int(burned))
+    return min(int(SLASH_REPORTER_REWARD_CAP),
+               burned * int(SLASH_REPORTER_REWARD_BPS) // 10000)
+
+
+# Downtime evidence pays a reporter the same way equivocation evidence does: a
+# capped share of the charge, paid from the charge and never minted. Without a
+# reward, reporting a miss costs block space and pays nothing, so the rule
+# depends on goodwill. Empty reporter keeps the historical behaviour: burn it
+# all.
+LIVENESS_REPORTER_REWARD_BPS = 500
+LIVENESS_REPORTER_REWARD_CAP = MIN_STAKE // 10
+LIVENESS_REPORTER_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+
+
+def liveness_reporter_reward(charge: int, height: int) -> int:
+    """Stake paid to the reporter at ``height`` for a ``charge``."""
+    if int(height) < LIVENESS_REPORTER_ACTIVATION_HEIGHT:
+        return 0
+    charge = max(0, int(charge))
+    return min(int(LIVENESS_REPORTER_REWARD_CAP),
+               charge * int(LIVENESS_REPORTER_REWARD_BPS) // 10000)
+
 
 # Share of the attester pool paid to the attesters that signed, in basis points.
 # 25% of the pool, that is 5% of the block reward. Equal shares are the only
@@ -328,6 +374,43 @@ DELEGATION_ACTIVATION_HEIGHT = 0
 # to split a coinbase identically, and a validator that could set its own
 # commission could change it after a delegated block was built.
 DELEGATION_COMMISSION_BPS = 1000
+
+# A delegator keeps its coin staked on its own account. When that account is
+# also a validator, the same coin would count in its own weight and in the
+# weight of the validator it backed. From this height a validator's weight is
+# its own stake minus what it delegated out, plus what was delegated to it, so
+# every coin counts once. It shares the eviction fork height, and a block below
+# it keeps the old weights.
+DELEGATED_WEIGHT_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+
+# Smallest stake a bond-free attester must hold to join and to be drawn. It
+# costs real coin to enter the tier, so an operator cannot fill it with keys
+# that hold nothing, and the reward for a drawn slot cannot turn a key into a
+# proposer by itself. It is below ``MIN_STAKE`` by design: the key is still an
+# attester, not a proposer.
+ATTESTER_MIN_STAKE = MIN_STAKE // 20
+# From this height an attester share is paid to the spendable balance instead
+# of auto-staking in the pending pool. The key must stake on purpose to become
+# a proposer.
+ATTESTER_REWARD_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+
+
+def delegated_weight(staked: int, delegated_in: int, delegated_out: int,
+                     height: int) -> int:
+    """Consensus weight of a validator, with each coin counted once.
+
+    ``staked`` is the account's own staked balance, which already holds the
+    principal it delegated out. Below the activation height the historical
+    rule applies: the own stake plus everything delegated in.
+    """
+    staked = max(0, int(staked))
+    delegated_in = max(0, int(delegated_in))
+    delegated_out = max(0, int(delegated_out))
+    if int(height) < DELEGATED_WEIGHT_ACTIVATION_HEIGHT:
+        return staked + delegated_in
+    own = max(0, staked - delegated_out)
+    return own + delegated_in
+
 
 PROPOSER_DOMAIN = b'QSC-POS-PROPOSER-V1'
 
@@ -392,7 +475,7 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
     needs one state proof per entry, and the same set is requested by header
     validation, mining and finality for every block.
     """
-    from qsc.core.delegation import delegated_totals
+    from qsc.core.delegation import delegated_out_totals, delegated_totals
     from qsc.core.validator_registry import to_validators
     parent_hash = bytes(parent_hash or b'')
     if parent_hash:
@@ -408,6 +491,7 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
     # is added after the ``min_stake`` filter (which stays an own-bond rule) so
     # a validator cannot enter the set on other people's money.
     totals = delegated_totals(book)
+    outgoing = delegated_out_totals(book)
     delegated_lookup = totals.get
     digest = hashlib.sha256(registry.SerializeToString(deterministic=True)).digest()
     book_digest = hashlib.sha256(book.SerializeToString(deterministic=True)).digest()
@@ -423,7 +507,9 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
         return cache[key]
     validators = to_validators(registry, chain_manager, height, min_stake=min_stake,
                                staked_lookup=staked_lookup,
-                               delegated_lookup=(lambda address: int(delegated_lookup(bytes(address)) or 0)))
+                               delegated_lookup=(lambda address: int(delegated_lookup(bytes(address)) or 0)),
+                               delegated_out_lookup=(
+                                   lambda address: int(outgoing.get(bytes(address)) or 0)))
     cache[key] = validators
     while len(cache) > 64:
         cache.pop(next(iter(cache)))
@@ -631,13 +717,24 @@ def epoch_seed_for(chain_manager, height: int, parent_hash: bytes = b'') -> byte
         except Exception:
             block = None
         steps = 0
-        while block is not None and block.block_number > anchor_height and steps < EPOCH_LENGTH:
+        # The walk can be up to EPOCH_LENGTH + EPOCH_SEED_DELAY long, so a
+        # limit of EPOCH_LENGTH cut it short near the start of an epoch. Below
+        # the fork the old limit and the canonical fallback stay, so an older
+        # block keeps the proposer it had.
+        new_rule = int(height) >= int(EVICTION_ACTIVATION_HEIGHT)
+        limit = int(EPOCH_LENGTH) + (int(EPOCH_SEED_DELAY) if new_rule else 0)
+        while block is not None and block.block_number > anchor_height and steps < limit:
             try:
                 block = chain_manager.get_block(block.prev_headerhash)
             except Exception:
                 block = None
             steps += 1
         if block is None or int(block.block_number) != anchor_height:
+            if new_rule:
+                # The anchor is fixed by the height alone. If the branch cannot
+                # reach it, do not judge that branch by the canonical chain's
+                # seed: two nodes would then disagree about the proposer.
+                return b''
             block = None
     if block is None:
         try:
@@ -879,25 +976,37 @@ class PoSState:
 
     def head(self, validators: Mapping[str, Validator], blocks) -> bytes:
         """LMD-GHOST head over a ``{header_hash: parent_hash}`` block map."""
-        blocks = dict(blocks)
-        if not blocks:
-            return b''
-        scores = {}
-        for validator in validators.values():
-            vote = self.latest_votes.get(validator.key_id)
-            if vote is None:
-                continue
-            node = bytes(vote[1])
-            while node in blocks:
-                scores[node] = scores.get(node, 0) + validator.stake
-                node = blocks[node]
-        head = next(iter(blocks))
-        while True:
-            children = {child: scores.get(child, 0)
-                        for child, parent in blocks.items() if parent == head}
-            if not children:
-                return head
-            head = max(children, key=lambda child: (children.get(child, 0), child))
+        return ghost_head(validators, blocks, self.latest_votes)
+
+
+def ghost_head(validators: Mapping[str, Validator], blocks: Mapping,
+               latest_votes: Mapping) -> bytes:
+    """LMD-GHOST head over a ``{header_hash: parent_hash}`` block map.
+
+    ``latest_votes`` maps a key id to ``(height, header_hash)``. Fork choice
+    passes votes read from committed certificates there, so every node derives
+    the same head from the same chain instead of from the votes it happened to
+    receive.
+    """
+    blocks = dict(blocks)
+    if not blocks:
+        return b''
+    scores = {}
+    for validator in validators.values():
+        vote = latest_votes.get(validator.key_id)
+        if vote is None:
+            continue
+        node = bytes(vote[1])
+        while node in blocks:
+            scores[node] = scores.get(node, 0) + validator.stake
+            node = blocks[node]
+    head = next(iter(blocks))
+    while True:
+        children = {child: scores.get(child, 0)
+                    for child, parent in blocks.items() if parent == head}
+        if not children:
+            return head
+        head = max(children, key=lambda child: (children.get(child, 0), child))
 
 
 def split_reward(amount: int, attester_fraction: int = 0) -> tuple:
@@ -990,17 +1099,17 @@ def attester_only_split(pool: int) -> tuple:
 
 def attester_only_distribution(addresses: Iterable[bytes], amount: int,
                                seen: Iterable[bytes] = (), pending_lookup=None,
-                               min_stake: int = None) -> list:
+                               min_stake: int = None, height: int = None) -> list:
     """Equal split of the attester slice over the signers of one certificate.
 
     Returns ``[(address, share, payout, stake), ...]`` sorted by address, in the
-    same shape as ``attester_distribution``. An attester holds less than the
-    bond, so its share follows the same two-mode rule as any other reward: the
-    share goes into the pending pool and is not spendable. When
-    ``pending + share`` reaches ``min_stake``, that whole pool is staked in one
-    block. The key then meets the bond, so the registry makes it a proposer and
-    ``eligible_attesters`` stops paying it an attester slice. Dust from the
-    division is not paid here; the caller credits it to the proposer.
+    same shape as ``attester_distribution``. Below
+    ``ATTESTER_REWARD_ACTIVATION_HEIGHT`` an attester share goes into the
+    pending pool and auto-stakes in one block once it reaches ``min_stake``, so
+    a key could become a proposer with no capital of its own. From that height
+    the share is paid to the spendable balance instead: the key must stake on
+    purpose, and an attester reward alone never makes it a proposer. Dust from
+    the division is not paid here; the caller credits it to the proposer.
 
     ``pending_lookup(address)`` reads the pool from the parent's committed
     state, so a validating node derives the same ``stake`` as the proposer.
@@ -1032,7 +1141,10 @@ def attester_only_distribution(addresses: Iterable[bytes], amount: int,
                 pending = int(pending_lookup(address) or 0)
             except Exception:
                 pending = 0
-        payout, stake = reward_allocation(0, pending, share, min_stake)
+        if height is not None and int(height) >= ATTESTER_REWARD_ACTIVATION_HEIGHT:
+            payout, stake = int(share), 0
+        else:
+            payout, stake = reward_allocation(0, pending, share, min_stake)
         entries.append((address, share, int(payout), int(stake)))
     return entries
 

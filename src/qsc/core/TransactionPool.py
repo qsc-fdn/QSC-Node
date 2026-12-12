@@ -123,10 +123,73 @@ class TransactionPool:
 
             return False
 
+    @staticmethod
+    def _lowest_fee_index(pool, pending: bool) -> int:
+        """Index of the entry with the worst fee per byte, or -1 when empty.
+
+        Fee per byte, not the absolute fee: a large cheap transaction takes
+        more block space than a small one at the same price, so it is the first
+        to go. ``pending`` is kept for symmetry with the two heaps.
+        """
+        if not pool:
+            return -1
+
+        def rate(index):
+            tx = pool[index][1].transaction
+            try:
+                size = int(tx.size) or 1
+                return int(tx.fee) / size
+            except (TypeError, ValueError, ZeroDivisionError):
+                return float('inf')
+
+        return min(range(len(pool)), key=rate)
+
+    def _evict_lowest_fee(self, pending: bool) -> bool:
+        """Drop the cheapest pooled transaction to make room. Lock is held."""
+        pool = self.pending_tx_pool if pending else self.transaction_pool
+        idx = self._lowest_fee_index(pool, pending)
+        if idx < 0:
+            return False
+        entry = pool.pop(idx)
+        tx = entry[1].transaction
+        if pending:
+            self._pending_tx_pool_size_in_bytes -= tx.size
+            self.pending_tx_pool_hash.discard(tx.txhash)
+        else:
+            self._transaction_pool_size_in_bytes -= tx.size
+            self._discard_pool_hash(tx.txhash)
+            heapq.heapify(pool)
+        logger.info('Evicted tx %s (fee %s) to make room in the mempool',
+                    bin2hstr(tx.txhash), tx.fee)
+        return True
+
+    def _beats_lowest_fee(self, tx, pending: bool) -> bool:
+        """True when ``tx`` pays more than the cheapest entry in the pool."""
+        pool = self.pending_tx_pool if pending else self.transaction_pool
+        idx = self._lowest_fee_index(pool, pending)
+        if idx < 0:
+            return True
+        lowest = pool[idx][1].transaction
+        try:
+            return (int(tx.fee) * int(lowest.size) >
+                    int(lowest.fee) * int(tx.size))
+        except (TypeError, ValueError, ZeroDivisionError):
+            return int(tx.fee) > int(lowest.fee)
+
     def update_pending_tx_pool(self, tx, ip, ignore_reserve=True) -> bool:
         with self._lock:
-            if self.is_full_pending_transaction_pool(ignore_reserve):
+            if int(tx.fee) < int(config.user.transaction_minimum_fee):
+                logger.info('Rejecting tx %s: fee %s below the relay minimum %s',
+                            bin2hstr(tx.txhash), tx.fee,
+                            config.user.transaction_minimum_fee)
                 return False
+            if self.is_full_pending_transaction_pool(ignore_reserve):
+                # A full pool rejects nothing cheap twice: the new transaction
+                # displaces the cheapest one when it pays a better fee rate,
+                # so spam cannot lock the pool until miners empty it.
+                if not self._beats_lowest_fee(tx, pending=True) or \
+                        not self._evict_lowest_fee(pending=True):
+                    return False
 
             idx = self.get_tx_index_from_pool(tx.txhash)
             if idx > -1:
@@ -181,15 +244,21 @@ class TransactionPool:
         return None
 
     def add_tx_to_pool(self, tx_class_obj, block_number, timestamp: int = None) -> bool:
-        """Add a validated transaction, replacing an earlier one if it pays enough.
+        """Add a validated transaction, replacing or displacing an earlier one.
 
         Replacement is decided here rather than in the pending pool because a
         transaction only reaches this pool after validation. A replacement that
         arrives while the original is still pending is resolved when both are
         validated: the pending heap serves the higher fee first, so the loser is
-        rejected on entry.
+        rejected on entry. A full pool evicts its cheapest entry for a better
+        fee rate instead of rejecting every newcomer.
         """
         with self._lock:
+            if int(tx_class_obj.fee) < int(config.user.transaction_minimum_fee):
+                logger.info('Rejecting tx %s: fee %s below the relay minimum %s',
+                            bin2hstr(tx_class_obj.txhash), tx_class_obj.fee,
+                            config.user.transaction_minimum_fee)
+                return False
             replaced = False
             conflict = self._conflicting_tx(tx_class_obj)
             if conflict is not None:
@@ -206,7 +275,9 @@ class TransactionPool:
                 self.remove_tx_from_pool(conflict, should_heapify=False)
                 replaced = True
             elif self.is_full_transaction_pool():
-                return False
+                if not self._beats_lowest_fee(tx_class_obj, pending=False) or \
+                        not self._evict_lowest_fee(pending=False):
+                    return False
 
             heapq.heappush(self.transaction_pool, [tx_class_obj.fee, TransactionInfo(tx_class_obj,
                                                                                      block_number,

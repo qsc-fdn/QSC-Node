@@ -41,10 +41,12 @@ reserved state-tree leaf) is the attribution: whose weight that stake backs.
 
 * Self-delegation is refused. It is what ``StakeTransaction`` does, and counting
   it twice would inflate the weight for free.
-* A validator's consensus weight is its own stake plus the stake delegated to
-  it, in proposer selection, block validation and the finality quorum. Entry into
-  the set stays an own-bond rule: ``MIN_STAKE`` is checked against the
-  validator's own stake, so nobody joins on other people's money.
+* A validator's consensus weight is its own stake, minus the stake it delegated
+  out, plus the stake delegated to it, in proposer selection, block validation
+  and the finality quorum. Each coin counts once: the principal a validator
+  delegates to another validator already backs that validator. Entry into the
+  set stays an own-bond rule: ``MIN_STAKE`` is checked against the corrected own
+  stake, so nobody joins on other people's money.
 * The book is capped at ``delegation.MAX_DELEGATIONS`` (1024) entries, because
   every entry is a coinbase recipient and costs a state proof per block.
 * ``UndelegateTransaction`` moves the amount into ``unbonding_balance`` and
@@ -76,8 +78,9 @@ Python API, as with validator exit.
 Finality weight
 ---------------
 The finality quorum is two thirds of the sum of each validator's own
-``staked_balance`` plus the stake delegated to it, in the voted block's state
-root, counting only keyring validators whose stake is at least the minimum.
+``staked_balance``, minus the stake it delegated out and plus the stake
+delegated to it, in the voted block's state root, counting only keyring
+validators whose own stake is at least the minimum.
 Using the historical root means later unstaking cannot change an earlier block's
 quorum. A keyring with no eligible stake falls back to the phase-1 key-count
 quorum, so existing keyring-only deployments keep working. Unbonding balances

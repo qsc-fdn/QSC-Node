@@ -1339,6 +1339,10 @@ message Transaction {
         // Delegations the offender had made, which the burn removes from the
         // book. Carried so a revert can put them back without a snapshot.
         repeated DelegationEntry dropped_delegations = 14;
+        // Address paid a share of the burned stake for publishing the
+        // evidence. Empty means the whole stake is burned (the historical
+        // behaviour). Consensus-gated by pos.SLASH_REPORTER_ACTIVATION_HEIGHT.
+        bytes reporter = 15;
     }
 
     message RegisterValidator {
@@ -1429,6 +1433,9 @@ message Transaction {
         uint64 burned_staked = 3;
         uint64 burned_unbonding = 4;
         uint64 previous_height = 5;
+        // Account paid a capped share of the charge for reporting the miss.
+        // Empty keeps the historical rule: burn it all.
+        bytes reporter = 6;
     }
 }
 

@@ -58,23 +58,32 @@ class PenalizeLivenessTransaction(Transaction):
         return int(self._data.penalize_liveness.previous_height)
 
     @property
+    def reporter(self):
+        return bytes(self._data.penalize_liveness.reporter)
+
+    @property
     def burned(self):
         return self.burned_staked + self.burned_unbonding
 
     def get_data_bytes(self):
         data = self._data.penalize_liveness
-        return (PENALIZE_LIVENESS_DOMAIN + bytes(self.master_addr) +
-                bytes(data.validator) +
-                self.missed.to_bytes(8, 'big') +
-                self.burned_staked.to_bytes(8, 'big') +
-                self.burned_unbonding.to_bytes(8, 'big') +
-                self.previous_height.to_bytes(8, 'big') +
-                self.fee.to_bytes(8, 'big'))
+        signed = (PENALIZE_LIVENESS_DOMAIN + bytes(self.master_addr) +
+                  bytes(data.validator) +
+                  self.missed.to_bytes(8, 'big') +
+                  self.burned_staked.to_bytes(8, 'big') +
+                  self.burned_unbonding.to_bytes(8, 'big') +
+                  self.previous_height.to_bytes(8, 'big') +
+                  self.fee.to_bytes(8, 'big'))
+        # Appended only when a reporter is named, so a transaction without one
+        # keeps the bytes it had before this field existed.
+        if data.reporter:
+            signed += bytes(data.reporter)
+        return signed
 
     @staticmethod
     def create(public_key, validator, missed: int, burned_staked: int,
                burned_unbonding: int, previous_height: int, fee: int = 0,
-               master_addr: bytes = None):
+               master_addr: bytes = None, reporter: bytes = b''):
         transaction = PenalizeLivenessTransaction()
         if master_addr:
             transaction._data.master_addr = bytes(master_addr)
@@ -85,6 +94,7 @@ class PenalizeLivenessTransaction(Transaction):
         data.burned_staked = int(burned_staked)
         data.burned_unbonding = int(burned_unbonding)
         data.previous_height = int(previous_height)
+        data.reporter = bytes(reporter or b'')
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)
         return transaction
@@ -94,6 +104,9 @@ class PenalizeLivenessTransaction(Transaction):
         # The offender is not necessarily the reporter, so its state has to be
         # loaded for the charge to be applied and reverted.
         addresses_set.add(self.validator)
+        # The reporter is credited a share of the charge on apply.
+        if self.reporter:
+            addresses_set.add(self.reporter)
 
     def _validate_custom(self):
         if not self.validate_size():
@@ -114,6 +127,13 @@ class PenalizeLivenessTransaction(Transaction):
             # reporter outbid ordinary traffic for block space.
             logger.warning('[PenalizeLivenessTransaction] non-zero fee')
             return False
+        if self.reporter:
+            if len(self.reporter) != len(self.validator):
+                logger.warning('[PenalizeLivenessTransaction] malformed reporter')
+                return False
+            if self.reporter == self.validator:
+                logger.warning('[PenalizeLivenessTransaction] reporter must not be the offender')
+                return False
         return True
 
     def _validate_extended(self, state_container):
@@ -133,6 +153,10 @@ class PenalizeLivenessTransaction(Transaction):
             # Without the parent chain the counts cannot be checked, and an
             # unchecked charge is not a consensus value.
             logger.warning('[PenalizeLivenessTransaction] no liveness source for this state')
+            return False
+        if self.reporter and \
+                int(state_container.block_number) < int(pos.LIVENESS_REPORTER_ACTIVATION_HEIGHT):
+            logger.warning('[PenalizeLivenessTransaction] reporter reward is not active')
             return False
         window_end = int(state_container.block_number) - 1
         previous = last_penalized_height(state_container.validator_registry,
@@ -191,8 +215,14 @@ class PenalizeLivenessTransaction(Transaction):
                 logger.info('Deregistered validator %s at block #%s: the charge '
                             'burned the bond', self.validator.hex()[:16],
                             state_container.block_number)
+        reporter = self.reporter
+        reward = (pos.liveness_reporter_reward(self.burned, state_container.block_number)
+                  if reporter else 0)
+        if reporter and reward:
+            state_container.addresses_state[reporter].update_balance(state_container, reward)
         state_container.total_supply_delta = (
-            int(getattr(state_container, 'total_supply_delta', 0)) - self.burned)
+            int(getattr(state_container, 'total_supply_delta', 0)) -
+            (self.burned - (reward if reporter else 0)))
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
@@ -210,7 +240,14 @@ class PenalizeLivenessTransaction(Transaction):
             address_state.update_staked_balance(self.burned_staked)
         mark_penalized(state_container.validator_registry, self.validator,
                        self.previous_height)
+        reporter = self.reporter
+        reward = (pos.liveness_reporter_reward(self.burned, state_container.block_number)
+                  if reporter else 0)
+        if reporter and reward:
+            state_container.addresses_state[reporter].update_balance(
+                state_container, reward, subtract=True)
         state_container.total_supply_delta = (
-            int(getattr(state_container, 'total_supply_delta', 0)) + self.burned)
+            int(getattr(state_container, 'total_supply_delta', 0)) +
+            (self.burned - (reward if reporter else 0)))
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)

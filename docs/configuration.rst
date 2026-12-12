@@ -67,6 +67,15 @@ binding without both TLS files is rejected at startup unless
 ``QSC_ALLOW_INSECURE_API=1`` is explicitly set for development. Health checks
 remain unauthenticated for load balancers.
 
+The admin, debug and wallet servers use the same pattern. Each has
+``<name>_api_tls_cert``, ``<name>_api_tls_key`` and
+``<name>_api_auth_token`` (for example ``admin_api_tls_cert``). A non-loopback
+admin or debug bind needs TLS; a non-loopback admin or wallet bind also needs a
+token. With a token set, every non-health RPC on that server requires
+``authorization: Bearer <token>``. Keep the loopback defaults unless a
+specific deployment needs remote access, and put the certificate files where
+the node user can read them but other users cannot.
+
 Wallet daemon
 -------------
 

@@ -324,6 +324,9 @@ class UserConfig(object):
         self.stale_transaction_threshold = 15  # 15 Blocks
 
         self._qsc_dir = expanduser(os.path.join("~/.qsc")) # changed
+        # Mask peer IPs, addresses and hashes in log lines. Opt in for
+        # production deployments whose logs leave the host.
+        self.log_redaction = False
 
         # ======================================
         #        ADMIN API CONFIGURATION
@@ -333,6 +336,11 @@ class UserConfig(object):
         self.admin_api_port = 19008
         self.admin_api_threads = 1
         self.admin_api_max_concurrent_rpc = 100
+        # TLS and a bearer token are required before the admin API may bind a
+        # non-loopback address (see qsc.core.security).
+        self.admin_api_tls_cert = ''
+        self.admin_api_tls_key = ''
+        self.admin_api_auth_token = ''
 
         # ======================================
         #        PUBLIC API CONFIGURATION
@@ -379,6 +387,9 @@ class UserConfig(object):
         self.debug_api_port = 52134
         self.debug_api_threads = 1
         self.debug_api_max_concurrent_rpc = 100
+        self.debug_api_tls_cert = ''
+        self.debug_api_tls_key = ''
+        self.debug_api_auth_token = ''
 
         # ======================================
         #        GRPC PROXY CONFIGURATION
@@ -410,6 +421,9 @@ class UserConfig(object):
         self.wallet_api_port = 19010
         self.wallet_api_threads = 1
         self.wallet_api_max_concurrent_rpc = 100
+        self.wallet_api_tls_cert = ''
+        self.wallet_api_tls_key = ''
+        self.wallet_api_auth_token = ''
 
         # WARNING! loading should be the last line.. any new setting after this will not be updated by the config file
         self.load_yaml(self.config_path)

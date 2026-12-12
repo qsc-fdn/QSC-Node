@@ -118,7 +118,8 @@ class TestCommitteeSeed(TestCase):
         self.keyring, _ = make_keyring(150)
         self.weights = equal_weights(self.keyring)
         manager = ChainManager.__new__(ChainManager)
-        manager._certificate_signers = lambda state_hash: (self.keyring, self.weights)
+        manager._certificate_signers = lambda state_hash, height=None: (self.keyring,
+                                                                       self.weights)
         self.manager = manager
         self.state = bytes([9]) * 32
 

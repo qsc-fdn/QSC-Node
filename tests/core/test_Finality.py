@@ -30,7 +30,7 @@ class TestFinality(TestCase):
                 block = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                      [], alice.address, None, None)
                 block.set_state_root(config.dev, chain_manager.compute_block_state_root(block))
-                self.assertTrue(chain_manager.add_block(block))
+                self.assertTrue(chain_manager.add_block(block, check_admission=False))
 
                 config.user.manifest_checkpoints = [
                     {'height': 1, 'hash': block.headerhash.hex()}]

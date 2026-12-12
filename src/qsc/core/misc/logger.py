@@ -4,6 +4,7 @@
 
 import sys
 import logging
+import re
 import traceback
 
 import os
@@ -83,9 +84,45 @@ def initialize_default(force_console_output=False, log_level=logging.DEBUG, json
     handler = logging.StreamHandler(logging_target)
     handler.setFormatter(json_formatter() if _json_logging
                          else logging.Formatter(LOG_FORMAT_FULL, None))
+    if _redaction_enabled():
+        handler.addFilter(RedactionFilter())
     logger.addHandler(handler)
     set_unhandled_exception_handler()
     return handler
+
+
+class RedactionFilter(logging.Filter):
+    """Mask peer identities, addresses and hashes before a record is written.
+
+    Opt in with ``log_redaction = true`` in ``config.yml`` (or
+    ``QSC_LOG_REDACT=1``). The node still needs the full values while it runs;
+    this only keeps them out of logs shipped to a shared or long-lived store.
+    """
+
+    _IPV4 = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+    _HEX = re.compile(r'\b[0-9a-fA-F]{64,}\b')
+
+    def filter(self, record):
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        redacted = self._IPV4.sub('<redacted-ip>', message)
+        redacted = self._HEX.sub('<redacted-hash>', redacted)
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        return True
+
+
+def _redaction_enabled() -> bool:
+    if os.environ.get('QSC_LOG_REDACT', '').lower() in ('1', 'true', 'yes'):
+        return True
+    try:
+        from qsc.core import config
+        return bool(getattr(config.user, 'log_redaction', False))
+    except Exception:
+        return False
 
 
 def log_to_file(filename):
@@ -100,6 +137,8 @@ def log_to_file(filename):
     if _json_logging:
         handler.setFormatter(json_formatter())
     handler.setLevel(logging.DEBUG)
+    if _redaction_enabled():
+        handler.addFilter(RedactionFilter())
     logger.addHandler(handler)
     return handler
 

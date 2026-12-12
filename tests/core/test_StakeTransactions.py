@@ -45,7 +45,7 @@ class TestStakeTransactions(TestCase):
         block = Block.create(config.dev, number, parent.headerhash, parent.timestamp,
                              transactions, self.miner.address, None, None, base_fee=0)
         block.set_state_root(config.dev, self.chain_manager.compute_block_state_root(block))
-        self.assertTrue(self.chain_manager.add_block(block))
+        self.assertTrue(self.chain_manager.add_block(block, check_admission=False))
         return block
 
     def test_stake_unstake_withdraw_flow(self):
@@ -109,7 +109,7 @@ class TestStakeTransactions(TestCase):
                              [stake], self.key.address, None, None, base_fee=0)
         root = self.chain_manager.compute_block_state_root(block)
         block.set_state_root(config.dev, root if root is not None else b'\x00' * 32)
-        self.assertFalse(self.chain_manager.add_block(block))
+        self.assertFalse(self.chain_manager.add_block(block, check_admission=False))
 
     def test_unstake_requires_stake(self):
         unstake = UnstakeTransaction.create(self.key.pk, 1, 0)
@@ -119,7 +119,7 @@ class TestStakeTransactions(TestCase):
                              [unstake], self.key.address, None, None, base_fee=0)
         root = self.chain_manager.compute_block_state_root(block)
         block.set_state_root(config.dev, root if root is not None else b'\x00' * 32)
-        self.assertFalse(self.chain_manager.add_block(block))
+        self.assertFalse(self.chain_manager.add_block(block, check_admission=False))
 
     def test_activation_height_gates_staking(self):
         config.dev.stake_activation_height = 10
@@ -131,7 +131,7 @@ class TestStakeTransactions(TestCase):
                              [stake], self.key.address, None, None, base_fee=0)
         root = self.chain_manager.compute_block_state_root(block)
         block.set_state_root(config.dev, root if root is not None else b'\x00' * 32)
-        self.assertFalse(self.chain_manager.add_block(block))
+        self.assertFalse(self.chain_manager.add_block(block, check_admission=False))
 
     def test_stake_signature_is_bound_to_the_chain(self):
         stake = StakeTransaction.create(self.key.pk, self.amount, 0)
@@ -246,7 +246,7 @@ class TestStakeTransactions(TestCase):
                              transactions, self.miner.address, None, None, base_fee=0)
         root = self.chain_manager.compute_block_state_root(block)
         block.set_state_root(config.dev, root if root is not None else b'\x00' * 32)
-        self.assertFalse(self.chain_manager.add_block(block))
+        self.assertFalse(self.chain_manager.add_block(block, check_admission=False))
 
     def test_transfer_cannot_spend_staked_balance(self):
         # Stake 20,000 QSC, leaving 80,000 QSC spendable.

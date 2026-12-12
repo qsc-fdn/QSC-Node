@@ -2,6 +2,21 @@
 Changelog
 =========
 
+Version 0.1.0
+=============
+
+Changed
+-------
+
+- The version string is ``0.1.0`` in ``qsc.__version__``, the package metadata
+  and the image. It was ``1.5.0``, which was a legacy number.
+- The second audit pass is fixed from block 1,200. Delegated stake counts once
+  in consensus weight. Fork choice reads the certificates committed in the
+  blocks, not local votes. The epoch seed and attester draw follow the parent
+  branch. A free attester needs 50 QSC of its own and its reward is paid out,
+  not auto-staked. A liveness penalty pays a named reporter. A slash costs two
+  signature checks.
+
 Version 1.5.0
 =============
 

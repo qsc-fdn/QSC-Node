@@ -213,6 +213,75 @@ Release and rollback
 * Test restore and rollback before every upgrade.
 * Verify the genesis hash and network manifest before starting a new network.
 
+Security hardening (audit, December 2026)
+-----------------------------------------
+
+These changes answer the findings in ``docs/audit-report.rst``. Most are on by
+default; the two log and API settings below are opt-in for hosts that need
+them.
+
+**Local gRPC surfaces (H-01).** The admin, debug and wallet servers now support
+TLS and a bearer token, like the public API. A server that binds a
+non-loopback address refuses to start without TLS, and the admin and wallet
+servers also refuse without a token. Set ``admin_api_tls_cert``,
+``admin_api_tls_key``, ``admin_api_auth_token``, and the matching
+``debug_api_*`` and ``wallet_api_*`` keys. Keep the loopback defaults unless you
+have a specific need. ``QSC_ALLOW_INSECURE_API=1`` exists for a lab only and
+prints the reason it is unsafe.
+
+**Signature work per block (H-03).** From block 1,200 a block may force at most
+``pos.MAX_BLOCK_SIGNATURE_CHECKS`` (8,192) signature checks: one per
+transaction signature (a slash checks two, so it counts two), plus one per
+finality certificate signer and attester. A block above the budget is invalid. This bounds the verification
+work in a 16 MiB block to about 0.5 s. It does not delay the gRPC threads
+(L-05): a measured second thread waited at most 0.7 ms while one thread
+verified signatures without a pause, and at most 9.4 ms during pure-Python
+work, which is the interpreter switch interval and not the block size.
+
+**Admission checks (M-01).** ``ChainManager.add_block`` now runs the header
+consensus checks itself, so fast sync, RPC paths and tools cannot add a block
+that skipped them. Transaction and coinbase rules still run while state is
+applied.
+
+**Mempool (M-04).** A full pool evicts the entry with the worst fee per byte
+when the new transaction pays a better rate. The replacement rule (a 10% fee
+bump and no lower fee per byte) is unchanged. ``transaction_minimum_fee`` is
+enforced at pool entry; raise it above 0 to set a relay floor.
+
+**Supply chain (M-05).** ``requirements.lock`` pins every Python dependency by
+sha256 and CI installs it with ``--require-hashes``. A fixed ML-DSA-44 vector
+in ``tests/crypto/data/signature_vectors.json`` fails a test when a library
+change stops an existing signature or address from verifying. Native builds
+still use the host OpenSSL; build the image from the pinned base image and keep
+the SBOM (``deploy/sbom``) with the release.
+
+**Second review (R-01 to R-06).** From block 1,200 the chain applies these
+rules. Delegated stake counts once: weight is own stake minus stake delegated
+out plus stake delegated in (R-01). Fork choice scores a branch from the
+certificates committed in its blocks, not from local votes (R-02). The epoch
+seed walk follows the parent branch to the anchor (R-03). A free attester needs
+``pos.ATTESTER_MIN_STAKE`` (50 QSC) and its reward is paid out instead of
+auto-staked (R-04). A liveness penalty pays a named reporter a capped share of
+the charge (R-05). A slash charges two signature checks (R-06).
+
+**Coverage gate (M-06).** CI fails when coverage of ``src/qsc/core`` drops
+below the measured floor. Add tests with a consensus change; do not lower the
+floor to land one.
+
+**Logs (L-07).** Set ``log_redaction: true`` to mask peer IP addresses, 64-byte
+addresses and hashes in log lines, or set ``QSC_LOG_REDACT=1``. A log may
+contain: heights, block and transaction hashes, peer IP addresses and ports,
+account addresses, amounts, and error text. It must not contain secret keys,
+seed phrases, or the body of a signed transaction. Redaction is a last line of
+defence; do not log secrets at all.
+
+**Other low findings.** The dead fee check in ``SlashTransaction`` is removed
+(L-01). The admin and debug servers already had a concurrency cap (L-02).
+State version 4 has an explicit migration step (L-03). The chain-ID height is
+committed in the upgrade schedule, so a node that disagrees fails at startup
+(L-04). A draft consensus specification is in :doc:`consensus-spec` (L-06).
+
+
 Known launch blockers
 ---------------------
 

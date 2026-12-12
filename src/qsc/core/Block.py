@@ -239,15 +239,36 @@ class Block(object):
                          % self.block_number)
         return body_certificate, None
 
-    def validate(self, chain_manager, future_blocks: OrderedDict) -> bool:
-        """
-        Fully validate a received block against consensus rules.
+    def signature_checks(self, certificate: bytes = b'') -> int:
+        """Signature verifications this block forces on every node.
 
-        Rejects duplicates and blocks with an unknown parent, checks the
-        parent/child relation and the proposer signature, requires exactly one
-        coinbase (except the historical block 2078158), then rebuilds the
-        transaction merkle root and fee reward from the block's transactions and
-        confirms the header agrees. Returns True only if every check passes.
+        One per signature a transaction verifies -- two for a slash, which
+        checks both halves of the evidence -- plus one per finality certificate
+        signer. The count is derived from committed bytes, so every node
+        computes the same number.
+        """
+        checks = 0
+        for proto_tx in self.transactions[1:]:
+            kind = proto_tx.WhichOneof('transactionType')
+            if kind == 'coinbase':
+                continue
+            checks += 2 if kind == 'slash' else 1
+        if certificate:
+            from qsc.core import finality
+            cert = finality.decode_certificate(bytes(certificate))
+            if cert:
+                checks += len(cert.get('signers') or ())
+                checks += len(cert.get('attesters') or ())
+        return checks
+
+    def validate_admission(self, chain_manager, future_blocks: OrderedDict) -> bool:
+        """Header-level consensus checks that every block must pass.
+
+        Covers duplicates, the parent, median-time-past, the proposer signature
+        and the finality certificate. The transaction and coinbase economics
+        are checked by :meth:`validate` and re-checked while applying the block,
+        so a caller that reaches ``ChainManager.add_block`` directly cannot skip
+        the rules that make the block that block.
         """
         if chain_manager.get_block_is_duplicate(self):
             logger.warning('Duplicate Block #%s %s', self.block_number, bin2hstr(self.headerhash))
@@ -296,6 +317,32 @@ class Block(object):
             logger.warning('Invalid finality certificate for the parent of block #%s',
                            self.block_number)
             return False
+
+        if self.block_number >= pos.SIGNATURE_BUDGET_ACTIVATION_HEIGHT:
+            checks = self.signature_checks(certificate)
+            if checks > pos.MAX_BLOCK_SIGNATURE_CHECKS:
+                logger.warning('Block #%s needs %d signature checks, above the %d budget',
+                               self.block_number, checks,
+                               pos.MAX_BLOCK_SIGNATURE_CHECKS)
+                return False
+        return True
+
+    def validate(self, chain_manager, future_blocks: OrderedDict) -> bool:
+        """
+        Fully validate a received block against consensus rules.
+
+        Rejects duplicates and blocks with an unknown parent, checks the
+        parent/child relation and the proposer signature, requires exactly one
+        coinbase (except the historical block 2078158), then rebuilds the
+        transaction merkle root and fee reward from the block's transactions and
+        confirms the header agrees. Returns True only if every check passes.
+        """
+        if not self.validate_admission(chain_manager, future_blocks):
+            return False
+
+        parent_block = chain_manager.get_block(self.prev_headerhash)
+        dev_config = chain_manager.get_config_by_block_number(self.block_number)
+        certificate, _ = self.finality_certificate()
 
         if len(self.transactions) == 0:
             return False

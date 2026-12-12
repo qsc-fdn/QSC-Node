@@ -34,13 +34,13 @@ class TestFinalityVotes(TestCase):
                                       None, None, base_fee=0)
         self.block_one.set_state_root(
             config.dev, self.chain_manager.compute_block_state_root(self.block_one))
-        self.assertTrue(self.chain_manager.add_block(self.block_one))
+        self.assertTrue(self.chain_manager.add_block(self.block_one, check_admission=False))
         self.block_two = Block.create(config.dev, 2, self.block_one.headerhash,
                                       self.block_one.timestamp, [], self.alice.address,
                                       None, None, base_fee=0)
         self.block_two.set_state_root(
             config.dev, self.chain_manager.compute_block_state_root(self.block_two))
-        self.assertTrue(self.chain_manager.add_block(self.block_two))
+        self.assertTrue(self.chain_manager.add_block(self.block_two, check_admission=False))
         self.keys = [generate_signing_key('ed25519') for _ in range(3)]
         self.keyring = {
             'v%d' % index: {'algorithm': 'ed25519',
