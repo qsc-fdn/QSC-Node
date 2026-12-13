@@ -72,8 +72,8 @@ class TestApiSecurity(TestCase):
 class TestSignatureBudget(TestCase):
     """H-03: a block cannot force unbounded signature verification."""
 
-    def test_budget_activation_is_the_eviction_fork(self):
-        self.assertEqual(pos.EVICTION_ACTIVATION_HEIGHT,
+    def test_budget_activation_is_the_audit_fork(self):
+        self.assertEqual(pos.AUDIT_FIX_ACTIVATION_HEIGHT,
                          pos.SIGNATURE_BUDGET_ACTIVATION_HEIGHT)
         self.assertEqual(8192, pos.MAX_BLOCK_SIGNATURE_CHECKS)
 
@@ -134,7 +134,8 @@ class TestSlashReporterReward(TestCase):
         container.delegation_book = {}
         container.total_supply_delta = 0
         with patch('qsc.core.txs.SlashTransaction.mark_slashed'), \
-                patch('qsc.core.txs.SlashTransaction.delegation.drop_delegator'):
+                patch('qsc.core.txs.SlashTransaction.delegation.drop_delegator'), \
+                patch('qsc.core.txs.SlashTransaction.delegation.drop_validator'):
             self.assertTrue(tx.apply(Mock(), container))
 
         reward = pos.slash_reporter_reward(burned, height)
@@ -416,3 +417,447 @@ class TestLivenessReporterReward(TestCase):
         reward = pos.liveness_reporter_reward(charge, height)
         reporter_state.update_balance.assert_called_once_with(container, reward)
         self.assertEqual(-(charge - reward), container.total_supply_delta)
+
+
+class _StakeAccount:
+    """Address state with a real staked balance, for a charge's apply/revert."""
+
+    def __init__(self, staked=0, balance=0, unbonding=0):
+        self.staked_balance = int(staked)
+        self.unbonding_balance = int(unbonding)
+        self.balance = int(balance)
+        self.unbonding_height = 0
+
+    def update_staked_balance(self, amount, subtract=False):
+        self.staked_balance += -int(amount) if subtract else int(amount)
+
+    def update_unbonding_balance(self, amount, subtract=False):
+        self.unbonding_balance += -int(amount) if subtract else int(amount)
+
+    def update_balance(self, container, amount, subtract=False):
+        self.balance += -int(amount) if subtract else int(amount)
+
+    def increase_nonce(self):
+        pass
+
+    def decrease_nonce(self):
+        pass
+
+
+class TestLivenessChargeCutsTheBook(TestCase):
+    """B-01: a charge never leaves weight behind coin it burned."""
+
+    def _setup(self, block_number=None):
+        from qsc.core import delegation
+        from qsc.core.validator_registry import registry_from_records
+        from qsc.crypto import slhdsa
+
+        per_miss = int(pos.LIVENESS_PENALTY_PER_MISS)
+        reporter = slhdsa.KeyPair.generate('ml_dsa_44')
+        offender = slhdsa.KeyPair.generate('ml_dsa_44')
+        backed = slhdsa.KeyPair.generate('ml_dsa_44')
+        registry = registry_from_records([
+            {'key_id': 'v0', 'algorithm': 'ml_dsa_44', 'public_key': offender.pk.hex()},
+            {'key_id': 'v1', 'algorithm': 'ml_dsa_44', 'public_key': backed.pk.hex()}])
+        book = qsc_pb2.DelegationBook()
+        # Two entries of one miss each; the charge burns one miss, so the cut
+        # takes one whole entry.
+        delegation.add(book, offender.address, backed.address, per_miss)
+        delegation.add(book, offender.address, b'\x07' * 32, per_miss)
+        account = _StakeAccount(staked=2 * per_miss)
+        container = Mock()
+        container.block_number = (int(pos.DELEGATION_TRIM_ACTIVATION_HEIGHT)
+                                  if block_number is None else int(block_number))
+        container.validator_registry = registry
+        container.delegation_book = book
+        container.parent_headerhash = b'\x11' * 32
+        container.liveness_lookup = lambda _address: 1
+        container.paginated_tx_hash = Mock()
+        container.total_supply_delta = 0
+        container.addresses_state = {offender.address: account,
+                                     reporter.address: _StakeAccount()}
+        return reporter, offender, backed, book, container, account, per_miss
+
+    def test_the_cut_takes_entries_in_validator_order(self):
+        from qsc.core import delegation
+
+        book = qsc_pb2.DelegationBook()
+        delegation.add(book, b'\x01' * 32, b'\x03' * 32, 5)
+        delegation.add(book, b'\x01' * 32, b'\x02' * 32, 5)
+        self.assertEqual([(b'\x02' * 32, 3)],
+                         delegation.trim_plan(book, b'\x01' * 32, 7))
+        self.assertEqual([], delegation.trim_plan(book, b'\x01' * 32, 10))
+
+    def test_a_charge_states_the_cut_it_takes(self):
+        reporter, offender, backed, book, container, _account, per_miss = self._setup()
+        first = sorted([backed.address, b'\x07' * 32])[0]
+        tx = PenalizeLivenessTransaction.create(
+            reporter.pk, offender.address, 1, per_miss, 0, 0)
+        self.assertFalse(tx._validate_extended(container))
+
+        tx = PenalizeLivenessTransaction.create(
+            reporter.pk, offender.address, 1, per_miss, 0, 0,
+            reduced_delegations=[(first, per_miss)])
+        self.assertTrue(tx._validate_extended(container))
+
+        tx = PenalizeLivenessTransaction.create(
+            reporter.pk, offender.address, 1, per_miss, 0, 0,
+            reduced_delegations=[(first, per_miss - 1)])
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_before_the_fork_no_cut_is_taken_or_required(self):
+        reporter, offender, _backed, book, container, _account, per_miss = self._setup(
+            block_number=pos.DELEGATION_TRIM_ACTIVATION_HEIGHT - 1)
+        tx = PenalizeLivenessTransaction.create(
+            reporter.pk, offender.address, 1, per_miss, 0, 0)
+        self.assertTrue(tx._validate_extended(container))
+
+    def test_apply_cuts_the_book_and_revert_restores_it(self):
+        from qsc.core import delegation
+
+        reporter, offender, backed, book, container, account, per_miss = self._setup()
+        first = sorted([backed.address, b'\x07' * 32])[0]
+        tx = PenalizeLivenessTransaction.create(
+            reporter.pk, offender.address, 1, per_miss, 0, 0,
+            reduced_delegations=[(first, per_miss)])
+        with patch('qsc.core.txs.PenalizeLivenessTransaction.mark_penalized'):
+            self.assertTrue(tx.apply(Mock(), container))
+        self.assertEqual(per_miss, delegation.delegated_out(book, offender.address))
+        self.assertEqual(per_miss, account.staked_balance)
+
+        with patch('qsc.core.txs.PenalizeLivenessTransaction.mark_penalized'):
+            self.assertTrue(tx.revert(Mock(), container))
+        self.assertEqual(2 * per_miss, delegation.delegated_out(book, offender.address))
+        self.assertEqual(2 * per_miss, account.staked_balance)
+
+
+class TestDelegationBookCannotBeFilled(TestCase):
+    """B-02: a delegation costs real coin, and a slashed key frees its slots."""
+
+    def _validator(self):
+        from qsc.core.validator_registry import registry_from_records
+        from qsc.crypto import slhdsa
+
+        key = slhdsa.KeyPair.generate('ml_dsa_44')
+        registry = registry_from_records([{'key_id': 'v0', 'algorithm': 'ml_dsa_44',
+                                           'public_key': key.pk.hex()}])
+        return key, registry
+
+    def test_a_dust_delegation_is_refused_from_the_fork(self):
+        from qsc.crypto import slhdsa
+        from qsc.core.txs.DelegateTransaction import DelegateTransaction
+
+        validator, registry = self._validator()
+        delegator = slhdsa.KeyPair.generate('ml_dsa_44')
+        account = Mock(balance=10 ** 15)
+        container = Mock(block_number=pos.MIN_DELEGATION_ACTIVATION_HEIGHT - 1)
+        container.validator_registry = registry
+        container.delegation_book = qsc_pb2.DelegationBook()
+
+        dust = DelegateTransaction.create(delegator.pk, validator.address, 1, 0)
+        container.addresses_state = {dust.addr_from: account}
+        self.assertTrue(dust._validate_extended(container))
+
+        container.block_number = pos.MIN_DELEGATION_ACTIVATION_HEIGHT
+        self.assertFalse(dust._validate_extended(container))
+
+        enough = DelegateTransaction.create(delegator.pk, validator.address,
+                                            pos.MIN_DELEGATION, 0)
+        container.addresses_state = {enough.addr_from: account}
+        self.assertTrue(enough._validate_extended(container))
+
+    def test_a_slash_frees_the_slots_aimed_at_the_key(self):
+        from qsc.core import delegation
+        from qsc.core.txs.SlashTransaction import SlashTransaction
+
+        key, registry = self._validator()
+        delegator = b'\x09' * len(key.address)
+        book = qsc_pb2.DelegationBook()
+        delegation.add(book, delegator, key.address, 500)
+        staked = 10 ** 13
+        tx = SlashTransaction.create(key.pk, 'ml_dsa_44', 1000, b'\x11' * 32, b'sig1',
+                                     b'\x22' * 32, b'sig2', staked, 0, 0, 0)
+        account = Mock(staked_balance=staked, unbonding_balance=0, unbonding_height=0)
+        container = Mock(validator_registry=registry, delegation_book=book,
+                         addresses_state={tx.addr_from: account},
+                         paginated_tx_hash=Mock(), total_supply_delta=0,
+                         current_dev_config=Mock(stake_activation_height=0),
+                         block_number=pos.DELEGATION_TRIM_ACTIVATION_HEIGHT)
+
+        # The backing entry must be stated, or the revert cannot restore it.
+        self.assertFalse(tx._validate_extended(container))
+        carried = tx._data.slash.dropped_delegations.add()
+        carried.delegator = delegator
+        carried.validator = key.address
+        carried.amount = 500
+        self.assertTrue(tx._validate_extended(container))
+
+        self.assertTrue(tx.apply(Mock(), container))
+        self.assertEqual(0, delegation.delegated_in(book, key.address))
+        self.assertTrue(tx.revert(Mock(), container))
+        self.assertEqual(500, delegation.delegated_in(book, key.address))
+
+    def test_before_the_fork_a_slash_keeps_the_backing_entries(self):
+        from qsc.core import delegation
+        from qsc.core.txs.SlashTransaction import SlashTransaction
+
+        key, registry = self._validator()
+        delegator = b'\x09' * len(key.address)
+        book = qsc_pb2.DelegationBook()
+        delegation.add(book, delegator, key.address, 500)
+        staked = 10 ** 13
+        tx = SlashTransaction.create(key.pk, 'ml_dsa_44', 1000, b'\x11' * 32, b'sig1',
+                                     b'\x22' * 32, b'sig2', staked, 0, 0, 0)
+        account = Mock(staked_balance=staked, unbonding_balance=0, unbonding_height=0)
+        container = Mock(validator_registry=registry, delegation_book=book,
+                         addresses_state={tx.addr_from: account},
+                         paginated_tx_hash=Mock(), total_supply_delta=0,
+                         current_dev_config=Mock(stake_activation_height=0),
+                         block_number=pos.DELEGATION_TRIM_ACTIVATION_HEIGHT - 1)
+        self.assertTrue(tx._validate_extended(container))
+        self.assertTrue(tx.apply(Mock(), container))
+        self.assertEqual(500, delegation.delegated_in(book, key.address))
+
+
+class _ManagerHarness(object):
+    """Enough of a ChainManager to call the committed-state readers."""
+
+    _committed_account = ChainManager._committed_account
+
+    def __init__(self, tree, roots):
+        import threading
+        self.lock = threading.RLock()
+        self._state_tree = tree
+        self._blocks = {name: SimpleNamespace(blockheader=SimpleNamespace(state_root=root))
+                        for name, root in roots.items()}
+
+    def get_block(self, headerhash):
+        return self._blocks.get(bytes(headerhash))
+
+
+class TestOneProofPerAccount(TestCase):
+    """P-01: the stake read and the pending read share one proof."""
+
+    def test_stake_and_pending_come_from_one_proof(self):
+        from qsc.core import state_commitment as sc
+        from qsc.core.OptimizedAddressState import OptimizedAddressState
+        from qsc.core.state_tree import ContentAddressedStateTree, address_key
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            address = b'\x33' * 64
+            account = OptimizedAddressState.get_default(address)
+            account.pbdata.staked_balance = 5 * pos.MIN_STAKE
+            account.pbdata.pending_reward = 1234
+            state._db.put_raw(address, account.pbdata.SerializeToString())
+
+            tree = ContentAddressedStateTree(state._db)
+            tree.update(address_key(address), sc.account_value_db(state._db, address, account))
+            root = tree.root
+
+            manager = _ManagerHarness(tree, {b'part': root})
+            calls = []
+            original = tree.prove_at
+
+            def counted(state_root, key):
+                calls.append(bytes(key))
+                return original(state_root, key)
+
+            tree.prove_at = counted
+            self.assertEqual(5 * pos.MIN_STAKE,
+                             ChainManager.get_staked_balance_at_hash(manager, b'part', address))
+            self.assertEqual(1234,
+                             ChainManager.get_pending_reward_at_hash(manager, b'part', address))
+            # The second read is a cache hit: one proof for the pair, however
+            # many times a block asks.
+            self.assertEqual(1, len(calls))
+            ChainManager.get_staked_balance_at_hash(manager, b'part', address)
+            self.assertEqual(1, len(calls))
+
+    def test_a_commit_keeps_the_node_cache_inside_its_bound(self):
+        from qsc.core.state_tree import ContentAddressedStateTree
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            tree = ContentAddressedStateTree(state._db, root=None)
+            tree.CACHE_LIMIT = 32
+            tree.begin()
+            for index in range(40):
+                tree.update(bytes([index]) * 32, b'value')
+            self.assertLessEqual(len(tree._nodes), 32)
+            self.assertLessEqual(len(tree._leaves), 32)
+
+
+class TestJustificationWork(TestCase):
+    """P-02: a vote scores its own set, and old sets are dropped."""
+
+    def _validators(self):
+        return {'a': pos.Validator('a', b'\x01' * 32, 100),
+                'b': pos.Validator('b', b'\x02' * 32, 300),
+                'c': pos.Validator('c', b'\x03' * 32, 200)}
+
+    def _vote(self, state, validator, height):
+        state.add_attestation(validator, height, bytes([height]) * 32,
+                              b'sig', b'pk', 'ml_dsa_44', b'chain', skip_verify=True)
+
+    def test_a_late_vote_still_justifies(self):
+        validators = self._validators()
+        state = pos.PoSState()
+        self._vote(state, validators['a'], 5)
+        state.attempt_justify(validators)
+        self.assertNotIn(5, state.justified_heights)
+
+        self._vote(state, validators['b'], 5)
+        state.attempt_justify(validators)
+        self.assertIn(5, state.justified_heights)
+
+    def test_a_smaller_total_rechecks_older_sets(self):
+        validators = self._validators()
+        state = pos.PoSState()
+        self._vote(state, validators['b'], 7)
+        state.attempt_justify(validators)
+        self.assertNotIn(7, state.justified_heights)
+        # The total fell, so the same set now clears two thirds without a new
+        # vote. A pass that only looked at changed sets would miss it.
+        state.attempt_justify({'b': validators['b']})
+        self.assertIn(7, state.justified_heights)
+
+    def test_sets_below_finality_are_dropped_and_the_map_is_bounded(self):
+        validators = self._validators()
+        state = pos.PoSState()
+        for height in range(3, 9):
+            for validator in validators.values():
+                self._vote(state, validator, height)
+        state.attempt_justify(validators)
+        self.assertEqual(8, state.justified[0])
+        self.assertEqual(7, state.finalized[0])
+        self.assertTrue(all(height >= 7 for height, _ in state.attestations))
+
+        state.MAX_ATTESTATIONS = 1
+        for validator in validators.values():
+            self._vote(state, validator, 20)
+        for validator in validators.values():
+            self._vote(state, validator, 21)
+        state.attempt_justify(validators)
+        self.assertLessEqual(len(state.attestations), 1)
+
+
+class TestRecordTableIsBuiltOnce(TestCase):
+    """P-03: a record no longer rebuilds its counter table on load."""
+
+    def test_the_counter_table_works_and_is_shared(self):
+        from qsc.core import OptimizedAddressState as module
+
+        address = b'\x44' * 64
+        first = module.OptimizedAddressState.get_default(address)
+        second = module.OptimizedAddressState.get_default(address)
+        self.assertEqual(0, first.get_counter_by_name(b'p_tx_hash'))
+        first.update_counter_by_name(b'p_tokens', 2)
+        self.assertEqual(2, first.get_counter_by_name(b'p_tokens'))
+        self.assertEqual(0, second.get_counter_by_name(b'p_tokens'))
+        # The table is module level, not a namedtuple class compiled per record.
+        self.assertFalse(hasattr(module, 'namedtuple'))
+
+
+class TestOverlayIndex(TestCase):
+    """P-04: one index per block, and the same value as the full scan."""
+
+    def test_the_index_gives_the_same_value_as_the_full_scan(self):
+        from qsc.core import state_commitment as sc
+        from qsc.core.Indexer import Indexer
+        from qsc.core.OptimizedAddressState import OptimizedAddressState
+        from qsc.core.PaginatedBitfield import PaginatedBitfield
+        from qsc.core.PaginatedData import PaginatedData
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            first = b'\x55' * 64
+            second = b'\x66' * 64
+            accounts = {}
+            for address in (first, second):
+                account = OptimizedAddressState.get_default(address)
+                accounts[address] = account
+
+            def paginated_data(name):
+                return PaginatedData(name, True, state._db)
+
+            paginated = paginated_data(b'p_tx_hash')
+            other = paginated_data(b'p_tokens')
+            paginated.key_value[paginated.generate_key(first, 0)] = [b'first-tx']
+            other.key_value[other.generate_key(second, 0)] = [b'second-tx']
+            tokens = Indexer(b'token', state._db)
+            tokens.data[(first, b'token-a')] = qsc_pb2.TokenBalance(balance=1)
+            tokens.data[(second, b'token-b')] = qsc_pb2.TokenBalance(balance=2)
+
+            container = SimpleNamespace(
+                paginated_tx_hash=paginated,
+                paginated_tokens_hash=other,
+                paginated_slaves_hash=paginated_data(b'p_slaves'),
+                paginated_lattice_pk=paginated_data(b'p_lattice_pk'),
+                paginated_multisig_address=paginated_data(b'p_multisig_address'),
+                paginated_multi_sig_spend=paginated_data(b'p_multi_sig_spend'),
+                paginated_inbox_message=paginated_data(b'p_inbox_message'),
+                paginated_bitfield=PaginatedBitfield(True, state._db),
+                tokens=tokens,
+                slaves=Indexer(b'slave', state._db),
+                lattice_pk=Indexer(b'lattice_pk', state._db),
+            )
+            index = sc.build_overlay_index(container)
+            for address, account in accounts.items():
+                scanned = sc.account_value_overlay(state._db, address, account, container)
+                indexed = sc.account_value_overlay(state._db, address, account, container,
+                                                   overlay_index=index)
+                self.assertEqual(scanned, indexed)
+            first_value = sc.account_value_overlay(state._db, first, accounts[first],
+                                                   container, overlay_index=index)
+            second_value = sc.account_value_overlay(state._db, second, accounts[second],
+                                                    container, overlay_index=index)
+            self.assertIn(b'token-a', first_value)
+            self.assertNotIn(b'token-b', first_value)
+            self.assertIn(b'token-b', second_value)
+            self.assertNotIn(b'token-a', second_value)
+
+
+class TestBlockRemovalSinglePass(TestCase):
+    """P-05: a block empties its own transactions in one pass."""
+
+    def test_only_the_block_transactions_leave_the_pool(self):
+        from qsc.core.TransactionPool import TransactionPool
+
+        pool = TransactionPool(None)
+        keep = Mock(txhash=b'keep', fee=10, size=10, PM=1, addr_from=b'\x01' * 32, nonce=1)
+        gone = [Mock(txhash=b'gone-%d' % index, fee=10, size=10,
+                     addr_from=b'\x02' * 32, nonce=index) for index in range(5)]
+        for tx in [keep] + gone:
+            self.assertTrue(pool.add_tx_to_pool(tx, 1, 0))
+
+        block = Mock(transactions=[Mock(), *gone])
+        with patch('qsc.core.TransactionPool.Transaction.from_pbdata', new=lambda item: item), \
+                patch('qsc.core.TransactionPool.TransactionPool.get_tx_index_from_pool',
+                      side_effect=AssertionError('removal must not search per transaction')):
+            pool.remove_tx_in_block_from_pool(block)
+
+        self.assertEqual([b'keep'], [entry[1].transaction.txhash
+                                     for entry in pool.transactions])
+        self.assertEqual(10, pool._transaction_pool_size_in_bytes)
+        self.assertNotIn(b'gone-0', pool.transaction_pool_hash)
+
+
+class TestOptionalReads(TestCase):
+    """P-06: an absent key is normal flow, not an exception."""
+
+    def test_a_missing_key_returns_none(self):
+        with set_qrl_dir('no_data'):
+            state = State()
+            self.assertIsNone(state._db.get_optional(b'no-such-key'))
+            state._db.put_raw(b'present', b'value')
+            self.assertEqual(b'value', state._db.get_optional(b'present'))
+
+    def test_a_tree_read_of_an_absent_node_does_not_raise(self):
+        from qsc.core.state_tree import ContentAddressedStateTree, address_key
+
+        with set_qrl_dir('no_data'):
+            state = State()
+            tree = ContentAddressedStateTree(state._db)
+            proof = tree.prove(address_key(b'\x77' * 64))
+            self.assertIsNone(proof['value'])

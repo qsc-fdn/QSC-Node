@@ -292,13 +292,25 @@ class SlashTransaction(Transaction):
             return False
         # The delegations the burn will drop must be stated, so a revert can put
         # them back without relying on container memory a revert does not have.
-        expected = b''.join(bytes(entry.delegator) + bytes(entry.validator) +
-                            int(entry.amount).to_bytes(8, 'big')
-                            for entry in delegation.delegators_of_records(
-                                state_container.delegation_book, self.addr_from))
-        carried = b''.join(bytes(entry.delegator) + bytes(entry.validator) +
-                           int(entry.amount).to_bytes(8, 'big')
-                           for entry in self._data.slash.dropped_delegations)
+        dropped = [(bytes(entry.delegator), bytes(entry.validator), int(entry.amount))
+                   for entry in delegation.delegators_of_records(
+                       state_container.delegation_book, self.addr_from)]
+        if int(state_container.block_number) >= int(pos.DELEGATION_TRIM_ACTIVATION_HEIGHT):
+            # The keys that backed this validator lose their attribution as
+            # well: a slashed key never proposes again, so an entry aimed at it
+            # would hold a book slot for weight the chain cannot use. The coin
+            # stays staked on the delegator's own account.
+            dropped.extend((bytes(delegator), bytes(self.addr_from), int(amount))
+                           for delegator, amount in delegation.delegators_of(
+                               state_container.delegation_book, self.addr_from))
+        dropped.sort()
+        expected = b''.join(delegator + validator + amount.to_bytes(8, 'big')
+                            for delegator, validator, amount in dropped)
+        carried_entries = sorted((bytes(entry.delegator), bytes(entry.validator),
+                                  int(entry.amount))
+                                 for entry in self._data.slash.dropped_delegations)
+        carried = b''.join(delegator + validator + amount.to_bytes(8, 'big')
+                           for delegator, validator, amount in carried_entries)
         if carried != expected:
             logger.warning('[SlashTransaction] carried delegations do not match the book')
             return False
@@ -320,6 +332,8 @@ class SlashTransaction(Transaction):
         # longer pay for. The transaction carries what it drops, so the revert
         # restores it from the transaction rather than from container memory.
         delegation.drop_delegator(state_container.delegation_book, self.addr_from)
+        if int(state_container.block_number) >= int(pos.DELEGATION_TRIM_ACTIVATION_HEIGHT):
+            delegation.drop_validator(state_container.delegation_book, self.addr_from)
         reporter = self.reporter
         reward = pos.slash_reporter_reward(burned, state_container.block_number) if reporter else 0
         if reporter and reward:

@@ -96,7 +96,8 @@ class TestDelegationRevert(TestCase):
                              unbonding_height=0)
         container = Mock(validator_registry=registry, delegation_book=book,
                          addresses_state={tx.addr_from: address_state},
-                         paginated_tx_hash=Mock(), total_supply_delta=0)
+                         paginated_tx_hash=Mock(), total_supply_delta=0,
+                         block_number=pos.DELEGATION_TRIM_ACTIVATION_HEIGHT - 1)
 
         self.assertTrue(tx.apply(Mock(), container))
         self.assertEqual(0, amount_of(book, key.address, b'\x02' * 32))
@@ -214,7 +215,8 @@ class TestDelegationTransactions(TestCase):
         tx, container, _ = self._delegate(self._key(), self._key(),
                                           block_number=pos.DELEGATION_ACTIVATION_HEIGHT - 1)
         self.assertFalse(tx._validate_extended(container))
-        tx, container, _ = self._delegate(self._key(), self._key())
+        tx, container, _ = self._delegate(self._key(), self._key(),
+                                          amount=pos.MIN_DELEGATION)
         self.assertTrue(tx._validate_extended(container))
 
     def test_delegate_requires_a_registered_and_active_validator(self):

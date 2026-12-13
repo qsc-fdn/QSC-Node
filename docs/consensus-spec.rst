@@ -170,11 +170,14 @@ Constant                                  First height
 ``REGISTRATION_BOND``                     0 (rule, not a height)
 ``CERTIFICATE_ACTIVATION_HEIGHT``         2
 ``EVICTION_ACTIVATION_HEIGHT``            1,200
-``SIGNATURE_BUDGET_ACTIVATION_HEIGHT``    1,200
-``SLASH_REPORTER_ACTIVATION_HEIGHT``      1,200
-``DELEGATED_WEIGHT_ACTIVATION_HEIGHT``    1,200
-``ATTESTER_REWARD_ACTIVATION_HEIGHT``     1,200
-``LIVENESS_REPORTER_ACTIVATION_HEIGHT``   1,200
+``AUDIT_FIX_ACTIVATION_HEIGHT``           1,460
+``MIN_DELEGATION_ACTIVATION_HEIGHT``      1,460
+``DELEGATION_TRIM_ACTIVATION_HEIGHT``     1,460
+``SIGNATURE_BUDGET_ACTIVATION_HEIGHT``    1,460
+``SLASH_REPORTER_ACTIVATION_HEIGHT``      1,460
+``DELEGATED_WEIGHT_ACTIVATION_HEIGHT``    1,460
+``ATTESTER_REWARD_ACTIVATION_HEIGHT``     1,460
+``LIVENESS_REPORTER_ACTIVATION_HEIGHT``   1,460
 ``chain_id_activation_height``            configuration, committed in the
                                           upgrade schedule
 ========================================  =========================================

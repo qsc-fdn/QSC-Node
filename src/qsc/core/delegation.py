@@ -185,6 +185,63 @@ def drop_delegator(pbdata: qsc_pb2.DelegationBook, delegator: bytes) -> int:
     return removed
 
 
+def drop_validator(pbdata: qsc_pb2.DelegationBook, validator: bytes) -> list:
+    """Remove every entry that points at ``validator``.
+
+    Returns ``[(delegator, amount), ...]`` sorted by delegator, so the caller
+    can carry the entries for a revert. Used when the key is slashed: a slashed
+    key never proposes again, so keeping its backing would hold book slots for
+    weight the chain cannot use. The coin stays staked on the delegator's own
+    account, which is free to delegate again.
+    """
+    validator = bytes(validator)
+    dropped = [(bytes(entry.delegator), int(entry.amount))
+               for entry in pbdata.entries
+               if bytes(entry.validator) == validator and int(entry.amount) > 0]
+    if not dropped:
+        return dropped
+    keep = [entry for entry in pbdata.entries if bytes(entry.validator) != validator]
+    del pbdata.entries[:]
+    pbdata.entries.extend(keep)
+    dropped.sort(key=lambda pair: pair[0])
+    return dropped
+
+
+def trim_plan(pbdata: qsc_pb2.DelegationBook, delegator: bytes,
+              keep: int) -> list:
+    """The cut a delegator's book would take to fit inside ``keep`` units.
+
+    Returns ``[(validator, amount), ...]`` in the order the cut takes them:
+    entries sorted by validator, so every node removes the same amount from the
+    same entry. Empty when the delegator already holds ``keep`` or less.
+    """
+    delegator = bytes(delegator)
+    shortfall = delegated_out(pbdata, delegator) - max(0, int(keep))
+    plan = []
+    if shortfall <= 0:
+        return plan
+    pairs = [(bytes(entry.validator), int(entry.amount))
+             for entry in pbdata.entries
+             if bytes(entry.delegator) == delegator and int(entry.amount) > 0]
+    pairs.sort(key=lambda pair: pair[0])
+    for validator, amount in pairs:
+        if shortfall <= 0:
+            break
+        take = min(amount, shortfall)
+        plan.append((validator, take))
+        shortfall -= take
+    return plan
+
+
+def trim_out(pbdata: qsc_pb2.DelegationBook, delegator: bytes,
+             keep: int) -> list:
+    """Apply ``trim_plan`` to the book and return the entries it removed."""
+    plan = trim_plan(pbdata, delegator, keep)
+    for validator, amount in plan:
+        subtract(pbdata, delegator, validator, amount)
+    return plan
+
+
 def subtract(pbdata: qsc_pb2.DelegationBook, delegator: bytes, validator: bytes,
              amount: int) -> bool:
     """Remove ``amount`` from a delegation, dropping the entry when it hits zero."""

@@ -317,7 +317,11 @@ class TestPruning(TestCase):
 
 
 class TestPersistentTreeCacheRelease(TestCase):
-    def test_commit_clears_node_and_leaf_caches(self):
+    def test_commit_keeps_nodes_and_rollback_drops_block_writes(self):
+        # Nodes are keyed by their hash, so a committed node stays correct for
+        # every later block. Keeping them is what stops each stake read from
+        # paying a database lookup per tree level (P-01). A rejected block must
+        # still leave nothing behind: its nodes are not in the database.
         with set_qrl_dir('no_data'):
             from qsc.core.State import State
             state = State()
@@ -326,8 +330,15 @@ class TestPersistentTreeCacheRelease(TestCase):
             tree.update(b'\x11' * 32, b'value')
             self.assertTrue(tree._nodes or tree._leaves)
             tree.commit()
-            self.assertFalse(tree._nodes)
-            self.assertFalse(tree._leaves)
+            self.assertTrue(tree._nodes)
+            self.assertTrue(tree._leaves)
+
+            cached = len(tree._nodes)
+            tree.begin()
+            tree.update(b'\x22' * 32, b'other')
+            self.assertGreater(len(tree._nodes), cached)
+            tree.rollback()
+            self.assertEqual(cached, len(tree._nodes))
 
 
 class TestTimelockLeaves(TestCase):

@@ -183,10 +183,11 @@ class PersistentStateTree:
         cache_key = (level, prefix)
         if cache_key in self._nodes:
             return self._nodes[cache_key]
-        try:
-            value = self._db.get_raw(node_key(level, prefix))
-        except KeyError:
+        value = self._db.get_optional(node_key(level, prefix))
+        if value is None:
             value = EMPTY[DEPTH - level]
+        else:
+            value = bytes(value)
         self._nodes[cache_key] = value
         return value
 
@@ -203,10 +204,9 @@ class PersistentStateTree:
         key = bytes(key)
         if key in self._values:
             return self._values[key]
-        try:
-            value = self._db.get_raw(value_key(key))
-        except KeyError:
-            value = None
+        value = self._db.get_optional(value_key(key))
+        if value is not None:
+            value = bytes(value)
         self._values[key] = value
         return value
 
@@ -272,6 +272,12 @@ class ContentAddressedStateTree:
     in-memory root/caches back.
     """
 
+    # Node cache bound. A cached node is immutable (its key is its hash), so it
+    # stays valid across blocks; only the entries written by a rejected block
+    # are dropped. Without this the cache was emptied on every block boundary
+    # and each stake read paid one database lookup per tree level (P-01).
+    CACHE_LIMIT = 65536
+
     def __init__(self, db, batch=None, root: bytes = None):
         self._db = db
         self._batch = batch
@@ -279,21 +285,31 @@ class ContentAddressedStateTree:
         self._start_root = self._root
         self._nodes = {}
         self._leaves = {}
+        self._pending_writes = []
 
     def set_batch(self, batch):
         self._batch = batch
 
     def begin(self):
         self._start_root = self._root
+        self._pending_writes = []
 
     def commit(self):
-        self._nodes.clear()
-        self._leaves.clear()
+        # Keep the cache: the nodes are now in the batch that the caller writes.
+        self._pending_writes = []
 
     def rollback(self):
         self._root = self._start_root
-        self._nodes.clear()
-        self._leaves.clear()
+        for kind, key in reversed(self._pending_writes):
+            cache = self._nodes if kind == 'node' else self._leaves
+            cache.pop(key, None)
+        self._pending_writes = []
+
+    def _trim_cache(self):
+        while len(self._nodes) > self.CACHE_LIMIT:
+            self._nodes.pop(next(iter(self._nodes)), None)
+        while len(self._leaves) > self.CACHE_LIMIT:
+            self._leaves.pop(next(iter(self._leaves)), None)
 
     @property
     def root(self) -> bytes:
@@ -319,29 +335,34 @@ class ContentAddressedStateTree:
             raise ValueError('Invalid SMT node')
         children = (bytes(data[:32]), bytes(data[32:]))
         self._nodes[node_hash] = children
+        self._trim_cache()
         return children
 
     def _read_leaf(self, leaf: bytes):
         if leaf in self._leaves:
             return self._leaves[leaf]
-        try:
-            value = bytes(self._db.get_raw(LEAF_TABLE + leaf))
-        except KeyError:
-            value = None
+        value = self._db.get_optional(LEAF_TABLE + leaf)
+        if value is not None:
+            value = bytes(value)
         self._leaves[leaf] = value
+        self._trim_cache()
         return value
 
     def _write_node(self, node_hash: bytes, left: bytes, right: bytes):
         if node_hash in self._nodes:
             return
         self._nodes[node_hash] = (left, right)
+        self._pending_writes.append(('node', node_hash))
         self._db.put_raw(NODE_TABLE + node_hash, left + right, self._batch)
+        self._trim_cache()
 
     def _write_leaf(self, leaf: bytes, value: bytes):
         if value is None or leaf in self._leaves:
             return
         self._leaves[leaf] = value
+        self._pending_writes.append(('leaf', leaf))
         self._db.put_raw(LEAF_TABLE + leaf, value, self._batch)
+        self._trim_cache()
 
     def update(self, key: bytes, value: bytes = None):
         if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
@@ -447,4 +468,5 @@ class ContentAddressedStateTree:
         deleted += len(stale_leaves)
         self._nodes.clear()
         self._leaves.clear()
+        self._pending_writes = []
         return deleted

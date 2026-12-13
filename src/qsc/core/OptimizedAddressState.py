@@ -3,12 +3,25 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
 from qsc.crypto.qrllib_compat import bin2hstr
-from collections import namedtuple
 
 from qsc.crypto.misc import address_is_well_formed
 from qsc.core import config
 from qsc.core.State import State
 from qsc.generated import qsc_pb2
+
+# Counter name -> (getter, updater) method names. Built once at module level:
+# creating the table per instance rebuilt a namedtuple class on every account
+# load, which was most of the cost of reading a record (P-03).
+_COUNTER_METHODS = {
+    b"p_tx_hash": ("transaction_hash_count", "update_transaction_hash_count"),
+    # b"bitfield": ("ots_bitfield_used_page", "update_ots_bitfield_used_page"),
+    b"p_tokens": ("tokens_count", "update_tokens_count"),
+    b"p_slaves": ("slaves_count", "update_slaves_count"),
+    b"p_lattice_pk": ("lattice_pk_count", "update_lattice_pk_count"),
+    b"p_multisig_address": ("multi_sig_address_count", "update_multi_sig_address_count"),
+    b"p_multi_sig_spend": ("multi_sig_spend_count", "update_multi_sig_spend_count"),
+    b"p_inbox_message": ("inbox_message_count", "update_inbox_message_count"),
+}
 
 
 class OptimizedAddressState(object):
@@ -16,27 +29,6 @@ class OptimizedAddressState(object):
         self._data = protobuf_block
         if protobuf_block is None:
             self._data = qsc_pb2.OptimizedAddressState()
-
-        counter_mapping = namedtuple("counter_mapping", ["get", "update"])
-
-        self._counter_by_name = {
-            b"p_tx_hash": counter_mapping(self.transaction_hash_count,
-                                          self.update_transaction_hash_count),
-            # b"bitfield": counter_mapping(self.ots_bitfield_used_page,
-            #                              self.update_ots_bitfield_used_page),
-            b"p_tokens": counter_mapping(self.tokens_count,
-                                         self.update_tokens_count),
-            b"p_slaves": counter_mapping(self.slaves_count,
-                                         self.update_slaves_count),
-            b"p_lattice_pk": counter_mapping(self.lattice_pk_count,
-                                             self.update_lattice_pk_count),
-            b"p_multisig_address": counter_mapping(self.multi_sig_address_count,
-                                                   self.update_multi_sig_address_count),
-            b"p_multi_sig_spend": counter_mapping(self.multi_sig_spend_count,
-                                                  self.update_multi_sig_spend_count),
-            b"p_inbox_message": counter_mapping(self.inbox_message_count,
-                                                self.update_inbox_message_count),
-        }
 
     @staticmethod
     def bin_to_qaddress(binAddress):
@@ -166,10 +158,12 @@ class OptimizedAddressState(object):
         return self._data.inbox_message_count
 
     def get_counter_by_name(self, name: bytes):
-        return self._counter_by_name[name].get()
+        getter_name, _ = _COUNTER_METHODS[name]
+        return getattr(self, getter_name)()
 
     def update_counter_by_name(self, name, value=1, subtract=False):
-        self._counter_by_name[name].update(value, subtract)
+        _, updater_name = _COUNTER_METHODS[name]
+        return getattr(self, updater_name)(value, subtract)
 
     def update_balance(self, state_container, value, subtract=False):
         if subtract:

@@ -78,6 +78,17 @@ class DB:
             raise KeyError
         return value
 
+    def get_optional(self, key):
+        """Value for ``key``, or ``None`` when the key is absent.
+
+        ``get_raw`` raises ``KeyError`` for a missing key. Callers that treat
+        absence as normal flow use this instead, so an expected miss does not
+        cost an exception (P-06).
+        """
+        if isinstance(key, str):
+            key = bytes(key, 'utf-8')
+        return self.db.get(key)
+
     def get_batch(self):
         return self.db.write_batch()
 
