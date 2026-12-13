@@ -9,10 +9,10 @@ state-DB entries at a block's state root. Import verifies every value against
 its raw entries and the aggregate Merkle root before writing the state. Snapshots
 are currently taken at a node's tip; chain/header bootstrap is the next phase.
 """
+import json
 import os
 from typing import Optional
 
-import orjson
 import zstandard as zstd
 
 from qsc.core.misc.fileutils import atomic_write
@@ -34,14 +34,14 @@ ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
 
 
 def encode_snapshot(snapshot: dict, compress: bool = True) -> bytes:
-    payload = orjson.dumps(snapshot, option=orjson.OPT_SORT_KEYS)
+    payload = json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode('utf-8')
     return zstd.ZstdCompressor().compress(payload) if compress else payload
 
 
 def decode_snapshot(data: bytes) -> dict:
     if data.startswith(ZSTD_MAGIC):
         data = zstd.ZstdDecompressor().decompress(data)
-    return orjson.loads(data)
+    return json.loads(data)
 
 
 def write_snapshot_file(path: str, snapshot: dict) -> None:
