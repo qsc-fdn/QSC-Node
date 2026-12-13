@@ -1386,37 +1386,6 @@
       "version": "1.45.2"
     },
     {
-      "bom-ref": "orjson==3.13.0",
-      "description": "Fast, correct Python JSON library supporting dataclasses, datetimes, and numpy",
-      "externalReferences": [
-        {
-          "comment": "from packaging metadata Project-URL: documentation",
-          "type": "documentation",
-          "url": "https://github.com/ijl/orjson"
-        },
-        {
-          "comment": "from packaging metadata Project-URL: source",
-          "type": "other",
-          "url": "https://github.com/ijl/orjson"
-        },
-        {
-          "comment": "from packaging metadata Project-URL: changelog",
-          "type": "release-notes",
-          "url": "https://github.com/ijl/orjson/blob/master/CHANGELOG.md"
-        }
-      ],
-      "licenses": [
-        {
-          "acknowledgement": "declared",
-          "expression": "MPL-2.0 AND (Apache-2.0 OR MIT)"
-        }
-      ],
-      "name": "orjson",
-      "purl": "pkg:pypi/orjson@3.13.0",
-      "type": "library",
-      "version": "3.13.0"
-    },
-    {
       "bom-ref": "packaging==26.3",
       "description": "Core utilities for Python packages",
       "externalReferences": [
@@ -2943,9 +2912,6 @@
         "typing_extensions==4.16.0"
       ],
       "ref": "opentelemetry-api==1.45.2"
-    },
-    {
-      "ref": "orjson==3.13.0"
     },
     {
       "ref": "packaging==26.3"
