@@ -205,6 +205,7 @@ class TestSlashedKeyTombstone(TestCase):
         container.addresses_state = {tx.addr_from: address_state}
         container.paginated_tx_hash = Mock()
         container.total_supply_delta = 0
+        container.block_number = pos.DELEGATION_TRIM_ACTIVATION_HEIGHT - 1
         self.assertTrue(tx.apply(Mock(), container))
         self.assertTrue(chain_registry.entries[0].slashed)
 

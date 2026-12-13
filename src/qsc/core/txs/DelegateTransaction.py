@@ -75,6 +75,13 @@ class DelegateTransaction(Transaction):
         if state_container.block_number < pos.DELEGATION_ACTIVATION_HEIGHT:
             logger.warning('[DelegateTransaction] delegation not activated')
             return False
+        if (int(state_container.block_number) >= int(pos.MIN_DELEGATION_ACTIVATION_HEIGHT)
+                and self.amount < int(pos.MIN_DELEGATION)):
+            # The book holds 1,024 entries for the whole chain, and each entry
+            # can become a coinbase recipient. A floor makes a book full of
+            # dust cost real coin instead of one unit per slot.
+            logger.warning('[DelegateTransaction] amount is below the minimum delegation')
+            return False
         if self.validator == bytes(self.addr_from):
             # Delegating to yourself is just staking, and counting it twice
             # would inflate the validator's weight for free.

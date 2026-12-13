@@ -3,7 +3,7 @@
 Security audit report
 =====================
 
-Draft. 12 December 2026. Updated after remediation.
+Draft. 13 December 2026. Updated after remediation.
 
 **Scope:** ``d465c94`` plus the hardening changes in the working tree, and the
 remediation work that followed the first draft.
@@ -19,14 +19,30 @@ findings are fixed and one low finding is open. The fixes are covered by
 regression tests.
 
 A second pass over the protocol rules found six more findings: one high, three
-medium and two low (R-01 to R-06 below). All six are fixed and covered by
-regression tests. The high one, delegated stake counted twice, decided
-consensus weight, so it came first. The fixes share the eviction fork height
-(``pos.EVICTION_ACTIVATION_HEIGHT`` = 1200): every node applies them from the
-same block.
+medium and two low (R-01 to R-06 below). All six are fixed from the same fork
+height and covered by regression tests.
 
-**Note:** the fixes below were uncommitted changes in the working tree when this
-page was written. A release must not claim them until they carry a commit.
+A third pass reviewed BDPoS (Bonded Draw Proof-of-Stake), the consensus model
+itself: the bond, the delegated weight, the reward split and the draw. It found
+two medium and one low finding (B-01 to B-03 below). All three are fixed from the
+same fork height and covered by regression tests.
+
+A fourth pass looked at speed and memory, not at attacks. It found one high and
+two medium performance findings, and three low ones (P-01 to P-06 below). All six
+are fixed. P-01 made the cost of one block grow with the size of the validator
+set, and P-02 grew without a bound. The fixes change no rule and no state root,
+so they need no fork height.
+
+**Note:** the fixes are not yet in a commit. Commit ``c63504c`` carries the
+code for R-01 to R-06, but it starts them at 1,200 and its message still says
+1,200. The working tree moves that height to 1,460 (``pos.py``,
+``ChainManager.py``, ``test_AuditFixes.py``) and adds the third-pass and
+fourth-pass fixes. The commit on its own would change the state root of blocks
+above 1,200 that are already committed, because the chain has passed that
+height. The fourth-pass fixes are the exception: they are pure performance
+work, so they change no state root and can go live at once. Commit the working
+tree before a release, and do not call the R and B fixes live until the chain
+passes 1,460.
 
 
 Summary
@@ -188,22 +204,22 @@ ceiling is the whole node's latency, not one thread's.
 move validation to a separate process if the margin is thin.
 
 
-Second review - fixed findings
-------------------------------
+Second review - R findings
+--------------------------
 
 This pass read the staking, delegation, proposer, attester, certificate and
-fork-choice rules. It found the following.
+fork-choice rules. It found the following. All six are fixed.
 
-========  ==========  ========  ====================================================
+========  ==========  ========  ============================================================
 ID        Severity    Status    Finding
-========  ==========  ========  ====================================================
+========  ==========  ========  ============================================================
 R-01      High        Fixed     Delegated stake is counted twice in consensus weight
 R-02      Medium      Fixed     Fork choice reads local votes, not committed data
 R-03      Medium      Fixed     The epoch seed and attester draw fall back to the main chain
 R-04      Medium      Fixed     The free attester tier pays into the bonded set
 R-05      Low         Fixed     Liveness penalties pay no reporter
 R-06      Low         Fixed     The signature budget counts envelopes, not signatures
-========  ==========  ========  ====================================================
+========  ==========  ========  ============================================================
 
 R-01 - Delegated stake is counted twice
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -221,15 +237,12 @@ and delegates one to the other has twice the weight its capital pays for, in the
 proposer draw and in the finality threshold. The maximum inflation is a factor
 of two.
 
-**Fix:** ``pos.delegated_weight`` (``pos.py:398``) counts each coin once: it
-takes the own stake, removes the principal the account delegated out, then adds
-what was delegated to it. All three weight paths use it: the proposer set
-(``validator_registry.to_validators``), the certificate quorum
-(``ChainManager._certificate_signers``) and the finality threshold
-(``finality._stake_weights``). The own-bond filter uses the corrected own
-stake, so a delegator cannot enter the set on coin it gave away. Below
-``pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT`` the old weight is kept, so an older
-block keeps its proposer and its coinbase.
+**Fix:** a validator's weight is now its own stake minus what it delegated out,
+plus what was delegated to it (``pos.delegated_weight``, ``pos.py:417``). The
+``MIN_STAKE`` test also uses that corrected stake, so delegated coin cannot make
+a thin account a validator (``validator_registry.py:310-328``). The rule starts
+at ``pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT``, so a block below it keeps the old
+weight and the same state root.
 
 R-02 - Fork choice reads local votes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -242,12 +255,11 @@ are not committed in a block.
 heads and keep building on them. The chain converges only after a certificate
 is committed, so a reorg or a short split is possible in the meantime.
 
-**Fix:** ``ChainManager._committed_votes`` reads the signer list from the
-certificate each block commits, and ``pos.ghost_head`` scores the branches with
-those votes (``ChainManager.py:1222``). A block's certificate attests its
-parent, so a vote is committed data. From ``pos.EVICTION_ACTIVATION_HEIGHT``
-two nodes with different local votes derive the same head from the same chain.
-Below it the old local-vote rule stays, so an older block is judged as it was.
+**Fix:** ``_pos_branch_should_win`` now scores the branches from the votes
+committed in the blocks (``ChainManager.py:1280``,
+``ChainManager.py:1222``), not from votes that arrived over P2P. It also reads
+the validator set from the common ancestor, not from the tip. Below the fork
+height the old local-vote rule stays, so an old block keeps its result.
 
 R-03 - The epoch seed and attester draw fall back to the main chain
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -263,12 +275,12 @@ block at the anchor.
 judged against the main chain's seed. Two nodes can then disagree about which
 validator may propose, and about which attesters are drawn.
 
-**Fix:** the walk limit is now ``EPOCH_LENGTH + EPOCH_SEED_DELAY``, which covers
-the full gap (``pos.py:725``), and a branch that cannot reach its anchor gets no
-seed instead of the canonical one. ``_attester_draw_state_hash`` follows the
-parent hash to the anchor rather than reading the canonical block
-(``ChainManager.py:842``). Below the fork height the old limit and the canonical
-fallback stay, so older blocks keep their proposer and attester draw.
+**Fix:** ``epoch_seed_for`` walks the full ``EPOCH_LENGTH +
+EPOCH_SEED_DELAY`` distance (``pos.py:707``). When a parent hash is given and
+the branch cannot reach the anchor, it returns an empty seed instead of the
+canonical block's seed, so the branch is not judged by the main chain.
+``ChainManager._attester_draw_state_hash`` reads the anchor along that branch
+the same way (``ChainManager.py:842``).
 
 R-04 - The free attester tier pays into the bonded set
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -285,13 +297,13 @@ accumulates in the pending pool and is staked in full once it reaches
 the reward turns into a bonded slot by itself. The bond is then no longer proof
 of capital. The one-key-per-IP rule and the tier cap are the only limits.
 
-**Fix:** entry now needs ``pos.ATTESTER_MIN_STAKE`` (5% of the bond) of the
-key's own stake, checked at registration, and a key below it is not drawn
-(``RegisterValidatorTransaction.py:193``, ``ChainManager.eligible_attesters``).
-From the fork height an attester share is paid to the spendable balance, not
-auto-staked, so a reward alone never makes a key a proposer
-(``pos.attester_only_distribution``). The tier cap, the one-IP rule and the
-eviction rule still limit the tier.
+**Fix:** an attester now needs ``pos.ATTESTER_MIN_STAKE`` (50 QSC, 5% of the
+bond) to register and to be drawn (``pos.py:410``, ``validator_registry.py``,
+``ChainManager.py:792``). From ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` an
+attester share goes to the spendable balance and does not auto-stake
+(``pos.attester_only_distribution``, ``pos.py:1126``), so a reward cannot turn a
+key into a proposer. The drawn attesters also take
+``pos.ATTESTER_ONLY_SHARE_BPS`` (25%) of the attester pool.
 
 R-05 - Liveness penalties pay no reporter
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -299,30 +311,285 @@ R-05 - Liveness penalties pay no reporter
 **Evidence:** ``PenalizeLivenessTransaction._validate_custom`` requires
 ``fee == 0``. ``apply`` burns the charge and pays no one.
 
-**Impact:** the same gap that M-02 fixed for slashing is still open for
-downtime. A node must spend block space to report a miss and gains nothing, so
-the rule depends on goodwill.
+**Impact:** the same gap that M-02 fixed for slashing was open for downtime. A
+node had to spend block space to report a miss and gained nothing, so the rule
+depended on goodwill.
 
-**Fix:** a penalty may name a reporter. ``apply`` pays that account a share of
-the charge and the rest is burned (``PenalizeLivenessTransaction.py:219``). The
-share is 5%, capped at a tenth of the minimum stake (``pos.py:342``), so a fake
-report is not worth the block space. Evidence without a reporter burns
-everything, as before.
+**Fix:** a liveness charge may now name a reporter. ``pos.liveness_reporter_reward``
+(``pos.py:349``) pays 5% of the charge, capped at ``MIN_STAKE // 10``, from the
+charge and never minted. An empty reporter burns the whole charge, as before.
+The rule starts at ``pos.LIVENESS_REPORTER_ACTIVATION_HEIGHT``.
 
 R-06 - The signature budget counts envelopes, not signatures
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Evidence:** ``Block.signature_checks`` charges one check per transaction
-envelope (``Block.py:242-256``). A slash transaction verifies two signatures in
-one envelope (``SlashTransaction.verify_evidence``).
+**Evidence:** ``Block.signature_checks`` charged one check per transaction
+envelope (``Block.py:242``). A slash transaction verifies two signatures in one
+envelope (``SlashTransaction.verify_evidence``).
 
 **Impact:** the count understates the real work. The free-transaction cap
 (``pos.MAX_FREE_TXS_PER_BLOCK`` is 2) limits the gap to two extra checks per
 block today, so this is not a stall vector now.
 
-**Fix:** ``Block.signature_checks`` charges a slash two checks, because
-``verify_evidence`` checks two signatures (``Block.py:242``). Every other class
-still costs one. The budget is now the real work, not the envelope count.
+**Fix:** ``Block.signature_checks`` now charges a slash two checks, because it
+verifies both halves of the evidence, and every other transaction one check
+(``Block.py:242``). The count still comes from committed bytes, so every node
+computes the same number.
+
+
+Third review - BDPoS
+--------------------
+
+This pass reads the BDPoS model as a whole: the bond that buys a slot, the
+delegated weight that sizes it, the reward split and the draw. The shape is
+sound, and each coin counts once from ``AUDIT_FIX_ACTIVATION_HEIGHT``. The
+findings below are about what happens to a delegation after the stake behind it
+changes, about who can fill the delegation book, and about what the pages say.
+
+========  ==========  ========  =====================================================
+ID        Severity    Status    Finding
+========  ==========  ========  =====================================================
+B-01      Medium      Fixed     Delegated weight stays after its stake is burned
+B-02      Medium      Fixed     The delegation book can be filled for good
+B-03      Low         Fixed     The BDPoS page states the old weight rule
+========  ==========  ========  =====================================================
+
+B-01 - Delegated weight stays after its stake is burned
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``pos.delegated_weight`` removes the principal an account
+delegated out, then adds what was delegated to it, and clamps the own part at
+zero (``pos.py:417``). The delegation book is not reduced when the delegator's
+staked balance falls. A liveness charge burns from ``staked_balance`` even when
+that balance backs a delegation (``PenalizeLivenessTransaction.py:196``), and a
+slash drops only the offender's own outgoing entries. So a delegator that is
+charged down to its bond leaves its entry in the book: the target keeps the
+weight, and the coin behind it is gone.
+
+**Impact:** the target's weight becomes larger than the coin that backs it, and
+the sum of all weights exceeds the bonded stake. The finality threshold counts
+that phantom weight in its denominator, so a block can need votes that no stake
+can cast. The error is small per charge (100 QSC per miss), but it never repairs
+itself. The same drift can happen without an attacker: any validator that
+delegates out and is then charged or slashed carries it.
+
+**Fix:** a charge now cuts the book by the shortfall when it burns the stake
+below what the account delegated out. ``delegation.trim_plan`` removes the
+entries in validator order, so every node cuts the same entries by the same
+amounts, and ``apply`` writes the cut in the same block as the burn
+(``PenalizeLivenessTransaction.py``). The transaction carries the cut in
+``reduced_delegations``, and validation recomputes it from the committed book,
+so a revert puts the book back from the transaction instead of a snapshot. The
+rule starts at ``pos.DELEGATION_TRIM_ACTIVATION_HEIGHT``. An entry that lost its
+backing before the fork clears on the next charge of the same key, because the
+cut reads the whole shortfall, not only the amount this charge burned.
+
+B-02 - The delegation book can be filled for good
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the book holds ``delegation.MAX_DELEGATIONS`` (1024) entries and
+rejects a new pair when it is full (``delegation.add``). A delegation may be of
+any positive amount: ``_validate_custom`` refuses zero and sets no floor
+(``DelegateTransaction.py:66``). No path removes an entry when its target is
+slashed or leaves the registry, and nothing expires an entry.
+
+**Impact:** an attacker registers many attester keys, then makes 1,024
+one-unit delegations across them from its own accounts. The book fills. Every
+later delegation is refused until a holder undelegates, and only the attacker
+can undelegate its own entries. The cost is 1,024 units plus fees, and the keys
+keep their ``ATTESTER_MIN_STAKE``. Delegation is how stake backs a validator in
+this model, so blocking it for good freezes the weight of every new validator.
+
+**Fix:** a delegation now needs ``pos.MIN_DELEGATION`` (10 QSC, 1% of the bond)
+from ``pos.MIN_DELEGATION_ACTIVATION_HEIGHT``, so filling the 1,024 slots costs
+more than ten bonds instead of 1,024 units (``DelegateTransaction.py``). A slash
+also drops the entries that point at the slashed key, because a slashed key
+never proposes again and the delegator's coin is still staked on its own
+account; the slash already carried its dropped entries, so the revert restores
+these too (``delegation.drop_validator``, ``SlashTransaction.py``). An evicted
+key keeps its entries on purpose: it may restake and return.
+
+B-03 - The BDPoS page states the old weight rule
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``docs/pos-production.rst:246`` says a validator's consensus
+weight is "its own staked balance plus the stake delegated to it". That is the
+rule R-01 removed: the principal a validator delegated out must be subtracted,
+or one coin counts twice. ``docs/consensus-spec.rst:95`` and
+``docs/staking.rst:44`` state the corrected rule. The same page also presents
+Mode 2 as the only way an attester share is paid, while from
+``ATTESTER_REWARD_ACTIVATION_HEIGHT`` an attester share goes to the spendable
+balance and never auto-stakes (``pos.attester_only_distribution``).
+``docs/tokenomics.rst`` says the bonded pool receives the whole
+``ATTESTER_FRACTION_BPS`` share and does not mention that the attester tier
+takes 25% of it (``ATTESTER_ONLY_SHARE_BPS``).
+
+**Impact:** an operator or delegator who reads the BDPoS page learns the rule
+this audit just fixed, and a node developer who follows it would rebuild the
+double count. The mismatch is text only; the code is correct.
+
+**Fix:** ``docs/pos-production.rst`` now states the corrected weight rule and
+its activation height, the delegation size floor, the attester exception in the
+two-mode section and the extra entries a slash drops. ``docs/tokenomics.rst``
+states that ``pos.ATTESTER_ONLY_SHARE_BPS`` (25%) of the attester pool, 5% of
+the block reward, pays the drawn attesters and not the bonded set.
+
+
+Performance review
+------------------
+
+This pass looked at speed and memory. It read the block path, the state tree,
+the stake lookups, the vote path and the mempool, and then measured the hot
+functions with small scripts against a temporary LevelDB on the development
+machine. The numbers are single-machine measurements, not a load test of a full
+node. The scripts are not committed. All six findings are fixed. The fixes
+change no rule and no state root: they remove repeated work, so a node gets the
+same bytes from fewer reads.
+
+========  ==========  ==============  ========  ==========================================
+ID        Severity    Area            Status    Finding
+========  ==========  ==============  ========  ==========================================
+P-01      High        State tree      Fixed     A stake read costs 256 database lookups
+P-02      Medium      Vote path       Fixed     Each vote rescans all attestations
+P-03      Medium      Account load    Fixed     Every record rebuilds a counter table
+P-04      Low         State root      Fixed     Overlay scans all pending writes
+P-05      Low         Mempool         Fixed     Removal scans the whole heap
+P-06      Low         Database        Fixed     A missing key raises an exception
+========  ==========  ==============  ========  ==========================================
+
+P-01 - A stake read costs 256 database lookups, and one block reads it twice
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** every weight read goes through a Merkle proof. ``prove_at`` walks
+all 256 levels of the tree and reads one node per level
+(``state_tree.py:410``). ``commit`` and ``rollback`` cleared the node cache, so
+each block started with a cold tree. ``validate_coinbase_rewards``
+(``ChainManager.py:1186``) builds ``validators_from_registry``, which reads one
+stake proof per validator, and then calls ``attester_distribution`` with
+``get_pending_reward_at_hash``, which read a second proof per validator.
+``_pos_branch_should_win`` (``ChainManager.py:1295``) and
+``finality._stake_weights`` (``finality.py:941``) do the same work again.
+
+**Measurement:** one cold proof takes 0.54 ms against a temporary LevelDB with
+257,000 nodes, on this machine. With 1,024 validators the stake pass cost about
+0.55 s and the coinbase check about 1.1 s, before the first transaction ran. A
+slower disk multiplies all of this. One changed account cost 1.79 ms of tree
+work, so a block that touched 200 accounts paid about 0.36 s for the tree.
+
+**Fix:** ``ChainManager._committed_account`` (``ChainManager.py:135``) caches
+the parsed record per ``(state root, address)``. Both
+``get_staked_balance_at_hash`` (``ChainManager.py:179``) and
+``get_pending_reward_at_hash`` (``ChainManager.py:406``) read that record, so
+the stake and the pending reward cost one proof, not two. The state tree now
+keeps its node cache across ``commit`` and holds 65,536 entries
+(``state_tree.py:279``). ``rollback`` drops only the nodes the rejected block
+wrote, so a bad block leaves nothing behind.
+
+**After:** one warm proof takes 0.03 ms. Fifty accounts cost 2.3 ms cold and
+0.1 ms warm, so the two stake passes over 1,024 validators cost about 50 ms
+instead of 1.1 s.
+
+P-02 - Each vote rescans every attestation ever seen
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``PoSState.attempt_justify`` (``pos.py:984``) walked every entry
+of ``self.attestations`` on each accepted attestation, and called
+``signed_stake`` for each entry. ``attempt_justify`` runs from
+``finality.on_vote`` (``finality.py:755``). ``attestations`` was never pruned.
+The work of one vote grew with the age of the process, so the total work was
+quadratic.
+
+**Measurement:** 2,000 heights with 20 signers and 100 validators took 3.1 s,
+and each new height cost more than the last.
+
+**Impact:** votes arrive over P2P, so the map also grew memory without a bound.
+A peer that sends votes for many heights costs the node memory and CPU.
+
+**Fix:** ``attempt_justify`` scores only the vote sets that gained a signer
+since the last pass, and counts the stake of their own signers. It does a full
+pass only when the total stake changed, because a set can then cross the
+threshold without a new vote. ``prune_attestations`` (``pos.py:1015``) drops
+every set below the finalized height and caps the map at
+``MAX_ATTESTATIONS`` (4,096, ``pos.py:954``).
+
+**After:** 2,000 heights with 20 signers and 100 validators take 0.04 s,
+down from 3.1 s.
+
+P-03 - Every address record rebuilds its counter table
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``OptimizedAddressState.__init__`` called ``namedtuple`` and built
+a seven-entry dict for each instance (``OptimizedAddressState.py``). Python
+compiles a class on each ``namedtuple`` call.
+
+**Measurement:** ``get_default`` took 18 µs, and 14.7 µs of that was the
+``namedtuple`` call. About four fifths of the cost of loading an account went to
+rebuilding one fixed table.
+
+**Impact:** each transaction load, each API call and each full-state scan pays
+it. A state export or ``GetFullState`` on a large chain spends most of its time
+here.
+
+**Fix:** the table is ``_COUNTER_METHODS`` at module level
+(``OptimizedAddressState.py:15``) and names the getter and the updater of each
+counter. ``get_counter_by_name`` and ``update_counter_by_name``
+(``OptimizedAddressState.py:160``) look the name up once per call.
+
+**After:** ``get_default`` takes 0.54 µs, down from 18 µs.
+
+P-04 - The state-root overlay scans all pending writes for each account
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``account_value_overlay`` (``state_commitment.py:209``) looped
+over the whole ``key_value`` dict of seven paginated indexes and the ``data``
+dict of three indexers, for each changed account. The cost was accounts times
+pending entries, so it was quadratic in the writes of one block.
+
+**Measurement:** 0.047 ms per account with 100 pending entries. That is about
+5 ms for 100 changed accounts.
+
+**Fix:** ``build_overlay_index`` (``state_commitment.py:174``) groups the
+pending writes by address once per block. ``account_value_overlay`` then reads
+one short list per account. ``root_for_container`` and the three commit paths
+in ``ChainManager`` build the index once for all accounts.
+
+**After:** 100 accounts with 100 pending entries take 2.4 ms, down from
+4.8 ms. The index itself costs 0.02 ms.
+
+P-05 - Mempool removal scans the whole heap
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``get_tx_index_from_pool`` walked the heap on a hit, and
+``remove_tx_in_block_from_pool`` called it for each transaction in a block.
+``transactions`` copies and sorts the pool on every call.
+
+**Measurement:** 500 removals from a 20,000-entry pool took 0.12 s. One
+``transactions`` call over 19,500 entries takes 1.4 ms.
+
+**Fix:** ``remove_tx_in_block_from_pool`` (``TransactionPool.py:325``) collects
+the hashes of the block, walks the pool once and reorders the heap once. A new
+block no longer searches the pool for each transaction.
+
+**After:** 500 removals from 20,000 entries take 13 ms, down from 120 ms.
+
+P-06 - A missing key raises an exception as normal flow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``DB.get_raw`` raises ``KeyError`` when a key is absent
+(``misc/db.py:73``). The state tree, ``Indexer.load`` and ``_db_entries`` used
+it to test whether a key exists, so each absent key cost an exception. In
+``prove_at`` this happened for every empty subtree.
+
+**Fix:** ``get_optional`` (``misc/db.py:81``) returns ``None`` for an absent
+key. The state tree reads nodes, leaves and values with it, and so does the
+account entry loader (``state_commitment.py``).
+
+**After:** 1,000 absent keys take 0.72 ms, down from 0.84 ms. The gain is
+small, but a miss is now a normal return.
+
+**No issue found:** proposer selection costs 0.25 ms with 1,024 validators, and
+the SMT node writes are skipped when the node hash already exists, so a small
+block produces few writes.
 
 
 What is strong
@@ -341,24 +608,77 @@ What is strong
   on which rule applies at which block.
 
 
+Attacker's view
+---------------
+
+This section lists where an attacker would aim, in the order that pays first.
+It comes from reading the code and the findings above, not from an attack run.
+No exploit was executed.
+
+1. **The chain below height 1,460 (R-01).** The delegated-weight fix starts at
+   ``pos.AUDIT_FIX_ACTIVATION_HEIGHT``. Below that height the old rule stays, so
+   one coin still counts twice. An attacker who runs two bonded validators and
+   delegates one to the other gets up to twice the weight its capital pays for.
+   This is the one attack that pays today. Do not count the fix as live until
+   the chain passes 1,460.
+2. **The mixed-build window at the fork.** The six second-pass fixes start at
+   one height. If one node still runs the old build when that block arrives, it
+   computes a different state root and the chain splits. Restart every node on
+   the same build before the height is reached.
+3. **Code that is not committed.** A fix in the working tree is not a fix for
+   an attacker, because the attacker reads the repository and the deployed tag.
+   The same holds for the CI gates: a gate outside the pipeline stops nothing.
+4. **A heavy block against one node (L-05).** Validation runs in the node
+   process and holds the GIL. H-03 caps the work, but the cap is the latency of
+   the whole node, not of one thread. A worst-case block is cheap to send and
+   easy to miss. Measure it.
+5. **The free attester tier (R-04).** Before the fix, 1,000 keys needed no
+   capital and a share grew into a bond by itself. Test both edges of the fix:
+   the minimum stake at registration, and the draw of a key below that line.
+6. **The P2P layer.** This review does not cover ``src/qsc/core/p2p``. Fork
+   choice (R-02), votes and attester draws all read data that arrives over the
+   network, so a node can be fed a wrong view without receiving a wrong block.
+   This is the next place to look. P-02 was one such path: votes filled a map
+   that was never pruned. It is now pruned below the finalized height and
+   capped.
+
+The rest of the surface is not worth the effort. Signatures are bound to the
+chain ID, one-time-signature index reuse is blocked, a node refuses to reorg
+below the finalized height, checkpoints fail stop, and the state root is checked
+on every block.
+
+
 Verification
 ------------
 
-* ``tests/core tests/services``: 1081 tests and 7 subtests pass on
-  ``19b4d24`` plus the remediation changes.
-* The regression tests for the second pass live in
-  ``tests/core/test_AuditFixes.py``: 34 tests, including both sides of the
-  activation height for R-01, R-03 and R-04.
+* ``tests/core tests/services``: 1098 tests and 7 subtests pass on
+  ``19b4d24`` plus the remediation changes, last run on 13 December 2026.
+* The regression tests for the second, third and fourth passes live in
+  ``tests/core/test_AuditFixes.py``: 51 tests. 41 cover R-01 to R-06 and B-01
+  to B-03, including both sides of the activation height for R-01, R-03, R-04,
+  B-01 and B-02. 10 cover P-01 to P-06 and check behaviour, not speed: one
+  proof per account, one pass per vote, the module-level table, the same
+  overlay value with and without the index, one pass per block removal, and a
+  missing key that returns ``None``.
+* The after-measurements for P-01 to P-06 come from the same scripts, on the
+  same machine, after the change. They are single-run medians, not a profile
+  of a live node.
 
 
 Next steps
 ----------
 
-1. Commit the remediation changes. Today they are only in the working tree.
-2. Restart every node on the same build before the fork height is reached, then
-   watch one full epoch past it. The rules share height 1200, and a mixed
-   build splits the validator set.
-3. Measure L-05 with a worst-case block and decide if validation needs its own
+1. Commit the working tree: the 1,460 boundary in ``pos.py`` and
+   ``ChainManager.py``, the R, B and P fixes, the matching tests, and this
+   report. The code for R-01 to R-06 is also in ``c63504c``, at 1,200.
+2. Restart all four nodes on one build before block 1,460. A mixed build at the
+   fork computes two state roots and splits the chain.
+3. Watch one full epoch after 1,460, then confirm that the weights, the
+   coinbase and the delegation book agree on every node.
+4. Measure L-05 with a worst-case block and decide if validation needs its own
    process.
-4. Ask for an independent second review before the first release that claims
+5. Measure the P fixes on a live node before the validator set grows. The
+   development numbers are small, but a slower disk and a larger set multiply
+   them. Check the block time at the next epoch boundary.
+6. Ask for an independent second review before the first release that claims
    these fixes.

@@ -85,7 +85,10 @@ in one of two modes, governed by the protocol bond ``MIN_STAKE``:
   auto-staked in full, promoting the address to Mode 1.
 
 Mode 2 covers the proposer's own share while its bond is still being built; it
-does **not** grant proposal rights. The mode decision is encoded in the coinbase as
+does **not** grant proposal rights. It does not cover the attester tier: from
+``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` an attester share is paid straight to
+the spendable balance and is never auto-staked, so a reward alone cannot make a
+key a proposer. The mode decision is encoded in the coinbase as
 ``(credit, payout, stake)`` per recipient plus ``proposer_payout`` /
 ``proposer_stake`` for the proposer.
 
@@ -243,11 +246,19 @@ no older state root or coinbase has to stay compatible.
   unbonding path are exactly what they were before delegation existed. What the
   delegation book (``core/delegation.py``, committed under a reserved leaf like
   the registry) records is the attribution: whose weight the stake backs.
-* **Weight.** A validator's consensus weight is its own staked balance plus the
-  stake delegated to it, in proposer selection, block validation and the
-  finality quorum. Entry into the set stays an own-bond rule: ``MIN_STAKE`` is
-  checked against the validator's own stake, so nobody joins on other people's
-  money.
+* **Weight.** A validator's consensus weight is its own staked balance, minus
+  the principal it delegated to another validator, plus the stake delegated to
+  it, in proposer selection, block validation and the finality quorum. Each coin
+  counts once: the principal a validator gives away already backs the validator
+  that received it. Entry into the set stays an own-bond rule: ``MIN_STAKE`` is
+  checked against the corrected own stake, so nobody joins on other people's
+  money. From ``pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT`` the corrected rule
+  applies; below it the older weight is kept so committed blocks keep their
+  proposer.
+* **Size.** A delegation must be at least ``pos.MIN_DELEGATION`` (10 QSC) from
+  ``pos.MIN_DELEGATION_ACTIVATION_HEIGHT``: the book holds 1,024 entries for the
+  whole chain, and each entry can become a coinbase entry, so filling it must
+  cost real coin.
 * **Rewards.** A validator's attester share is split into
   ``pos.DELEGATION_COMMISSION_BPS`` (10%) commission and the rest paid pro rata
   to its delegators as additional coinbase entries. Rounding dust stays with the
@@ -263,7 +274,11 @@ no older state root or coinbase has to stay compatible.
   only with the rewards they would have earned, because their principal is on
   their own account. A slash also drops the offender's own outgoing delegations
   from the book, so a validator is never left with weight the chain can no
-  longer pay for. Losses are not socialised to the delegators, which is a
+  longer pay for. From ``pos.DELEGATION_TRIM_ACTIVATION_HEIGHT`` it also drops
+  the entries that point at the offender: a slashed key never proposes again, and
+  the delegators' coin stays staked on their own accounts. A liveness charge that
+  burns the stake behind a delegation cuts the same amount from the book, so the
+  target's weight never outlives the coin. Losses are not socialised to the delegators, which is a
   deliberate difference from bonded-proof-of-stake chains and should be stated
   to delegators.
 * **Determinism.** The book is committed to the state tree, and both effects are

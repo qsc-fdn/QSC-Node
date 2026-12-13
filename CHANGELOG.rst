@@ -10,12 +10,24 @@ Changed
 
 - The version string is ``0.1.0`` in ``qsc.__version__``, the package metadata
   and the image. It was ``1.5.0``, which was a legacy number.
-- The second audit pass is fixed from block 1,200. Delegated stake counts once
+- The second audit pass is fixed from block 1,460. Delegated stake counts once
   in consensus weight. Fork choice reads the certificates committed in the
   blocks, not local votes. The epoch seed and attester draw follow the parent
   branch. A free attester needs 50 QSC of its own and its reward is paid out,
   not auto-staked. A liveness penalty pays a named reporter. A slash costs two
   signature checks.
+- The third audit pass (BDPoS) is fixed from block 1,460. A liveness charge that
+  burns the stake behind a delegation cuts the same amount from the delegation
+  book, and carries the cut so a revert restores it. A delegation must be at
+  least 10 QSC. A slash drops the entries that point at the slashed key.
+- The fourth audit pass (speed and memory) is fixed. It changes no rule and no
+  state root, so it needs no fork height. A stake read and the matching pending
+  reward cost one state proof, and the state tree keeps its node cache across
+  blocks. A vote scores only the vote sets that changed, and old sets are
+  pruned. An account no longer rebuilds its counter table on each load. The
+  state-root overlay groups the writes of a block by address once. A block
+  removes its transactions from the mempool in one pass. A missing database key
+  returns ``None`` instead of raising.
 
 Version 1.5.0
 =============

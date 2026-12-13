@@ -120,6 +120,8 @@ Each block's reward is divided by the protocol constant
 
 * **Bonded validator pool** receives ``ATTESTER_FRACTION_BPS`` of the reward,
   split **by stake** over the bonded validator set of the parent block.
+  ``ATTESTER_ONLY_SHARE_BPS`` of that pool (25%, so 5% of the block reward) goes
+  to the attesters drawn to sign the block. The rest pays the bonded set.
 * **Proposer** receives the remainder plus all transaction fees.
 
 A validator's share follows its weight, which includes the stake delegated to

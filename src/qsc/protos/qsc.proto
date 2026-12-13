@@ -1436,6 +1436,12 @@ message Transaction {
         // Account paid a capped share of the charge for reporting the miss.
         // Empty keeps the historical rule: burn it all.
         bytes reporter = 6;
+        // Delegations this charge cuts, because the burn took the delegator's
+        // staked balance below the principal it had delegated out. Each entry
+        // names the validator and the amount removed from the book, so a revert
+        // can put the book back without a snapshot. Empty below
+        // pos.DELEGATION_TRIM_ACTIVATION_HEIGHT.
+        repeated DelegationEntry reduced_delegations = 7;
     }
 }
 

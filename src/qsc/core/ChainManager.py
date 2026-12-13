@@ -37,7 +37,8 @@ from qsc.core.checkpoints import (CheckpointError, certificate_verification_floo
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.genesis_state import apply_genesis_transactions
-from qsc.core.state_commitment import (account_value_overlay, address_key, build_persistent_tree,
+from qsc.core.state_commitment import (account_value_overlay, address_key, build_overlay_index,
+                                        build_persistent_tree,
                                         build_persistent_tree_from_container, is_committed_address,
                                         root_for_container)
 from qsc.core.network_history import allows_duplicate_coinbase
@@ -131,6 +132,50 @@ class ChainManager:
                 return 0
             return self.get_staked_balance_at_hash(block.headerhash, address)
 
+    def _committed_account(self, state_root: bytes, address: bytes):
+        """Parsed primary account record committed at ``state_root``, or None.
+
+        One Merkle proof per ``(root, address)`` is enough: the state tree is
+        content addressed, so a value under a root cannot change. The coinbase
+        check reads the stake and then the pending reward of every validator;
+        the cache turns the second read into a lookup instead of a second
+        proof (P-01).
+        """
+        from qsc.core.state_commitment import account_primary_from_value
+        from qsc.generated import qsc_pb2
+
+        if self._state_tree is None:
+            return None
+        state_root = bytes(state_root)
+        address = bytes(address)
+        cache = getattr(self, '_account_cache', None)
+        if not isinstance(cache, OrderedDict):
+            cache = OrderedDict()
+            self._account_cache = cache
+        key = (state_root, address)
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
+        pbdata = None
+        try:
+            proof = self._state_tree.prove_at(state_root, address_key(address))
+        except (KeyError, ValueError):
+            proof = None
+        value = proof.get('value') if proof else None
+        if value is not None:
+            entry = account_primary_from_value(value, address)
+            if entry is not None:
+                parsed = qsc_pb2.OptimizedAddressState()
+                try:
+                    parsed.ParseFromString(entry)
+                    pbdata = parsed
+                except Exception:
+                    pbdata = None
+        cache[key] = pbdata
+        while len(cache) > 8192:
+            cache.popitem(last=False)
+        return pbdata
+
     def get_staked_balance_at_hash(self, headerhash: bytes, address: bytes) -> int:
         """Staked balance at a specific block's committed state root.
 
@@ -141,23 +186,8 @@ class ChainManager:
             block = self.get_block(bytes(headerhash))
             if block is None or self._state_tree is None:
                 return 0
-            try:
-                proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
-                                                  address_key(bytes(address)))
-            except (KeyError, ValueError):
-                return 0
-            value = proof.get('value')
-            if value is None:
-                return 0
-            from qsc.core.state_commitment import account_primary_from_value
-            entry = account_primary_from_value(value, bytes(address))
-            if entry is None:
-                return 0
-            from qsc.generated import qsc_pb2
-            pbdata = qsc_pb2.OptimizedAddressState()
-            try:
-                pbdata.ParseFromString(entry)
-            except Exception:
+            pbdata = self._committed_account(block.blockheader.state_root, address)
+            if pbdata is None:
                 return 0
             return int(pbdata.staked_balance)
 
@@ -379,23 +409,8 @@ class ChainManager:
             block = self.get_block(bytes(headerhash))
             if block is None or self._state_tree is None:
                 return 0
-            try:
-                proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
-                                                  address_key(bytes(address)))
-            except (KeyError, ValueError):
-                return 0
-            value = proof.get('value')
-            if value is None:
-                return 0
-            from qsc.core.state_commitment import account_primary_from_value
-            entry = account_primary_from_value(value, bytes(address))
-            if entry is None:
-                return 0
-            from qsc.generated import qsc_pb2
-            pbdata = qsc_pb2.OptimizedAddressState()
-            try:
-                pbdata.ParseFromString(entry)
-            except Exception:
+            pbdata = self._committed_account(block.blockheader.state_root, address)
+            if pbdata is None:
                 return 0
             return int(pbdata.pending_reward)
 
@@ -813,7 +828,7 @@ class ChainManager:
         # Read the anchor along the branch only from the fork height on: an
         # older block keeps the canonical read it was built under.
         branch_parent = (bytes(parent_hash or b'')
-                         if height >= int(pos.EVICTION_ACTIVATION_HEIGHT) else b'')
+                         if height >= int(pos.AUDIT_FIX_ACTIVATION_HEIGHT) else b'')
         anchor_hash = self._attester_draw_state_hash(
             epoch_start, state_hash, branch_parent)
         eligible = self.eligible_attesters(anchor_hash, epoch_start)
@@ -1322,7 +1337,7 @@ class ChainManager:
 
         combined = dict(blocks)
         combined.update(side)
-        if int(block.block_number) < int(pos.EVICTION_ACTIVATION_HEIGHT):
+        if int(block.block_number) < int(pos.AUDIT_FIX_ACTIVATION_HEIGHT):
             # Before the fork the historical rule applies, so an old block is
             # judged exactly as it was when it was produced.
             try:
@@ -2464,9 +2479,12 @@ class ChainManager:
             self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
+        overlay_index = (build_overlay_index(state_container)
+                         if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container,
+                                                                                    overlay_index=overlay_index))
         self._commit_validator_registry(state_container)
         self._commit_delegation_book(state_container)
         self._commit_timelock_set(state_container)
@@ -2542,9 +2560,12 @@ class ChainManager:
             batch = self._state.batch
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
+        overlay_index = (build_overlay_index(state_container)
+                         if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container,
+                                                                                    overlay_index=overlay_index))
         # The candidate block must carry the same attester liveness update the
         # block will get when it is applied, or the state root it publishes is
         # not the root its peers compute.
@@ -2644,9 +2665,12 @@ class ChainManager:
             self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
+        overlay_index = (build_overlay_index(state_container)
+                         if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container))
+                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container,
+                                                                                    overlay_index=overlay_index))
         self._commit_validator_registry(state_container)
         self._commit_delegation_book(state_container)
         self._commit_timelock_set(state_container)

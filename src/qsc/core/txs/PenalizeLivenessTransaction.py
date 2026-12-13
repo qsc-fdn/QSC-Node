@@ -17,14 +17,20 @@ touched: a delegated validator's downtime costs its own bond, not other people's
 coins. A validator may be charged at most once per liveness window, so the same
 missed height is never paid for twice.
 """
-from qsc.core import pos
+from qsc.core import delegation, pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.validator_registry import (entry_is_active, find_by_address,
                                          last_penalized_height, mark_penalized)
-from qsc.generated import qsclegacy_pb2
+from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 PENALIZE_LIVENESS_DOMAIN = b'QSC-PENALIZE-LIVENESS-V1'
+
+
+def _book(state_container):
+    """The committed delegation book, or None for a state that has none."""
+    book = getattr(state_container, 'delegation_book', None)
+    return book if isinstance(book, qsc_pb2.DelegationBook) else None
 
 
 class PenalizeLivenessTransaction(Transaction):
@@ -83,7 +89,8 @@ class PenalizeLivenessTransaction(Transaction):
     @staticmethod
     def create(public_key, validator, missed: int, burned_staked: int,
                burned_unbonding: int, previous_height: int, fee: int = 0,
-               master_addr: bytes = None, reporter: bytes = b''):
+               master_addr: bytes = None, reporter: bytes = b'',
+               reduced_delegations=()):
         transaction = PenalizeLivenessTransaction()
         if master_addr:
             transaction._data.master_addr = bytes(master_addr)
@@ -95,6 +102,13 @@ class PenalizeLivenessTransaction(Transaction):
         data.burned_unbonding = int(burned_unbonding)
         data.previous_height = int(previous_height)
         data.reporter = bytes(reporter or b'')
+        # The cut the charge takes from the delegation book, stated by the
+        # reporter and checked against committed state before the charge runs.
+        for cut_validator, cut_amount in reduced_delegations or ():
+            entry = data.reduced_delegations.add()
+            entry.delegator = bytes(validator)
+            entry.validator = bytes(cut_validator)
+            entry.amount = int(cut_amount)
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)
         return transaction
@@ -188,6 +202,24 @@ class PenalizeLivenessTransaction(Transaction):
                 self.burned_unbonding != burned - expected_staked:
             logger.warning('[PenalizeLivenessTransaction] charge does not match the rule')
             return False
+        if int(state_container.block_number) >= int(pos.DELEGATION_TRIM_ACTIVATION_HEIGHT):
+            # The burn can take the stake that backs a delegation away, and the
+            # weight would stay behind with no coin. The charge states the cut
+            # it takes from the book, so the revert can put it back.
+            plan = []
+            book = _book(state_container)
+            if book is not None:
+                plan = delegation.trim_plan(book, self.validator,
+                                            staked - expected_staked)
+            expected_cut = b''.join(bytes(cut_validator) + int(amount).to_bytes(8, 'big')
+                                    for cut_validator, amount in plan)
+            carried_cut = b''.join(
+                bytes(entry.validator) + int(entry.amount).to_bytes(8, 'big')
+                for entry in self._data.penalize_liveness.reduced_delegations)
+            if carried_cut != expected_cut:
+                logger.warning('[PenalizeLivenessTransaction] carried delegation cut '
+                               'does not match the book')
+                return False
         return True
 
     def apply(self, state, state_container) -> bool:
@@ -200,6 +232,14 @@ class PenalizeLivenessTransaction(Transaction):
             # makes the withdrawal a no-op, and keeping the field means the
             # revert has nothing extra to restore.
             address_state.update_unbonding_balance(self.burned_unbonding, subtract=True)
+        if int(state_container.block_number) >= int(pos.DELEGATION_TRIM_ACTIVATION_HEIGHT):
+            # Cut the book to the stake that is left, so the target's weight
+            # never outlives the coin behind it. Deterministic: entries are
+            # taken in validator order, and validation checked the same plan.
+            book = _book(state_container)
+            if book is not None:
+                delegation.trim_out(book, self.validator,
+                                    int(address_state.staked_balance))
         mark_penalized(state_container.validator_registry, self.validator,
                        int(state_container.block_number) - 1)
         # A charge that burns the bond away is also an eviction from this height:
@@ -238,6 +278,15 @@ class PenalizeLivenessTransaction(Transaction):
             address_state.update_unbonding_balance(self.burned_unbonding)
         if self.burned_staked:
             address_state.update_staked_balance(self.burned_staked)
+        if int(state_container.block_number) >= int(pos.DELEGATION_TRIM_ACTIVATION_HEIGHT):
+            book = _book(state_container)
+            if book is not None:
+                for entry in self._data.penalize_liveness.reduced_delegations:
+                    if not delegation.add(book, self.validator, bytes(entry.validator),
+                                          int(entry.amount)):
+                        logger.warning('[PenalizeLivenessTransaction] cannot restore '
+                                       'a cut delegation')
+                        return False
         mark_penalized(state_container.validator_registry, self.validator,
                        self.previous_height)
         reporter = self.reporter

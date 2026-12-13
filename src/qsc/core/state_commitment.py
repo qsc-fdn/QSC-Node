@@ -160,19 +160,69 @@ def account_value_db(db, address: bytes, address_state) -> bytes:
     return _serialize_entries(_committed_entries(address, entries))
 
 
-def account_value_overlay(db, address: bytes, address_state, state_container) -> bytes:
+def _address_bucket(key: bytes, name: bytes) -> bytes:
+    """First 32 bytes of the address inside a ``name + '_' + address + '_'`` key.
+
+    Used only to group pending writes, so a lookup visits the writes of one
+    address instead of all of them. Addresses are 32 or 64 bytes and can hold
+    the separator byte, so the full prefix is still checked at use time.
+    """
+    start = len(name) + 1
+    return bytes(key[start:start + 32])
+
+
+def build_overlay_index(state_container) -> dict:
+    """Group this block's pending storage writes by address, once per block.
+
+    ``account_value_overlay`` used to scan every pending write of every
+    paginated index and indexer for each changed account, so one block paid
+    accounts times writes (P-04). The index turns that into one scan per block
+    plus a short list per account.
+    """
+    index = {}
+    if state_container is None:
+        return index
+    for field in PAGINATED_FIELDS:
+        paginated = getattr(state_container, field, None)
+        if paginated is None or getattr(paginated, 'name', None) is None:
+            continue
+        name = bytes(paginated.name)
+        if not hasattr(paginated, 'key_value'):
+            continue
+        for key, values in paginated.key_value.items():
+            key = bytes(key)
+            if not key.startswith(name + b'_'):
+                continue
+            index.setdefault((name, _address_bucket(key, name)), []).append((key, values))
+    for field in INDEXER_FIELDS:
+        indexer = getattr(state_container, field, None)
+        if indexer is None or not hasattr(indexer, 'data'):
+            continue
+        for key_tuple, metadata in indexer.data.items():
+            if not key_tuple:
+                continue
+            bucket = bytes(key_tuple[0])[:32]
+            index.setdefault((field, bucket), []).append((indexer, key_tuple, metadata))
+    return index
+
+
+def account_value_overlay(db, address: bytes, address_state, state_container,
+                          overlay_index: dict = None) -> bytes:
     """Primary record plus DB auxiliary state overlaid with this block's writes."""
     address = bytes(address)
     entries = _db_entries(db, address)
     entries[address] = _primary_value(address_state)
     if state_container is not None:
+        if overlay_index is None:
+            overlay_index = build_overlay_index(state_container)
+        bucket = address[:32]
         for field in PAGINATED_FIELDS:
             paginated = getattr(state_container, field, None)
-            if paginated is None:
+            if paginated is None or getattr(paginated, 'name', None) is None:
                 continue
-            prefix = paginated.name + b'_' + address + b'_'
-            for key, values in paginated.key_value.items():
-                key = bytes(key)
+            name = bytes(paginated.name)
+            prefix = name + b'_' + address + b'_'
+            for key, values in overlay_index.get((name, bucket), ()):
                 if not key.startswith(prefix):
                     continue
                 if values:
@@ -180,11 +230,8 @@ def account_value_overlay(db, address: bytes, address_state, state_container) ->
                 else:
                     entries.pop(key, None)
         for field in INDEXER_FIELDS:
-            indexer = getattr(state_container, field, None)
-            if indexer is None:
-                continue
-            for key_tuple, metadata in indexer.data.items():
-                if not key_tuple or bytes(key_tuple[0]) != address:
+            for indexer, key_tuple, metadata in overlay_index.get((field, bucket), ()):
+                if bytes(key_tuple[0]) != address:
                     continue
                 storage_key = indexer.generate_key(key_tuple)
                 if metadata.delete:
@@ -299,10 +346,12 @@ def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None) -
 
 def root_for_container(db, state_container) -> bytes:
     tree = SparseMerkleTree()
+    overlay_index = build_overlay_index(state_container) if state_container.addresses_state else None
     for address, account in state_container.addresses_state.items():
         if is_committed_address(address):
             tree.update(address_key(address),
-                        account_value_overlay(db, address, account, state_container))
+                        account_value_overlay(db, address, account, state_container,
+                                              overlay_index=overlay_index))
     reg = getattr(state_container, 'validator_registry', None)
     if reg is not None and len(reg.entries):
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
@@ -314,10 +363,12 @@ def root_for_container(db, state_container) -> bytes:
 
 def build_persistent_tree_from_container(state, state_container, db, batch=None) -> ContentAddressedStateTree:
     tree = ContentAddressedStateTree(db, batch=batch)
+    overlay_index = build_overlay_index(state_container) if state_container.addresses_state else None
     for address, account in state_container.addresses_state.items():
         if is_committed_address(address):
             tree.update(address_key(address),
-                        account_value_overlay(db, address, account, state_container))
+                        account_value_overlay(db, address, account, state_container,
+                                              overlay_index=overlay_index))
     reg = getattr(state_container, 'validator_registry', None)
     if reg is not None and len(reg.entries):
         tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))

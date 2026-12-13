@@ -323,16 +323,32 @@ class TransactionPool:
             return False
 
     def remove_tx_in_block_from_pool(self, block_obj: Block):
+        """Drop every pooled transaction that a block carries, in one pass.
+
+        The old code searched the heap for each transaction in the block, so a
+        block with many transactions scanned the pool once per transaction
+        (P-05). One pass over the pool and one heapify cost the same whatever
+        the block holds.
+        """
         with self._lock:
-            for protobuf_tx in block_obj.transactions[1:]:  # Ignore first transaction, as it is a coinbase txn
-                tx = Transaction.from_pbdata(protobuf_tx)
-                idx = self.get_tx_index_from_pool(tx.txhash)
-                if idx > -1:
-                    tx_obj = self.transaction_pool[idx][1].transaction
+            wanted = set()
+            for protobuf_tx in block_obj.transactions[1:]:  # Ignore the coinbase
+                wanted.add(bytes(Transaction.from_pbdata(protobuf_tx).txhash))
+            if not wanted:
+                return
+            kept = []
+            removed = 0
+            for entry in self.transaction_pool:
+                tx_obj = entry[1].transaction
+                if bytes(tx_obj.txhash) in wanted and self.transaction_pool_hash.get(tx_obj.txhash, 0):
                     self._transaction_pool_size_in_bytes -= tx_obj.size
                     self._discard_pool_hash(tx_obj.txhash)
-                    del self.transaction_pool[idx]
-
+                    removed += 1
+                    continue
+                kept.append(entry)
+            if not removed:
+                return
+            self.transaction_pool[:] = kept
             heapq.heapify(self.transaction_pool)
 
     def add_tx_from_block_to_pool(self, block: Block, current_block_number):

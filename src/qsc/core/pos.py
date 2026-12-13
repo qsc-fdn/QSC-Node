@@ -297,6 +297,13 @@ MAX_ATTESTER_SIGNERS = 64
 #   for a key that can no longer propose. A voluntary unstake still is not an
 #   eviction: the key stays registered and may restake.
 EVICTION_ACTIVATION_HEIGHT = 1200
+# The second audit pass (docs/audit-report.rst, R-01 to R-06) keeps its own
+# boundary. The eviction rules above already run from block 1,200 on this
+# chain, so those blocks are committed under the old reward and reporter
+# rules. A pass that also started at 1,200 would only change the coinbase of
+# blocks that already have a state root, so it starts at a height the live
+# chain had not reached when the image was built.
+AUDIT_FIX_ACTIVATION_HEIGHT = 1460
 ATTESTER_EVICTION_WINDOW_BLOCKS = 35 * EPOCH_LENGTH
 ATTESTER_EVICTION_MIN_SLOTS = 10
 ATTESTER_EVICTION_MISS_BPS = 9000
@@ -307,9 +314,9 @@ ATTESTER_EVICTION_MISS_BPS = 9000
 # transaction envelope plus one per certificate signer, so a block that packs
 # tiny transactions cannot force unbounded verification work. It is a
 # consensus rule (a block above the budget is invalid), so it shares the
-# eviction fork height and every node must apply it from the same block.
+# audit-pass fork height and every node must apply it from the same block.
 MAX_BLOCK_SIGNATURE_CHECKS = 8192
-SIGNATURE_BUDGET_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+SIGNATURE_BUDGET_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 
 # Equivocation evidence pays the reporter a share of the burned stake, capped
 # so publishing a real offence is worth the fee and block space while faking
@@ -317,7 +324,7 @@ SIGNATURE_BUDGET_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
 # all. The reward is paid from the burn, never minted, so supply still falls.
 SLASH_REPORTER_REWARD_BPS = 500
 SLASH_REPORTER_REWARD_CAP = MIN_STAKE // 10
-SLASH_REPORTER_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+SLASH_REPORTER_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 
 
 def slash_reporter_reward(burned: int, height: int) -> int:
@@ -336,7 +343,7 @@ def slash_reporter_reward(burned: int, height: int) -> int:
 # all.
 LIVENESS_REPORTER_REWARD_BPS = 500
 LIVENESS_REPORTER_REWARD_CAP = MIN_STAKE // 10
-LIVENESS_REPORTER_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+LIVENESS_REPORTER_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 
 
 def liveness_reporter_reward(charge: int, height: int) -> int:
@@ -379,9 +386,21 @@ DELEGATION_COMMISSION_BPS = 1000
 # also a validator, the same coin would count in its own weight and in the
 # weight of the validator it backed. From this height a validator's weight is
 # its own stake minus what it delegated out, plus what was delegated to it, so
-# every coin counts once. It shares the eviction fork height, and a block below
-# it keeps the old weights.
-DELEGATED_WEIGHT_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+# every coin counts once. It shares the audit-pass fork height, and a block
+# below it keeps the old weights.
+DELEGATED_WEIGHT_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
+
+# Smallest delegation the book accepts from the audit fork on. Every entry is
+# a plausible coinbase recipient, so a book filled with dust would cost block
+# space and lock real stake out: at 1% of the bond, filling all 1,024 slots
+# costs more than ten bonds.
+MIN_DELEGATION = MIN_STAKE // 100
+MIN_DELEGATION_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
+
+# A charge that burns a delegator's stake below the principal it delegated out
+# leaves weight behind coin that no longer exists. From this height the charge
+# cuts the book in the same block, and carries the cut so a revert restores it.
+DELEGATION_TRIM_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 
 # Smallest stake a bond-free attester must hold to join and to be drawn. It
 # costs real coin to enter the tier, so an operator cannot fill it with keys
@@ -392,7 +411,7 @@ ATTESTER_MIN_STAKE = MIN_STAKE // 20
 # From this height an attester share is paid to the spendable balance instead
 # of auto-staking in the pending pool. The key must stake on purpose to become
 # a proposer.
-ATTESTER_REWARD_ACTIVATION_HEIGHT = EVICTION_ACTIVATION_HEIGHT
+ATTESTER_REWARD_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 
 
 def delegated_weight(staked: int, delegated_in: int, delegated_out: int,
@@ -721,7 +740,7 @@ def epoch_seed_for(chain_manager, height: int, parent_hash: bytes = b'') -> byte
         # limit of EPOCH_LENGTH cut it short near the start of an epoch. Below
         # the fork the old limit and the canonical fallback stay, so an older
         # block keeps the proposer it had.
-        new_rule = int(height) >= int(EVICTION_ACTIVATION_HEIGHT)
+        new_rule = int(height) >= int(AUDIT_FIX_ACTIVATION_HEIGHT)
         limit = int(EPOCH_LENGTH) + (int(EPOCH_SEED_DELAY) if new_rule else 0)
         while block is not None and block.block_number > anchor_height and steps < limit:
             try:
@@ -929,12 +948,22 @@ def verify_attestation(public_key: bytes, algorithm: str, height: int,
 class PoSState:
     """Stake-weighted justification, finalization and fork-choice state."""
 
+    # Upper bound on remembered vote sets. Entries below the finalized height
+    # are dropped as finality advances; the cap only matters when finality is
+    # stalled, and it drops the oldest heights first.
+    MAX_ATTESTATIONS = 4096
+
     def __init__(self):
         self.justified = (0, b'')
         self.finalized = (0, b'')
         self.justified_heights = {}
         self.latest_votes = {}
         self.attestations = {}
+        # Keys touched since the last justification pass, and the stake total
+        # that pass used. ``attempt_justify`` then revisits only those keys
+        # instead of rescanning every vote ever seen (P-02).
+        self._pending_keys = set()
+        self._judged_total = None
 
     def add_attestation(self, validator: Validator, height: int, header_hash: bytes,
                         signature: bytes, public_key: bytes, algorithm: str,
@@ -949,17 +978,31 @@ class PoSState:
         self.latest_votes[validator.key_id] = (height, header_hash)
         key = (height, header_hash)
         self.attestations.setdefault(key, set()).add(validator.key_id)
+        self._pending_keys.add(key)
         return True
 
     def attempt_justify(self, validators: Mapping[str, Validator], chain_id: bytes = b''):
+        """Justify every vote set that can now reach two thirds of the stake.
+
+        Only vote sets that gained a signer since the last pass are scored. A
+        pass over every set is still needed when the total stake changed: an
+        older set can cross the threshold because the total fell, not because
+        it gained a vote.
+        """
         total = total_stake(validators.values())
         if total <= 0:
             return
-        for (height, header_hash), signers in list(self.attestations.items()):
-            if height in self.justified_heights:
-                continue
-            stake = signed_stake((validators.get(signer) for signer in signers
-                                  if signer in validators), signers)
+        if total != self._judged_total:
+            keys = [key for key in self.attestations if key[0] not in self.justified_heights]
+            self._judged_total = total
+        else:
+            keys = [key for key in self._pending_keys
+                    if key in self.attestations and key[0] not in self.justified_heights]
+        self._pending_keys.clear()
+        for height, header_hash in keys:
+            signers = self.attestations.get((height, header_hash)) or ()
+            stake = sum(int(validators[signer].stake) for signer in signers
+                        if signer in validators)
             if stake * 3 >= total * 2:
                 self.justified_heights[height] = header_hash
         if self.justified_heights:
@@ -967,6 +1010,23 @@ class PoSState:
             self.justified = (max_height, self.justified_heights[max_height])
             if max_height - 1 in self.justified_heights and max_height - 1 > self.finalized[0]:
                 self.finalized = (max_height - 1, self.justified_heights[max_height - 1])
+        self.prune_attestations()
+
+    def prune_attestations(self):
+        """Drop vote sets that can no longer change the result.
+
+        Votes arrive over P2P, so without a drop the map grows with every
+        height a peer sends. Nothing below the finalized height can justify or
+        finalize again, and the cap keeps a stalled chain bounded too.
+        """
+        floor = int(self.finalized[0])
+        for key in [key for key in self.attestations if key[0] < floor]:
+            del self.attestations[key]
+        self._pending_keys = {key for key in self._pending_keys if key in self.attestations}
+        if len(self.attestations) > self.MAX_ATTESTATIONS:
+            for key in sorted(self.attestations, key=lambda item: item[0])[:len(self.attestations)
+                             - self.MAX_ATTESTATIONS]:
+                del self.attestations[key]
 
     def stake_for(self, validators: Mapping[str, Validator], height: int,
                   header_hash: bytes) -> int:
