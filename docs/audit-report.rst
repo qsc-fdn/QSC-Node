@@ -305,6 +305,12 @@ attester share goes to the spendable balance and does not auto-stake
 key into a proposer. The drawn attesters also take
 ``pos.ATTESTER_ONLY_SHARE_BPS`` (25%) of the attester pool.
 
+**Later change:** from block 2,420
+(``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``) the stake check ends. An
+ordinary user holds no QSC, so registration and the draw need no stake again
+(``pos.attester_stake_required``). The tier cap and the one-IP rule still bound
+the tier.
+
 R-05 - Liveness penalties pay no reporter
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

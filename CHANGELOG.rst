@@ -28,6 +28,31 @@ Changed
   state-root overlay groups the writes of a block by address once. A block
   removes its transactions from the mempool in one pass. A missing database key
   returns ``None`` instead of raising.
+- The free attester tier is open again from block 2,420
+  (``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``). From block 1,460 to 2,419 a
+  new attester key needed 50 QSC of its own stake; from 2,420 registration and
+  the draw need no stake, so an ordinary user with no QSC can join. The reward
+  still goes to the spendable balance and never auto-stakes.
+- A new node joins the live chain with one command. ``qsc-run-node`` uses the
+  mainnet seeds and their built-in P2P identities when no ``--peer`` is given,
+  imports the state snapshot at the built-in checkpoint (block 2,315) and
+  follows the chain from there. A validator runs ``--no-start`` first, funds the
+  printed address with the 1,000 QSC bond, then runs ``--register --force``; an
+  attester runs ``--register`` once and needs no coin. Without ``--name`` the
+  command reuses the latest home for the role.
+- A registration claims the public address the node serves on, found by the
+  node itself (``QSC_PUBLIC_IP`` overrides it). A node with
+  ``p2p_pq_trust_registry_claims`` accepts a peer whose source address an
+  active registry entry claims, so the seeds accept a new validator or attester
+  with no edit on the peer. The setting defaults to off; the generated mainnet
+  config turns it on.
+- A node far behind a peer starts fast sync from the checkpoint instead of
+  replaying from block 1. Fast sync fetches one epoch of prior headers in
+  parallel, so the epoch seed walk can reach its anchor. The checkpoint block's
+  own certificate is exempt because the checkpoint hash pins it. Transactions
+  in blocks below 1,200 may use the older registration payload forms, so
+  history still replays from block 1. A node with no finality keyring file
+  builds its keyring from the on-chain registry.
 
 Version 1.5.0
 =============

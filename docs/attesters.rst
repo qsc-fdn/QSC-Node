@@ -13,6 +13,11 @@ Attesters: the two-role model (design draft)
    genesis. See "Implementation status" at the end for what is done and what is
    not.
 
+   Note on the live chain: from block 1,460 to block 2,419 a free attester had
+   to hold 50 QSC of its own stake. From block 2,420
+   (``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``) that rule ends, so an
+   ordinary user with no QSC can register and be drawn again.
+
 Today one gate, ``pos.MIN_STAKE`` (1,000 QSC), controls both roles: a validator
 can propose a block and sign finality votes only if it holds that stake. A new
 address cannot get 1,000 QSC at the start of the chain, so it cannot join the
@@ -40,7 +45,8 @@ Roles
      - Attester (stake < 1,000 QSC)
    * - Register a key
      - yes, with the registration bond
-     - yes, with 50 QSC of its own stake, while free slots remain
+     - yes, no stake from block 2,420 (50 QSC of its own stake from 1,460 to
+       2,419), while free slots remain
    * - Propose a block
      - yes
      - no
@@ -65,18 +71,21 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
 
 * ``attester_only = false`` keeps today's rule: the sender pays
   ``pos.REGISTRATION_BOND`` and the bond moves to its staked balance.
-* ``attester_only = true``: the sender pays no registration bond, but it must
-  already hold ``pos.ATTESTER_MIN_STAKE`` (50 QSC) in its staked balance. From
-  block 1,460 that check applies; below it the old rule stays. The transaction
-  is refused when the number of bond-free entries is already
-  ``pos.MAX_FREE_ATTESTERS`` (1,000). A full tier is a hard rejection, not a
-  silent skip, so the sender keeps its nonce.
-* **An attester needs the small stake.** With ``attester_only = true`` the
-  registration-bond check is skipped, but the sender must hold
-  ``pos.ATTESTER_MIN_STAKE`` of its own. It needs no spendable balance beyond
-  the zero registration fee. Without the stake, a key with no coin could fill
-  the tier and earn from it. The registration fee is already zero for this
-  kind.
+* ``attester_only = true``: the sender pays no registration bond. From block
+  1,460 to block 2,419 it must already hold ``pos.ATTESTER_MIN_STAKE``
+  (50 QSC) in its staked balance; from block 2,420
+  (``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``) it needs no stake, and below
+  block 1,460 the old rule stays. The transaction is refused when the number of
+  bond-free entries is already ``pos.MAX_FREE_ATTESTERS`` (1,000). A full tier
+  is a hard rejection, not a silent skip, so the sender keeps its nonce.
+* **The stake check is for one range only.** ``pos.attester_stake_required``
+  is true from ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` (1,460) until
+  ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT`` (2,420). In that range an
+  attester must hold ``pos.ATTESTER_MIN_STAKE`` of its own, because a key with
+  no coin must not fill the tier and earn from it. From block 2,420 the check
+  ends: an ordinary user holds no QSC, so a key joins and is drawn with no
+  stake. It needs no spendable balance beyond the zero registration fee in
+  either case.
 * The sender must still sign the registration with the key it registers
   (``addr_from == address_from_pk(PK)``), so the earning address is bound to the
   attester key. No other binding is added, and the address may not exist in
@@ -85,8 +94,9 @@ registry entry gets a matching field, ``ValidatorRegistryEntry.attester_only``
   unique ``key_id``, an active signature scheme, and the
   ``pos.MAX_VALIDATORS`` cap on the whole registry.
 * The tier is open: a key joins on its own signature. It needs no
-  registration bond, no voucher and no deposit, but it holds
-  ``pos.ATTESTER_MIN_STAKE`` of its own. The cap and the one-IP rule bound it.
+  registration bond, no voucher and no deposit. It holds
+  ``pos.ATTESTER_MIN_STAKE`` of its own only from block 1,460 to block 2,419;
+  from block 2,420 it needs no stake. The cap and the one-IP rule bound it.
   See *What bounds the tier* below.
 * Free transactions are capped at ``pos.MAX_FREE_TXS_PER_BLOCK`` (2) per block,
   so filling 1,000 slots takes at least 500 blocks, about eight hours.
@@ -113,6 +123,30 @@ nothing checks that the node really answers there. What consensus enforces is
 uniqueness, which is enough to stop one host from running a validator and the
 free attester keys behind one address. A host with several real addresses can
 still run several nodes, one per address; that is the limit of this rule.
+
+The claim also lets a new node join with no edit on the nodes that already run.
+A node with ``p2p_pq_trust_registry_claims`` set to ``true`` accepts a peer whose
+source address an active registry entry claims. The claim authenticates the
+connection only: a vote still counts by stake, so an attester still carries zero
+weight. A node behind NAT claims no address and still needs a pinned identity.
+
+Joining the live chain
+----------------------
+
+One command joins the mainnet as a free attester:
+
+.. code-block:: sh
+
+    qsc-run-node --role attester --register
+
+No coin is needed. With no ``--peer`` the command uses the mainnet seeds, trusts
+their P2P identities, imports the state snapshot at the built-in checkpoint
+(block 2,315) and follows the chain from there. On ``--register`` the node finds
+its public address itself (``QSC_PUBLIC_IP`` overrides it), claims that address
+in the registration and starts. The seeds then accept its P2P identity through
+the on-chain claim, so no peer needs an edit. A follower has no key and no
+claim, so its printed identity still goes under ``p2p_pq_trusted_identities`` on
+the peers. See :ref:`usage` for the validator two-step command.
 
 What bounds the tier
 --------------------
@@ -496,6 +530,21 @@ Done, in the code:
   pool and auto-stakes at the bond. ``count_free_attesters`` takes a stake
   lookup and the block height, so a promoted, exited or slashed key frees its
   free slot.
+* The free-join fork: ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT`` (2,420) and
+  ``pos.attester_stake_required`` end the 50 QSC check at block 2,420, in both
+  ``RegisterValidatorTransaction`` and ``ChainManager.eligible_attesters``.
+  The chain-history rules also hold: blocks below
+  ``pos.AUDIT_FIX_ACTIVATION_HEIGHT`` use the old eligible set, and transactions
+  below ``LEGACY_PAYLOAD_FORK_HEIGHT`` (1,200) may use an older registration
+  payload form.
+* The join path: ``qsc-run-node`` defaults to the mainnet seeds (built-in
+  addresses, P2P identities and the checkpoint at block 2,315), finds the
+  public address on its own, sets ``p2p_pq_trust_registry_claims``, and reuses
+  the latest home for the role when ``--name`` is left out.
+  ``P2PFactory.pq_trusted_by_registry_claim`` and the handshake in
+  ``p2pprotocol`` accept a peer whose source address an active registry entry
+  claims. A finality keyring file is optional: the ``FinalityManager`` builds
+  its keyring from the on-chain registry.
 * Tests: zero-balance registration with no voucher, several keys joining
   alone, the refund of a stored deposit at exit, the tier cap, the signed
   flag, the reach of the IP rule, the split, the certificate list, and an

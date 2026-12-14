@@ -779,7 +779,8 @@ class ChainManager:
         the same set on every branch: registered, not slashed, not exited at
         that height, and holding less than ``pos.MIN_STAKE``. An entry at or
         above the bond is a proposer and cannot also be paid as an attester.
-        From ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` an entry also needs
+        From ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` until
+        ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT`` an entry also needs
         ``pos.ATTESTER_MIN_STAKE``, so an empty key is not drawn.
         """
         from qsc.core import validator_registry
@@ -801,9 +802,11 @@ class ChainManager:
             except Exception:
                 stake = 0
             if stake < int(pos.MIN_STAKE):
-                # A bond-free key still has to hold the small attester stake,
-                # or the tier would cost nothing to farm with empty keys.
-                if (int(height) < int(pos.ATTESTER_REWARD_ACTIVATION_HEIGHT) or
+                # Between the reward fork and the free-join fork a bond-free
+                # key still has to hold the small attester stake, or the tier
+                # would cost nothing to farm with empty keys. From the
+                # free-join fork the tier is free for ordinary users again.
+                if (not pos.attester_stake_required(height) or
                         stake >= int(pos.ATTESTER_MIN_STAKE)):
                     eligible.add(key_id)
         return eligible
@@ -824,6 +827,12 @@ class ChainManager:
         height = int(height)
         if height < int(pos.ATTESTER_ONLY_ACTIVATION_HEIGHT):
             return set()
+        # The chain's early blocks were certified under the rule of their time:
+        # any active attester in the state before the certified block could
+        # sign. The epoch-anchor draw came later and is not allowed to judge
+        # those blocks, or a node could not replay them from block 1.
+        if height < int(pos.AUDIT_FIX_ACTIVATION_HEIGHT):
+            return self.eligible_attesters(bytes(state_hash), height)
         epoch_start = pos.attester_epoch_start(height)
         # Read the anchor along the branch only from the fork height on: an
         # older block keeps the canonical read it was built under.
@@ -1048,8 +1057,11 @@ class ChainManager:
         # Below the lowest signed checkpoint the parent is already pinned by a
         # hash the network agreed on, and its certificate may have been pruned,
         # so requiring it would make pruned history unsyncable for no gain.
+        # The checkpoint block itself is equally pinned, so its own certificate
+        # is exempt too: a node that fast-synced its state has nothing before
+        # the checkpoint to check that certificate against.
         floor = certificate_verification_floor(self._get_checkpoints())
-        if floor is not None and parent_block.block_number < floor:
+        if floor is not None and parent_block.block_number <= floor:
             return True
         certificate = bytes(certificate or b'')
         if not certificate:

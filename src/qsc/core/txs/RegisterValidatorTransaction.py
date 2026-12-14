@@ -7,7 +7,7 @@ from qsc.core.txs.Transaction import Transaction
 from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry,
                                          count_free_attesters, find_by_address,
                                          find_by_ip, find_by_key_id)
-from qsc.crypto.misc import address_from_pk
+from qsc.crypto.misc import address_from_pk, sha256
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
 
@@ -49,6 +49,26 @@ class RegisterValidatorTransaction(Transaction):
         decides whether a registration is accepted: a free key needs no voucher.
         """
         return str(self._data.register_validator.voucher_key_id)
+
+    def _legacy_payload_hashes(self):
+        """Payload digests of the registration forms older blocks signed.
+
+        The chain started before the attester flag, the claimed IP and the
+        voucher had their final place in the signed bytes. Those blocks are
+        history: their transaction hash and signature are checked against each
+        old form below ``LEGACY_PAYLOAD_FORK_HEIGHT``.
+        """
+        signed = (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
+                  self.algorithm.encode() + b'\x00' + self.key_id.encode() +
+                  self.fee.to_bytes(8, 'big'))
+        flag = b'\x01' if self.attester_only else b'\x00'
+        ip = bytes(self.ip)
+        forms = [signed]
+        if self.attester_only:
+            forms.append(signed + b'\x01')
+        if self.attester_only or ip:
+            forms.append(signed + flag + ip)
+        return tuple(sha256(form) for form in forms)
 
     def get_data_bytes(self):
         signed = (REGISTER_VALIDATOR_DOMAIN + bytes(self.PK) +
@@ -171,12 +191,11 @@ class RegisterValidatorTransaction(Transaction):
                 logger.warning('[RegisterValidatorTransaction] registry is full')
                 return False
             if self.attester_only:
-                # An attester posts no bond, but it must hold
-                # ``pos.ATTESTER_MIN_STAKE`` of its own stake. Its key must still
-                # be its own (checked in _validate_custom), so the earning
-                # address is bound to the key that signs the vote. A full tier
-                # is a hard rejection: the sender keeps its nonce instead of
-                # spending it on a silent skip.
+                # An attester posts no bond. Its key must still be its own
+                # (checked in _validate_custom), so the earning address is
+                # bound to the key that signs the vote. A full tier is a hard
+                # rejection: the sender keeps its nonce instead of spending it
+                # on a silent skip.
                 # A key whose pay auto-staked to the bond is a proposer now, so
                 # it does not hold a free slot any more. A key that exited or
                 # was slashed holds no slot either: otherwise 64 keys could fill
@@ -191,11 +210,13 @@ class RegisterValidatorTransaction(Transaction):
                 if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False
-                # Entry costs a small stake of its own, so keys that hold
-                # nothing cannot fill the tier and earn from it. It stays below
-                # the bond: the key is an attester, not a proposer.
-                if (int(state_container.block_number) >=
-                        int(pos.ATTESTER_REWARD_ACTIVATION_HEIGHT) and
+                # Between ATTESTER_REWARD_ACTIVATION_HEIGHT and
+                # ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT the entry costs a small
+                # stake of its own, so keys that hold nothing cannot fill the
+                # tier and earn from it. It stays below the bond: the key is an
+                # attester, not a proposer. From the free-join height the tier
+                # is free again, because an ordinary user holds no QSC.
+                if (pos.attester_stake_required(state_container.block_number) and
                         int(getattr(state_container.addresses_state.get(
                             bytes(self.addr_from)), 'staked_balance', 0)) <
                         int(pos.ATTESTER_MIN_STAKE)):

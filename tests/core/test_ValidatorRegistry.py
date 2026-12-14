@@ -164,6 +164,15 @@ class TestValidatorRegistry(TestCase):
         address_state.update_balance.assert_not_called()
         address_state.update_staked_balance.assert_not_called()
 
+    def test_attester_needs_no_stake_from_the_free_join_fork(self):
+        key = self._key('att')
+        tx = self._attester_tx(key)
+        state_container, _ = self._attester_state(tx)
+        state_container.block_number = pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT - 1
+        self.assertFalse(tx._validate_extended(state_container))
+        state_container.block_number = pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT
+        self.assertTrue(tx._validate_extended(state_container))
+
     def test_several_keys_join_without_a_voucher(self):
         """The tier is open: no bonded validator has to back a new key."""
         registry = qsc_pb2.ValidatorRegistry()

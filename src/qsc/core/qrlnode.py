@@ -222,10 +222,19 @@ class QRLNode:
             self._init_finality_manager()
 
     def _init_finality_manager(self):
-        if self._chain_manager is None or not self._finality_keyring:
+        if self._chain_manager is None:
             return
+        keyring = self._finality_keyring
+        if not keyring:
+            # A keyring file is optional. The on-chain registry names the keys
+            # that may vote, and FinalityManager weights them by bonded stake,
+            # so a validator that only registers needs no local keyring file.
+            keyring = FinalityManager._registry_keyring(self._chain_manager)
+            if not keyring:
+                return
+            self._finality_keyring = keyring
         self.finality_manager = FinalityManager(self._chain_manager,
-                                                self._finality_keyring,
+                                                keyring,
                                                 self._finality_key)
         self.finality_manager.set_broadcast(self.broadcast_finality_vote)
         self.finality_manager.set_on_equivocation(self._submit_slash_evidence)

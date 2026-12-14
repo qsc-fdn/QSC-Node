@@ -127,9 +127,12 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     given address, so one host runs one node of either tier. An empty ``ip``
     claims nothing and never conflicts.
 
-    A free attester needs no voucher. It must hold ``pos.ATTESTER_MIN_STAKE``
-    of its own, which the caller checks; the tier cap
-    (``pos.MAX_FREE_ATTESTERS``) and the one-IP rule are the other limits.
+    A free attester needs no voucher. Between
+    ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` and
+    ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT`` it must hold
+    ``pos.ATTESTER_MIN_STAKE`` of its own, which the caller checks; from the
+    second height it needs no stake. The tier cap (``pos.MAX_FREE_ATTESTERS``)
+    and the one-IP rule are the other limits.
     """
     if len(pbdata.entries) >= MAX_VALIDATORS:
         return False

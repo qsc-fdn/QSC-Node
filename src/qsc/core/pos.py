@@ -402,16 +402,31 @@ MIN_DELEGATION_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 # cuts the book in the same block, and carries the cut so a revert restores it.
 DELEGATION_TRIM_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 
-# Smallest stake a bond-free attester must hold to join and to be drawn. It
-# costs real coin to enter the tier, so an operator cannot fill it with keys
-# that hold nothing, and the reward for a drawn slot cannot turn a key into a
-# proposer by itself. It is below ``MIN_STAKE`` by design: the key is still an
-# attester, not a proposer.
+# Smallest stake a bond-free attester must hold to join and to be drawn, from
+# ATTESTER_REWARD_ACTIVATION_HEIGHT until ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT
+# (see attester_stake_required). In that range it costs real coin to enter the
+# tier, so an operator cannot fill it with keys that hold nothing, and the
+# reward for a drawn slot cannot turn a key into a proposer by itself. It is
+# below ``MIN_STAKE`` by design: the key is still an attester, not a proposer.
 ATTESTER_MIN_STAKE = MIN_STAKE // 20
 # From this height an attester share is paid to the spendable balance instead
 # of auto-staking in the pending pool. The key must stake on purpose to become
 # a proposer.
 ATTESTER_REWARD_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
+# Height from which a free attester needs no stake again. Above
+# ATTESTER_REWARD_ACTIVATION_HEIGHT a new key had to hold ATTESTER_MIN_STAKE
+# before it could join or be drawn. An ordinary user holds no QSC, so from this
+# height the tier is free again: any active registered key below MIN_STAKE may
+# join and be drawn. Its reward still goes to the spendable balance and never
+# auto-stakes it into a proposer. Below this height the old rule stays, so the
+# blocks already committed keep their validity.
+ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT = 2420
+
+
+def attester_stake_required(height: int) -> bool:
+    """Whether a free attester must hold ``ATTESTER_MIN_STAKE`` at ``height``."""
+    return (int(ATTESTER_REWARD_ACTIVATION_HEIGHT) <= int(height) <
+            int(ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT))
 
 
 def delegated_weight(staked: int, delegated_in: int, delegated_out: int,

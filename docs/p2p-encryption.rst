@@ -60,6 +60,25 @@ If the configured pin does not match the key presented in the handshake, the
 connection is rejected. Without a pin, the transport is authenticated only to
 the ephemeral peer key presented during that handshake.
 
+Trusted identities and registry claims
+--------------------------------------
+
+A node can keep a list of accepted Falcon identity fingerprints under
+``p2p_pq_trusted_identities`` and drop every other peer with
+``p2p_pq_require_trusted: true``. The fingerprint of a node is printed by
+``qsc-run-node`` and logged at startup.
+
+A registered node may also claim the public address it serves on. With
+``p2p_pq_trust_registry_claims: true`` a peer that passes the handshake from an
+address an active registry entry claims is accepted even when its fingerprint is
+not listed. A slashed or exited entry does not count. The claim authenticates
+the connection only: a vote still counts by stake, so a free attester still
+carries zero weight. A node behind NAT claims no address and still needs a
+listed fingerprint. ``qsc-run-node`` writes ``p2p_pq_trust_registry_claims:
+true`` in every config it makes; for a mainnet join it also writes the seed
+fingerprints and ``p2p_pq_require_trusted: true``. A new validator or attester
+therefore needs no edit on the peers that already run.
+
 Configuration
 -------------
 
@@ -84,6 +103,17 @@ Configuration
    * - ``p2p_pq_pins``
      - ``{}``
      - Optional ``ip: falcon-public-key-hex`` pins.
+   * - ``p2p_pq_trusted_identities``
+     - ``[]``
+     - Falcon identity fingerprints accepted as authenticated.
+   * - ``p2p_pq_require_trusted``
+     - ``false``
+     - Drop a peer whose fingerprint is not trusted. Needs a non-empty
+       ``p2p_pq_trusted_identities`` list.
+   * - ``p2p_pq_trust_registry_claims``
+     - ``false``
+     - With ``p2p_pq_require_trusted``, accept a peer whose source address an
+       active registry entry claims.
 
 Requirements
 ------------

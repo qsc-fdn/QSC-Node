@@ -12,9 +12,10 @@ The trust anchor is ``config.user.manifest_checkpoints`` (a list of ``{height,
 hash, block_difficulty, cumulative_difficulty, last_headers}``). A checkpoint
 without difficulty metadata cannot be used for fast sync and is skipped.
 """
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
-from qsc.core import config
+from qsc.core import config, pos
 from qsc.core.Block import Block
 from qsc.core.checkpoints import CheckpointError, configured_checkpoint_records
 from qsc.core.misc.grpc_config import channel as grpc_channel
@@ -48,29 +49,56 @@ def checkpoint_for_height(peer_height: int) -> Optional[tuple]:
     return height, records[height]
 
 
-def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = 100):
+def default_prior_count() -> int:
+    """Prior headers needed to judge the next block after a checkpoint.
+
+    Proposer selection for height H reads the epoch seed anchor at
+    ``((H - EPOCH_SEED_DELAY) // EPOCH_LENGTH) * EPOCH_LENGTH``, almost one
+    epoch back, by walking the parent links. Without those blocks the walk
+    stops short and the node rejects every new block as a proposer mismatch.
+    """
+    return int(pos.EPOCH_LENGTH) + int(pos.EPOCH_SEED_DELAY) + 16
+
+
+def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = None):
     """Fetch the checkpoint block, its state snapshot and prior blocks (blocking)."""
+    if prior_count is None:
+        prior_count = default_prior_count()
     stub = qsc_pb2_grpc.PublicAPIStub(grpc_channel(server))
     response = stub.GetBlockByNumber(
-        qsc_pb2.GetBlockByNumberReq(block_number=checkpoint_height))
+        qsc_pb2.GetBlockByNumberReq(block_number=checkpoint_height), timeout=30)
     block = Block(response.block)
     if block.block_number != int(checkpoint_height):
         raise ValueError('peer returned block #%d for checkpoint #%d'
                          % (block.block_number, checkpoint_height))
-    snapshot = fetch_snapshot(lambda request: stub.GetStateSnapshot(request),
-                              header_hash=block.headerhash)
-    # The prior blocks are the checkpoint's ancestor chain. Verify the linkage
-    # here so an imported snapshot is anchored to the block it claims, not to
-    # an unrelated list of blocks supplied by the peer.
-    prior = []
+    snapshot = fetch_snapshot(
+        lambda request: stub.GetStateSnapshot(request, timeout=60),
+        header_hash=block.headerhash)
+    # The prior blocks are the checkpoint's ancestor chain. Fetch them in
+    # parallel (the window is one epoch long) and verify the linkage here, so
+    # an imported snapshot is anchored to the block it claims, not to an
+    # unrelated list of blocks supplied by the peer.
     start = max(0, checkpoint_height - int(prior_count))
-    expected_hash = bytes(block.prev_headerhash)
-    for number in range(checkpoint_height - 1, start - 1, -1):
-        response = stub.GetBlockByNumber(qsc_pb2.GetBlockByNumberReq(block_number=number))
-        prior_block = Block(response.block)
-        if prior_block.block_number != number:
+    numbers = list(range(checkpoint_height - 1, start - 1, -1))
+
+    def grab(number):
+        answer = stub.GetBlockByNumber(
+            qsc_pb2.GetBlockByNumberReq(block_number=number), timeout=30)
+        fetched_block = Block(answer.block)
+        if fetched_block.block_number != number:
             raise ValueError('peer returned block #%d for height #%d'
-                             % (prior_block.block_number, number))
+                             % (fetched_block.block_number, number))
+        return fetched_block
+
+    fetched = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for prior_block in pool.map(grab, numbers):
+            fetched[prior_block.block_number] = prior_block
+
+    prior = []
+    expected_hash = bytes(block.prev_headerhash)
+    for number in numbers:
+        prior_block = fetched[number]
         if bytes(prior_block.headerhash) != expected_hash:
             raise ValueError('prior blocks are not linked at height #%d' % number)
         prior.append(prior_block)

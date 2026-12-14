@@ -30,18 +30,45 @@ Run a node in a role
 --------------------
 
 One command names the role, writes the key, `config.yml` and the P2P identity,
-then starts the node::
+then starts the node. The commands for each role are below.
 
-    qsc-run-node --role validator     # bonded proposer, mines
-    qsc-run-node --role attester      # free key, votes only
-    qsc-run-node --role follower      # no key, serves the public API
+Without ``--name`` the command reuses the latest home for that role under the
+base directory; when there is none, it uses the first free ``<role>-<n>`` as the
+key id and the directory name. Use ``--name`` to run a second node of a role.
 
-Without ``--name`` the first free ``<role>-<n>`` is used as the key id and the
-directory name. The command prints the P2P identity fingerprint: add it under
-``p2p_pq_trusted_identities`` on every peer, or the peers drop the node at the
-handshake. ``--register`` also registers the key on chain; ``--no-start``
-writes the files and leaves the node stopped. See :ref:`deployment` for the
-files it writes and the ports it picks.
+Joining the live mainnet uses the same commands as the QSC web site:
+
+Follower::
+
+    qsc-run-node --role follower
+
+Validator (the 1,000 QSC bond must be spendable on the printed address first)::
+
+    qsc-run-node --role validator --no-start
+    qsc-run-node --role validator --register --force
+
+Attester (no QSC, no bond, no balance)::
+
+    qsc-run-node --role attester --register
+
+The free attester tier needs no stake from block 2,420. From block 1,460 to
+block 2,419 a new attester key had to hold 50 QSC of its own.
+
+With no ``--peer`` the node uses the mainnet seeds (their addresses and P2P
+identities are built in). ``--force`` on the validator command reuses the key
+and rewrites ``config.yml``. The node imports the state snapshot the seeds
+serve at the built-in checkpoint (block 2,315) and follows the chain from
+there. Because a registered node claims its own public address, the seeds
+accept its P2P identity through the on-chain registry; a follower, or a node
+behind NAT with no public address, adds the printed identity to
+``p2p_pq_trusted_identities`` on the peers instead. The node finds its public
+address itself; set ``QSC_PUBLIC_IP`` to override it.
+
+``--no-start`` writes the files and leaves the node stopped. A local testnet or
+devnet passes ``--peer`` instead: then the built-in seeds and the checkpoint
+are not used, and each peer needs the printed fingerprint under
+``p2p_pq_trusted_identities``. See :ref:`deployment` for the files it writes
+and the ports it picks.
 
 Running the node
 ----------------
