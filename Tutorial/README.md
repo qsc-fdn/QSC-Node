@@ -20,24 +20,28 @@ Finality is settled by votes. Two kinds of key sign the same vote message:
 * an **attester** is a registered key that holds less than `MIN_STAKE`, down to no
   coin at all. Its vote goes into the same certificate, carries zero weight, and
   is paid: 25% of the attester pool, that is 5% of the block reward, split over
-  the attesters named in the certificate the block carries. The pay goes to the
-  key's `pending_reward` pool. At 1,000 QSC that pool auto-stakes and the key
-  becomes a bonded proposer.
+  the attesters named in the certificate the block carries. On a fresh chain
+  below block 1,460 (as in these notebooks) the pay goes to the key's
+  `pending_reward` pool and at 1,000 QSC that pool auto-stakes, so the key
+  becomes a bonded proposer. On the live chain from block 1,460 the pay goes to
+  the key's spendable balance and never auto-stakes.
 
 The attester tier exists for the start of a chain, when nobody holds coin and
 nobody can post the bond. A key with no balance can register with
 `tx_register_validator --attester` and earn from its first signed vote. It never
-joins the quorum. Its earnings build its own bond, so it proposes a block only
-after the pool reaches 1,000 QSC. Notebooks 3 and 4 describe the rule;
-`docs/attesters.rst` gives the full one.
+joins the quorum. Notebooks 3 and 4 describe the rule; `docs/attesters.rst`
+gives the full one.
 
 A registration may also claim the public IP of the node it runs on (`--ip`).
 One IP backs one node, at either tier: a host that already holds an address
 cannot register a second key on it. A voluntary exit frees the address. A node
 behind NAT leaves the claim empty.
 
-A free key joins on its own: no voucher, no deposit. The tier allows 64 such
-keys, and the IP rule stops one host from taking them all on one address.
+A free key joins on its own: no voucher, no deposit. The tier allows 1,000 such
+keys and each epoch draws 64 of them. The IP rule stops one host from taking
+them all on one address. On the live chain the tier needed 50 QSC of own stake
+from block 1,460 to block 2,419; from block 2,420 it is free again. On mainnet,
+`qsc-run-node --role attester --register` joins with one command.
 
 `devnet.py` is the helper all four notebooks use. It writes a one-validator
 chain into a directory: validator key, `genesis.yml`, finality keyring and
@@ -96,17 +100,31 @@ Roles on a running chain
 ------------------------
 
 The notebooks build a private devnet, so `devnet.py` writes every file. On a
-chain that already runs, one command names the role and does the rest:
+chain that already runs, one command names the role, writes the key,
+`config.yml` and the P2P identity, then starts the node.
+
+The mainnet commands match the QSC web site:
 
 ```sh
-qsc-run-node --role validator     # bonded proposer, mines
-qsc-run-node --role attester      # free key, votes only
-qsc-run-node --role follower      # no key, serves the public API
+# follower: no key, no stake
+qsc-run-node --role follower
+
+# validator: send 1,000 QSC to the printed address between the two commands
+qsc-run-node --role validator --no-start
+qsc-run-node --role validator --register --force
+
+# attester: one command, no QSC needed
+qsc-run-node --role attester --register
 ```
 
-It writes the key, `config.yml` and the P2P identity, then starts the node. It
-prints the identity fingerprint: each peer needs that line under
-`p2p_pq_trusted_identities`. `docs/deployment.rst` gives the details.
+The node registers the key with its own public address, syncs from the seeds
+and starts. No other node needs an edit for a validator or attester, because
+the seeds accept the node through its on-chain address claim. A follower adds
+the printed identity to `p2p_pq_trusted_identities` on the peers.
+
+A local devnet passes `--peer` and prints a fingerprint to add under
+`p2p_pq_trusted_identities` on the peers. `docs/deployment.rst` gives the
+details.
 
 Keep the node online from block 1,200. From that height the chain removes keys
 that stop working:
@@ -117,6 +135,17 @@ that stop working:
 A removed key cannot come back. It needs a new key. Every node must run a binary
 with this rule before block 1,200, or the chain splits. See
 `docs/deployment.rst`, section "Eviction from block 1,200".
+
+Later forks on the live chain:
+
+- **block 1,460** - audit fixes: delegated stake counts once; fork choice reads
+  the certificates in the blocks; the epoch seed and attester draw follow the
+  parent branch; a free attester needs 50 QSC of its own stake; a liveness
+  penalty pays a named reporter; a slash costs two signature checks;
+- **block 2,420** - the 50 QSC attester stake rule ends, so a user with no QSC
+  can join and be drawn again.
+
+`docs/consensus-spec.rst` lists every activation height.
 
 Command-line equivalents
 -----------------------

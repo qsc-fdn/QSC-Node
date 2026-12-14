@@ -399,6 +399,15 @@ class P2PPeerManager(P2PBaseObserver):
         except Exception:
             return
         if int(message.chainStateData.block_number) > local_height:
+            # A node far behind must not start a block-by-block download from
+            # its tip: the header window a peer returns is only 2*reorg_limit
+            # blocks, so the old trigger in compare_and_sync never saw a gap
+            # large enough and a new node replayed the chain from block 1.
+            # The chain state carries the peer's real height, so decide here.
+            factory = getattr(source, 'factory', None)
+            if factory is not None and factory._maybe_start_fast_sync(
+                    source, int(message.chainStateData.block_number)):
+                return
             source.send_get_headerhash_list(local_height)
 
     def handle_p2p_acknowledgement(self, source, message: qsclegacy_pb2.LegacyMessage):

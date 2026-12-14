@@ -286,13 +286,26 @@ class P2PProtocol(Protocol):
             else:
                 trusted = {str(entry).lower() for entry in trusted}
             if trusted and fingerprint not in trusted:
-                if getattr(self.factory, 'pq_require_trusted', False):
+                require = getattr(self.factory, 'pq_require_trusted', False)
+                # A cloud node registers the address it serves on, so a peer
+                # that connects from a claimed address is a node the chain
+                # already knows. Letting it in means a new validator needs no
+                # edit on the peers that already run.
+                claimed = bool(
+                    require
+                    and getattr(config.user, 'p2p_pq_trust_registry_claims', False)
+                    and self.factory.pq_trusted_by_registry_claim(self.peer.ip))
+                if require and not claimed:
                     logger.warning('Rejecting peer %s: PQ identity %s is not trusted',
                                    self.peer, fingerprint)
                     self.loseConnection()
                     return
-                logger.warning('Peer %s presented an untrusted PQ identity %s: '
-                               'encrypted, not authenticated', self.peer, fingerprint)
+                if claimed:
+                    logger.info('Accepting peer %s: PQ identity %s is claimed on '
+                                'chain by a registered node', self.peer, fingerprint)
+                else:
+                    logger.warning('Peer %s presented an untrusted PQ identity %s: '
+                                   'encrypted, not authenticated', self.peer, fingerprint)
             elif not trusted:
                 logger.warning('PQ identity of %s is unauthenticated: no trusted '
                                'identities are configured', self.peer)

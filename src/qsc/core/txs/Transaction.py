@@ -51,6 +51,14 @@ CODEMAP = {
 
 TX_SIGNING_DOMAIN = b'QSC-TX-V2'
 
+# The chain started before every transaction payload had its final shape: the
+# registration bytes gained the attester flag, the claimed IP and the voucher
+# after the first blocks were mined. Blocks below this height are checked
+# against those older payload forms too (see ``_legacy_payload_hashes``), so a
+# node can still replay the chain from block 1. New transactions always carry
+# the current form, and the old forms are not accepted at or above this height.
+LEGACY_PAYLOAD_FORK_HEIGHT = 1200
+
 # Envelope version every transaction this node builds carries. It is committed
 # by the signature and the transaction hash, so a future envelope is a new
 # version number rather than another activation-height gate.
@@ -274,6 +282,25 @@ class Transaction(object, metaclass=ABCMeta):
         payload; every other payload is chain-independent.
         """
         return self.get_data_hash()
+
+    def _legacy_payload_hashes(self) -> tuple:
+        """Payload digests of the forms older blocks signed, if any."""
+        return ()
+
+    def _txhash_for_payload(self, payload_hash: bytes) -> bytes:
+        """Transaction hash over one payload digest, current envelope form."""
+        key = (payload_hash, bytes(self.signature), bytes(self.PK),
+               self.nonce.to_bytes(8, byteorder='big', signed=False),
+               self._scheme_tag(), self._version_tag())
+        return sha256(b''.join(key))
+
+    def _signable_hash_for_payload(self, payload_hash: bytes, chain_id) -> bytes:
+        """Signature digest over one payload digest, current envelope form."""
+        tx_type = CODEMAP.get(self.type or '', 0)
+        return sha256(TX_SIGNING_DOMAIN + bytes(chain_id) + bytes([tx_type]) +
+                      self._version_tag() +
+                      self.nonce.to_bytes(8, byteorder='big', signed=False) +
+                      payload_hash + self._scheme_tag())
 
     def _version_tag(self) -> bytes:
         """The envelope version as hashed bytes, or b'' for an unversioned one."""
@@ -605,15 +632,29 @@ class Transaction(object, metaclass=ABCMeta):
 
             chain_ids = chainid.verification_chain_ids(height)
             expected_hashes = {self.generate_txhash(chain_id) for chain_id in chain_ids}
-            if self.txhash not in expected_hashes:
+            # A block from before the payload fork may hold a transaction whose
+            # payload was signed in an older shape. Its hash and its signature
+            # must agree on the same shape, and only below the fork height.
+            candidates = []
+            if self.txhash in expected_hashes:
+                candidates = [(chain_id, None) for chain_id in chain_ids]
+            elif height is not None and int(height) < LEGACY_PAYLOAD_FORK_HEIGHT:
+                for chain_id in chain_ids:
+                    for payload_hash in self._legacy_payload_hashes():
+                        if self.txhash == self._txhash_for_payload(payload_hash):
+                            candidates.append((chain_id, payload_hash))
+            if not candidates:
                 logger.warning('Invalid Transaction hash')
                 logger.warning('Expected Transaction hash %s',
                                bin2hstr(self.generate_txhash(chain_ids[0])))
                 logger.warning('Found Transaction hash %s', bin2hstr(self.txhash))
                 raise ValueError("Invalid Transaction Hash")
 
-            for chain_id in chain_ids:
-                signable_hash = self.get_signable_hash(chain_id)
+            for chain_id, payload_hash in candidates:
+                if payload_hash is None:
+                    signable_hash = self.get_signable_hash(chain_id)
+                else:
+                    signable_hash = self._signable_hash_for_payload(payload_hash, chain_id)
                 if not is_slhdsa_pk(self.PK):
                     valid = False
                 elif resolve_scheme(self.PK, self.signature_scheme) is None:

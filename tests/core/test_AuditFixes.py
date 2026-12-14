@@ -355,6 +355,31 @@ class TestAttesterTierCost(TestCase):
         self.assertEqual({'k1'}, below)
         self.assertEqual(set(), at)
 
+    def test_the_free_join_fork_lets_an_empty_key_join_and_be_drawn(self):
+        self.assertTrue(pos.attester_stake_required(
+            pos.ATTESTER_REWARD_ACTIVATION_HEIGHT))
+        self.assertTrue(pos.attester_stake_required(
+            pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT - 1))
+        self.assertFalse(pos.attester_stake_required(
+            pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT))
+        self.assertGreater(pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT,
+                           pos.ATTESTER_REWARD_ACTIVATION_HEIGHT)
+        registry = qsc_pb2.ValidatorRegistry()
+        entry = registry.entries.add()
+        entry.address = b'\x01' * 32
+        entry.key_id = 'k1'
+        entry.public_key = b'\x02' * 32
+        entry.algorithm = 'ml_dsa_44'
+        manager = ChainManager.__new__(ChainManager)
+        manager.get_validator_registry_at_hash = lambda h: registry
+        manager.get_staked_balance_at_hash = lambda h, a: 0
+        before = manager.eligible_attesters(
+            b'\x00' * 32, pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT - 1)
+        after = manager.eligible_attesters(
+            b'\x00' * 32, pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT)
+        self.assertEqual(set(), before)
+        self.assertEqual({'k1'}, after)
+
 
 class TestSignatureBudgetCountsSignatures(TestCase):
     """R-06: a slash verifies two signatures, so it costs two checks."""

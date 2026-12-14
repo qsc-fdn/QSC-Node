@@ -61,29 +61,54 @@ One command per role
 --------------------
 
 ``qsc-run-node`` writes a node home for one role (the key, ``config.yml`` and
-the P2P identity), then starts the node.
+the P2P identity), then starts the node. The commands for each role match the
+QSC web site:
 
 .. code-block:: sh
 
-    qsc-run-node --role validator     # bonded proposer, mines
-    qsc-run-node --role attester      # free key, votes only
-    qsc-run-node --role follower      # no key, serves the public API
+    # follower: no key, no stake
+    qsc-run-node --role follower
+
+    # validator: send 1,000 QSC to the printed address between the two commands
+    qsc-run-node --role validator --no-start
+    qsc-run-node --role validator --register --force
+
+    # attester: one command, no QSC needed
+    qsc-run-node --role attester --register
 
 * **validator** — bonded proposer. Signs blocks and finality votes, and needs
-  ``pos.REGISTRATION_BOND`` of balance before it registers.
-* **attester** — free key. Signs finality votes only; no bond, no balance.
+  ``pos.REGISTRATION_BOND`` of balance on the printed address before
+  ``--register`` moves it into staked balance and registers the key.
+* **attester** — free key. Signs finality votes only; no bond, no balance. The
+  50 QSC stake check ran only from block 1,460 to block 2,419; from block 2,420
+  an ordinary user joins with no QSC.
 * **follower** — no key. Follows the chain and serves the public API.
 
 Without the script installed, ``PYTHONPATH=src python -m qsc.run_node`` is the
 same command.
 
-Leave ``--name`` out and the tool takes the first free ``<role>-<n>`` from the
-base directory, so the name never collides. The signer name comes from the key
-file, so no id is typed twice. The command prints the fingerprint of the new
-P2P identity: add it under ``p2p_pq_trusted_identities`` on every peer, or the
-peers drop the new node at the handshake. Ports default to the first free pair
-from 19501 (p2p) and port + 8 (API). ``--register`` also registers the key on
-chain; ``--no-start`` writes the files and leaves the node stopped.
+Without ``--name`` the tool reuses the latest home written for that role under
+the base directory; when there is none, it takes the first free ``<role>-<n>``,
+so the name never collides. Use ``--name`` to run a second node of a role. The
+signer name comes from the key file, so no id is typed twice. Ports default to
+the first free pair from 19501 (p2p) and port + 8 (API).
+
+With no ``--peer`` the node joins the live mainnet. It uses the built-in seed
+addresses and their P2P identity fingerprints, and it imports the state snapshot
+at the built-in checkpoint (block 2,315) before it follows the chain. On
+``--register`` the node finds its public address itself (``QSC_PUBLIC_IP``
+overrides it), claims that address in the registration, and starts. Because the
+generated config sets ``p2p_pq_trust_registry_claims``, the seeds accept its P2P
+identity through the on-chain address claim, so no peer needs an edit for a
+validator or an attester. A follower has no claim: add its printed fingerprint
+under ``p2p_pq_trusted_identities`` on the peers.
+
+A local testnet or devnet passes ``--peer`` instead. Then no seed, trusted
+identity or checkpoint is written, and every peer needs the printed fingerprint
+under ``p2p_pq_trusted_identities`` or it drops the new node at the handshake.
+``--force`` rewrites ``config.yml`` and keeps the key; ``--no-start`` writes the
+files and leaves the node stopped; ``--api-host`` sends the registration to a
+named node instead of a seed.
 
 
 Parameters
@@ -104,10 +129,12 @@ for the full parity list). The node config sets:
     finality_key_file: /data/pos-<id>.json
     peer_list: [ ... ]
 
-Finality signing needs **both** the keyring and a per-node signing key. A node
-without ``finality_key_file`` (or without a keyring) silently stops voting, so
-``finalized`` stays at ``0`` even while ``height`` grows. The signing key file must
-contain a ``key_id`` that is present in the keyring.
+Finality signing needs a per-node signing key. The keyring file is optional: when
+no keyring file is set, the ``FinalityManager`` builds the keyring from the
+on-chain registry and weights it by bonded stake, so a registered key can vote
+with no local keyring file. A node without ``finality_key_file`` still stops
+voting, so ``finalized`` stays at ``0`` even while ``height`` grows. When a
+keyring file is set, the signing key's ``key_id`` must be present in it.
 
 
 Proposer selection and zero-stake validators

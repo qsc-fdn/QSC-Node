@@ -167,7 +167,10 @@ window. A checkpoint pins the header hash at its height and a header hash commit
 every ancestor, so all blocks below it are fixed by a hash the network signed;
 their quorum certificates prove nothing the checkpoint does not, and
 ``ChainManager.validate_pos_certificate`` stops requiring them there
-(``checkpoints.certificate_verification_floor``). Pruning therefore drops exactly
+(``checkpoints.certificate_verification_floor``). The checkpoint block itself is
+exempt for the same reason: its hash is pinned, and a node that fast-synced its
+state has no earlier state to check its certificate against, so the floor test
+is ``<=``, not ``<``. Pruning therefore drops exactly
 the certificates no node still reads, and a peer below the checkpoint still
 accepts the history without them. ``certificate_retention_blocks`` overrides the
 cutoff for a node that wants a larger window regardless; ``0`` means "follow the
@@ -178,7 +181,11 @@ checked, so a node that has never been given a manifest behaves exactly as
 before. Because the trusted floor only ever comes from a checkpoint, a node that
 falls more than ``fast_sync_threshold_blocks`` behind bootstraps from that
 checkpoint instead of replaying history (``fast_sync_enabled``, on by default)
-— replaying it would stall on blocks whose certificates peers have dropped.
+— replaying it would stall on blocks whose certificates peers have dropped. A
+node also starts fast sync at once when a peer's announced chain state shows a
+large gap. Fast sync fetches the checkpoint block, its state snapshot and one
+epoch plus the seed delay of prior headers in parallel, so the seed walk for
+the next block can reach its anchor.
 
 Limitations
 -----------

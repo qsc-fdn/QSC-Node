@@ -276,6 +276,11 @@ class UserConfig(object):
         # requiring it drops any peer that is not in it.
         self.p2p_pq_trusted_identities = []
         self.p2p_pq_require_trusted = False
+        # Accept a peer whose source address is claimed on chain by a
+        # bonded validator. The registry allows one node per address, so
+        # this lets a newly registered validator join without an edit on
+        # the peers that already run.
+        self.p2p_pq_trust_registry_claims = False
         self.max_ignore_tx_ip_limit = 10000  # Number of peer ip to be maintained to ignore tx
         self.ignore_tx_duration_seconds = 60 * 60  # 3600 seconds = 1 hour
         self.chance_trigger_tx_validation_before_pending_pool = 0.1  # 10% chance to trigger the validation

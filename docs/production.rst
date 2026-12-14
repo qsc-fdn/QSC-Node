@@ -261,8 +261,11 @@ out plus stake delegated in (R-01). Fork choice scores a branch from the
 certificates committed in its blocks, not from local votes (R-02). The epoch
 seed walk follows the parent branch to the anchor (R-03). A free attester needs
 ``pos.ATTESTER_MIN_STAKE`` (50 QSC) and its reward is paid out instead of
-auto-staked (R-04). A liveness penalty pays a named reporter a capped share of
-the charge (R-05). A slash charges two signature checks (R-06).
+auto-staked (R-04). From block 2,420
+(``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``) that stake check ends, so an
+ordinary user with no QSC can register and be drawn again. A liveness penalty
+pays a named reporter a capped share of the charge (R-05). A slash charges two
+signature checks (R-06).
 
 **Coverage gate (M-06).** CI fails when coverage of ``src/qsc/core`` drops
 below the measured floor. Add tests with a consensus change; do not lower the

@@ -4,6 +4,7 @@
 import itertools
 import os
 import random
+import socket
 
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.core.uint256 import uint256_to_string
@@ -115,6 +116,36 @@ class P2PFactory(ServerFactory):
                                        (getattr(config.user, 'p2p_pq_trusted_identities', None) or [])}
         self.pq_require_trusted = bool(
             getattr(config.user, 'p2p_pq_require_trusted', False))
+
+    def pq_trusted_by_registry_claim(self, peer_ip) -> bool:
+        """Whether a peer's address is claimed on chain by a registered node.
+
+        Every registry entry (a bonded validator or a free attester) may claim
+        one public P2P address, and the registry keeps one active entry per
+        address. A peer that connects from the claimed address is therefore
+        the node the chain already knows, and needs no pinned fingerprint.
+        The claim authenticates the connection only: a vote still counts by
+        stake, so an attester still carries zero weight. A node behind NAT
+        claims no address and still needs a pinned identity.
+        """
+        node = getattr(self, '_qsc_node', None)
+        chain_manager = getattr(node, '_chain_manager', None) if node is not None else None
+        if chain_manager is None:
+            return False
+        try:
+            text = str(peer_ip)
+            family = socket.AF_INET6 if ':' in text else socket.AF_INET
+            packed = socket.inet_pton(family, text)
+        except (OSError, ValueError):
+            return False
+        from qsc.core.validator_registry import find_by_ip
+        try:
+            entry = find_by_ip(chain_manager.get_validator_registry(), packed)
+            if entry is None or bool(getattr(entry, 'slashed', False)):
+                return False
+            return True
+        except Exception:
+            return False
 
     def get_pq_identity(self):
         if self._pq_identity_loaded:

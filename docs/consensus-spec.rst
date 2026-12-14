@@ -87,9 +87,12 @@ A transaction is valid only if all of these hold (``qsc.core.txs``):
 Staking and the registry
 ------------------------
 
-* A validator posts ``pos.REGISTRATION_BOND`` (which is ``MIN_STAKE``) or, for
-  the free attester tier, registers with ``pos.ATTESTER_MIN_STAKE`` of its own
-  and zero consensus weight.
+* A validator posts ``pos.REGISTRATION_BOND`` (which is ``MIN_STAKE``). A
+  free attester registers with no bond and carries zero consensus weight.
+  Between ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` and
+  ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT`` it must hold
+  ``pos.ATTESTER_MIN_STAKE`` of its own; from the second height it needs no
+  stake again (``pos.attester_stake_required``).
 * A bonded key is eligible to propose while its staked balance is at least
   ``pos.MIN_STAKE``.
 * Consensus weight is ``own stake - stake delegated out + stake delegated in``
@@ -137,8 +140,10 @@ Finality
   deterministic sample of ``pos.CERTIFICATE_COMMITTEE_SIZE`` drawn with the
   same epoch seed.
 * A free attester is drawn only if it holds ``pos.ATTESTER_MIN_STAKE`` from
-  ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT``. Its share is paid to its spendable
-  balance, so a reward never stakes it into the proposer set.
+  ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` until
+  ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``; from that height any active
+  key below the bond is drawn. Its share is paid to its spendable balance, so
+  a reward never stakes it into the proposer set.
 * A block at height H carries the certificate that finalises H-1 from
   ``pos.CERTIFICATE_ACTIVATION_HEIGHT``.
 * A branch at or below the finalized height is refused. Checkpoints fail
@@ -161,7 +166,11 @@ Activation heights
 ------------------
 
 All of these are protocol constants in ``qsc/core/pos.py`` unless noted.
-Changing one is a hard fork and needs a published height.
+Changing one is a hard fork and needs a published height. One more rule sits
+outside that file: ``qsc/core/txs/Transaction.py`` sets
+``LEGACY_PAYLOAD_FORK_HEIGHT`` to 1,200. Below that height a block may hold a
+transaction whose registration payload was signed in an older shape; at or
+above it only the current payload form is valid.
 
 ========================================  =========================================
 Constant                                  First height
@@ -178,6 +187,7 @@ Constant                                  First height
 ``DELEGATED_WEIGHT_ACTIVATION_HEIGHT``    1,460
 ``ATTESTER_REWARD_ACTIVATION_HEIGHT``     1,460
 ``LIVENESS_REPORTER_ACTIVATION_HEIGHT``   1,460
+``ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``  2,420
 ``chain_id_activation_height``            configuration, committed in the
                                           upgrade schedule
 ========================================  =========================================
