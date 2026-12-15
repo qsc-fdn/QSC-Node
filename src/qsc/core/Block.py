@@ -347,6 +347,15 @@ class Block(object):
         if len(self.transactions) == 0:
             return False
 
+        parent_hash = getattr(parent_block, 'headerhash', None)
+        parent_hash = bytes(parent_hash) if isinstance(parent_hash, (bytes, bytearray)) else b''
+        last_block = getattr(chain_manager, 'last_block', None)
+        last_hash = getattr(last_block, 'headerhash', None)
+        last_hash = bytes(last_hash) if isinstance(last_hash, (bytes, bytearray)) else b''
+        side_branch = bool(parent_hash and last_hash and parent_hash != last_hash)
+        if side_branch:
+            return self._validate_against_parent(chain_manager, parent_block, dev_config)
+
         try:
             state_container = chain_manager.new_state_container(set(),
                                                                 self.block_number,
@@ -431,6 +440,66 @@ class Block(object):
             return False
 
         return True
+
+    def _validate_against_parent(self, chain_manager, parent_block,
+                                 dev_config: DevConfig) -> bool:
+        """Validate a side-branch block without reading the live tip state.
+
+        A competing block at the tip height has a parent one block behind the
+        tip, so address balances, nonces and the coin supply in the live DB are
+        already past that parent. Header economics and the coinbase split are
+        checked against the parent's committed state here; the full state
+        transition (balances, signatures, nonces, state root) is validated when
+        the branch is applied after the rollback, and a failing branch is
+        discarded and the old chain restored.
+        """
+        try:
+            coinbase_txn = Transaction.from_pbdata(self.transactions[0])
+            if not isinstance(coinbase_txn, CoinBase):
+                logger.warning('Block #%s does not start with a coinbase', self.block_number)
+                return False
+            coinbase_amount = int(coinbase_txn.amount)
+            hashedtransactions = []
+            fee_reward = 0
+            for index, proto_tx in enumerate(self.transactions):
+                tx = Transaction.from_pbdata(proto_tx)
+                hashedtransactions.append(tx.txhash)
+                if index > 0:
+                    if (not allows_duplicate_coinbase(self.block_number) and
+                            proto_tx.WhichOneof('transactionType') == 'coinbase'):
+                        logger.warning('Multiple coinbase transaction found')
+                        return False
+                    fee_reward += int(tx.fee)
+        except Exception as e:
+            logger.warning('Exception %s', e)
+            return False
+
+        parent_supply = None
+        getter = getattr(chain_manager, 'total_coin_supply_at_hash', None)
+        if callable(getter):
+            try:
+                parent_supply = getter(bytes(parent_block.headerhash))
+            except Exception as exc:
+                logger.warning('Could not determine coin supply at parent #%s: %s',
+                               parent_block.block_number, exc)
+                parent_supply = None
+        if parent_supply is None:
+            logger.warning('Cannot check block reward for #%s: parent coin supply unknown',
+                           self.block_number)
+            return False
+
+        if not chain_manager.validate_coinbase_rewards(self, parent_block, fee_reward):
+            logger.warning('Invalid coinbase reward distribution')
+            return False
+
+        genesis_block = chain_manager.get_block_by_number(0)
+        genesis_timestamp = genesis_block.timestamp if genesis_block is not None else None
+        return self.blockheader.validate(fee_reward,
+                                         coinbase_amount,
+                                         merkle_tx_hash(hashedtransactions),
+                                         dev_config,
+                                         parent_supply,
+                                         genesis_timestamp)
 
     def is_future_block(self, dev_config: DevConfig) -> bool:
         if self.timestamp > ntp.getTime() + dev_config.block_max_drift:

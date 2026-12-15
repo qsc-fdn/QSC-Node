@@ -7,10 +7,6 @@ attacks by quantum computers that would break ECDSA/RSA used by Bitcoin and
 Ethereum: **SLH-DSA-SHA2-256s** for critical/high-value use, **ML-DSA-44** for
 daily use, and **XMSS / XMSS^MT** as the stateful fallback.
 
-QSC Node is a fork of the `QRL <https://github.com/theQRL/QRL>`_ node. See
-``docs/upstream.rst`` for the fork point, our deliberate differences, and the
-upstream changes that have been merged in.
-
 Features
 --------
 

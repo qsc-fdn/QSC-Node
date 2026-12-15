@@ -170,6 +170,35 @@ class TestFinalityVotes(TestCase):
         with self.assertRaises(FinalityError):
             build_certificate(1, b'\x00' * 32, [self._vote(0)], self.keyring)
 
+    def test_live_set_can_certify_only_with_the_safety_floor(self):
+        # v0 holds half the bonded stake and is offline; v1 and v2 are the live
+        # set. Their 2000 of 4000 stake is above one third, so the live rule
+        # accepts the certificate, exactly as local finalisation does.
+        unit = 10 ** 9
+        weights = {'v0': 2000 * unit, 'v1': 1000 * unit, 'v2': 1000 * unit}
+        live = {'v1': 1000 * unit, 'v2': 1000 * unit}
+        votes = [self._vote(1), self._vote(2)]
+        cert = build_certificate(1, self.block_one.headerhash, votes, self.keyring,
+                                 weights=weights)
+        self.assertFalse(verify_certificate(cert, self.keyring,
+                                            stake_weights=weights))
+        self.assertTrue(verify_certificate(cert, self.keyring,
+                                           stake_weights=weights,
+                                           live_weights=live))
+        # A live set that signs with less than one third of the full bonded
+        # stake cannot certify, however small the live denominator is.
+        heavy = {'v0': 10000 * unit, 'v1': 1000 * unit, 'v2': 1000 * unit}
+        self.assertFalse(verify_certificate(cert, self.keyring,
+                                            stake_weights=heavy,
+                                            live_weights=live))
+        # Inside the live set the two-thirds rule still applies.
+        one_vote = build_certificate(1, self.block_one.headerhash,
+                                     [self._vote(1)], self.keyring,
+                                     weights=weights)
+        self.assertFalse(verify_certificate(one_vote, self.keyring,
+                                            stake_weights=weights,
+                                            live_weights=live))
+
 
     def test_same_height_tip_change_does_not_vote_again(self):
         _, secret = self.keys[0]

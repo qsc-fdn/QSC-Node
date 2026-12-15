@@ -652,7 +652,7 @@ def missed_proposals(chain_manager, address: bytes,
 
 
 def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
-                        window: int = LIVE_WINDOW_BLOCKS):
+                        window: int = LIVE_WINDOW_BLOCKS, tip_hash: bytes = b''):
     """Weights restricted to validators that proposed a block recently.
 
     Liveness is read from the header chain, so every node computes the same
@@ -660,6 +660,12 @@ def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
     proposes inside ``window`` heights with overwhelming probability, while one
     whose machine is down never does. Votes are not used because they are not
     part of the chain and different nodes would count different signers.
+
+    ``tip_hash`` names the block at ``height - 1`` and walks that branch back
+    through the window instead of the canonical chain by number. Certificate
+    validation passes the parent's parent this way so a side branch judges its
+    own proposers and registry. The walk has to reach ``height - window`` on
+    the branch; a branch that does not is treated as having no live set.
 
     Returns ``None`` -- meaning "keep the full bonded set" -- before the
     activation height, while the window is still short of history, and whenever
@@ -674,8 +680,12 @@ def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
     start = height - int(window)
     if start < 0:
         return None
+    tip_hash = bytes(tip_hash or b'')
     try:
-        registry = chain_manager.get_validator_registry_at(max(0, height - 1))
+        if tip_hash:
+            registry = chain_manager.get_validator_registry_at_hash(tip_hash)
+        else:
+            registry = chain_manager.get_validator_registry_at(max(0, height - 1))
         entries = list(getattr(registry, 'entries', []))
     except Exception:
         return None
@@ -693,17 +703,44 @@ def live_stake_weights(chain_manager, height: int, weights: Mapping[str, int],
     if not by_public_key:
         return None
     live = set()
-    for block_number in range(start, height):
-        block = chain_manager.get_block_by_number(block_number)
-        if block is None:
-            continue
+    if tip_hash:
         try:
-            proposer = bytes(block.blockheader.proposer_public_key)
+            block = chain_manager.get_block(tip_hash)
         except Exception:
-            continue
-        key_id = by_public_key.get(proposer)
-        if key_id:
-            live.add(key_id)
+            block = None
+        if block is None or int(getattr(block, 'block_number', -1)) != height - 1:
+            return None
+        checked = 0
+        while block is not None and checked < int(window):
+            try:
+                proposer = bytes(block.blockheader.proposer_public_key)
+            except Exception:
+                proposer = b''
+            key_id = by_public_key.get(proposer)
+            if key_id:
+                live.add(key_id)
+            checked += 1
+            if int(block.block_number) <= start:
+                break
+            try:
+                block = chain_manager.get_block(bytes(block.prev_headerhash))
+            except Exception:
+                block = None
+        if checked < int(window) and (block is None or
+                                      int(block.block_number) > start):
+            return None
+    else:
+        for block_number in range(start, height):
+            block = chain_manager.get_block_by_number(block_number)
+            if block is None:
+                continue
+            try:
+                proposer = bytes(block.blockheader.proposer_public_key)
+            except Exception:
+                continue
+            key_id = by_public_key.get(proposer)
+            if key_id:
+                live.add(key_id)
     filtered = {key_id: stake for key_id, stake in weights.items() if key_id in live}
     if len(filtered) < 2 or sum(filtered.values()) <= 0:
         return None

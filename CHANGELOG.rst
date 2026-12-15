@@ -169,8 +169,7 @@ Changed
   from before the bond cut) and spells the tool ``qsc-cli``. Operators must
   update anything that passes ``--qrldir``; an existing data directory keeps
   its contents, but the slave and ban-list files are re-created under the new
-  names. Retained on purpose: ``QRLNode``, the ``qrllib`` compat module, and the
-  upstream provenance references catalogued in ``docs/upstream.rst``.
+  names. Retained on purpose: ``QRLNode`` and the ``qrllib`` compat module.
 - The account address is derived under this chain's own domain tag. The
   preimage moves from ``Keccak-512("QRL-ADDR-v1" || pk)[-64:]`` to
   ``Keccak-512("QSC-ADDR-v1" || pk)[-64:]``, so a key that hashed to one address

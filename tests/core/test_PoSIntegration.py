@@ -495,6 +495,49 @@ class TestPoSIntegration(TestCase):
             parent = block
         self.assertIn('v9', producers)
 
+    def test_competing_block_at_tip_height_validates_against_parent_supply(self):
+        previous = config.dev.pbdata.chain.tail_emission_rate
+        config.dev.pbdata.chain.tail_emission_rate = 200
+        self.addCleanup(setattr, config.dev.pbdata.chain, 'tail_emission_rate', previous)
+
+        parent, _ = self._produce_block(1, self.genesis)
+        parent_supply = self.chain_manager.total_coin_supply
+        height = 2
+        scheduled = pos.proposer_for(self.chain_manager, height, parent.headerhash, 0)
+        fallback = None
+        for round_number in range(1, pos.MAX_PROPOSAL_ROUND + 1):
+            candidate = pos.proposer_for(self.chain_manager, height,
+                                         parent.headerhash, round_number)
+            if candidate is not None and candidate.key_id != scheduled.key_id:
+                fallback = (candidate, round_number)
+                break
+        self.assertIsNotNone(fallback)
+        fallback, round_number = fallback
+
+        # The scheduled block becomes the tip and moves total supply one block on.
+        canonical, _ = self._produce_block(height, parent)
+        self.assertEqual(height, self.chain_manager.height)
+        self.assertNotEqual(parent_supply, self.chain_manager.total_coin_supply)
+
+        reward_total = int(BlockHeader.block_reward_calc(height, config.dev, parent_supply))
+        alt = Block.create(config.dev, height, parent.headerhash, parent.timestamp,
+                           [], fallback.address, None, None, base_fee=0,
+                           coinbase_rewards=self.chain_manager.expected_coinbase_rewards(
+                               parent, reward_total, b''),
+                           total_coin_supply=parent_supply)
+        alt.pbdata.header.round = round_number
+        alt.set_state_root(config.dev, self.chain_manager.compute_block_state_root(alt))
+        alt.pbdata.header.proposer_public_key = fallback.public_key
+        alt.pbdata.header.proposer_signature = pos.sign_header(
+            self._key_dict(fallback.key_id), alt.headerhash,
+            self._chain_id(height), round_number)
+
+        self.assertTrue(alt.validate(self.chain_manager, {}))
+        # Using the tip supply would expect a different reward: the old bug.
+        wrong_reward = int(BlockHeader.block_reward_calc(
+            height, config.dev, self.chain_manager.total_coin_supply))
+        self.assertNotEqual(reward_total, wrong_reward)
+
 
 class TestPoSCheckpointBootstrap(TestCase):
     """Fast-sync checkpoint bootstrap preserves the PoS validator registry."""
