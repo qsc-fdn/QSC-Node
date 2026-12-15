@@ -5,7 +5,7 @@ from qsc.core.State import State
 from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 logger.initialize_default()
 
@@ -16,10 +16,10 @@ class TestMultiSigCreate(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
-        self.random = get_alice_xmss(4)
-        self.random_signer = get_bob_xmss(4)
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
+        self.random = get_alice_key(4)
+        self.random_signer = get_bob_key(4)
         self.signatories = [self.alice.address, self.bob.address, self.random.address]
         self.weights = [20, 30, 10]
         self.threshold = 30

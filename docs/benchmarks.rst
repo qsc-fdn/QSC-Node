@@ -65,22 +65,10 @@ Sample run (Apple silicon, system load ~34, median per operation)
      - ~4.7
      - ~9.3
      - 29,792 B
-   * - XMSS-MT 20/2 (fallback)
-     - 5,176 B
-     - 1.5 ms
-     - ~27
-     - ~54
-     - 4,976 B
-   * - XMSS h=10 (legacy)
-     - 2,681 B
-     - 1.9 ms
-     - ~52
-     - ~104
-     - 2,500 B
 
 Key generation and signing are wallet-side costs and do not bound node
-throughput: ML-DSA-44 signs in ~7 ms; SLH-DSA-SHA2-256s in ~0.5-3 s; XMSS-MT
-20/2 in ~1.3-4.7 s. Verification is the node's cost (~0.1-2 ms). Merkle hashing
+throughput: ML-DSA-44 signs in ~7 ms; SLH-DSA-SHA2-256s in ~0.5-3 s.
+Verification is the node's cost (~0.1-2 ms). Merkle hashing
 10,000 hashes takes ~38 ms and assembling a 200-transaction block ~1.5 ms.
 
 .. note::

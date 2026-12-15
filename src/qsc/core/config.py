@@ -299,7 +299,7 @@ class UserConfig(object):
         # must be less than ping_timeout
 
         # Signature scheme policy: SLH-DSA for critical/high-value use,
-        # ML-DSA-44 for daily use, XMSS^MT ('xmss_mt') as the daily fallback.
+        # ML-DSA-44 for daily use.
         self.state_root_retention_blocks = 1000
         self.state_prune_interval_blocks = 500  # 0 disables periodic pruning
         self.prune_state_history_on_load = True
@@ -540,7 +540,6 @@ class DevConfig(object):
         self.timestamp_error = 5  # Error in second
 
         self.blocks_per_epoch = 100
-        self.xmss_tree_height = 20
 
         # Maximum number of ots index upto which OTS index should be tracked. Any OTS index above the specified value
         # will be managed by OTS Counter

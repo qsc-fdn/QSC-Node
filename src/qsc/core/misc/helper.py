@@ -19,7 +19,7 @@ def parse_hexblob(blob: str) -> bytes:
 def parse_qaddress(qaddress: str, check_multi_sig_address=False) -> bytes:
     """
     Converts from a Qaddress to an Address.
-    qaddress: 'q' + hexstring representation of an XMSS tree's address
+    qaddress: 'q' + hexstring representation of an address
     check_multi_sig_address: Flag if multi sig address should be checked
     :param qaddress:
     :return:

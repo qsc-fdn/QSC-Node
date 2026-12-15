@@ -9,7 +9,7 @@ from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir, set_hard_fork_block_number
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir, set_hard_fork_block_number
 from tests.misc.multisig_expiry import MultiSigExpiryTestCase
 
 logger.initialize_default()
@@ -21,10 +21,10 @@ class TestMultiSigSpend(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
-        self.random = get_alice_xmss(4)
-        self.random_signer = get_bob_xmss(4)
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
+        self.random = get_alice_key(4)
+        self.random_signer = get_bob_key(4)
         self.signatories = [self.alice.address, self.bob.address, self.random.address]
         self.weights = [20, 30, 10]
         self.threshold = 30
@@ -36,7 +36,7 @@ class TestMultiSigSpend(TestCase):
                                   amounts=[100],
                                   expiry_block_number=15000,
                                   fee=0,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         self.assertIsInstance(tx, MultiSigSpend)
 
 
@@ -50,7 +50,7 @@ class TestMultiSigSpend(TestCase):
                                   amounts=[100],
                                   expiry_block_number=15000,
                                   fee=0,
-                                  xmss_pk=self.random_signer.pk)
+                                  public_key=self.random_signer.pk)
         del tx._data.multi_sig_spend.addrs_to[-1]
         result = tx._validate_custom()
         self.assertFalse(result)
@@ -82,7 +82,7 @@ class TestMultiSigSpend(TestCase):
                                   amounts=[100],
                                   expiry_block_number=15000,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -149,7 +149,7 @@ class TestMultiSigSpend(TestCase):
                                   amounts=[100],
                                   expiry_block_number=15000,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx.set_affected_address(affected_addresses)
 
         self.assertEqual(3, len(affected_addresses))

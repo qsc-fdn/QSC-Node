@@ -91,14 +91,14 @@ def _serialize_output(ctx, addresses: List[OutputMessage], source_description) -
     return msg
 
 
-def validate_ots_index(ots_key_index, src_xmss, prompt=True):
+def validate_ots_index(ots_key_index, src_key, prompt=True):
     # The top `reserved_ots_keys` OTS keys are kept in reserve for the final
     # "transfer all" sweep (see `tx_transfer_all`), so normal transactions may
     # only use the keys below them. Otherwise the reserve would be consumed and
     # the funds could end up locked once every key has been used. A wallet may
     # reserve more, but never fewer than the protocol (consensus) minimum.
     reserved = max(config.user.reserved_ots_keys, config.RESERVED_OTS_KEYS)
-    max_normal_index = src_xmss.number_signatures - reserved - 1
+    max_normal_index = src_key.number_signatures - reserved - 1
     while not (0 <= ots_key_index <= max_normal_index):
         if prompt:
             ots_key_index = click.prompt('OTS key Index [{}..{}]'.format(0, max_normal_index), type=int)
@@ -110,26 +110,26 @@ def validate_ots_index(ots_key_index, src_xmss, prompt=True):
     return ots_key_index
 
 
-def _resolve_ots_index(ots_key_index, src_xmss):
+def _resolve_ots_index(ots_key_index, src_key):
     """
     Resolve and validate the OTS index to sign with.
 
     When ``--ots_key_index`` is omitted, continue from the wallet's stored next
     index. A fixed default (the previous behaviour, index 1) would sign every
-    invocation with the same one-time key and leak the XMSS private key.
+    invocation with the same one-time key and leak the private key.
     """
-    if is_slhdsa_key(src_xmss):
+    if is_slhdsa_key(src_key):
         # Stateless: no OTS index to resolve or persist.
         return None
     if ots_key_index is None:
-        ots_key_index = src_xmss.ots_index
-    if ots_key_index < src_xmss.ots_index:
+        ots_key_index = src_key.ots_index
+    if ots_key_index < src_key.ots_index:
         click.echo("OTS index {} has already been used (the wallet is at {}). "
                    "Reusing a one-time key would leak the private key."
-                   .format(ots_key_index, src_xmss.ots_index))
+                   .format(ots_key_index, src_key.ots_index))
         quit(1)
-    ots_key_index = validate_ots_index(ots_key_index, src_xmss)
-    src_xmss.set_ots_index(ots_key_index)
+    ots_key_index = validate_ots_index(ots_key_index, src_key)
+    src_key.set_ots_index(ots_key_index)
     return ots_key_index
 
 
@@ -221,14 +221,14 @@ def _select_wallet(ctx, address_or_index):
             addr_item = get_item_from_wallet(wallet, address_or_index)
             if addr_item:
                 # FIXME: This should only return pk and index
-                xmss = wallet.get_xmss_by_index(address_or_index)
-                return wallet.addresses[address_or_index], xmss
+                key = wallet.get_key_by_index(address_or_index)
+                return wallet.addresses[address_or_index], key
 
         elif address_or_index.lower().startswith('q'):
             for i, addr_item in enumerate(wallet.address_items):
                 if address_or_index.lower() == addr_item.qaddress.lower():
-                    xmss = wallet.get_xmss_by_address(wallet.addresses[i])
-                    return wallet.addresses[i], xmss
+                    key = wallet.get_key_by_address(wallet.addresses[i])
+                    return wallet.addresses[i], key
             click.echo('Source address not found in your wallet', color='yellow')
             quit(1)
 
@@ -361,11 +361,10 @@ def address_key_health(ctx, address, scheme, num_signatures, stateless):
 
 @qrl.command(name='wallet_gen')
 @click.pass_context
-@click.option('--height', default=config.dev.xmss_tree_height,
-              help='Tree height for XMSS / XMSS^MT (ignored by stateless PQ schemes)')
+@click.option('--height', default=0,
+              help='Ignored; kept for compatibility')
 @click.option('--hash_function', type=click.Choice(SIGNATURE_SCHEME_CHOICES), default=_daily_signature_scheme(),
-              help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44 '
-                   '(fallback: xmss_mt). Legacy: XMSS hash functions.')
+              help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44.')
 @click.option('--encrypt', default=False, is_flag=True, help='Encrypts important fields with AES')
 def wallet_gen(ctx, height, hash_function, encrypt):
     """
@@ -388,10 +387,9 @@ def wallet_gen(ctx, height, hash_function, encrypt):
 
 
 @qrl.command(name='wallet_add')
-@click.option('--height', type=int, default=config.dev.xmss_tree_height, prompt=False)
+@click.option('--height', type=int, default=0, prompt=False)
 @click.option('--hash_function', type=click.Choice(SIGNATURE_SCHEME_CHOICES), default=_daily_signature_scheme(),
-              help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44 '
-                   '(fallback: xmss_mt). Legacy: XMSS hash functions.')
+              help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44.')
 @click.pass_context
 def wallet_add(ctx, height, hash_function):
     """
@@ -421,15 +419,15 @@ def wallet_add(ctx, height, hash_function):
 @click.pass_context
 def wallet_recover(ctx, seed_type, public_key):
     """
-    Recovers a wallet from an XMSS hexseed/mnemonic, an SLH-DSA hexseed, or an
-    ML-DSA hexseed together with its public key.
+    Recovers a wallet from an SLH-DSA hexseed, or an ML-DSA hexseed together
+    with its public key.
     """
     seed = click.prompt('Please enter your %s' % (seed_type,))
     seed = seed.lower().strip()
 
     recovered_stateless = None
     if seed_type == 'mnemonic':
-        print('Mnemonic recovery (legacy XMSS) is no longer supported; use a hexseed.')
+        print('Mnemonic recovery is no longer supported; use a hexseed.')
         return
     if len(seed) == 2 * SLHDSA_SECRET_KEY_SIZE:
         try:
@@ -464,16 +462,16 @@ def wallet_recover(ctx, seed_type, public_key):
 
     wallet = Wallet(wallet_path=ctx.obj.wallet_path)
 
-    recovered_xmss = recovered_stateless
-    print('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_xmss.address),))
+    recovered_key = recovered_stateless
+    print('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_key.address),))
     for addr in wallet.address_items:
-        if recovered_xmss.qaddress == addr.qaddress:
+        if recovered_key.qaddress == addr.qaddress:
             print('Wallet Address is already in the wallet list')
             return
 
     if click.confirm('Do you want to save the recovered wallet?'):
         click.echo('Saving...')
-        wallet.append_xmss(recovered_xmss)
+        wallet.append_key(recovered_key)
         wallet.save()
         click.echo('Done')
         _print_addresses(ctx, wallet.address_items, config.user.wallet_dir)
@@ -631,14 +629,14 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
     Message Transaction
     """
     try:
-        _, src_xmss = _select_wallet(ctx, src)
-        if not src_xmss:
+        _, src_key = _select_wallet(ctx, src)
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
-        address_src_pk = src_xmss.pk
+        address_src_pk = src_key.pk
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
         message = message.encode()
         if addr_to:
@@ -659,10 +657,10 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
         tx = MessageTransaction.create(message_hash=message,
                                        addr_to=addr_to,
                                        fee=fee_shor,
-                                       xmss_pk=address_src_pk,
+                                       public_key=address_src_pk,
                                        master_addr=master_addr)
-        tx.sign(src_xmss)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        tx.sign(src_key)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -694,14 +692,14 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
         weights.append(weight)
 
     try:
-        _, src_xmss = _select_wallet(ctx, src)
-        if not src_xmss:
+        _, src_key = _select_wallet(ctx, src)
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
-        address_src_pk = src_xmss.pk
+        address_src_pk = src_key.pk
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
         master_addr = None
         if master:
@@ -722,11 +720,11 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
                                    weights=weights,
                                    threshold=threshold,
                                    fee=fee_shor,
-                                   xmss_pk=address_src_pk,
+                                   public_key=address_src_pk,
                                    master_addr=master_addr)
 
-        tx.sign(src_xmss)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        tx.sign(src_key)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -767,17 +765,17 @@ def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expir
             click.echo("A wallet was not found")
             quit(1)
 
-        _, src_xmss = selected_wallet
+        _, src_key = selected_wallet
 
-        if not src_xmss:
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
-        address_src_pk = src_xmss.pk
+        address_src_pk = src_key.pk
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
-        signing_object = src_xmss
+        signing_object = src_key
 
         # Get and validate other inputs
         if master:
@@ -796,12 +794,12 @@ def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expir
                                   amounts=shor_amounts,
                                   expiry_block_number=expiry_block_number,
                                   fee=fee_shor,
-                                  xmss_pk=address_src_pk,
+                                  public_key=address_src_pk,
                                   master_addr=master_addr)
 
         # Sign transaction
         tx.sign(signing_object)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         if not tx.validate():
             print("It was not possible to validate the signature")
@@ -868,17 +866,17 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
             click.echo("A wallet was not found")
             quit(1)
 
-        _, src_xmss = selected_wallet
+        _, src_key = selected_wallet
 
-        if not src_xmss:
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
-        address_src_pk = src_xmss.pk
+        address_src_pk = src_key.pk
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
-        signing_object = src_xmss
+        signing_object = src_key
 
         # Get and validate other inputs
         if master:
@@ -895,12 +893,12 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
                                         amounts=shor_amounts,
                                         message_data=message_data,
                                         fee=fee_shor,
-                                        xmss_pk=address_src_pk,
+                                        public_key=address_src_pk,
                                         master_addr=master_addr)
 
         # Sign transaction
         tx.sign(signing_object)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         # Print result
         txjson = tx_unbase64(tx.to_json())
@@ -934,13 +932,11 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
 @click.pass_context
 def tx_transfer_all(ctx, src, dst, fee):
     """
-    Transfer the entire balance of src to dst using the address's reserved OTS key.
+    Transfer the entire balance of src to dst.
 
-    XMSS addresses can only sign a finite number of transactions (2**tree_height,
-    by default 4096). Once every one-time key has been used a normal transaction
-    can no longer be created and the coins are locked forever. To prevent that,
-    the top OTS key is always kept in reserve (config.user.reserved_ots_keys) and
-    is used only by this command, which sweeps everything to a fresh address.
+    For a bounded (stateful) key, the top OTS key is always kept in reserve
+    (config.user.reserved_ots_keys) and is used only by this command, which
+    sweeps everything to a fresh address.
     """
     fee_shor = 0
     amount = 0
@@ -951,19 +947,19 @@ def tx_transfer_all(ctx, src, dst, fee):
             click.echo("A wallet was not found")
             quit(1)
 
-        _, src_xmss = selected_wallet
-        if not src_xmss:
+        _, src_key = selected_wallet
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
         dst_address = parse_qaddress(dst)
-        if dst_address == parse_qaddress(src_xmss.qaddress):
+        if dst_address == parse_qaddress(src_key.qaddress):
             click.echo("Cannot sweep an address to itself")
             quit(1)
 
         fee_shor = _quanta_to_shor(fee)
 
-        balance = _public_get_address_balance(ctx, src_xmss.qaddress)
+        balance = _public_get_address_balance(ctx, src_key.qaddress)
         amount = balance - fee_shor
         if amount <= 0:
             click.echo("Balance ({}) is not enough to cover the fee ({})".format(balance, fee_shor))
@@ -973,14 +969,14 @@ def tx_transfer_all(ctx, src, dst, fee):
         # (a restored/stale wallet would otherwise sign with an already-used key,
         # which leaks the private key). Use the lowest reserved key that is not
         # used on-chain and not below the wallet's local index.
-        if not is_slhdsa_key(src_xmss):
-            address_state = _public_get_address_state(ctx, src_xmss.qaddress)
+        if not is_slhdsa_key(src_key):
+            address_state = _public_get_address_state(ctx, src_key.qaddress)
             sweep_index = AddressState.find_unused_reserved_ots_index(
-                address_state.ots_bitfield, src_xmss.number_signatures, src_xmss.ots_index)
+                address_state.ots_bitfield, src_key.number_signatures, src_key.ots_index)
             if sweep_index is None:
                 click.echo("No unused reserved OTS key left for a sweep; address is exhausted")
                 quit(1)
-            src_xmss.set_ots_index(sweep_index)
+            src_key.set_ots_index(sweep_index)
     except Exception as e:
         click.echo("Error validating arguments: {}".format(e))
         quit(1)
@@ -990,9 +986,9 @@ def tx_transfer_all(ctx, src, dst, fee):
                                         amounts=[amount],
                                         message_data=None,
                                         fee=fee_shor,
-                                        xmss_pk=src_xmss.pk)
-        tx.sign(src_xmss)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+                                        public_key=src_key.pk)
+        tx.sign(src_key)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         txjson = tx_unbase64(tx.to_json())
         print(txjson)
@@ -1045,14 +1041,14 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
                                                       amount=amount))
 
     try:
-        _, src_xmss = _select_wallet(ctx, src)
-        if not src_xmss:
+        _, src_key = _select_wallet(ctx, src)
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
-        address_src_pk = src_xmss.pk
+        address_src_pk = src_key.pk
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
         address_owner = parse_qaddress(owner)
         master_addr = None
@@ -1081,11 +1077,11 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
                                      decimals=decimals,
                                      initial_balances=initial_balances,
                                      fee=fee_shor,
-                                     xmss_pk=address_src_pk,
+                                     public_key=address_src_pk,
                                      master_addr=master_addr)
 
-        tx.sign(src_xmss)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        tx.sign(src_key)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -1123,14 +1119,14 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
         # FIXME: This could be problematic. Check
         fee_shor = _quanta_to_shor(fee)
 
-        _, src_xmss = _select_wallet(ctx, src)
-        if not src_xmss:
+        _, src_key = _select_wallet(ctx, src)
+        if not src_key:
             click.echo("A local wallet is required to sign the transaction")
             quit(1)
 
-        address_src_pk = src_xmss.pk
+        address_src_pk = src_key.pk
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
     except KeyboardInterrupt:
         click.echo("Terminated by user")
@@ -1145,10 +1141,10 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
                                              addrs_to=addresses_dst,
                                              amounts=shor_amounts,
                                              fee=fee_shor,
-                                             xmss_pk=address_src_pk,
+                                             public_key=address_src_pk,
                                              master_addr=master_addr)
-        tx.sign(src_xmss)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        tx.sign(src_key)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
         push_transaction_resp = stub.PushTransaction(push_transaction_req, timeout=CONNECTION_TIMEOUT)
@@ -1172,12 +1168,12 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
     Generates Slave Transaction for the wallet
     """
     try:
-        _, src_xmss = _select_wallet(ctx, src)
+        _, src_key = _select_wallet(ctx, src)
 
-        ots_key_index = _resolve_ots_index(ots_key_index, src_xmss)
+        ots_key_index = _resolve_ots_index(ots_key_index, src_key)
 
-        if src_xmss:
-            address_src_pk = src_xmss.pk
+        if src_key:
+            address_src_pk = src_key.pk
         else:
             address_src_pk = pk.encode()
 
@@ -1191,23 +1187,23 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
 
     slave_pks = []
     access_types = []
-    slave_xmss_seed = []
+    slave_seeds = []
     if number_of_slaves > 100:
         click.echo("Error: Max Limit for the number of slaves is 100")
         quit(1)
 
-    raise click.ClickException("XMSS slave keys are no longer supported; use ML-DSA keys")
+    raise click.ClickException("Slave keys are no longer supported")
 
     try:
         tx = SlaveTransaction.create(slave_pks=slave_pks,
                                      access_types=access_types,
                                      fee=fee_shor,
-                                     xmss_pk=address_src_pk,
+                                     public_key=address_src_pk,
                                      master_addr=master_addr)
-        tx.sign(src_xmss)
-        _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+        tx.sign(src_key)
+        _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
         with open('slaves.json', 'w') as f:
-            json.dump([bin2hstr(src_xmss.address), slave_xmss_seed, tx.to_json()], f)
+            json.dump([bin2hstr(src_key.address), slave_seeds, tx.to_json()], f)
         click.echo('Successfully created slaves.json')
         click.echo('Move slaves.json file from current directory to the mining node inside ~/.qsc/')
     except Exception as e:
@@ -1215,9 +1211,9 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
         quit(1)
 
 
-def _push_stake_transaction(ctx, tx, src_xmss):
-    tx.sign(src_xmss)
-    _persist_ots_index(ctx, src_xmss.qaddress, src_xmss.ots_index)
+def _push_stake_transaction(ctx, tx, src_key):
+    tx.sign(src_key)
+    _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
     if not tx.validate():
         click.echo("It was not possible to validate the signature")
         quit(1)
@@ -1233,8 +1229,8 @@ def _create_stake_transaction(ctx, src, amount, fee, ots_key_index, tx_class):
     if selected_wallet is None or len(selected_wallet) != 2:
         click.echo("A wallet was not found")
         quit(1)
-    _, src_xmss = selected_wallet
-    if not src_xmss:
+    _, src_key = selected_wallet
+    if not src_key:
         click.echo("A local wallet is required to sign the transaction")
         quit(1)
     amount_shor = _quanta_to_shor(amount)
@@ -1242,18 +1238,18 @@ def _create_stake_transaction(ctx, src, amount, fee, ots_key_index, tx_class):
     if amount_shor <= 0:
         click.echo("Amount must be positive")
         quit(1)
-    _resolve_ots_index(ots_key_index, src_xmss)
-    address_state = _public_get_address_state(ctx, src_xmss.qaddress)
+    _resolve_ots_index(ots_key_index, src_key)
+    address_state = _public_get_address_state(ctx, src_key.qaddress)
     if tx_class is StakeTransaction:
         stub = ctx.obj.get_stub_public_api()
-        request = qsc_pb2.GetAddressStateReq(address=parse_qaddress(src_xmss.qaddress))
+        request = qsc_pb2.GetAddressStateReq(address=parse_qaddress(src_key.qaddress))
         optimized = stub.GetOptimizedAddressState(request, timeout=CONNECTION_TIMEOUT)
         pending_flush = optimized.state.pending_reward
-        tx = tx_class.create(src_xmss.pk, amount_shor, fee_shor, pending_flush=pending_flush)
+        tx = tx_class.create(src_key.pk, amount_shor, fee_shor, pending_flush=pending_flush)
     else:
-        tx = tx_class.create(src_xmss.pk, amount_shor, fee_shor)
+        tx = tx_class.create(src_key.pk, amount_shor, fee_shor)
     tx._data.nonce = address_state.nonce + 1
-    return tx, src_xmss
+    return tx, src_key
 
 
 @qrl.command(name='tx_stake')
@@ -1265,9 +1261,9 @@ def _create_stake_transaction(ctx, src, amount, fee, ots_key_index, tx_class):
 def tx_stake(ctx, src, amount, fee, ots_key_index):
     """Bond QSC for finality stake."""
     try:
-        tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
+        tx, src_key = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  StakeTransaction)
-        _push_stake_transaction(ctx, tx, src_xmss)
+        _push_stake_transaction(ctx, tx, src_key)
     except Exception as exc:
         click.echo("Error {}".format(exc))
 
@@ -1281,9 +1277,9 @@ def tx_stake(ctx, src, amount, fee, ots_key_index):
 def tx_unstake(ctx, src, amount, fee, ots_key_index):
     """Start the unbonding period for bonded QSC."""
     try:
-        tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
+        tx, src_key = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  UnstakeTransaction)
-        _push_stake_transaction(ctx, tx, src_xmss)
+        _push_stake_transaction(ctx, tx, src_key)
     except Exception as exc:
         click.echo("Error {}".format(exc))
 
@@ -1297,9 +1293,9 @@ def tx_unstake(ctx, src, amount, fee, ots_key_index):
 def tx_withdraw_stake(ctx, src, amount, fee, ots_key_index):
     """Withdraw unbonded QSC after the unbonding height."""
     try:
-        tx, src_xmss = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
+        tx, src_key = _create_stake_transaction(ctx, src, amount, fee, ots_key_index,
                                                  WithdrawStakeTransaction)
-        _push_stake_transaction(ctx, tx, src_xmss)
+        _push_stake_transaction(ctx, tx, src_key)
     except Exception as exc:
         click.echo("Error {}".format(exc))
 

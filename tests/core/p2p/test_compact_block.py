@@ -12,7 +12,7 @@ from qsc.core.p2p.p2pChainManager import P2PChainManager
 from qsc.core.misc import ntp
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.generated import qsclegacy_pb2
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 class _EmptyPool:
@@ -23,7 +23,7 @@ class _EmptyPool:
 
 class TestCompactBlock(TestCase):
     def test_round_trip_coinbase_only(self):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x11' * 32, 0, [], alice.address, None, None, base_fee=0)
         compact = build_compact(block)
         self.assertEqual(compact_msg_hash(block.headerhash), compact.hash)
@@ -34,7 +34,7 @@ class TestCompactBlock(TestCase):
                          rebuilt.transactions[0].transaction_hash)
 
     def test_merkle_root_mismatch_is_incomplete(self):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x33' * 32, 0, [], alice.address, None, None, base_fee=0)
         compact = build_compact(block)
         compact.header.merkle_root = b'\x00' * 32
@@ -42,7 +42,7 @@ class TestCompactBlock(TestCase):
             reconstruct_compact(compact, _EmptyPool())
 
     def test_missing_transaction_is_incomplete(self):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x22' * 32, 0, [], alice.address, None, None, base_fee=0)
         compact = build_compact(block)
         compact.short_txids.append(b'\x00' * 6)
@@ -52,7 +52,7 @@ class TestCompactBlock(TestCase):
 
 class TestCompactLimit(TestCase):
     def test_oversized_short_id_list_falls_back(self):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x77' * 32, 0, [], alice.address, None, None, base_fee=0)
         compact = build_compact(block)
         compact.short_txids.extend([b'\x00' * 6] * 20001)
@@ -76,7 +76,7 @@ class TestPeerScoring(TestCase):
 
 
     def test_handler_rebuilds_and_processes(self):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x33' * 32, 0, [], alice.address, None, None, base_fee=0)
         compact = build_compact(block)
 
@@ -97,7 +97,7 @@ class TestPeerScoring(TestCase):
         source.peer_manager.record_misbehavior.assert_not_called()
 
     def test_handler_falls_back_when_tx_missing(self):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x44' * 32, 0, [], alice.address, None, None, base_fee=0)
         compact = build_compact(block)
         compact.short_txids.append(b'\x99' * 6)
@@ -132,7 +132,7 @@ class TestRejectedBlockScoring(TestCase):
     """Only a genuinely bad block costs a peer misbehaviour points."""
 
     def _rejected_compact(self, duplicate, re_org_limit):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x55' * 32, 0, [], alice.address,
                              None, None, base_fee=0)
         source = Mock()

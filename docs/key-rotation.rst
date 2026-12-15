@@ -1,17 +1,13 @@
 PQ key lifecycle: rotation and recovery
 =======================================
 
-Two very different signature families coexist in QSC, and they have very
-different key lifecycles:
+QSC uses stateless signature schemes (SLH-DSA, ML-DSA). They can sign an
+unbounded number of messages: the secret key is the whole backup, lose it or
+leak it and the funds are gone, and no counter has to be tracked.
 
-* **Stateless** schemes (SLH-DSA, ML-DSA) can sign an unbounded number of
-  messages. Their secret key is the whole backup: lose it and the funds are
-  gone, leak it and the funds are gone, and no counter has to be tracked.
-* **Stateful** schemes (XMSS, XMSS^MT) spend one one-time signature (OTS) per
-  signature. A key with tree height ``h`` has exactly ``2 ** h`` signatures,
-  and signing twice with the same index leaks the private key.
-
-The lifecycle code in :mod:`qsc.core.key_rotation` reports how much of that
+The lifecycle code in :mod:`qsc.core.key_rotation` still supports stateful
+profiles (a key with tree height ``h`` has exactly ``2 ** h`` signatures, and
+signing twice with the same index leaks the private key). It reports how much
 budget is left and produces rotation and recovery plans.
 
 Independent of the signature scheme
@@ -22,7 +18,7 @@ properties of the key and are passed in as a :class:`qsc.core.key_rotation.KeyPr
 
 .. code-block:: python
 
-    KeyProfile(scheme='xmss', num_signatures=2 ** 20, address=..., ots_index=...)
+    KeyProfile(scheme='stateful', num_signatures=2 ** 20, address=..., ots_index=...)
 
 ``num_signatures=None`` means the scheme is stateless, so there is no budget to
 exhaust. A new signature scheme therefore only needs a profile; nothing in this
@@ -32,18 +28,6 @@ markers.
 Profiles can be built from a wallet key (``profile_from_keypair``) or from a
 public key (``profile_from_public_key``), which reads the scheme from the key
 material. Addresses are never inspected.
-
-.. note::
-
-   Legacy 39-byte XMSS addresses do encode the tree height in their
-   descriptor. Transaction validation no longer reads it: the reserved-OTS rule
-   in ``Transaction.validate_all`` takes the budget from the sender's public
-   key (``profile_from_public_key``), so the verification path depends on the
-   key and not on the address format. The public OTS RPC still receives only an
-   address and therefore uses
-   ``OptimizedAddressState.get_height_from_address`` for descriptor addresses;
-   that is the remaining place where an address is interpreted, and it will go
-   away with on-chain scheme metadata.
 
 Health states
 -------------
@@ -114,9 +98,8 @@ than kept alive forever.
 Open work
 ---------
 
-The on-chain account state does not record the signature scheme. Consensus
-currently infers what it needs from the address format for legacy XMSS
-addresses, and stateless 64-byte addresses need no inference. A fully
-scheme-independent account model - a stable account identifier plus an
+The on-chain account state does not record the signature scheme. All current
+schemes use stateless 64-byte addresses, so consensus needs no inference. A
+fully scheme-independent account model - a stable account identifier plus an
 on-chain scheme/rotation record - is the account-abstraction item in
 :ref:`roadmap`.

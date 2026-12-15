@@ -57,13 +57,13 @@ class MultiSigCreate(Transaction):
         return sha256(tmptxhash)
 
     @staticmethod
-    def create(signatories: list, weights: list, threshold: int, fee, xmss_pk, master_addr: bytes = None):
+    def create(signatories: list, weights: list, threshold: int, fee, public_key, master_addr: bytes = None):
         multi_sig_create = MultiSigCreate()
 
         if master_addr:
             multi_sig_create._data.master_addr = master_addr
 
-        multi_sig_create._data.public_key = bytes(xmss_pk)
+        multi_sig_create._data.public_key = bytes(public_key)
 
         for signatory in signatories:
             multi_sig_create._data.multi_sig_create.signatories.append(signatory)

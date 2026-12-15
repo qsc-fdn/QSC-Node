@@ -8,7 +8,7 @@ from qsc.crypto import slhdsa
 from qsc.crypto.address import address_is_well_formed
 from qsc.core.Wallet import Wallet
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import set_qrl_dir, get_bob_xmss
+from tests.misc.helper import set_qrl_dir, get_bob_key
 
 
 class TestWalletSLHDSA(TestCase):
@@ -26,17 +26,17 @@ class TestWalletSLHDSA(TestCase):
             wallet.save()
 
             reloaded = Wallet()
-            key_b = reloaded.get_xmss_by_index(0)
+            key_b = reloaded.get_key_by_index(0)
             self.assertIsInstance(key_b, slhdsa.KeyPair)
             self.assertEqual(key.address, key_b.address)
             self.assertEqual(key.pk, key_b.pk)
             self.assertEqual(key.hexseed, key_b.hexseed)
 
-            tx = TransferTransaction.create(addrs_to=[get_bob_xmss().address],
+            tx = TransferTransaction.create(addrs_to=[get_bob_key().address],
                                             amounts=[1],
                                             message_data=None,
                                             fee=1,
-                                            xmss_pk=key_b.pk)
+                                            public_key=key_b.pk)
             tx.sign(key_b)
 
             self.assertEqual(key.address, tx.addr_from)
@@ -61,18 +61,18 @@ class TestWalletMLDSA(TestCase):
             wallet.save()
 
             reloaded = Wallet()
-            key_b = reloaded.get_xmss_by_index(0)
+            key_b = reloaded.get_key_by_index(0)
             self.assertIsInstance(key_b, slhdsa.KeyPair)
             self.assertEqual('ml_dsa_87', key_b.hash_function)
             self.assertEqual(key.address, key_b.address)
             self.assertEqual(key.pk, key_b.pk)
             self.assertEqual(key.hexseed, key_b.hexseed)
 
-            tx = TransferTransaction.create(addrs_to=[get_bob_xmss().address],
+            tx = TransferTransaction.create(addrs_to=[get_bob_key().address],
                                             amounts=[1],
                                             message_data=None,
                                             fee=1,
-                                            xmss_pk=key_b.pk)
+                                            public_key=key_b.pk)
             tx.sign(key_b)
             self.assertEqual(key.address, tx.addr_from)
             self.assertIsNone(tx.ots_key)

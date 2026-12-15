@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 """In-house replacements for the small `pyqrllib` helpers QSC used.
 
-Only the byte/hash/random utilities live here; the QRL XMSS/XmssFast stack was
+Only the byte/hash/random utilities live here; the QRL stateful-key stack was
 dropped in favour of ML-DSA (see ``qsc.crypto.slhdsa``). Signatures and address
 derivation are handled elsewhere; this module exists so consensus code no longer
 imports `pyqrllib` for trivial conversions.

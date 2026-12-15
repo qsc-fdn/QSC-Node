@@ -36,11 +36,11 @@ class StakeTransaction(Transaction):
         return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
-    def create(xmss_pk, amount: int, fee: int, master_addr: bytes = None, pending_flush: int = 0):
+    def create(public_key, amount: int, fee: int, master_addr: bytes = None, pending_flush: int = 0):
         transaction = StakeTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.stake.amount = int(amount)
         transaction._data.stake.pending_flush = int(pending_flush)
         transaction._data.fee = int(fee)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stake / unstake / withdraw for PoS validators using their ML-DSA keys.
 
-The wallet CLI signs staking transactions with XMSS wallets, but validator
+The wallet CLI signs staking transactions with wallet keys, but validator
 nodes use ML-DSA keys (pos-*.json). This tool signs those transactions with
 the ML-DSA key directly so a validator can bond, unbond and withdraw stake.
 

@@ -58,13 +58,13 @@ class TransferTransaction(Transaction):
         return data_bytes
 
     @staticmethod
-    def create(addrs_to: list, amounts: list, message_data: Union[bytes, None], fee: int, xmss_pk, master_addr: bytes = None):
+    def create(addrs_to: list, amounts: list, message_data: Union[bytes, None], fee: int, public_key, master_addr: bytes = None):
         transaction = TransferTransaction()
 
         if master_addr:
             transaction._data.master_addr = master_addr
 
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
 
         for addr_to in addrs_to:
             transaction._data.transfer.addrs_to.append(addr_to)

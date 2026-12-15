@@ -92,13 +92,13 @@ class RegisterValidatorTransaction(Transaction):
                 bytes([len(self.ip)]) + self.ip + bytes([len(voucher)]) + voucher)
 
     @staticmethod
-    def create(xmss_pk, algorithm: str, key_id: str, fee: int = 0,
+    def create(public_key, algorithm: str, key_id: str, fee: int = 0,
                master_addr: bytes = None, attester_only: bool = False,
                ip: bytes = b'', voucher_key_id: str = ''):
         transaction = RegisterValidatorTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.register_validator.algorithm = algorithm
         transaction._data.register_validator.key_id = key_id
         transaction._data.register_validator.attester_only = bool(attester_only)

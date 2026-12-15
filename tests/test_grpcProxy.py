@@ -8,12 +8,12 @@ GetOTS -> qrlnode.get_ots -> ChainManager.get_unused_ots_index2, instead of
 pulling the whole (unpaginated) AddressState and scanning the bitfield with
 AddressState.ots_key_reuse client-side.
 
-Choosing a *used* OTS index would mean XMSS one-time-signature key reuse, so the
+Choosing a *used* OTS index would mean one-time-signature key reuse, so the
 core test here pins the safety property: for the same on-disk bitfield state, the
 new paginated path must return exactly the same index the old client-side scan
 would have.
 
-Scope: equivalence is asserted for real XMSS heights (even, <= 12 -> <= 4096
+Scope: equivalence is asserted for legacy heights (even, <= 12 -> <= 4096
 keys). Under the default config ots_tracking_per_page == max_ots_tracking_index
 == 8192, so those keys occupy a single tracking page and stay below the
 ots_counter fallback -- the regime every payment slave actually uses. Heights
@@ -33,7 +33,7 @@ from qsc.core.PaginatedBitfield import PaginatedBitfield
 from qsc.core.State import State
 from qsc.generated import qsc_pb2
 from qsc import grpcProxy
-from tests.misc.helper import get_alice_xmss, setup_qsc_dir_without_ctx, cleanup_qsc_dir
+from tests.misc.helper import get_alice_key, setup_qsc_dir_without_ctx, cleanup_qsc_dir
 
 
 class TestGetUnusedOTSIndexEquivalence(TestCase):
@@ -77,8 +77,8 @@ class TestGetUnusedOTSIndexEquivalence(TestCase):
                              "index mismatch at start={} (height={})".format(start, height))
 
     def test_no_keys_used(self):
-        xmss = get_alice_xmss(6)  # 64 keys
-        self._assert_equivalent(xmss.address, xmss.height, range(0, 2 ** xmss.height + 1))
+        key = get_alice_key(6)  # 64 keys
+        self._assert_equivalent(key.address, key.height, range(0, 2 ** key.height + 1))
 
 
 
@@ -92,25 +92,25 @@ class TestGrpcProxyPaymentHelpers(TestCase):
     def test_valid_payment_permission_true_for_registered_slave(self):
         stub = Mock()
         stub.IsSlave.return_value = Mock(result=True)
-        xmss = get_alice_xmss(6)
+        key = get_alice_key(6)
 
-        result = grpcProxy.valid_payment_permission(stub, b'master_address', xmss, '{}')
+        result = grpcProxy.valid_payment_permission(stub, b'master_address', key, '{}')
 
         self.assertTrue(result)
         stub.PushTransaction.assert_not_called()
         request = stub.IsSlave.call_args[1]['request']
         self.assertEqual(b'master_address', request.master_address)
-        self.assertEqual(xmss.pk, request.slave_pk)
+        self.assertEqual(key.pk, request.slave_pk)
 
     def test_valid_payment_permission_pushes_registration_when_not_slave(self):
         stub = Mock()
         stub.IsSlave.return_value = Mock(result=False)
-        xmss = get_alice_xmss(6)
+        key = get_alice_key(6)
 
         fake_tx = Mock()
         fake_tx.pbdata = qsc_pb2.Transaction()  # real message so PushTransactionReq accepts it
         with patch('qsc.proxy.payments.Transaction.from_json', return_value=fake_tx) as from_json:
-            result = grpcProxy.valid_payment_permission(stub, b'master_address', xmss, '{"slave": "txn"}')
+            result = grpcProxy.valid_payment_permission(stub, b'master_address', key, '{"slave": "txn"}')
 
         self.assertIsNone(result)
         from_json.assert_called_once_with('{"slave": "txn"}')

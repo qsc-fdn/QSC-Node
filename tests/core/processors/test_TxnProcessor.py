@@ -33,7 +33,7 @@ class TestTxnProcessor(TestCase):
 
         tx_attrs = {
             'validate.return_value': True,  # Custom validation for different Transaction Types
-            'validate_extended.return_value': True,  # Master/slave XMSS tree validation; balance & fee, OTS key reuse
+            'validate_extended.return_value': True,  # Master/slave key validation; balance & fee, OTS key reuse
             'validate_transaction_pool.return_value': True  # checks for OTS key reuse within TransactionPool only
         }
         self.tx1 = make_tx(name='Mock TX 1', **tx_attrs)
@@ -53,8 +53,8 @@ class TestTxnProcessor(TestCase):
                                          broadcast_tx=self.m_broadcast_tx)
 
     def test_txnprocessor_all_valid(self, m_get_slave, m_logger):
-        # Transaction.get_slave() gives you the slave's Qaddress, if the TXN is signed by a slave XMSS tree.
-        # If it's a normal TXN signed by the master XMSS tree, it returns None. Since we mocked out validate_extended(),
+        # Transaction.get_slave() gives you the slave's Qaddress, if the TXN is signed by a slave key.
+        # If it's a normal TXN signed by the master key, it returns None. Since we mocked out validate_extended(),
         # it doesn't really matter what we set here. It's just to make things explicit. Also because class-level patch
         # cannot extend into the setUp() function, only the test_* functions.
         m_get_slave.return_value = b'PUBLICKEY'

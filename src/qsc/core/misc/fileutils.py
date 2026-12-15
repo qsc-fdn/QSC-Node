@@ -15,8 +15,8 @@ def atomic_write(filename: str, data: bytes) -> None:
 
     This matters for the wallet: the persisted OTS index is the only record of
     which one-time keys have been used, so a truncated wallet that then gets
-    restored from an older copy could reuse a key (which is catastrophic for
-    XMSS/WOTS). The directory is fsync'd as well so the rename itself is
+    restored from an older copy could reuse a key. The directory is fsync'd as
+    well so the rename itself is
     durable.
     """
     directory = os.path.dirname(os.path.abspath(filename))

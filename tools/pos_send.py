@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Send QSC from a stateless (ML-DSA/SLH-DSA) key to one or more addresses.
 
-The stock `qsc tx_transfer` signs with XMSS wallet keys. Treasury and validator
+The stock `qsc tx_transfer` signs with wallet keys. Treasury and validator
 keys are ML-DSA, so this tool signs a TransferTransaction directly with an
 ML-DSA key, matching the genesis-transfer signing path.
 
@@ -56,7 +56,7 @@ def main():
     addrs = [bytes.fromhex(a) for a in args.to]
 
     tx = TransferTransaction.create(addrs_to=addrs, amounts=[amount] * len(addrs),
-                                    message_data=None, fee=fee, xmss_pk=key.pk)
+                                    message_data=None, fee=fee, public_key=key.pk)
     nonce = stub.GetAddressState(qsc_pb2.GetAddressStateReq(address=key.address),
                                  timeout=5).state.nonce
     tx._data.nonce = nonce + 1

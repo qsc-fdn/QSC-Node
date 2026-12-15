@@ -87,7 +87,7 @@ def _fund(stub, founder_key, founder_address, sender_addresses, amount, fee):
         return 0
     base = _state(stub, founder_address).nonce
     tx = TransferTransaction.create(addrs_to=needed, amounts=[amount] * len(needed),
-                                    message_data=None, fee=fee, xmss_pk=founder_key.pk)
+                                    message_data=None, fee=fee, public_key=founder_key.pk)
     tx._data.nonce = base + 1
     tx.sign(founder_key)
     response = stub.PushTransaction(qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata), timeout=20)
@@ -107,7 +107,7 @@ def _send_account(stub, key, start_nonce, count, recipient, amount, fee, check_s
     latencies = []
     for index in range(count):
         tx = TransferTransaction.create(addrs_to=[recipient], amounts=[amount], message_data=None,
-                                        fee=fee, xmss_pk=key.pk)
+                                        fee=fee, public_key=key.pk)
         tx._data.nonce = start_nonce + index + 1
         tx.sign(key)
         started = time.perf_counter()

@@ -10,7 +10,7 @@ from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.State import State
-from tests.misc.helper import set_qrl_dir, get_bob_xmss, get_alice_xmss, get_random_xmss
+from tests.misc.helper import set_qrl_dir, get_bob_key, get_alice_key, get_random_key
 
 logger.initialize_default()
 
@@ -35,19 +35,19 @@ class TestMultiSigAddressState(TestCase):
         self.assertFalse(OptimizedAddressState.address_is_valid(address))
 
     def test_get_multi_sig_address_state_by_address(self):
-        alice_xmss = get_alice_xmss()
-        bob_xmss = get_bob_xmss()
-        random_xmss = get_random_xmss()
+        alice_key = get_alice_key()
+        bob_key = get_bob_key()
+        random_key = get_random_key()
 
-        signatories = [alice_xmss.address, bob_xmss.address]
+        signatories = [alice_key.address, bob_key.address]
         weights = [20, 20]
         threshold = 21
         multi_sig_tx = MultiSigCreate.create(signatories,
                                              weights,
                                              threshold,
                                              0,
-                                             random_xmss.pk)
-        multi_sig_tx.sign(random_xmss)
+                                             random_key.pk)
+        multi_sig_tx.sign(random_key)
         multi_sig_address_state = MultiSigAddressState.get_default(multi_sig_tx.txhash,
                                                                    signatories,
                                                                    weights,
@@ -60,19 +60,19 @@ class TestMultiSigAddressState(TestCase):
         self.assertEqual(multi_sig_address_state.pbdata, multi_sig_address_state2.pbdata)
 
     def test_put_multi_sig_addresses_state(self):
-        alice_xmss = get_alice_xmss()
-        bob_xmss = get_bob_xmss()
-        random_xmss = get_random_xmss()
+        alice_key = get_alice_key()
+        bob_key = get_bob_key()
+        random_key = get_random_key()
 
-        signatories = [alice_xmss.address, bob_xmss.address]
+        signatories = [alice_key.address, bob_key.address]
         weights = [20, 20]
         threshold = 21
         multi_sig_tx = MultiSigCreate.create(signatories,
                                              weights,
                                              threshold,
                                              0,
-                                             random_xmss.pk)
-        multi_sig_tx.sign(random_xmss)
+                                             random_key.pk)
+        multi_sig_tx.sign(random_key)
         multi_sig_address_state = MultiSigAddressState.get_default(multi_sig_tx.txhash,
                                                                    signatories,
                                                                    weights,

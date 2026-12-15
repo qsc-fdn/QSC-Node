@@ -44,11 +44,11 @@ class UndelegateTransaction(Transaction):
         return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
-    def create(xmss_pk, validator, amount: int, fee: int, master_addr: bytes = None):
+    def create(public_key, validator, amount: int, fee: int, master_addr: bytes = None):
         transaction = UndelegateTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.undelegate.validator = bytes(validator)
         transaction._data.undelegate.amount = int(amount)
         transaction._data.fee = int(fee)

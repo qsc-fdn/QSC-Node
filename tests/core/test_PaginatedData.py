@@ -11,14 +11,14 @@ from qsc.core.PaginatedData import PaginatedData
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.State import State
 
-from tests.misc.helper import set_qrl_dir, get_alice_xmss
+from tests.misc.helper import set_qrl_dir, get_alice_key
 
 logger.initialize_default()
 
 
 class TestPaginatedData(TestCase):
     def setUp(self):
-        self.alice = get_alice_xmss()
+        self.alice = get_alice_key()
 
     def test_reset_key_value(self):
         with set_qrl_dir('no_data'):

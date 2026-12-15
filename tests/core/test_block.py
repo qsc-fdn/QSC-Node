@@ -6,7 +6,7 @@ from unittest.mock import patch, Mock, PropertyMock
 from qsc.crypto.qrllib_compat import sha2_256
 from collections import OrderedDict
 
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key
 from qsc.core import config
 from qsc.generated import qsc_pb2
 from qsc.core.State import State
@@ -23,9 +23,9 @@ from qsc.crypto.misc import merkle_tx_hash
 from tests.misc.helper import replacement_getTime, set_qrl_dir
 from tests.misc.MockHelper.mock_function import MockFunction
 
-alice = get_alice_xmss()
-bob = get_bob_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+bob = get_bob_key()
+slave = get_slave_key()
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
@@ -193,14 +193,14 @@ class TestBlockApplyStateChanges(TestCase):
             self.state = State()
         self.chain_manager = ChainManager(self.state)
         self.chain_manager.validate_state_root = False
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
-        self.slave = get_slave_xmss()
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
+        self.slave = get_slave_key()
 
         self.tx1 = TransferTransaction.create(addrs_to=[self.bob.address], amounts=[10],
-                                              message_data=None, fee=1, xmss_pk=self.alice.pk)
+                                              message_data=None, fee=1, public_key=self.alice.pk)
         self.tx2 = TransferTransaction.create(addrs_to=[self.bob.address], amounts=[10],
-                                              message_data=None, fee=1, xmss_pk=self.slave.pk,
+                                              message_data=None, fee=1, public_key=self.slave.pk,
                                               master_addr=self.alice.address)
         self.tx1._data.nonce = 3
         self.tx2._data.nonce = 6
@@ -264,7 +264,7 @@ class TestBlockApplyStateChanges(TestCase):
                                      m_TransferTransaction_validate_extended,
                                      m_TransferTransaction_apply_state_changes,
                                      m_CoinBase_apply_state_changes):
-        # If a TX was signed by a Slave XMSS, apply_state_changes() should check against the Slave's AddressState.nonce.
+        # If a TX was signed by a slave key, apply_state_changes() should check against the Slave's AddressState.nonce.
         # In this case, tx.nonce = 3 but slave addrstate.nonce = 0
         self.slave_addrstate_attrs.pbdata.nonce = 0
         get_optimized_address_state = MockFunction()

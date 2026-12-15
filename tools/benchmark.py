@@ -29,21 +29,18 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import merkle_tx_hash
-from qsc.crypto.xmss import XMSS, XMSSMT_TREE_HEIGHT
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLOCK_MIN_BYTES = 8 * 1024 * 1024
 BLOCK_MAX_BYTES = 16 * 1024 * 1024
 BLOCK_TIME_SECONDS = 60
 
-# (label, scheme): 'xmss_mt' / 'xmss' are stateful; the rest are stateless.
+# (label, scheme): all schemes are stateless.
 SCHEMES = [
     ('ml_dsa_44', 'ml_dsa_44'),
     ('ml_dsa_65', 'ml_dsa_65'),
     ('ml_dsa_87', 'ml_dsa_87'),
     ('slh_dsa_sha2_256s', 'slh_dsa_sha2_256s'),
-    ('xmss_mt (20/2)', 'xmss_mt'),
-    ('xmss (h=10)', 'xmss'),
 ]
 
 ITERATIONS = {
@@ -51,8 +48,6 @@ ITERATIONS = {
     'ml_dsa_65': {'keygen': 5, 'sign': 30, 'verify': 60, 'tx_validate': 30, 'apply': 20},
     'ml_dsa_87': {'keygen': 5, 'sign': 30, 'verify': 60, 'tx_validate': 30, 'apply': 20},
     'slh_dsa_sha2_256s': {'keygen': 3, 'sign': 3, 'verify': 20, 'tx_validate': 10, 'apply': 5},
-    'xmss_mt': {'keygen': 3, 'sign': 3, 'verify': 30, 'tx_validate': 20, 'apply': 5},
-    'xmss': {'keygen': 2, 'sign': 30, 'verify': 30, 'tx_validate': 20, 'apply': 10},
 }
 
 
@@ -68,10 +63,6 @@ def bench(fn, iterations, warmup=1):
 
 
 def make_key(scheme):
-    if scheme == 'xmss_mt':
-        return XMSS.from_height(XMSSMT_TREE_HEIGHT, 'sha2_256')
-    if scheme == 'xmss':
-        return XMSS.from_height(10, 'sha2_256')
     return slhdsa.KeyPair.generate(scheme)
 
 
@@ -80,14 +71,11 @@ def sign(key, message):
 
 
 def verify(key, message, signature):
-    if isinstance(key, slhdsa.KeyPair):
-        return slhdsa.verify(key.pk, message, signature)
-    return XMSS.validate_signature(message, signature, key.pk)
+    return slhdsa.verify(key.pk, message, signature)
 
 
 def make_transfer(key, recipient):
-    tx = TransferTransaction.create(addrs_to=[recipient], amounts=[1], message_data=None,
-                                    fee=1, xmss_pk=key.pk)
+    tx = TransferTransaction.create([recipient], [1], None, 1, key.pk)
     tx._data.nonce = 1
     tx.sign(key)
     return tx
@@ -168,17 +156,15 @@ def run(args):
             'verify_bound_tps': verify_tps,
         })
 
-        # Apply + revert (full state transition) for stateless schemes; XMSS
-        # transactions additionally consume a one-time key, so skip them here.
-        if isinstance(key, slhdsa.KeyPair):
-            container = make_container(state, key.address, recipient)
-            apply_median, _ = bench(lambda: (tx.apply(state, container), tx.revert(state, container)),
-                                    iters['apply'])
-            results['consensus'].append({
-                'scheme': label,
-                'apply_revert_ms': apply_median * 1e3,
-                'ops_per_s': 1.0 / apply_median if apply_median > 0 else float('inf'),
-            })
+        # Apply + revert (full state transition).
+        container = make_container(state, key.address, recipient)
+        apply_median, _ = bench(lambda: (tx.apply(state, container), tx.revert(state, container)),
+                                iters['apply'])
+        results['consensus'].append({
+            'scheme': label,
+            'apply_revert_ms': apply_median * 1e3,
+            'ops_per_s': 1.0 / apply_median if apply_median > 0 else float('inf'),
+        })
 
         print('%s: keygen %.1f ms, sign %.1f ms, verify %.1f ms, tx %d B (sig %d B, pk %d B), '
               'validate %.1f ms' % (label, keygen_median * 1e3, sign_median * 1e3,

@@ -11,7 +11,7 @@ from qsc.core.State import State
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.Block import Block
 
-from tests.misc.helper import set_qrl_dir, get_alice_xmss, get_some_address
+from tests.misc.helper import set_qrl_dir, get_alice_key, get_some_address
 
 logger.initialize_default()
 
@@ -23,13 +23,13 @@ class TestTransactionMetadata(TestCase):
         self.m_db = MagicMock(name='mock DB', autospec=db.DB)
 
     def test_rollback_tx_metadata(self):
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
 
         tx1 = TransferTransaction.create(addrs_to=[get_some_address(1), get_some_address(2)],
                                          amounts=[1, 2],
                                          message_data=None,
                                          fee=0,
-                                         xmss_pk=alice_xmss.pk)
+                                         public_key=alice_key.pk)
 
         block = Block.create(dev_config=config.dev,
                              block_number=5,
@@ -49,12 +49,12 @@ class TestTransactionMetadata(TestCase):
         self.assertIsNone(TransactionMetadata.get_tx_metadata(self.state, tx1.txhash))
 
     def test_update_tx_metadata(self):
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         tx = TransferTransaction.create(addrs_to=[get_some_address(1), get_some_address(2)],
                                         amounts=[1, 2],
                                         message_data=None,
                                         fee=0,
-                                        xmss_pk=alice_xmss.pk)
+                                        public_key=alice_key.pk)
         block_number = 5
         TransactionMetadata.put_tx_metadata(self.state, tx, block_number, 10000, None)
 
@@ -65,12 +65,12 @@ class TestTransactionMetadata(TestCase):
     def test_remove_tx_metadata(self):
         self.assertIsNone(TransactionMetadata.get_tx_metadata(self.state, b'test1'))
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         tx = TransferTransaction.create(addrs_to=[get_some_address(1), get_some_address(2)],
                                         amounts=[1, 2],
                                         message_data=None,
                                         fee=0,
-                                        xmss_pk=alice_xmss.pk)
+                                        public_key=alice_key.pk)
         block_number = 5
         TransactionMetadata.put_tx_metadata(self.state, tx, block_number, 10000, None)
 
@@ -84,12 +84,12 @@ class TestTransactionMetadata(TestCase):
     def test_put_tx_metadata(self):
         self.assertIsNone(TransactionMetadata.get_tx_metadata(self.state, b'test1'))
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         tx = TransferTransaction.create(addrs_to=[get_some_address(1), get_some_address(2)],
                                         amounts=[1, 2],
                                         message_data=None,
                                         fee=0,
-                                        xmss_pk=alice_xmss.pk)
+                                        public_key=alice_key.pk)
         block_number = 5
         TransactionMetadata.put_tx_metadata(self.state, tx, block_number, 10000, None)
 
@@ -100,12 +100,12 @@ class TestTransactionMetadata(TestCase):
     def test_get_tx_metadata(self):
         self.assertIsNone(TransactionMetadata.get_tx_metadata(self.state, b'test1'))
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         tx = TransferTransaction.create(addrs_to=[get_some_address(1), get_some_address(2)],
                                         amounts=[1, 2],
                                         message_data=None,
                                         fee=0,
-                                        xmss_pk=alice_xmss.pk)
+                                        public_key=alice_key.pk)
         block_number = 5
         timestamp = 10000
         TransactionMetadata.put_tx_metadata(self.state, tx, block_number, timestamp, None)

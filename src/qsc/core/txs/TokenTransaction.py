@@ -66,14 +66,14 @@ class TokenTransaction(Transaction):
                decimals: int,
                initial_balances: list,
                fee: int,
-               xmss_pk: bytes,
+               public_key: bytes,
                master_addr: bytes = None):
         transaction = TokenTransaction()
 
         if master_addr:
             transaction._data.master_addr = master_addr
 
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
 
         transaction._data.token.symbol = symbol
         transaction._data.token.name = name

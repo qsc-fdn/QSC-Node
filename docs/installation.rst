@@ -36,9 +36,7 @@ Windows
 -------
 
 Use Docker Desktop with the cross-platform ``qsc-deploy`` command, or install
-Python natively and run ``qsc-node`` with an explicit ``--qscdir``. For native
-XMSSMT builds set ``OPENSSL_DIR`` to the OpenSSL installation, for example
-``C:\Program Files\OpenSSL-Win64``.
+Python natively and run ``qsc-node`` with an explicit ``--qscdir``.
 
 Native libraries (``pyqrllib``, ``plyvel``)
 require CMake, SWIG, and build tools. On macOS::
@@ -53,8 +51,3 @@ require CMake, SWIG, and build tools. On macOS::
     uv-managed interpreters) they may crash at import or during mining. These
     packages must then be built from source with specific flags. See
     :ref:`development` for the exact steps.
-
-The ``qsc.crypto.xmssmt`` Cython extension additionally requires an XMSS
-reference implementation under
-``src/qsc/crypto/xmssmt/xmss-reference/`` plus OpenSSL headers; see
-:ref:`development`.

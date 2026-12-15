@@ -12,7 +12,7 @@ from qsc.generated import qsc_pb2
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.misc import logger
-from tests.misc.helper import set_qrl_dir, get_alice_xmss, get_bob_xmss
+from tests.misc.helper import set_qrl_dir, get_alice_key, get_bob_key
 
 
 logger.initialize_default()
@@ -54,10 +54,10 @@ class TestWalletD(TestCase):
             walletd._public_stub.PushTransaction = Mock(side_effect=push)
 
             qaddress = walletd.add_new_address(height=4, hash_function=slhdsa.SCHEME_NAME)
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
+            alice_key = get_alice_key(4)
+            bob_key = get_bob_key(4)
 
-            walletd.relay_transfer_txn(qaddresses_to=[alice_xmss.qaddress, bob_xmss.qaddress],
+            walletd.relay_transfer_txn(qaddresses_to=[alice_key.qaddress, bob_key.qaddress],
                                        amounts=[1, 1],
                                        fee=1,
                                        master_qaddress=None,
@@ -83,11 +83,11 @@ class TestWalletD(TestCase):
         # matched, so a lattice tx came back with an empty latticePK field.
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
-            alice_xmss = get_alice_xmss()
+            alice_key = get_alice_key()
 
             pk1, pk2, pk3 = b'\xaa' * 5, b'\xbb' * 7, b'\xcc' * 3
             tx = qsc_pb2.Transaction()
-            tx.public_key = alice_xmss.pk
+            tx.public_key = alice_key.pk
             tx.latticePK.pk1 = pk1
             tx.latticePK.pk2 = pk2
             tx.latticePK.pk3 = pk3
@@ -145,21 +145,21 @@ class TestWalletD(TestCase):
             walletd._public_stub.PushTransaction = Mock(
                 return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
 
-            alice_xmss = get_alice_xmss()
-            bob_xmss = get_bob_xmss()
-            tx = TransferTransaction.create(addrs_to=[bob_xmss.address],
+            alice_key = get_alice_key()
+            bob_key = get_bob_key()
+            tx = TransferTransaction.create(addrs_to=[bob_key.address],
                                             amounts=[1],
                                             message_data=None,
                                             fee=1,
-                                            xmss_pk=alice_xmss.pk)
+                                            public_key=alice_key.pk)
 
-            walletd.sign_and_push_transaction(tx, alice_xmss, 0, enable_save=False)
+            walletd.sign_and_push_transaction(tx, alice_key, 0, enable_save=False)
 
             walletd._public_stub.PushTransaction = Mock(
                 return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.UNKNOWN))
 
             with self.assertRaises(Exception):
-                walletd.sign_and_push_transaction(tx, alice_xmss, 0, enable_save=False)
+                walletd.sign_and_push_transaction(tx, alice_key, 0, enable_save=False)
 
 
 
@@ -204,7 +204,7 @@ class TestWalletD(TestCase):
                 return_value=qsc_pb2.GetMiniTransactionsByAddressResp(mini_transactions=[],
                                                                       balance=0))
             mini_transactions, balance = walletd.get_mini_transactions_by_address(
-                qaddress=get_alice_xmss(4).qaddress,
+                qaddress=get_alice_key(4).qaddress,
                 item_per_page=10,
                 page_number=1
             )
@@ -288,14 +288,14 @@ class TestWalletD(TestCase):
     def test_get_block_by_number2(self):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
-            alice = get_alice_xmss()
+            alice = get_alice_key()
             message = b'\xaf\xaf\xa2\xe4\xfc\xabv\xdb\xe5\xbf\xe9(\x9a\xe5\xf5\xfb' \
                       b'\xe5\x9a\x13\xde+\xe5{D_\x05m\x06\x1c\x8f\nG?\xed\xd6qip3'
 
             tx = MessageTransaction.create(message_hash=message,
                                            addr_to=None,
                                            fee=1,
-                                           xmss_pk=alice.pk)
+                                           public_key=alice.pk)
             tx.sign(alice)
 
             block = qsc_pb2.Block()
@@ -314,7 +314,7 @@ class TestWalletD(TestCase):
     def test_get_block_by_number3(self):
         with set_qrl_dir("wallet_ver1"):
             walletd = WalletD()
-            alice = get_alice_xmss()
+            alice = get_alice_key()
 
             message = b'\xaf\xaf\xa2B\x1f\xc7_\x1f\xfc;\xf5D^Hg\xb7R\x14\xa4Q\x82' \
                       b'\x1c \x9c\x861\x81\xa5\xdd\xe3\x81\x90\x89\xd6\xd4'
@@ -322,7 +322,7 @@ class TestWalletD(TestCase):
             tx = MessageTransaction.create(message_hash=message,
                                            addr_to=None,
                                            fee=1,
-                                           xmss_pk=alice.pk)
+                                           public_key=alice.pk)
             tx.sign(alice)
 
             block = qsc_pb2.Block()

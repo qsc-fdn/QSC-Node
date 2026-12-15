@@ -133,24 +133,18 @@ Signature schemes
 * ``ml_dsa_44`` - daily default (fast, 64-byte address)
 * ``slh_dsa_sha2_256s`` - critical/high-value use (NIST Level 5, 64-byte address)
 * ``ml_dsa_65`` / ``ml_dsa_87`` - larger ML-DSA parameter sets
-* ``xmss_mt`` - stateful XMSS-SHA2_20/2_256 fallback (2^20 signatures)
-* legacy XMSS hash functions (``sha2_256``, ``shake128``, ``shake256``) with
-  ``--height``
 
 Examples::
 
     qsc-cli wallet_add                                   # ML-DSA-44 (daily)
     qsc-cli wallet_gen --hash_function slh_dsa_sha2_256s # SLH-DSA (critical)
-    qsc-cli wallet_add --hash_function xmss_mt           # XMSS^MT fallback
-    qsc-cli wallet_add --height 10 --hash_function sha2_256  # legacy XMSS
 
 Recovery
 ~~~~~~~~
 
-``wallet_recover`` restores XMSS / XMSS^MT from a 102-character hexseed (or the
-34-word mnemonic), SLH-DSA from a 256-character hexseed, and ML-DSA from its
-hexseed **plus** ``--public_key`` (an ML-DSA public key cannot be derived from
-its secret key)::
+``wallet_recover`` restores SLH-DSA from a 256-character hexseed, and ML-DSA
+from its hexseed **plus** ``--public_key`` (an ML-DSA public key cannot be
+derived from its secret key)::
 
     qsc-cli wallet_recover --seed-type hexseed
     qsc-cli wallet_recover --seed-type hexseed --public_key <pk-hex>

@@ -11,7 +11,7 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.qrlnode import QRLNode
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 
 class MockedBlockchain(object):
@@ -24,22 +24,22 @@ class MockedBlockchain(object):
         self.qrlnode = qrlnode
         self.time_mock = time_mock
         self.ntp_mock = ntp_mock
-        self.alice_xmss = get_alice_xmss(xmss_height=required_height)
-        self.bob_xmss = get_bob_xmss()
+        self.alice_key = get_alice_key(height=required_height)
+        self.bob_key = get_bob_key()
 
     def create_block(self, prev_hash, mining_address=None):
         if not mining_address:
-            mining_address = self.alice_xmss.address
+            mining_address = self.alice_key.address
         transactions = []
         block_prev = self.qrlnode.get_block_from_hash(prev_hash)
         block_idx = block_prev.block_number + 1
 
         if block_idx == 1:
-            slave_tx = SlaveTransaction.create(slave_pks=[self.bob_xmss.pk],
+            slave_tx = SlaveTransaction.create(slave_pks=[self.bob_key.pk],
                                                access_types=[0],
                                                fee=0,
-                                               xmss_pk=self.alice_xmss.pk)
-            slave_tx.sign(self.alice_xmss)
+                                               public_key=self.alice_key.pk)
+            slave_tx.sign(self.alice_key)
             slave_tx._data.nonce = 1
             transactions = [slave_tx]
 

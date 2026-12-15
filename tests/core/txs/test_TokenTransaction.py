@@ -10,7 +10,7 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.generated import qsc_pb2
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, set_qrl_dir, \
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qrl_dir, \
     MAINNET_UNKNOWN_HASH_FN_ADDRESS
 
 logger.initialize_default()
@@ -23,8 +23,8 @@ class TestTokenTransaction(TestCase):
         super(TestTokenTransaction, self).__init__(*args, **kwargs)
         with set_qrl_dir('no_data'):
             self.state = State()
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
         self._decimals = 15
 
         self.alice.set_ots_index(10)
@@ -40,7 +40,7 @@ class TestTokenTransaction(TestCase):
                        "decimals": self._decimals,
                        "initial_balances": self.initial_balances_valid,
                        "fee": 1,
-                       "xmss_pk": self.alice.pk}
+                       "public_key": self.alice.pk}
 
     def make_tx(self, **kwargs):
         self.params.update(kwargs)
@@ -67,7 +67,7 @@ class TestTokenTransaction(TestCase):
                                     decimals=4,
                                     initial_balances=[],
                                     fee=-1,
-                                    xmss_pk=self.alice.pk)
+                                    public_key=self.alice.pk)
 
     def test_create_duplicate_initial_balance_overflow_fails(self, m_logger):
         # Two initial_balances entries for the SAME address, each individually a
@@ -208,7 +208,7 @@ class TestTokenTransaction(TestCase):
         self.assertEqual(2, len(result))
 
         # If the slave is a recipient of tokens, he should be included too.
-        slave = get_slave_xmss()
+        slave = get_slave_key()
         result = set()
         self.initial_balances_valid.append(qsc_pb2.AddressAmount(address=slave.address, amount=1000))
         tx = TokenTransaction.create(symbol=b'QRL',
@@ -217,7 +217,7 @@ class TestTokenTransaction(TestCase):
                                      decimals=15,
                                      initial_balances=self.initial_balances_valid,
                                      fee=1,
-                                     xmss_pk=self.alice.pk)
+                                     public_key=self.alice.pk)
         tx.set_affected_address(result)
         self.assertEqual(3, len(result))
 
@@ -226,15 +226,15 @@ class TestTokenTransaction(TestCase):
     #     name = b'0' * config.dev.max_token_name_length
     #     initial_balances = []
     #     for i in range(config.dev.transaction_multi_output_limit):
-    #         initial_balances.append(qsc_pb2.AddressAmount(address=get_random_xmss().address, amount=2**64-1))
+    #         initial_balances.append(qsc_pb2.AddressAmount(address=get_random_key().address, amount=2**64-1))
     #
     #     tx = TokenTransaction.create(symbol=symbol,
     #                                  name=name,
-    #                                  owner=get_random_xmss().address,
+    #                                  owner=get_random_key().address,
     #                                  decimals=16,
     #                                  initial_balances=initial_balances,
     #                                  fee=2**64-1,
-    #                                  xmss_pk=self.alice.pk,
+    #                                  public_key=self.alice.pk,
     #                                  master_addr=self.bob.address)
     #     tx._data.nonce = 2**64 - 1
     #     tx.sign(self.alice)
@@ -248,15 +248,15 @@ class TestTokenTransaction(TestCase):
     #     name = b'0' * config.dev.max_token_name_length
     #     initial_balances = []
     #     for i in range(config.dev.transaction_multi_output_limit):
-    #         initial_balances.append(qsc_pb2.AddressAmount(address=get_random_xmss().address, amount=2**64-1))
+    #         initial_balances.append(qsc_pb2.AddressAmount(address=get_random_key().address, amount=2**64-1))
     #
     #     tx = TokenTransaction.create(symbol=symbol,
     #                                  name=name,
-    #                                  owner=get_random_xmss().address,
+    #                                  owner=get_random_key().address,
     #                                  decimals=0,
     #                                  initial_balances=initial_balances,
     #                                  fee=2**64-1,
-    #                                  xmss_pk=self.alice.pk,
+    #                                  public_key=self.alice.pk,
     #                                  master_addr=self.bob.address)
     #     tx._data.nonce = 2**64 - 1
     #     tx.sign(self.alice)

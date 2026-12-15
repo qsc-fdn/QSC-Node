@@ -7,7 +7,7 @@ from unittest.mock import Mock, MagicMock, patch
 
 from qsc.core.uint256 import string_to_uint256
 
-from tests.misc.helper import get_alice_xmss, get_random_xmss
+from tests.misc.helper import get_alice_key, get_random_key
 from qsc.core import config
 from qsc.core.misc import logger
 from qsc.core.OptimizedAddressState import OptimizedAddressState
@@ -45,7 +45,7 @@ class TestNode(TestCase):
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address)
+                   mining_address=get_random_key().address)
 
         self.assertIsNotNone(node)
 
@@ -59,7 +59,7 @@ class TestNode(TestCase):
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address)
+                   mining_address=get_random_key().address)
 
         self.assertIsNotNone(node)
         node.update_node_state(ESyncState.unsynced)
@@ -75,7 +75,7 @@ class TestNode(TestCase):
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address)
+                   mining_address=get_random_key().address)
 
         self.assertIsNotNone(node)
         node.update_node_state(ESyncState.syncing)
@@ -94,9 +94,9 @@ class TestNode(TestCase):
         get_block_metadata_response.block_difficulty = string_to_uint256('2')
         chain_manager.get_block_metadata = MagicMock(return_value=get_block_metadata_response)
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         chain_manager._state.get_address_state = MagicMock(
-            return_value=OptimizedAddressState.get_default(alice_xmss.address))
+            return_value=OptimizedAddressState.get_default(alice_key.address))
         chain_manager._state.get_measurement = MagicMock(return_value=60)
 
         p2p_factory = Mock()
@@ -109,7 +109,7 @@ class TestNode(TestCase):
                        p2p_factory=p2p_factory,
                        sync_state=sync_state,
                        time_provider=time_provider,
-                       mining_address=get_random_xmss().address)
+                       mining_address=get_random_key().address)
 
             self.assertIsNotNone(node)
             node.update_node_state(ESyncState.synced)
@@ -125,7 +125,7 @@ class TestNode(TestCase):
                    p2p_factory=p2p_factory,
                    sync_state=sync_state,
                    time_provider=time_provider,
-                   mining_address=get_random_xmss().address)
+                   mining_address=get_random_key().address)
 
         self.assertIsNotNone(node)
         node.update_node_state(ESyncState.forked)

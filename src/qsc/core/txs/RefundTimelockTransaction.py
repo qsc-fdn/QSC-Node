@@ -44,11 +44,11 @@ class RefundTimelockTransaction(Transaction):
         return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
-    def create(xmss_pk, timelock_id, record, fee: int = 0, master_addr: bytes = None):
+    def create(public_key, timelock_id, record, fee: int = 0, master_addr: bytes = None):
         transaction = RefundTimelockTransaction()
         if master_addr:
             transaction._data.master_addr = bytes(master_addr)
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.refund_timelock.timelock = bytes(timelock_id)
         transaction._data.refund_timelock.record.CopyFrom(record)
         transaction._data.fee = int(fee)

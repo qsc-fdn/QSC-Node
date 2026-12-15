@@ -16,7 +16,7 @@ from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
 from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.crypto import slhdsa
-from tests.misc.helper import get_alice_xmss, set_default_balance_size, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_default_balance_size, set_qrl_dir
 
 SHOR = int(config.dev.shor_per_quanta)
 
@@ -33,7 +33,7 @@ class TestStakeTransactions(TestCase):
         self.genesis = GenesisBlock()
         self.assertTrue(self.chain_manager.load(self.genesis))
         self.key = slhdsa.KeyPair.generate('ml_dsa_44')
-        self.miner = get_alice_xmss(4)
+        self.miner = get_alice_key(4)
         self.amount = 20000 * SHOR
 
     def tearDown(self):
@@ -260,7 +260,7 @@ class TestStakeTransactions(TestCase):
         transfer = TransferTransaction.create(addrs_to=[self.miner.address],
                                               amounts=[90000 * SHOR],
                                               message_data=None, fee=0,
-                                              xmss_pk=self.key.pk)
+                                              public_key=self.key.pk)
         transfer._data.nonce = 2
         transfer.sign(self.key)
         self._rejected_block(2, block_one, [transfer])
@@ -274,7 +274,7 @@ class TestStakeTransactions(TestCase):
         transfer = TransferTransaction.create(addrs_to=[self.miner.address],
                                               amounts=[50000 * SHOR],
                                               message_data=None, fee=0,
-                                              xmss_pk=self.key.pk)
+                                              public_key=self.key.pk)
         transfer._data.nonce = 2
         transfer.sign(self.key)
         self._add_block(2, block_one, [transfer])
@@ -556,7 +556,7 @@ class TestStakeTransactions(TestCase):
         transfer = TransferTransaction.create(addrs_to=[self.miner.address],
                                               amounts=[100 * SHOR],
                                               message_data=None, fee=0,
-                                              xmss_pk=self.key.pk)
+                                              public_key=self.key.pk)
         transfer._data.nonce = 2
         transfer.sign(self.key)
         self._rejected_block(2, block_one, [transfer])

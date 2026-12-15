@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from qsc.core.State import State
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
-from tests.misc.helper import get_alice_xmss, get_slave_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_slave_key, get_bob_key, set_qrl_dir
 
 
 @patch('qsc.core.txs.Transaction.logger')
@@ -15,14 +15,14 @@ class TestSlaveTransaction(TestCase):
             self.state = State()
 
     def setUp(self):
-        self.alice = get_alice_xmss()
-        self.slave = get_slave_xmss()
-        self.bob = get_bob_xmss()
+        self.alice = get_alice_key()
+        self.slave = get_slave_key()
+        self.bob = get_bob_key()
         self.params = {
             "slave_pks": [self.slave.pk],
             "access_types": [0],
             "fee": 1,
-            "xmss_pk": self.alice.pk
+            "public_key": self.alice.pk
         }
 
     def test_create_validate(self, m_logger):

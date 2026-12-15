@@ -11,17 +11,17 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_bob_key, set_qrl_dir
 
 
 class TestSLHDSATransaction(TestCase):
     def _tx(self, alice):
-        bob = get_bob_xmss()
+        bob = get_bob_key()
         return TransferTransaction.create(addrs_to=[bob.address],
                                           amounts=[1],
                                           message_data=None,
                                           fee=1,
-                                          xmss_pk=alice.pk)
+                                          public_key=alice.pk)
 
     def test_address_derivation_and_no_ots(self):
         alice = slhdsa.KeyPair.generate()
@@ -57,7 +57,7 @@ class TestSLHDSATransaction(TestCase):
         with set_qrl_dir('no_data'):
             state = State()
             alice = slhdsa.KeyPair.generate()
-            bob = get_bob_xmss()
+            bob = get_bob_key()
 
             alice_state = OptimizedAddressState.get_default(alice.address)
             alice_state.pbdata.balance = 200
@@ -80,7 +80,7 @@ class TestSLHDSATransaction(TestCase):
                                             amounts=[50],
                                             message_data=None,
                                             fee=5,
-                                            xmss_pk=alice.pk)
+                                            public_key=alice.pk)
             tx._data.nonce = 1
             tx.sign(alice)
 
@@ -106,12 +106,12 @@ class TestMLDSATransaction(TestCase):
     def test_transfer_signs_and_validates(self):
         for scheme in ('ml_dsa_44', 'ml_dsa_65', 'ml_dsa_87'):
             alice = slhdsa.KeyPair.generate(scheme)
-            bob = get_bob_xmss()
+            bob = get_bob_key()
             tx = TransferTransaction.create(addrs_to=[bob.address],
                                             amounts=[1],
                                             message_data=None,
                                             fee=1,
-                                            xmss_pk=alice.pk)
+                                            public_key=alice.pk)
             self.assertEqual(slhdsa_address_from_pk(alice.pk), tx.addr_from)
             self.assertEqual(64, len(tx.addr_from))
             self.assertTrue(address_is_well_formed(tx.addr_from))

@@ -8,7 +8,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.misc import logger
 from qsc.core.StateContainer import StateContainer
 from qsc.core.txs.MessageTransaction import MessageTransaction
-from tests.misc.helper import get_alice_xmss, get_bob_xmss
+from tests.misc.helper import get_alice_key, get_bob_key
 
 logger.initialize_default()
 
@@ -17,8 +17,8 @@ logger.initialize_default()
 class TestMessageTransaction(TestCase):
 
     def setUp(self):
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
 
         self.alice.set_ots_index(10)
         self.maxDiff = None
@@ -27,14 +27,14 @@ class TestMessageTransaction(TestCase):
             "message_hash": b'Test Message',
             "addr_to": None,
             "fee": 1,
-            "xmss_pk": self.alice.pk
+            "public_key": self.alice.pk
         }
 
     def test_create(self, m_logger):
         tx = MessageTransaction.create(message_hash=b'Test Message',
                                        addr_to=None,
                                        fee=1,
-                                       xmss_pk=self.alice.pk)
+                                       public_key=self.alice.pk)
         self.assertTrue(tx)
 
 

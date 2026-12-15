@@ -8,7 +8,7 @@ from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 
 def _mine(chain_manager, parent, miner):
@@ -26,8 +26,8 @@ class TestForkRollback(TestCase):
                 chain = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain.load(genesis))
-                alice = get_alice_xmss(4)
-                bob = get_bob_xmss(4)
+                alice = get_alice_key(4)
+                bob = get_bob_key(4)
 
                 first = _mine(chain, genesis, alice)
                 self.assertTrue(chain.add_block(first, check_admission=False))
@@ -63,7 +63,7 @@ class TestForkRollback(TestCase):
                 chain = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
 
                 first = _mine(chain, genesis, alice)
                 self.assertTrue(chain.add_block(first, check_admission=False))

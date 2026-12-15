@@ -49,12 +49,12 @@ class ClaimTimelockTransaction(Transaction):
         return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
-    def create(xmss_pk, timelock_id, record, secret: bytes = b'', fee: int = 0,
+    def create(public_key, timelock_id, record, secret: bytes = b'', fee: int = 0,
                master_addr: bytes = None):
         transaction = ClaimTimelockTransaction()
         if master_addr:
             transaction._data.master_addr = bytes(master_addr)
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.claim_timelock.timelock = bytes(timelock_id)
         transaction._data.claim_timelock.secret = bytes(secret or b'')
         transaction._data.claim_timelock.record.CopyFrom(record)

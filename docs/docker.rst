@@ -79,8 +79,6 @@ Platform notes
   targets are POSIX-only.
 * The Compose service uses ``QSC_CPUS`` (default ``2.0``) to limit container
   CPU. Override it in ``.env`` for dedicated miners.
-* On Windows, native XMSSMT builds can point at OpenSSL with
-  ``OPENSSL_DIR=C:\Program Files\OpenSSL-Win64``.
 
 Configuration
 -------------

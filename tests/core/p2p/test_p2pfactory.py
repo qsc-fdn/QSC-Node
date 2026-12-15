@@ -29,7 +29,7 @@ from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.generated import qsc_pb2, qsclegacy_pb2
-from tests.misc.helper import get_alice_xmss, replacement_getTime
+from tests.misc.helper import get_alice_key, replacement_getTime
 
 logger.initialize_default()
 
@@ -591,7 +591,7 @@ class TestP2PFactory(TestCase):
             channel.send.assert_called_once()
 
     def test_broadcast_block_uses_compact_for_capable_peers(self, m_reactor, m_logger):
-        alice = get_alice_xmss(4)
+        alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x55' * 32, 0, [], alice.address, None, None, base_fee=0)
         self.channel_1.supports_compact_blocks = True
         self.channel_2.supports_compact_blocks = False

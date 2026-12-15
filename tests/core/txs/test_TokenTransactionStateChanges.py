@@ -11,7 +11,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.generated import qsc_pb2
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qrl_dir
 
 logger.initialize_default()
 
@@ -21,8 +21,8 @@ class TestTokenTransactionStateChanges(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
 
         alice_address_state = OptimizedAddressState.get_default(self.alice.address)
         alice_address_state.pbdata.balance = 100
@@ -38,7 +38,7 @@ class TestTokenTransactionStateChanges(TestCase):
             "decimals": 15,
             "initial_balances": [],
             "fee": 1,
-            "xmss_pk": self.alice.pk
+            "public_key": self.alice.pk
         }
 
         self.unused_chain_manager_mock = Mock(autospec=ChainManager, name='unused ChainManager')
@@ -146,9 +146,9 @@ class TestTokenTransactionStateChanges(TestCase):
     def test_validate_tx(self):
         initial_balances = [qsc_pb2.AddressAmount(address=self.alice.address, amount=1000),
                             qsc_pb2.AddressAmount(address=self.bob.address, amount=1000)]
-        slave = get_slave_xmss()
+        slave = get_slave_key()
         self.params["initial_balances"] = initial_balances
-        self.params["xmss_pk"] = slave.pk
+        self.params["public_key"] = slave.pk
         self.params["master_addr"] = self.alice.address
         tx = TokenTransaction.create(**self.params)
         tx.sign(slave)

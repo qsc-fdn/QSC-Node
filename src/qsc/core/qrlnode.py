@@ -391,13 +391,13 @@ class QRLNode:
                              weights: list,
                              threshold: int,
                              fee: int,
-                             xmss_pk: bytes,
+                             public_key: bytes,
                              master_addr: bytes):
         return MultiSigCreate.create(signatories=signatories,
                                      weights=weights,
                                      threshold=threshold,
                                      fee=fee,
-                                     xmss_pk=xmss_pk,
+                                     public_key=public_key,
                                      master_addr=master_addr)
 
     @staticmethod
@@ -406,38 +406,38 @@ class QRLNode:
                                    amounts: list,
                                    expiry_block_number: int,
                                    fee: int,
-                                   xmss_pk: bytes,
+                                   public_key: bytes,
                                    master_addr: bytes):
         return MultiSigSpend.create(multi_sig_address=multi_sig_address,
                                     addrs_to=addrs_to,
                                     amounts=amounts,
                                     expiry_block_number=expiry_block_number,
                                     fee=fee,
-                                    xmss_pk=xmss_pk,
+                                    public_key=public_key,
                                     master_addr=master_addr)
 
     @staticmethod
     def create_multi_sig_vote_txn(shared_key: bytes,
                                   unvote: bool,
                                   fee: int,
-                                  xmss_pk: bytes,
+                                  public_key: bytes,
                                   master_addr: bytes):
         return MultiSigVote.create(shared_key=shared_key,
                                    unvote=unvote,
                                    fee=fee,
-                                   xmss_pk=xmss_pk,
+                                   public_key=public_key,
                                    master_addr=master_addr)
 
     @staticmethod
     def create_message_txn(message_hash: bytes,
                            addr_to: bytes,
                            fee: int,
-                           xmss_pk: bytes,
+                           public_key: bytes,
                            master_addr: bytes):
         return MessageTransaction.create(message_hash=message_hash,
                                          addr_to=addr_to,
                                          fee=fee,
-                                         xmss_pk=xmss_pk,
+                                         public_key=public_key,
                                          master_addr=master_addr)
 
     @staticmethod
@@ -447,7 +447,7 @@ class QRLNode:
                          decimals: int,
                          initial_balances,
                          fee: int,
-                         xmss_pk: bytes,
+                         public_key: bytes,
                          master_addr: bytes):
         return TokenTransaction.create(symbol,
                                        name,
@@ -455,7 +455,7 @@ class QRLNode:
                                        decimals,
                                        initial_balances,
                                        fee,
-                                       xmss_pk,
+                                       public_key,
                                        master_addr)
 
     @staticmethod
@@ -463,13 +463,13 @@ class QRLNode:
                                   token_txhash: bytes,
                                   amounts: list,
                                   fee: int,
-                                  xmss_pk: bytes,
+                                  public_key: bytes,
                                   master_addr: bytes):
         return TransferTokenTransaction.create(token_txhash,
                                                addrs_to,
                                                amounts,
                                                fee,
-                                               xmss_pk,
+                                               public_key,
                                                master_addr)
 
     def create_send_tx(self,
@@ -477,9 +477,9 @@ class QRLNode:
                        amounts: list,
                        message_data: bytes,
                        fee: int,
-                       xmss_pk: bytes,
+                       public_key: bytes,
                        master_addr: bytes) -> TransferTransaction:
-        addr_from = self.get_addr_from(xmss_pk, master_addr)
+        addr_from = self.get_addr_from(public_key, master_addr)
         balance = self._chain_manager.get_address_balance(addr_from)
         if sum(amounts) + fee > balance:
             raise ValueError("Not enough funds in the source address")
@@ -488,19 +488,19 @@ class QRLNode:
                                           amounts=amounts,
                                           message_data=message_data,
                                           fee=fee,
-                                          xmss_pk=xmss_pk,
+                                          public_key=public_key,
                                           master_addr=master_addr)
 
     @staticmethod
     def create_slave_tx(slave_pks: list,
                         access_types: list,
                         fee: int,
-                        xmss_pk: bytes,
+                        public_key: bytes,
                         master_addr: bytes) -> SlaveTransaction:
         return SlaveTransaction.create(slave_pks=slave_pks,
                                        access_types=access_types,
                                        fee=fee,
-                                       xmss_pk=xmss_pk,
+                                       public_key=public_key,
                                        master_addr=master_addr)
 
     @staticmethod
@@ -508,13 +508,13 @@ class QRLNode:
                           pk2: bytes,
                           pk3: bytes,
                           fee: int,
-                          xmss_pk: bytes,
+                          public_key: bytes,
                           master_addr: bytes) -> LatticeTransaction:
         return LatticeTransaction.create(pk1=pk1,
                                          pk2=pk2,
                                          pk3=pk3,
                                          fee=fee,
-                                         xmss_pk=xmss_pk,
+                                         public_key=public_key,
                                          master_addr=master_addr)
 
     # FIXME: Rename this appropriately
@@ -528,11 +528,11 @@ class QRLNode:
         return self._p2pfactory.add_unprocessed_txn(tx, ip=None)  # TODO (cyyber): Replace None with IP made API request
 
     @staticmethod
-    def get_addr_from(xmss_pk, master_addr):
+    def get_addr_from(public_key, master_addr):
         if master_addr:
             return master_addr
 
-        return address_from_pk(xmss_pk)
+        return address_from_pk(public_key)
 
     def get_address_is_used(self, address: bytes) -> bool:
         if not OptimizedAddressState.address_is_valid(address):
@@ -822,7 +822,7 @@ class QRLNode:
         Derive the next unused OTS index for an address from the signatures of
         the transactions it has signed, on the chain and in the transaction pool.
 
-        Every XMSS signature encodes the OTS index in its first four bytes, so
+        Every legacy signature encodes the OTS index in its first four bytes, so
         the index can be recovered directly from the signature bytes,
         independently of the (paginated) on-chain OTS bitfield. This is useful to
         reconcile an address (e.g. a wallet restored from a seed that has no

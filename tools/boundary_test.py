@@ -80,7 +80,7 @@ def _load_founder(path, index):
 
 def _push(stub, key, nonce, recipient, amount, fee):
     tx = TransferTransaction.create(addrs_to=[recipient], amounts=[amount], message_data=None,
-                                    fee=fee, xmss_pk=key.pk)
+                                    fee=fee, public_key=key.pk)
     tx._data.nonce = nonce
     tx.sign(key)
     response = stub.PushTransaction(qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata), timeout=20)
@@ -89,7 +89,7 @@ def _push(stub, key, nonce, recipient, amount, fee):
 
 def _fund(stub, founder_key, founder_address, recipients, amount, fee, timeout):
     tx = TransferTransaction.create(addrs_to=recipients, amounts=[amount] * len(recipients),
-                                    message_data=None, fee=fee, xmss_pk=founder_key.pk)
+                                    message_data=None, fee=fee, public_key=founder_key.pk)
     tx._data.nonce = _state(stub, founder_address).nonce + 1
     tx.sign(founder_key)
     response = stub.PushTransaction(qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata), timeout=20)

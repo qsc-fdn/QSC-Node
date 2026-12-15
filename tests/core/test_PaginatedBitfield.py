@@ -10,12 +10,12 @@ from qsc.core.misc import logger
 from qsc.core.State import State
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.PaginatedBitfield import PaginatedBitfield
-from tests.misc.helper import get_alice_xmss, get_slave_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_slave_key, set_qrl_dir
 
 logger.initialize_default()
 
-alice = get_alice_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+slave = get_slave_key()
 
 
 class TestPaginatedBitfield(TestCase):
@@ -35,15 +35,15 @@ class TestPaginatedBitfield(TestCase):
     def test_load_bitfield_and_ots_key_reuse(self):
         with set_qrl_dir('no_data'):
             state = State()
-            alice_xmss = get_alice_xmss(4)
+            alice_key = get_alice_key(4)
             paginated_bitfield = PaginatedBitfield(True, state._db)
-            self.assertFalse(paginated_bitfield.load_bitfield_and_ots_key_reuse(alice_xmss.address,
+            self.assertFalse(paginated_bitfield.load_bitfield_and_ots_key_reuse(alice_key.address,
                                                                                 0))
             addresses_state = {
-                alice_xmss.address: OptimizedAddressState.get_default(alice_xmss.address)
+                alice_key.address: OptimizedAddressState.get_default(alice_key.address)
             }
-            paginated_bitfield.set_ots_key(addresses_state, alice_xmss.address, 0)
-            self.assertTrue(paginated_bitfield.load_bitfield_and_ots_key_reuse(alice_xmss.address,
+            paginated_bitfield.set_ots_key(addresses_state, alice_key.address, 0)
+            self.assertTrue(paginated_bitfield.load_bitfield_and_ots_key_reuse(alice_key.address,
                                                                                0))
 
     @patch('qsc.core.config.DevConfig.ots_tracking_per_page', new_callable=PropertyMock, return_value=1024)
@@ -55,8 +55,8 @@ class TestPaginatedBitfield(TestCase):
             state = State()
             mock_ots_bitfield_size.return_value = ceil(config.dev.ots_tracking_per_page / 8)
 
-            alice_xmss = get_alice_xmss(12)
-            address = alice_xmss.address
+            alice_key = get_alice_key(12)
+            address = alice_key.address
             paginated_bitfield = PaginatedBitfield(True, state._db)
             ots_key_index = config.dev.ots_tracking_per_page + 1
 
@@ -83,8 +83,8 @@ class TestPaginatedBitfield(TestCase):
             mock_ots_bitfield_size.return_value = ceil(config.dev.ots_tracking_per_page / 8)
             paginated_bitfield = PaginatedBitfield(True, state._db)
 
-            alice_xmss = get_alice_xmss(12)
-            address = alice_xmss.address
+            alice_key = get_alice_key(12)
+            address = alice_key.address
             address_state = OptimizedAddressState.get_default(address)
             addresses_state = {address: address_state}
             bitfield_data = paginated_bitfield.get_paginated_data(address, 1)

@@ -13,7 +13,7 @@ from qsc.core.state_commitment import verify_account_proof
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 class TestAccountProofAPI(TestCase):
@@ -33,7 +33,7 @@ class TestAccountProofAPI(TestCase):
                 transfer = TransferTransaction.from_pbdata(genesis.transactions[1])
                 address = transfer.addr_from
 
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
                 block = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                      [], alice.address, None, None)
                 root = chain_manager.compute_block_state_root(block)
