@@ -68,7 +68,6 @@ Contents
    State commitment <state-commitment>
    Benchmarks <benchmarks>
    Global network config <network-config>
-   Upstream sync <upstream>
    API Reference <api/modules>
    Contributions & Help <contributing>
    License <license>

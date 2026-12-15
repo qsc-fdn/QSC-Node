@@ -179,7 +179,7 @@ class RegisterValidatorTransaction(Transaction):
             logger.warning('[RegisterValidatorTransaction] duplicate key_id')
             return False
         # One IP backs one node. Without this, a single host could register a
-        # bonded validator and up to 64 attester keys that all run on the same
+        # bonded validator and up to MAX_FREE_ATTESTERS attester keys that all run on the same
         # machine and take the whole attester share.
         if self.ip and find_by_ip(registry, self.ip) is not None:
             logger.warning('[RegisterValidatorTransaction] ip already registered')

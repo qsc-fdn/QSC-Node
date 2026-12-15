@@ -390,7 +390,7 @@ def _quorum_reached(signer_count: int, signed_stake: int, threshold: int,
 def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
                        threshold: int = None, early_exit: bool = False,
                        committee: dict = None, policy_record=None,
-                       eligible_attesters=None) -> bool:
+                       eligible_attesters=None, live_weights: dict = None) -> bool:
     """Verify a quorum certificate.
 
     By default every signer is checked. ``early_exit=True`` stops once a count
@@ -403,6 +403,12 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
     ``pos.MIN_STAKE``). The attester list never changes the quorum: it is
     checked for shape and signature only, so a free key cannot move finality.
     An empty set makes any attester entry invalid.
+
+    ``live_weights`` is the reduced bonded set derived from recent proposers
+    (``pos.live_stake_weights``). It may replace the denominator only under
+    the same two rules local finalisation applies: the live signers reach two
+    thirds of the live stake, and the signers still hold more than one third
+    of the total bonded stake. Without it only the full bonded set qualifies.
     """
     try:
         height = int(cert['height'])
@@ -418,7 +424,11 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
         return False
 
     weights = {str(k): int(v) for k, v in (stake_weights or {}).items() if int(v) > 0}
-    need_stake = (2 * sum(weights.values()) + 2) // 3 if weights else 0
+    total_stake = sum(weights.values())
+    need_stake = (2 * total_stake + 2) // 3 if total_stake else 0
+    live = {}
+    live_total = 0
+    live_need = 0
     slots = dict(committee) if committee is not None else None
     if slots is not None:
         # The committee is already a stake-weighted sample, so its votes are
@@ -427,13 +437,22 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
         weights = {}
         need_stake = 0
         threshold = committee_threshold(slots)
-    elif threshold is None:
-        threshold = quorum_threshold(keyring)
+    else:
+        if threshold is None:
+            threshold = quorum_threshold(keyring)
+        if total_stake > 0 and live_weights:
+            live = {str(k): int(v) for k, v in live_weights.items() if int(v) > 0}
+            live_total = sum(live.values())
+            live_need = (2 * live_total + 2) // 3 if live_total else 0
 
     def reached():
         if slots is not None:
             return signed_slots >= threshold
-        return _quorum_reached(signed, signed_stake, threshold, need_stake)
+        if _quorum_reached(signed, signed_stake, threshold, need_stake):
+            return True
+        if live_total > 0 and signed_stake * 3 > total_stake:
+            return signed_live >= live_need
+        return False
 
     attesters = cert.get('attesters') or []
     if len(attesters) > int(pos.MAX_ATTESTER_SIGNERS):
@@ -441,6 +460,7 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
 
     signed = 0
     signed_stake = 0
+    signed_live = 0
     signed_slots = 0
     seen = set()
     for entry in sorted(signers, key=lambda item: str(item.get('key_id', ''))):
@@ -465,6 +485,7 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
             return False
         signed += 1
         signed_stake += weights.get(key_id, 0)
+        signed_live += live.get(key_id, 0)
         if slots is not None:
             signed_slots += int(slots.get(key_id, 0))
         if early_exit and reached():
@@ -974,11 +995,17 @@ class FinalityManager:
             self._stake_weights_cache.popitem(last=False)
         return weights
 
-    def _live_weights(self, height: int, weights: dict):
-        cache_key = int(height)
+    def _live_weights(self, height: int, weights: dict, parent_hash: bytes = b''):
+        parent_hash = bytes(parent_hash or b'')
+        if not (callable(getattr(self._chain_manager, 'get_block', None)) and
+                callable(getattr(self._chain_manager, 'get_validator_registry_at_hash', None))):
+            # Minimal test doubles expose only the canonical readers.
+            parent_hash = b''
+        cache_key = (int(height), parent_hash)
         if cache_key in self._live_weights_cache:
             return self._live_weights_cache[cache_key]
-        live = pos.live_stake_weights(self._chain_manager, cache_key, weights)
+        live = pos.live_stake_weights(self._chain_manager, cache_key[0], weights,
+                                      tip_hash=cache_key[1])
         self._live_weights_cache[cache_key] = live
         while len(self._live_weights_cache) > 8:
             self._live_weights_cache.popitem(last=False)
@@ -1035,7 +1062,8 @@ class FinalityManager:
                 # down stop counting once they have missed the whole liveness
                 # window, so the running validators can still finalize without
                 # them (pos.live_stake_weights).
-                live_weights = self._live_weights(height, weights)
+                live_weights = self._live_weights(height, weights,
+                                                 bytes(block.prev_headerhash))
                 if live_weights is None:
                     return False
                 live_stake = sum(live_weights.values())

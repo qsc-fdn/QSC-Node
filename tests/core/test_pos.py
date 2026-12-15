@@ -112,6 +112,60 @@ class TestLiveStakeWeights(TestCase):
         # the chain may still be missing blocks, so nothing is filtered yet.
         self.assertIsNone(live_stake_weights(chain, pos.LIVE_SET_ACTIVATION_HEIGHT + 1, weights))
 
+    def test_branch_tip_walks_that_branch(self):
+        # Two branches share the registry. On the side branch only a and b
+        # propose; reading the canonical chain by number would pick c and d.
+        keys = {'a': b'a' * 4, 'b': b'b' * 4, 'c': b'c' * 4, 'd': b'd' * 4}
+
+        class BranchChain(object):
+            def __init__(self):
+                self.blocks = {}
+                self.by_number = {}
+                for height in range(0, 900):
+                    canonical = types.SimpleNamespace(
+                        block_number=height,
+                        headerhash=('c%d' % height).encode(),
+                        prev_headerhash=('c%d' % (height - 1)).encode(),
+                        blockheader=types.SimpleNamespace(
+                            proposer_public_key=keys['c' if height % 2 else 'd']))
+                    self.blocks[canonical.headerhash] = canonical
+                    self.by_number[height] = canonical
+                previous = self.by_number[599].headerhash
+                for height in range(600, 900):
+                    side = types.SimpleNamespace(
+                        block_number=height,
+                        headerhash=('s%d' % height).encode(),
+                        prev_headerhash=previous,
+                        blockheader=types.SimpleNamespace(
+                            proposer_public_key=keys['a' if height % 2 else 'b']))
+                    self.blocks[side.headerhash] = side
+                    previous = side.headerhash
+
+            def get_validator_registry_at_hash(self, headerhash):
+                entries = [types.SimpleNamespace(key_id=key_id,
+                                                 public_key=public_key.hex())
+                           for key_id, public_key in keys.items()]
+                return types.SimpleNamespace(entries=entries)
+
+            def get_validator_registry_at(self, height):
+                return self.get_validator_registry_at_hash(b'')
+
+            def get_block(self, headerhash):
+                return self.blocks.get(bytes(headerhash))
+
+            def get_block_by_number(self, height):
+                return self.by_number.get(int(height))
+
+        chain = BranchChain()
+        weights = {key_id: 10_000 for key_id in keys}
+        height = 900
+        tip = chain.get_block(('s%d' % (height - 1)).encode())
+        live = live_stake_weights(chain, height, weights, tip_hash=tip.headerhash)
+        self.assertEqual({'a': 10_000, 'b': 10_000}, live)
+        # Canonical chain without a branch tip still reads c and d.
+        self.assertEqual({'c': 10_000, 'd': 10_000},
+                         live_stake_weights(chain, height, weights))
+
 
 class TestProposalRounds(TestCase):
     """Fallback proposer rounds: one offline validator must not stop the chain."""

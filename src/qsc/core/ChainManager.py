@@ -116,6 +116,108 @@ class ChainManager:
         with self.lock:
             return self._state.total_coin_supply
 
+    def block_supply_delta(self, block) -> int:
+        """Net change in total coin supply caused by applying `block`."""
+        if block is None or not block.transactions:
+            return 0
+        from qsc.core.txs.Transaction import Transaction
+        from qsc.core.txs.CoinBase import CoinBase
+
+        txs = list(block.transactions)
+        coinbase = Transaction.from_pbdata(txs[0])
+        if not isinstance(coinbase, CoinBase):
+            return 0
+        delta = int(coinbase.amount)
+        fee_reward = 0
+        for proto in txs[1:]:
+            tx = Transaction.from_pbdata(proto)
+            fee_reward += int(tx.fee)
+            kind = proto.WhichOneof('transactionType')
+            if kind == 'slash':
+                slash = proto.slash
+                burned = int(slash.staked_amount) + int(slash.unbonding_amount)
+                reward = pos.slash_reporter_reward(burned, int(block.block_number)) if slash.reporter else 0
+                delta -= burned - reward
+            elif kind == 'penalize_liveness':
+                penalty = proto.penalize_liveness
+                burned = int(penalty.burned_staked) + int(penalty.burned_unbonding)
+                reward = (pos.liveness_reporter_reward(burned, int(block.block_number))
+                          if penalty.reporter else 0)
+                delta -= burned - reward
+        return delta - fee_reward
+
+    def total_coin_supply_at_hash(self, headerhash: bytes) -> Optional[int]:
+        """Total coin supply after the block with `headerhash`.
+
+        Fork-aware validation needs the supply committed by the parent block,
+        not the current tip's supply. Walk the canonical chain back from the
+        tip; a side branch is valued forwards from its common ancestor.
+        """
+        headerhash = bytes(headerhash)
+        with self.lock:
+            if self._last_block is not None and headerhash == bytes(self._last_block.headerhash):
+                return self._state.total_coin_supply
+            cache = getattr(self, '_supply_cache', None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._supply_cache = cache
+            if headerhash in cache:
+                return cache[headerhash]
+            target = self.get_block(headerhash)
+            if target is None:
+                return None
+            limit = max(1, int(getattr(config.dev, 'reorg_limit', 0) or 0)) + 8
+            supply = self._state.total_coin_supply
+            block = self._last_block
+            canonical = {}
+            steps = 0
+            while block is not None and steps <= limit:
+                branch_hash = bytes(block.headerhash)
+                canonical[branch_hash] = supply
+                cache[branch_hash] = supply
+                if branch_hash == headerhash:
+                    return supply
+                if int(block.block_number) == 0:
+                    break
+                parent = self.get_block(block.prev_headerhash)
+                if parent is None:
+                    break
+                supply -= self.block_supply_delta(block)
+                block = parent
+                steps += 1
+            side = []
+            node = target
+            seen = set()
+            known = None
+            for _ in range(limit + 2):
+                node_hash = bytes(node.headerhash)
+                if node_hash in seen:
+                    break
+                seen.add(node_hash)
+                if node_hash in canonical:
+                    known = canonical[node_hash]
+                    break
+                if node_hash in cache:
+                    known = cache[node_hash]
+                    break
+                side.append(node)
+                if int(node.block_number) == 0:
+                    break
+                parent = self.get_block(node.prev_headerhash)
+                if parent is None:
+                    break
+                node = parent
+            if known is None:
+                return None
+            supply = known
+            for item in reversed(side):
+                supply += self.block_supply_delta(item)
+                cache[bytes(item.headerhash)] = supply
+            if len(cache) > 10000:
+                cache.clear()
+                cache[bytes(self._last_block.headerhash)] = self._state.total_coin_supply
+            return cache.get(headerhash)
+
     def get_cumulative_difficulty(self):
         with self.lock:
             return self._blocks.get_cumulative_difficulty()
@@ -1093,11 +1195,24 @@ class ChainManager:
         eligible_attesters = self.attester_committee(
             parent_block.prev_headerhash, parent_block.block_number,
             parent_block.prev_headerhash)
+        # A certificate may use the live-set rule local finalisation uses: the
+        # validators that proposed in the window before the parent, with the
+        # same more-than-one-third floor. Read it from the parent's own branch
+        # so every node derives the same set for the same block.
+        live_weights = None
+        if committee is None and weights:
+            try:
+                live_weights = pos.live_stake_weights(
+                    self, int(parent_block.block_number), weights,
+                    tip_hash=bytes(parent_block.prev_headerhash))
+            except Exception:
+                live_weights = None
         if not finality.verify_certificate(
                 cert, keyring, stake_weights=weights, committee=committee,
                 policy_record=self._policy_at_root(
                     parent_block.blockheader.state_root),
-                eligible_attesters=eligible_attesters):
+                eligible_attesters=eligible_attesters,
+                live_weights=live_weights):
             logger.warning('Finality certificate at block #%s does not meet the quorum',
                            height)
             return False
@@ -2291,11 +2406,14 @@ class ChainManager:
                                    batch)
         # Approval weight is read at the parent's committed root, never from the
         # live DB, so a fork is judged against its own parent (design §4.3).
-        parent = self._last_block
-        parent_hash = bytes(parent.headerhash) if parent is not None else None
+        if parent_headerhash:
+            parent_hash = bytes(parent_headerhash)
+        else:
+            parent = self._last_block
+            parent_hash = bytes(parent.headerhash) if parent is not None else None
         if parent_hash is not None and self._state_tree is not None:
             container.stake_lookup = (
-                lambda address: self.get_staked_balance_at_hash(parent_hash, address))
+                lambda address, _hash=parent_hash: self.get_staked_balance_at_hash(_hash, address))
         # Liveness accounting is defined over a specific chain: the window ends
         # at the block this one extends. Callers applying a block pass its
         # prev_headerhash, so a penalty in a side-branch block is judged against
