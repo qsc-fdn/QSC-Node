@@ -15,13 +15,13 @@ from qsc.core.TransactionPool import TransactionPool
 from qsc.core.misc.helper import parse_qaddress
 from qsc.core.node import BlockProcessor
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, replacement_getTime
+from tests.misc.helper import get_alice_key, get_bob_key, replacement_getTime
 
 logger.initialize_default()
 
 
-alice = get_alice_xmss()
-bob = get_bob_xmss()
+alice = get_alice_key()
+bob = get_bob_key()
 
 
 @patch('qsc.core.Miner.logger')

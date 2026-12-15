@@ -9,7 +9,7 @@ from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.MessageTransaction import MessageTransaction
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 logger.initialize_default()
 
@@ -20,12 +20,12 @@ class TestTransactionValidateSlave(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
+        self.alice = get_alice_key()
         self.params = {
             "message_hash": b'Test Message',
             "addr_to": None,
             "fee": 1,
-            "xmss_pk": self.alice.pk
+            "public_key": self.alice.pk
         }
         self.m_addr_state = Mock(autospec=OptimizedAddressState, name='addr_state', balance=200)
         self.m_addr_from_pk_state = Mock(autospec=OptimizedAddressState, name='addr_from_pk_state')
@@ -43,11 +43,11 @@ class TestTransactionValidateSlave(TestCase):
         result = tx.validate_slave(None)
         self.assertFalse(result)
 
-    def test_validate_slave_signing_xmss_state_has_no_slave_permissions_in_state(self, m_logger):
-        bob = get_bob_xmss()
+    def test_validate_slave_signing_key_state_has_no_slave_permissions_in_state(self, m_logger):
+        bob = get_bob_key()
         # Let's say Alice is Bob's master.
         self.params["master_addr"] = self.alice.address
-        self.params["xmss_pk"] = bob.pk
+        self.params["public_key"] = bob.pk
 
         # We need to add extra data to the mock AddressState.
         tx = MessageTransaction.create(**self.params)

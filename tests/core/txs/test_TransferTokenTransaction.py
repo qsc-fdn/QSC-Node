@@ -5,7 +5,7 @@ from unittest.mock import patch, PropertyMock
 from qsc.core.misc import logger
 from qsc.core.State import State
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qrl_dir
 
 logger.initialize_default()
 
@@ -16,8 +16,8 @@ class TestTransferTokenTransaction(TestCase):
     def setUp(self):
         with set_qrl_dir('no_data'):
             self.state = State()
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
 
         self.alice.set_ots_index(10)
         self.maxDiff = None
@@ -28,7 +28,7 @@ class TestTransferTokenTransaction(TestCase):
             "addrs_to": [self.bob.address],
             "amounts": [100],
             "fee": 1,
-            "xmss_pk": self.alice.pk,
+            "public_key": self.alice.pk,
         }
         return params
 
@@ -37,7 +37,7 @@ class TestTransferTokenTransaction(TestCase):
                                              addrs_to=[self.bob.address],
                                              amounts=[200000],
                                              fee=1,
-                                             xmss_pk=self.alice.pk)
+                                             public_key=self.alice.pk)
         self.assertTrue(tx)
 
 
@@ -47,7 +47,7 @@ class TestTransferTokenTransaction(TestCase):
                                              addrs_to=[self.bob.address],
                                              amounts=[200000],
                                              fee=1,
-                                             xmss_pk=self.alice.pk)
+                                             public_key=self.alice.pk)
 
         # We must sign the tx before validation will work.
         tx.sign(self.alice)
@@ -78,7 +78,7 @@ class TestTransferTokenTransaction(TestCase):
         5. invalid addr_from
         6. invalid addr_to
         """
-        slave = get_slave_xmss()
+        slave = get_slave_key()
         params = self.default_params()
         tx = TransferTokenTransaction.create(**params)
         tx.sign(self.alice)
@@ -131,7 +131,7 @@ class TestTransferTokenTransaction(TestCase):
         self.assertEqual(2, len(result))
 
         params = self.default_params()
-        params["addrs_to"] = [self.bob.address, get_slave_xmss().address]
+        params["addrs_to"] = [self.bob.address, get_slave_key().address]
         params["amounts"] = [100, 200]
         tx = TransferTokenTransaction.create(**params)
         tx.set_affected_address(result)

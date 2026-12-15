@@ -18,17 +18,17 @@ def get_mining_stub():
     return GrpcClients.from_config().mining_stub
 
 
-def get_unused_payment_xmss(public_stub):
+def get_unused_payment_key(public_stub):
     service = PaymentService(
         public_stub, read_slaves(config.user.mining_pool_payment_wallet_path))
-    return service.get_unused_xmss()
+    return service.get_unused_key()
 
 
 __all__ = [
     'create_app',
     'get_mining_stub',
     'get_public_stub',
-    'get_unused_payment_xmss',
+    'get_unused_payment_key',
     'main',
     'parse_arguments',
     'read_slaves',

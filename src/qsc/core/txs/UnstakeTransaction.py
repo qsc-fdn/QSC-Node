@@ -32,11 +32,11 @@ class UnstakeTransaction(Transaction):
         return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
-    def create(xmss_pk, amount: int, fee: int, master_addr: bytes = None):
+    def create(public_key, amount: int, fee: int, master_addr: bytes = None):
         transaction = UnstakeTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.unstake.amount = int(amount)
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)

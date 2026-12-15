@@ -10,7 +10,7 @@ from qsc.core.State import State
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.Block import Block
 
-from tests.misc.helper import set_qrl_dir, get_alice_xmss, get_some_address
+from tests.misc.helper import set_qrl_dir, get_alice_key, get_some_address
 
 logger.initialize_default()
 
@@ -22,7 +22,7 @@ class TestLastTransactions(TestCase):
         self.m_db = MagicMock(name='mock DB', autospec=db.DB)
 
     def test_update_last_tx(self):
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         # Test Case: When there is no last txns
         self.assertEqual(LastTransactions.get_last_txs(self.state), [])
 
@@ -31,7 +31,7 @@ class TestLastTransactions(TestCase):
                                          amounts=[1, 2],
                                          message_data=None,
                                          fee=0,
-                                         xmss_pk=alice_xmss.pk)
+                                         public_key=alice_key.pk)
         block._data.transactions.extend([tx1.pbdata])
         LastTransactions._update_last_tx(self.state, block, None)
         last_txns = LastTransactions.get_last_txs(self.state)
@@ -45,13 +45,13 @@ class TestLastTransactions(TestCase):
                                          amounts=[1, 2],
                                          message_data=None,
                                          fee=0,
-                                         xmss_pk=alice_xmss.pk)
+                                         public_key=alice_key.pk)
 
         tx3 = TransferTransaction.create(addrs_to=[get_some_address(4), get_some_address(5)],
                                          amounts=[1, 2],
                                          message_data=None,
                                          fee=0,
-                                         xmss_pk=alice_xmss.pk)
+                                         public_key=alice_key.pk)
         block._data.transactions.extend([tx2.pbdata, tx3.pbdata])
         LastTransactions._update_last_tx(self.state, block, None)
         last_txns = LastTransactions.get_last_txs(self.state)
@@ -68,13 +68,13 @@ class TestLastTransactions(TestCase):
     def test_get_last_txs(self):
         self.assertEqual(LastTransactions.get_last_txs(self.state), [])
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         block = Block()
         tx1 = TransferTransaction.create(addrs_to=[get_some_address(0), get_some_address(1)],
                                          amounts=[1, 2],
                                          message_data=None,
                                          fee=0,
-                                         xmss_pk=alice_xmss.pk)
+                                         public_key=alice_key.pk)
         block._data.transactions.extend([tx1.pbdata])
         LastTransactions._update_last_tx(self.state, block, None)
         last_txns = LastTransactions.get_last_txs(self.state)
@@ -87,14 +87,14 @@ class TestLastTransactions(TestCase):
         # Test Case: When there is no last txns
         self.assertEqual(LastTransactions.get_last_txs(self.state), [])
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
 
         block = Block()
         tx1 = TransferTransaction.create(addrs_to=[get_some_address(1), get_some_address(2)],
                                          amounts=[1, 2],
                                          message_data=None,
                                          fee=0,
-                                         xmss_pk=alice_xmss.pk)
+                                         public_key=alice_key.pk)
         block._data.transactions.extend([tx1.pbdata])
         LastTransactions._update_last_tx(self.state, block, None)
         last_txns = LastTransactions.get_last_txs(self.state)

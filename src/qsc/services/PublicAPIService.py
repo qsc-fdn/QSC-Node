@@ -216,7 +216,7 @@ class PublicAPIService(PublicAPIServicer):
             response.desc.signatures = 0
             response.desc.address_format = 'SHA2-512'
             return response
-        # Legacy (XMSS) addresses are no longer supported; return validity only.
+        # Legacy descriptor addresses are no longer supported; return validity only.
         return response
 
     @GrpcExceptionWrapper(qsc_pb2.GetAddressStateResp)
@@ -249,7 +249,7 @@ class PublicAPIService(PublicAPIServicer):
                                          amounts=request.amounts,
                                          message_data=request.message_data,
                                          fee=request.fee,
-                                         xmss_pk=request.xmss_pk,
+                                         public_key=request.xmss_pk,
                                          master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -302,7 +302,7 @@ class PublicAPIService(PublicAPIServicer):
                                                weights=request.weights,
                                                threshold=request.threshold,
                                                fee=request.fee,
-                                               xmss_pk=request.xmss_pk,
+                                               public_key=request.xmss_pk,
                                                master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -318,7 +318,7 @@ class PublicAPIService(PublicAPIServicer):
                                                      amounts=request.amounts,
                                                      expiry_block_number=request.expiry_block_number,
                                                      fee=request.fee,
-                                                     xmss_pk=request.xmss_pk,
+                                                     public_key=request.xmss_pk,
                                                      master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -332,7 +332,7 @@ class PublicAPIService(PublicAPIServicer):
         tx = self.qrlnode.create_multi_sig_vote_txn(shared_key=request.shared_key,
                                                     unvote=request.unvote,
                                                     fee=request.fee,
-                                                    xmss_pk=request.xmss_pk,
+                                                    public_key=request.xmss_pk,
                                                     master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -346,7 +346,7 @@ class PublicAPIService(PublicAPIServicer):
         tx = self.qrlnode.create_message_txn(message_hash=request.message,
                                              addr_to=request.addr_to,
                                              fee=request.fee,
-                                             xmss_pk=request.xmss_pk,
+                                             public_key=request.xmss_pk,
                                              master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -363,7 +363,7 @@ class PublicAPIService(PublicAPIServicer):
                                            decimals=request.decimals,
                                            initial_balances=request.initial_balances,
                                            fee=request.fee,
-                                           xmss_pk=request.xmss_pk,
+                                           public_key=request.xmss_pk,
                                            master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -379,7 +379,7 @@ class PublicAPIService(PublicAPIServicer):
                                                     token_txhash=bin_token_txhash,
                                                     amounts=request.amounts,
                                                     fee=request.fee,
-                                                    xmss_pk=request.xmss_pk,
+                                                    public_key=request.xmss_pk,
                                                     master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -393,7 +393,7 @@ class PublicAPIService(PublicAPIServicer):
         tx = self.qrlnode.create_slave_tx(slave_pks=request.slave_pks,
                                           access_types=request.access_types,
                                           fee=request.fee,
-                                          xmss_pk=request.xmss_pk,
+                                          public_key=request.xmss_pk,
                                           master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,
@@ -408,7 +408,7 @@ class PublicAPIService(PublicAPIServicer):
                                             pk2=request.pk2,
                                             pk3=request.pk3,
                                             fee=request.fee,
-                                            xmss_pk=request.xmss_pk,
+                                            public_key=request.xmss_pk,
                                             master_addr=request.master_addr)
 
         extended_transaction_unsigned = qsc_pb2.TransactionExtended(tx=tx.pbdata,

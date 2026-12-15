@@ -342,7 +342,7 @@ def main():
                                              amounts=[founder['amount'] for founder in founders],
                                              message_data=None,
                                              fee=0,
-                                             xmss_pk=treasury.pk)
+                                             public_key=treasury.pk)
     transfer_tx.sign(treasury)
     if not transfer_tx.validate(True):
         raise SystemExit('the genesis transfer failed validation')

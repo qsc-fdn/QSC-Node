@@ -17,7 +17,7 @@ from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_default_balance_size, set_qrl_dir, replacement_getTime
+from tests.misc.helper import get_alice_key, get_bob_key, set_default_balance_size, set_qrl_dir, replacement_getTime
 
 logger.initialize_default()
 
@@ -45,7 +45,7 @@ class TestPublicAPI(TestCase):
 
                 context = Mock(spec=ServicerContext, peer=Mock(return_value='ipv4:127.0.0.1:12345'))
 
-                alice = get_alice_xmss()
+                alice = get_alice_key()
                 my_message = b'Hello QRL!'
 
                 request = qsc_pb2.MessageTxnReq(
@@ -113,8 +113,8 @@ class TestPublicAPI(TestCase):
 
                 context = Mock(spec=ServicerContext, peer=Mock(return_value='ipv4:127.0.0.1:12345'))
 
-                alice = get_alice_xmss()
-                bob = get_bob_xmss()
+                alice = get_alice_key()
+                bob = get_bob_key()
 
                 request = qsc_pb2.TransferCoinsReq(
                     addresses_to=[bob.address],
@@ -160,8 +160,8 @@ class TestPublicAPI(TestCase):
 
                 context = Mock(spec=ServicerContext, peer=Mock(return_value='ipv4:127.0.0.1:12345'))
 
-                alice = get_alice_xmss()
-                bob = get_bob_xmss()
+                alice = get_alice_key()
+                bob = get_bob_key()
 
                 request = qsc_pb2.TransferCoinsReq(
                     addresses_to=[bob.address],

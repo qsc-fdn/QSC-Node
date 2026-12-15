@@ -5,18 +5,18 @@ from unittest.mock import MagicMock
 from unittest import TestCase
 from qsc.crypto.qrllib_compat import sha2_256
 
-from tests.misc.helper import get_slave_xmss
+from tests.misc.helper import get_slave_key
 from qsc.core.misc import logger
 from qsc.core.State import State
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.TokenMetadata import TokenMetadata
 
-from tests.misc.helper import set_qrl_dir, get_alice_xmss, get_bob_xmss, get_token_transaction
+from tests.misc.helper import set_qrl_dir, get_alice_key, get_bob_key, get_token_transaction
 
 logger.initialize_default()
 
-alice = get_alice_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+slave = get_slave_key()
 
 
 class TestTokenMetadata(TestCase):
@@ -25,10 +25,10 @@ class TestTokenMetadata(TestCase):
             self.state = State()
 
     def test_create_token_metadata(self):
-        alice_xmss = get_alice_xmss()
-        bob_xmss = get_bob_xmss()
+        alice_key = get_alice_key()
+        bob_key = get_bob_key()
 
-        token_transaction = get_token_transaction(alice_xmss, bob_xmss)
+        token_transaction = get_token_transaction(alice_key, bob_key)
         TokenMetadata.create_token_metadata(self.state, token_transaction, None)
 
         token_metadata = TokenMetadata.get_token_metadata(self.state, token_transaction.txhash)
@@ -36,17 +36,17 @@ class TestTokenMetadata(TestCase):
         self.assertEqual(token_metadata.transfer_token_tx_hashes[0], token_transaction.txhash)
 
     def test_update_token_metadata(self):
-        alice_xmss = get_alice_xmss()
-        bob_xmss = get_bob_xmss()
+        alice_key = get_alice_key()
+        bob_key = get_bob_key()
 
-        token_transaction = get_token_transaction(alice_xmss, bob_xmss)
+        token_transaction = get_token_transaction(alice_key, bob_key)
         TokenMetadata.create_token_metadata(self.state, token_transaction, None)
 
         transfer_token_transaction = TransferTokenTransaction.create(token_txhash=token_transaction.txhash,
-                                                                     addrs_to=[alice_xmss.address],
+                                                                     addrs_to=[alice_key.address],
                                                                      amounts=[100000000],
                                                                      fee=1,
-                                                                     xmss_pk=bob_xmss.pk)
+                                                                     public_key=bob_key.pk)
 
         TokenMetadata.update_token_metadata(self.state, transfer_token_transaction, None)
 
@@ -65,18 +65,18 @@ class TestTokenMetadata(TestCase):
                          token_metadata.to_json())
 
     def test_remove_transfer_token_metadata(self):
-        alice_xmss = get_alice_xmss()
-        bob_xmss = get_bob_xmss()
+        alice_key = get_alice_key()
+        bob_key = get_bob_key()
 
-        token_transaction = get_token_transaction(alice_xmss, bob_xmss)
+        token_transaction = get_token_transaction(alice_key, bob_key)
         TokenMetadata.create_token_metadata(self.state, token_transaction, None)
 
         transfer_token = TransferTokenTransaction.create(token_txhash=token_transaction.txhash,
-                                                         addrs_to=[alice_xmss.address],
+                                                         addrs_to=[alice_key.address],
                                                          amounts=[100000000],
                                                          fee=1,
-                                                         xmss_pk=bob_xmss.pk)
-        transfer_token.sign(alice_xmss)
+                                                         public_key=bob_key.pk)
+        transfer_token.sign(alice_key)
 
         TokenMetadata.update_token_metadata(self.state, transfer_token, None)
         token_metadata = TokenMetadata.get_token_metadata(self.state, transfer_token.token_txhash)
@@ -89,10 +89,10 @@ class TestTokenMetadata(TestCase):
                          token_metadata.transfer_token_tx_hashes)
 
     def test_remove_token_metadata(self):
-        alice_xmss = get_alice_xmss()
-        bob_xmss = get_bob_xmss()
+        alice_key = get_alice_key()
+        bob_key = get_bob_key()
 
-        token_tx = get_token_transaction(alice_xmss, bob_xmss)
+        token_tx = get_token_transaction(alice_key, bob_key)
         TokenMetadata.create_token_metadata(self.state, token_tx, None)
 
         token_metadata = TokenMetadata.get_token_metadata(self.state, token_tx.txhash)

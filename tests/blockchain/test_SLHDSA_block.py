@@ -9,7 +9,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.crypto import slhdsa
 from tests.blockchain.MockedBlockchain import MockedBlockchain
-from tests.misc.helper import get_bob_xmss
+from tests.misc.helper import get_bob_key
 
 
 class TestSLHDSABlock(TestCase):
@@ -19,7 +19,7 @@ class TestSLHDSABlock(TestCase):
             state = chain_manager._state
 
             alice = slhdsa.KeyPair.generate()
-            bob = get_bob_xmss()
+            bob = get_bob_key()
 
             alice_state = OptimizedAddressState.get_default(alice.address)
             alice_state.pbdata.balance = 1000
@@ -31,7 +31,7 @@ class TestSLHDSABlock(TestCase):
                                             amounts=[100],
                                             message_data=None,
                                             fee=1,
-                                            xmss_pk=alice.pk)
+                                            public_key=alice.pk)
             tx._data.nonce = 1
             tx.sign(alice)
 
@@ -41,7 +41,7 @@ class TestSLHDSABlock(TestCase):
                                  prev_headerhash=prev.headerhash,
                                  prev_timestamp=prev.timestamp,
                                  transactions=[tx],
-                                 miner_address=mock_blockchain.alice_xmss.address,
+                                 miner_address=mock_blockchain.alice_key.address,
                                  seed_height=0,
                                  seed_hash=None)
 

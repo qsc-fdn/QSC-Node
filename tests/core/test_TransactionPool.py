@@ -11,7 +11,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.TransactionPool import TransactionPool
-from tests.misc.helper import replacement_getTime, set_qrl_dir, get_alice_xmss, get_bob_xmss
+from tests.misc.helper import replacement_getTime, set_qrl_dir, get_alice_key, get_bob_key
 from tests.misc.MockHelper.mock_function import MockFunction
 
 
@@ -276,18 +276,18 @@ class TestTransactionPool(TestCase):
 
 
     def test_get_pending_ots_index_none(self):
-        alice = get_alice_xmss()
+        alice = get_alice_key()
         self.assertIsNone(self.txpool.get_pending_ots_index(alice.address))
 
     def test_get_pending_ots_index_ignores_other_signers(self):
-        alice = get_alice_xmss()
-        bob = get_bob_xmss()
+        alice = get_alice_key()
+        bob = get_bob_key()
 
         tx = TransferTransaction.create(addrs_to=[alice.address],
                                         amounts=[1],
                                         message_data=None,
                                         fee=1,
-                                        xmss_pk=bob.pk)
+                                        public_key=bob.pk)
         tx.sign(bob)
         self.txpool.add_tx_to_pool(tx, 1, replacement_getTime())
 
@@ -295,20 +295,20 @@ class TestTransactionPool(TestCase):
         self.assertEqual(tx.ots_key, self.txpool.get_pending_ots_index(bob.address))
 
     def test_get_pending_transactions(self):
-        alice = get_alice_xmss()
-        bob = get_bob_xmss()
+        alice = get_alice_key()
+        bob = get_bob_key()
 
         tx1 = TransferTransaction.create(addrs_to=[bob.address],
                                          amounts=[1],
                                          message_data=None,
                                          fee=1,
-                                         xmss_pk=alice.pk)
+                                         public_key=alice.pk)
         tx1.sign(alice)
         tx2 = TransferTransaction.create(addrs_to=[alice.address],
                                          amounts=[1],
                                          message_data=None,
                                          fee=1,
-                                         xmss_pk=bob.pk)
+                                         public_key=bob.pk)
         tx2.sign(bob)
 
         self.txpool.add_tx_to_pool(tx1, 1, replacement_getTime())
@@ -364,15 +364,15 @@ class TestTransactionPool(TestCase):
 
         # Redefine at what point should txs be considered stale
         m_config.user.stale_transaction_threshold = 2
-        bob_xmss = get_bob_xmss(4)
-        alice_xmss = get_alice_xmss(4)
+        bob_key = get_bob_key(4)
+        alice_key = get_alice_key(4)
 
-        tx1 = TransferTransaction.create(addrs_to=[bob_xmss.address], amounts=[1000000],
-                                         message_data=None, fee=1, xmss_pk=alice_xmss.pk)
-        tx1.sign(alice_xmss)
-        tx2 = TransferTransaction.create(addrs_to=[bob_xmss.address], amounts=[10000],
-                                         message_data=None, fee=1, xmss_pk=alice_xmss.pk)
-        tx2.sign(alice_xmss)
+        tx1 = TransferTransaction.create(addrs_to=[bob_key.address], amounts=[1000000],
+                                         message_data=None, fee=1, public_key=alice_key.pk)
+        tx1.sign(alice_key)
+        tx2 = TransferTransaction.create(addrs_to=[bob_key.address], amounts=[10000],
+                                         message_data=None, fee=1, public_key=alice_key.pk)
+        tx2.sign(alice_key)
         m_broadcast_tx = Mock(name='Mock Broadcast TX function (in P2PFactory)')
         self.txpool.add_tx_to_pool(tx1, 5)
         self.txpool.add_tx_to_pool(tx2, 5)
@@ -386,13 +386,13 @@ class TestTransactionPool(TestCase):
             self.assertEqual(m_broadcast_tx.call_count, 0)
 
             m = MockFunction()
-            bob_address_state = OptimizedAddressState.get_default(bob_xmss.address)
+            bob_address_state = OptimizedAddressState.get_default(bob_key.address)
             bob_address_state.pbdata.balance = 1000000000000
-            m.put(bob_xmss.address, bob_address_state)
+            m.put(bob_key.address, bob_address_state)
             chain_manager.get_optimized_address_state = m.get
-            tx3 = TransferTransaction.create(addrs_to=[alice_xmss.address], amounts=[10000],
-                                             message_data=None, fee=1, xmss_pk=bob_xmss.pk)
-            tx3.sign(bob_xmss)
+            tx3 = TransferTransaction.create(addrs_to=[alice_key.address], amounts=[10000],
+                                             message_data=None, fee=1, public_key=bob_key.pk)
+            tx3.sign(bob_key)
             self.txpool.add_tx_to_pool(tx3, 5)
             self.txpool.check_stale_txn(chain_manager.new_state_container, chain_manager.update_state_container, 8)
 

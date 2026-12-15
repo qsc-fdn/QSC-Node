@@ -9,7 +9,7 @@ from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 class TestStateRoot(TestCase):
@@ -34,7 +34,7 @@ class TestStateRoot(TestCase):
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
 
                 block = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                      [], alice.address, None, None)
@@ -63,7 +63,7 @@ class TestStatePruning(TestCase):
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
 
                 block_one = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                          [], alice.address, None, None)
@@ -102,7 +102,7 @@ class TestTrustedLocalStateRoot(TestCase):
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
                 block_one = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                          [], alice.address, None, None, base_fee=0)
                 root_one = chain_manager.compute_block_state_root(block_one)

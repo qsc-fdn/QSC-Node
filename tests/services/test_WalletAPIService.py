@@ -11,7 +11,7 @@ from qsc.core.AddressState import AddressState
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qscwallet_pb2, qsc_pb2
 from qsc.services.WalletAPIService import WalletAPIService
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir, replacement_getTime
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir, replacement_getTime
 
 logger.initialize_default()
 
@@ -109,9 +109,9 @@ class TestWalletAPI(TestCase):
                 return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
-            qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
+            alice_key = get_alice_key(4)
+            bob_key = get_bob_key(4)
+            qaddresses_to = [alice_key.qaddress, bob_key.qaddress]
             amounts = [1000000000, 1000000000]
 
             walletd._public_stub.PushTransaction = Mock(
@@ -171,9 +171,9 @@ class TestWalletAPI(TestCase):
                 return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
-            qaddresses = [alice_xmss.qaddress, bob_xmss.qaddress]
+            alice_key = get_alice_key(4)
+            bob_key = get_bob_key(4)
+            qaddresses = [alice_key.qaddress, bob_key.qaddress]
             amounts = [1000000000, 1000000000]
 
             walletd._public_stub.PushTransaction = Mock(
@@ -181,7 +181,7 @@ class TestWalletAPI(TestCase):
 
             resp = service.RelayTokenTxn(qscwallet_pb2.RelayTokenTxnReq(symbol=b'QRL',
                                                                         name=b'Quantum Resistant Ledger',
-                                                                        owner=alice_xmss.qaddress,
+                                                                        owner=alice_key.qaddress,
                                                                         decimals=5,
                                                                         addresses=qaddresses,
                                                                         amounts=amounts,
@@ -210,9 +210,9 @@ class TestWalletAPI(TestCase):
                 return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
-            alice_xmss = get_alice_xmss(4)
-            bob_xmss = get_bob_xmss(4)
-            qaddresses_to = [alice_xmss.qaddress, bob_xmss.qaddress]
+            alice_key = get_alice_key(4)
+            bob_key = get_bob_key(4)
+            qaddresses_to = [alice_key.qaddress, bob_key.qaddress]
             amounts = [1000000000, 1000000000]
 
             walletd._public_stub.PushTransaction = Mock(
@@ -246,8 +246,8 @@ class TestWalletAPI(TestCase):
                 return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
                                                 unused_ots_index_found=True))
 
-            alice_xmss = get_alice_xmss(4)
-            slave_pks = [alice_xmss.pk]
+            alice_key = get_alice_key(4)
+            slave_pks = [alice_key.pk]
             access_types = [0]
 
             walletd._public_stub.PushTransaction = Mock(
@@ -392,7 +392,7 @@ class TestWalletAPI(TestCase):
                                                                       balance=0))
 
             resp = service.GetTransactionsByAddress(
-                qscwallet_pb2.TransactionsByAddressReq(address=get_alice_xmss(4).qaddress), context=None)
+                qscwallet_pb2.TransactionsByAddressReq(address=get_alice_key(4).qaddress), context=None)
 
             self.assertEqual(resp.code, 0)
             self.assertEqual(len(resp.mini_transactions), 0)
@@ -408,7 +408,7 @@ class TestWalletAPI(TestCase):
                                                                       balance=0))
 
             resp = service.GetPaginatedTransactionsByAddress(
-                qscwallet_pb2.PaginatedTransactionsByAddressReq(address=get_alice_xmss(4).qaddress,
+                qscwallet_pb2.PaginatedTransactionsByAddressReq(address=get_alice_key(4).qaddress,
                                                                 item_per_page=1,
                                                                 page_number=1), context=None)
 

@@ -26,7 +26,7 @@ SIGNATURE = bytes([0x09]) * 2420
 def _tx():
     """A transfer with fixed key/signature bytes: no crypto, just the encoding."""
     tx = TransferTransaction.create(addrs_to=[b'\x11' * 64], amounts=[1000],
-                                    message_data=None, fee=7, xmss_pk=PK)
+                                    message_data=None, fee=7, public_key=PK)
     tx._data.nonce = 5
     tx.signature_scheme = 3
     tx._data.signature = SIGNATURE

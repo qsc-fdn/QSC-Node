@@ -12,7 +12,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.crypto.misc import sha256
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 logger.initialize_default()
 
@@ -24,7 +24,7 @@ class TestCoinBase(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
+        self.alice = get_alice_key()
         self.alice.set_ots_index(11)
 
         self.mock_blockheader = Mock(spec=BlockHeader)
@@ -192,7 +192,7 @@ class TestCoinBase(TestCase):
         self.assertEqual(2, len(affected_addresses))
 
     def test_apply_reward_accumulation_and_flush(self, m_logger):
-        bob = get_bob_xmss()
+        bob = get_bob_key()
         addresses_state = {
             config.dev.coinbase_address: OptimizedAddressState.get_default(config.dev.coinbase_address),
             self.alice.address: OptimizedAddressState.get_default(self.alice.address),
@@ -232,7 +232,7 @@ class TestCoinBase(TestCase):
         self.assertEqual(0, addresses_state[bob.address].balance)
 
     def test_apply_reward_mode2_auto_stake(self, m_logger):
-        bob = get_bob_xmss()
+        bob = get_bob_key()
         addresses_state = {
             config.dev.coinbase_address: OptimizedAddressState.get_default(config.dev.coinbase_address),
             self.alice.address: OptimizedAddressState.get_default(self.alice.address),
@@ -315,7 +315,7 @@ class TestCoinBase(TestCase):
         self.assertTrue(tx._validate_custom())
 
         stale_hash = tx.txhash
-        tx._data.coinbase.addr_to = get_bob_xmss().address   # change the body, leave transaction_hash as-is
+        tx._data.coinbase.addr_to = get_bob_key().address   # change the body, leave transaction_hash as-is
         self.assertEqual(stale_hash, tx.txhash)
         self.assertNotEqual(tx.txhash, tx.get_data_hash())
 
@@ -332,7 +332,7 @@ class TestCoinBase(TestCase):
 
     def test_validate_extended_rejects_tampered_addr_to(self, m_logger):
         """Reject tampered body through _validate_extended, the coinbase validation entry point."""
-        bob = get_bob_xmss()
+        bob = get_bob_key()
         tx = CoinBase.create(config.dev, self.amount, self.alice.address,
                              self.mock_blockheader.block_number)
         tx._data.master_addr = config.dev.coinbase_address
@@ -363,9 +363,9 @@ class TestCoinBase(TestCase):
 class TestCoinBaseRewards(TestCase):
     def test_multi_recipient_rewards_change_hash_and_are_listed(self):
         from qsc.core import config as cfg
-        from tests.misc.helper import get_alice_xmss, get_bob_xmss
-        alice = get_alice_xmss()
-        bob = get_bob_xmss()
+        from tests.misc.helper import get_alice_key, get_bob_key
+        alice = get_alice_key()
+        bob = get_bob_key()
         base = CoinBase.create(cfg.dev, 1000, alice.address, 1)
         rewarded = CoinBase.create(cfg.dev, 1000, alice.address, 1,
                                    rewards=[(bob.address, 200, 200, 0)])

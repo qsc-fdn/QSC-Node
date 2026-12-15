@@ -60,14 +60,14 @@ class TransferTokenTransaction(Transaction):
                addrs_to: list,
                amounts: list,
                fee: int,
-               xmss_pk: bytes,
+               public_key: bytes,
                master_addr: bytes = None):
         transaction = TransferTokenTransaction()
 
         if master_addr:
             transaction._data.master_addr = master_addr
 
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
 
         transaction._data.transfer_token.token_txhash = token_txhash
 

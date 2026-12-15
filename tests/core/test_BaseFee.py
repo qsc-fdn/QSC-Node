@@ -10,7 +10,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.txs.CoinBase import CoinBase
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 class TestBaseFee(TestCase):
@@ -55,7 +55,7 @@ class TestBaseFee(TestCase):
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
 
                 wrong = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                      [], alice.address, None, None, base_fee=1)

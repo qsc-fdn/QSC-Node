@@ -17,20 +17,20 @@ def read_slaves(slaves_filename):
         return slave_data
 
 
-def set_unused_ots_key(public_stub, xmss, start=0):
-    response = public_stub.GetOTS(request=qsc_pb2.GetOTSReq(address=xmss.address,
+def set_unused_ots_key(public_stub, key, start=0):
+    response = public_stub.GetOTS(request=qsc_pb2.GetOTSReq(address=key.address,
                                                             page_from=0,
                                                             page_count=0,
                                                             unused_ots_index_from=start))
     if response.unused_ots_index_found:
-        xmss.set_ots_index(response.next_unused_ots_index)
+        key.set_ots_index(response.next_unused_ots_index)
         return True
     return False
 
 
-def valid_payment_permission(public_stub, master_address, payment_xmss, json_slave_txn):
+def valid_payment_permission(public_stub, master_address, payment_key, json_slave_txn):
     response = public_stub.IsSlave(request=qsc_pb2.IsSlaveReq(master_address=master_address,
-                                                              slave_pk=payment_xmss.pk))
+                                                              slave_pk=payment_key.pk))
     if response.result:
         return True
 
@@ -45,31 +45,31 @@ class PaymentService:
     def __init__(self, public_stub, payment_slaves):
         self.public_stub = public_stub
         self.slaves = payment_slaves
-        self.payment_xmss = None
+        self.payment_key = None
 
-    def get_unused_xmss(self):
+    def get_unused_key(self):
         master_address = self.slaves[0]
-        if self.payment_xmss:
-            if set_unused_ots_key(self.public_stub, self.payment_xmss,
-                                  self.payment_xmss.ots_index):
+        if self.payment_key:
+            if set_unused_ots_key(self.public_stub, self.payment_key,
+                                  self.payment_key.ots_index):
                 if valid_payment_permission(self.public_stub, master_address,
-                                            self.payment_xmss, self.slaves[2]):
-                    return self.payment_xmss
+                                            self.payment_key, self.slaves[2]):
+                    return self.payment_key
             else:
-                self.payment_xmss = None
+                self.payment_key = None
 
-        if not self.payment_xmss:
-            # Payment slaves were XMSS-based and went with the legacy key
+        if not self.payment_key:
+            # Payment slaves were stateful-key based and went with the legacy key
             # format. There is no replacement path, and the loop that used to
             # derive one was unreachable behind this raise.
             if self.slaves[1]:
-                raise NotImplementedError('XMSS-based payment slaves are no longer supported')
+                raise NotImplementedError('Stateful-key payment slaves are no longer supported')
             return None
 
         if not valid_payment_permission(self.public_stub, master_address,
-                                        self.payment_xmss, self.slaves[2]):
+                                        self.payment_key, self.slaves[2]):
             return None
-        return self.payment_xmss
+        return self.payment_key
 
     def transfer(self, destinations, fee):
         if len(destinations) > config.dev.transaction_multi_output_limit:
@@ -81,17 +81,17 @@ class PaymentService:
             addrs_to.append(bytes(hstr2bin(tx['address'][1:])))
             amounts.append(tx['amount'])
 
-        xmss = self.get_unused_xmss()
-        if not xmss:
-            raise Exception('Payment Failed: No Unused Payment XMSS found')
+        key = self.get_unused_key()
+        if not key:
+            raise Exception('Payment Failed: No Unused Payment Key found')
 
         tx = TransferTransaction.create(addrs_to=addrs_to,
                                         amounts=amounts,
                                         message_data=None,
                                         fee=fee,
-                                        xmss_pk=xmss.pk,
+                                        public_key=key.pk,
                                         master_addr=self.slaves[0])
-        tx.sign(xmss)
+        tx.sign(key)
 
         response = self.public_stub.PushTransaction(
             request=qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata))

@@ -479,7 +479,7 @@ message TransferCoinsReq {
     repeated uint64 amounts = 3;           // Amount. It should be expressed in Shor
     bytes message_data = 4;                // Message Data. Optional field to send messages
     uint64 fee = 5;                        // Fee. It should be expressed in Shor
-    bytes xmss_pk = 6;                     // XMSS Public key
+    bytes xmss_pk = 6;                     // Sender public key
 }
 
 message TransferCoinsResp {

@@ -3,17 +3,17 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from unittest import TestCase
 
-from tests.misc.helper import get_slave_xmss
+from tests.misc.helper import get_slave_key
 from qsc.core.misc import logger
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.State import State
 
-from tests.misc.helper import set_qrl_dir, get_alice_xmss
+from tests.misc.helper import set_qrl_dir, get_alice_key
 
 logger.initialize_default()
 
-alice = get_alice_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+slave = get_slave_key()
 
 
 class TestTokenMetadata(TestCase):

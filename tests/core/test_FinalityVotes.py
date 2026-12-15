@@ -16,7 +16,7 @@ from qsc.core.finality import (FinalityError, FinalityManager, build_certificate
                                certificate_bytes, certificate_id, certificate_size,
                                load_finality_key, make_vote, verify_certificate)
 from qsc.network_manifest import generate_signing_key
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 class TestFinalityVotes(TestCase):
@@ -28,7 +28,7 @@ class TestFinalityVotes(TestCase):
         self.chain_manager = ChainManager(self.state)
         self.genesis = GenesisBlock()
         self.assertTrue(self.chain_manager.load(self.genesis))
-        self.alice = get_alice_xmss(4)
+        self.alice = get_alice_key(4)
         self.block_one = Block.create(config.dev, 1, self.genesis.headerhash,
                                       self.genesis.timestamp, [], self.alice.address,
                                       None, None, base_fee=0)

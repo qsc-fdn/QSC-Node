@@ -22,16 +22,16 @@ from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.p2p.p2pTxManagement import P2PTxManagement
 from qsc.generated import qsc_pb2, qsclegacy_pb2
-from tests.misc.helper import get_some_address, get_alice_xmss
+from tests.misc.helper import get_some_address, get_alice_key
 
 logger.initialize_default()
 
 
-def make_message(xmss=None, **kwargs):
+def make_message(key=None, **kwargs):
     """
-    Create a message with properly signed transactions if xmss is provided.
+    Create a message with properly signed transactions if key is provided.
 
-    :param xmss: Optional XMSS object to sign the transaction. If not provided, dummy signatures are used.
+    :param key: Optional key object to sign the transaction. If not provided, dummy signatures are used.
     :param kwargs: Message parameters
     :return: LegacyMessage
     """
@@ -44,27 +44,27 @@ def make_message(xmss=None, **kwargs):
         'slData': 'slave'
     }
 
-    for key, tx_type in tx_type_map.items():
-        if key in kwargs and not kwargs[key].ByteSize():
-            # If xmss is provided, create properly signed transaction
-            if xmss:
+    for field, tx_type in tx_type_map.items():
+        if field in kwargs and not kwargs[field].ByteSize():
+            # If key is provided, create properly signed transaction
+            if key:
                 tx_obj = None
                 if tx_type == 'message':
                     tx_obj = MessageTransaction.create(
                         addr_to=get_some_address(),
                         message_hash=bytes(32),
                         fee=1,
-                        xmss_pk=xmss.pk
+                        public_key=key.pk
                     )
                 elif tx_type == 'token':
                     tx_obj = TokenTransaction.create(
                         symbol=b'TEST',
                         name=b'Test Token',
-                        owner=xmss.address,
+                        owner=key.address,
                         decimals=0,
                         initial_balances=[qsc_pb2.AddressAmount(address=get_some_address(), amount=1000)],
                         fee=1,
-                        xmss_pk=xmss.pk
+                        public_key=key.pk
                     )
                 elif tx_type == 'transfer_token':
                     tx_obj = TransferTokenTransaction.create(
@@ -72,7 +72,7 @@ def make_message(xmss=None, **kwargs):
                         addrs_to=[get_some_address()],
                         amounts=[1],
                         fee=1,
-                        xmss_pk=xmss.pk
+                        public_key=key.pk
                     )
                 elif tx_type == 'latticePK':
                     tx_obj = LatticeTransaction.create(
@@ -80,23 +80,23 @@ def make_message(xmss=None, **kwargs):
                         pk2=bytes(config.dev.lattice_pk2_max_length),
                         pk3=bytes(config.dev.lattice_pk3_max_length),
                         fee=1,
-                        xmss_pk=xmss.pk
+                        public_key=key.pk
                     )
                 elif tx_type == 'slave':
                     tx_obj = SlaveTransaction.create(
                         slave_pks=[bytes(67)],
                         access_types=[0],
                         fee=1,
-                        xmss_pk=xmss.pk
+                        public_key=key.pk
                     )
 
                 if tx_obj:
-                    tx_obj.sign(xmss)
-                    kwargs[key] = tx_obj.pbdata
+                    tx_obj.sign(key)
+                    kwargs[field] = tx_obj.pbdata
             else:
                 # Create a minimal valid transaction protobuf with dummy signature
                 tx = qsc_pb2.Transaction()
-                tx.public_key = bytes(67)  # Dummy XMSS public key
+                tx.public_key = bytes(67)  # Dummy legacy public key
                 tx.signature = bytes(2287)  # Dummy signature
                 tx.transaction_hash = bytes(32)  # Dummy transaction hash
                 tx.fee = 1
@@ -122,7 +122,7 @@ def make_message(xmss=None, **kwargs):
                     tx.slave.slave_pks.append(bytes(67))
                     tx.slave.access_types.append(0)
 
-                kwargs[key] = tx
+                kwargs[field] = tx
 
     return qsclegacy_pb2.LegacyMessage(**kwargs)
 
@@ -172,14 +172,14 @@ class TestP2PTxManagement(TestCase):
         self.tx_manager = P2PTxManagement()
         self.tx_manager.new_channel(channel)
 
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         tx = TransferTransaction.create(
             addrs_to=[get_some_address()],
             amounts=[1],
             message_data=None,
             fee=10,
-            xmss_pk=alice_xmss.pk)
-        tx.sign(alice_xmss)
+            public_key=alice_key.pk)
+        tx.sign(alice_key)
 
         event = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.TX,
                                             txData=tx.pbdata)
@@ -204,12 +204,12 @@ class TestP2PTxManagement(TestCase):
         # Build a well-formed tx, then give it a malformed PK the way a peer
         # could. SlaveTransaction.create() validates, and a height-0 descriptor
         # is rejected there, so it cannot build this tx.
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         tx = SlaveTransaction.create(
-            slave_pks=[alice_xmss.pk],
+            slave_pks=[alice_key.pk],
             access_types=[0],
             fee=1,
-            xmss_pk=alice_xmss.pk)
+            public_key=alice_key.pk)
         tx._data.public_key = bytes(67)
 
         event = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.TX,
@@ -230,7 +230,7 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.block_processor = Mock()
         self.channel.factory.block_processor.suspend_mining_timestamp = 0
         self.channel.factory.master_mr = Mock(autospec=MessageReceipt)
-        self.xmss = get_alice_xmss()
+        self.key = get_alice_key()
 
     def tearDown(self):
         del self.channel
@@ -417,7 +417,7 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.buffered_chain.tx_pool.pending_tx_pool_hash = []  # No, we haven't processed this TX before
 
         mtData = qsc_pb2.Transaction()
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.MT, mtData=mtData)
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.MT, mtData=mtData)
         m_Transaction.from_pbdata.return_value = Transaction.from_pbdata(msg.mtData)
 
         P2PTxManagement.handle_message_transaction(self.channel, msg)
@@ -454,7 +454,7 @@ class TestP2PTxManagementHandlers(TestCase):
         self.channel.factory.buffered_chain.tx_pool.pending_tx_pool_hash = []  # No, we haven't processed this TX before
 
         mtData = qsc_pb2.Transaction()
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.MT, mtData=mtData)
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.MT, mtData=mtData)
         m_Transaction.from_pbdata.return_value = Transaction.from_pbdata(msg.mtData)
 
         P2PTxManagement.handle_message_transaction(self.channel, msg)
@@ -494,63 +494,63 @@ class TestP2PTxManagementSimpleHandlers(TestCase):
         self.channel.factory._qsc_node.peer_manager.is_channel_in_ignore_incoming_tx.return_value = False
         self.channel.factory._chain_manager.validate_all.return_value = True
 
-        # Create XMSS object for signing transactions
-        self.xmss = get_alice_xmss()
+        # Create a key object for signing transactions
+        self.key = get_alice_key()
 
     def tearDown(self):
         del self.channel
 
     def test_handle_token_transaction(self, m_transaction, m_logger):
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.TK, tkData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.TK, tkData=qsc_pb2.Transaction())
         m_transaction.from_pbdata.return_value = Transaction.from_pbdata(msg.tkData)
         P2PTxManagement.handle_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_token_transaction_error_parsing_transaction(self, m_transaction, m_logger):
         m_transaction.from_pbdata.side_effect = Exception
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.TK, tkData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.TK, tkData=qsc_pb2.Transaction())
         P2PTxManagement.handle_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()
         self.channel.loseConnection.assert_called()
 
     def test_handle_transfer_token_transaction(self, m_transaction, m_logger):
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.TT, ttData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.TT, ttData=qsc_pb2.Transaction())
         m_transaction.from_pbdata.return_value = Transaction.from_pbdata(msg.ttData)
         P2PTxManagement.handle_transfer_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_transfer_token_transaction_error_parsing_transaction(self, m_transaction, m_logger):
         m_transaction.from_pbdata.side_effect = Exception
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.TT, ttData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.TT, ttData=qsc_pb2.Transaction())
         P2PTxManagement.handle_transfer_token_transaction(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()
         self.channel.loseConnection.assert_called()
 
     def test_handle_lattice(self, m_transaction, m_logger):
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.LT, ltData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.LT, ltData=qsc_pb2.Transaction())
         m_transaction.from_pbdata.return_value = Transaction.from_pbdata(msg.ltData)
         P2PTxManagement.handle_lattice(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_lattice_error_parsing_transaction(self, m_transaction, m_logger):
         m_transaction.from_pbdata.side_effect = Exception
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.LT, ltData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.LT, ltData=qsc_pb2.Transaction())
         P2PTxManagement.handle_lattice(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()
         self.channel.loseConnection.assert_called()
 
     def test_handle_slave(self, m_transaction, m_logger):
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.SL, slData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.SL, slData=qsc_pb2.Transaction())
         m_transaction.from_pbdata.return_value = Transaction.from_pbdata(msg.slData)
         P2PTxManagement.handle_slave(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_called()
 
     def test_handle_slave_error_parsing_transaction(self, m_transaction, m_logger):
         m_transaction.from_pbdata.side_effect = Exception
-        msg = make_message(xmss=self.xmss, func_name=qsclegacy_pb2.LegacyMessage.SL, slData=qsc_pb2.Transaction())
+        msg = make_message(key=self.key, func_name=qsclegacy_pb2.LegacyMessage.SL, slData=qsc_pb2.Transaction())
         P2PTxManagement.handle_slave(self.channel, msg)
         self.channel.factory.add_unprocessed_txn.assert_not_called()
         m_logger.exception.assert_called()

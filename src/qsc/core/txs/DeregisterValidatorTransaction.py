@@ -12,7 +12,7 @@ Two consequences are deliberate:
 
 * The key is **not** re-usable. The entry stays committed with its tombstone, so
   rejoining requires a new proposer key. Reusing a key after it has left would
-  make the historical proposer set ambiguous and, for XMSS keys, invites
+  make the historical proposer set ambiguous and, for legacy keys, invites
   one-time-key reuse.
 * Staked funds are untouched. The exit changes consensus membership only;
   unbonding stays on the normal ``Unstake``/``WithdrawStake`` path so the exit
@@ -46,11 +46,11 @@ class DeregisterValidatorTransaction(Transaction):
                 self.fee.to_bytes(8, 'big'))
 
     @staticmethod
-    def create(xmss_pk, fee: int = 0, master_addr: bytes = None):
+    def create(public_key, fee: int = 0, master_addr: bytes = None):
         transaction = DeregisterValidatorTransaction()
         if master_addr:
             transaction._data.master_addr = master_addr
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         transaction._data.deregister_validator.SetInParent()
         transaction._data.fee = int(fee)
         transaction.validate_or_raise(verify_signature=False)

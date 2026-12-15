@@ -39,14 +39,14 @@ class LatticeTransaction(Transaction):
                self.pk3
 
     @staticmethod
-    def create(pk1: bytes, pk2: bytes, pk3: bytes, fee: int, xmss_pk: bytes, master_addr: bytes = None):
+    def create(pk1: bytes, pk2: bytes, pk3: bytes, fee: int, public_key: bytes, master_addr: bytes = None):
         transaction = LatticeTransaction()
 
         if master_addr:
             transaction._data.master_addr = master_addr
 
         transaction._data.fee = fee
-        transaction._data.public_key = xmss_pk
+        transaction._data.public_key = public_key
 
         transaction._data.latticePK.pk1 = bytes(pk1)
         transaction._data.latticePK.pk2 = bytes(pk2)

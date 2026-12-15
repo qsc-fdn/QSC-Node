@@ -34,7 +34,7 @@ class MessageTransaction(Transaction):
         return self.master_addr + self.fee.to_bytes(8, byteorder='big', signed=False) + self.message_hash + self.addr_to
 
     @staticmethod
-    def create(message_hash: bytes, addr_to: Union[bytes, None], fee: int, xmss_pk: bytes, master_addr: bytes = None):
+    def create(message_hash: bytes, addr_to: Union[bytes, None], fee: int, public_key: bytes, master_addr: bytes = None):
         transaction = MessageTransaction()
 
         if master_addr:
@@ -46,7 +46,7 @@ class MessageTransaction(Transaction):
 
         transaction._data.fee = fee
 
-        transaction._data.public_key = xmss_pk
+        transaction._data.public_key = public_key
 
         transaction.validate_or_raise(verify_signature=False)
 

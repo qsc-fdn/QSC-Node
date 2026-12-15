@@ -49,14 +49,14 @@ class MultiSigVote(Transaction):
     def create(shared_key: bytes,
                unvote: bool,
                fee: int,
-               xmss_pk,
+               public_key,
                master_addr: bytes = None):
         multi_sig_vote = MultiSigVote()
 
         if master_addr:
             multi_sig_vote._data.master_addr = master_addr
 
-        multi_sig_vote._data.public_key = bytes(xmss_pk)
+        multi_sig_vote._data.public_key = bytes(public_key)
 
         multi_sig_vote._data.multi_sig_vote.shared_key = shared_key
         multi_sig_vote._data.multi_sig_vote.unvote = unvote

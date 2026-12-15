@@ -9,7 +9,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.qrlnode import QRLNode
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 
 class TestFinality(TestCase):
@@ -25,7 +25,7 @@ class TestFinality(TestCase):
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
 
                 block = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                      [], alice.address, None, None)
@@ -38,7 +38,7 @@ class TestFinality(TestCase):
                 self.assertTrue(chain_manager.is_finalized(1))
 
                 conflict = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
-                                        [], get_bob_xmss(4).address, None, None)
+                                        [], get_bob_key(4).address, None, None)
                 self.assertFalse(chain_manager.add_block(conflict))
 
                 qrlnode = QRLNode(mining_address=b'')

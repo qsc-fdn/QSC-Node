@@ -106,20 +106,16 @@ QSC uses a tiered post-quantum signing policy:
   Level 2. Used for every new address unless overridden.
 * **Critical/high-value:** ``slh_dsa_sha2_256s`` - conservative hash-based
   scheme, NIST Level 5 (29,792 B signatures). Selected per address.
-* **Daily fallback:** ``xmss_mt`` - stateful ``XMSS-SHA2_20/2_256`` (2^20
-  one-time keys, ~4,966 B signatures). Use it if ML-DSA-44 is judged
-  insufficient.
 
 Set the defaults in ``config.yml``::
 
-    daily_signature_scheme: ml_dsa_44      # or xmss_mt
+    daily_signature_scheme: ml_dsa_44
     critical_signature_scheme: slh_dsa_sha2_256s
 
 All supported schemes can also be chosen on the CLI with
 ``--hash_function=...`` (see :ref:`usage`); the aliases ``daily`` and
 ``critical`` resolve to the two settings above. SLH-DSA and ML-DSA are stateless,
-so their addresses are 64-byte hashes and have no one-time-key (OTS) index;
-XMSS / XMSS^MT keep the OTS machinery and its reserved-key sweep.
+so their addresses are 64-byte hashes and have no one-time-key (OTS) index.
 
 Genesis and premine keys
 ~~~~~~~~~~~~~~~~~~~~~~~~

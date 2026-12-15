@@ -25,7 +25,7 @@ from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, replacement_getTime, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, replacement_getTime, set_qrl_dir
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
@@ -127,8 +127,8 @@ class TestPublicAPI(TestCase):
     def test_getAddressState(self):
         with set_qrl_dir('no_data'):
             db_state = State()
-            alice_xmss = get_alice_xmss()
-            optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+            alice_key = get_alice_key()
+            optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
                                                                    nonce=25,
                                                                    balance=10,
                                                                    ots_bitfield_used_page=0,
@@ -157,11 +157,11 @@ class TestPublicAPI(TestCase):
 
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetAddressStateReq()
-            request.address = get_alice_xmss().address
+            request.address = get_alice_key().address
             response = service.GetAddressState(request=request, context=context)
             context.set_code.assert_not_called()
 
-            self.assertEqual(alice_xmss.address, response.state.address)
+            self.assertEqual(alice_key.address, response.state.address)
             self.assertEqual(25, response.state.nonce)
             self.assertEqual(10, response.state.balance)
             self.assertEqual([b'\x00'] * config.dev.ots_bitfield_size, response.state.ots_bitfield)
@@ -235,8 +235,8 @@ class TestPublicAPI(TestCase):
             self.assertFalse(response.found)
 
             # Find an address
-            bob_xmss = get_bob_xmss()
-            addr1_state = OptimizedAddressState.create(address=bob_xmss.address,
+            bob_key = get_bob_key()
+            addr1_state = OptimizedAddressState.create(address=bob_key.address,
                                                        nonce=25,
                                                        balance=10,
                                                        ots_bitfield_used_page=0,
@@ -250,26 +250,26 @@ class TestPublicAPI(TestCase):
 
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetObjectReq()
-            request.query = bob_xmss.address
+            request.query = bob_key.address
             response = service.GetObject(request=request, context=context)
             context.set_code.assert_not_called()
             self.assertTrue(response.found)
             self.assertIsNotNone(response.address_state)
 
-            self.assertEqual(bob_xmss.address, response.address_state.address)
+            self.assertEqual(bob_key.address, response.address_state.address)
             self.assertEqual(25, response.address_state.nonce)
             self.assertEqual(10, response.address_state.balance)
 
             # Find a transaction
-            alice_xmss = get_alice_xmss()
+            alice_key = get_alice_key()
             db_state.address_used = MagicMock(return_value=False)
             tx1 = TransferTransaction.create(
-                addrs_to=[bob_xmss.address],
+                addrs_to=[bob_key.address],
                 amounts=[125],
                 message_data=None,
                 fee=19,
-                xmss_pk=bob_xmss.pk,
-                master_addr=alice_xmss.address)
+                public_key=bob_key.pk,
+                master_addr=alice_key.address)
 
             chain_manager.tx_pool.transaction_pool = [(0, TransactionInfo(tx1, 0))]
 
@@ -281,23 +281,23 @@ class TestPublicAPI(TestCase):
             self.assertTrue(response.found)
             self.assertIsNotNone(response.transaction)
             self.assertEqual('transfer', response.transaction.tx.WhichOneof('transactionType'))
-            self.assertEqual(alice_xmss.address, response.transaction.tx.master_addr)
-            self.assertEqual(bob_xmss.pk, response.transaction.tx.public_key)
+            self.assertEqual(alice_key.address, response.transaction.tx.master_addr)
+            self.assertEqual(bob_key.pk, response.transaction.tx.public_key)
             self.assertEqual(tx1.txhash, response.transaction.tx.transaction_hash)
             self.assertEqual(b'', response.transaction.tx.signature)
 
-            self.assertEqual(bob_xmss.address, response.transaction.tx.transfer.addrs_to[0])
+            self.assertEqual(bob_key.address, response.transaction.tx.transfer.addrs_to[0])
             self.assertEqual(125, response.transaction.tx.transfer.amounts[0])
             self.assertEqual(19, response.transaction.tx.fee)
 
-            alice_xmss = get_alice_xmss()
+            alice_key = get_alice_key()
             # Find a block
             block = Block.create(dev_config=config.dev,
                                  block_number=1,
                                  prev_headerhash=sha256(b'reveal'),
                                  prev_timestamp=10,
                                  transactions=[],
-                                 miner_address=alice_xmss.address,
+                                 miner_address=alice_key.address,
                                  seed_height=0,
                                  seed_hash=None)
 
@@ -321,22 +321,22 @@ class TestPublicAPI(TestCase):
             chain_manager = ChainManager(db_state)
             blocks = []
             txs = []
-            alice_xmss = get_alice_xmss()
-            bob_xmss = get_bob_xmss()
+            alice_key = get_alice_key()
+            bob_key = get_bob_key()
             for i in range(0, 4):
                 for j in range(1, 3):
-                    txs.append(TransferTransaction.create(addrs_to=[bob_xmss.address],
+                    txs.append(TransferTransaction.create(addrs_to=[bob_key.address],
                                                           amounts=[i * 100 + j],
                                                           message_data=None,
                                                           fee=j,
-                                                          xmss_pk=alice_xmss.pk))
+                                                          public_key=alice_key.pk))
 
                 blocks.append(Block.create(dev_config=config.dev,
                                            block_number=i,
                                            prev_headerhash=sha256(b'reveal'),
                                            prev_timestamp=10,
                                            transactions=txs,
-                                           miner_address=alice_xmss.address,
+                                           miner_address=alice_key.address,
                                            seed_height=10,
                                            seed_hash=None))
                 block = blocks[i]
@@ -352,11 +352,11 @@ class TestPublicAPI(TestCase):
             txpool = []
             txs = []
             for j in range(10, 15):
-                tx = TransferTransaction.create(addrs_to=[bob_xmss.address],
+                tx = TransferTransaction.create(addrs_to=[bob_key.address],
                                                 amounts=[1000 + j],
                                                 message_data=None,
                                                 fee=j,
-                                                xmss_pk=get_alice_xmss().pk)
+                                                public_key=get_alice_key().pk)
                 txpool.append((tx.fee, TransactionInfo(tx, 0)))
                 txs.append(tx)
 
@@ -452,22 +452,22 @@ class TestPublicAPI(TestCase):
             service = PublicAPIService(qrlnode)
 
             # Find a transaction
-            alice_xmss = get_alice_xmss(8)
+            alice_key = get_alice_key(8)
 
             context = Mock(spec=ServicerContext)
-            bob_xmss = get_bob_xmss(4)
+            bob_key = get_bob_key(4)
             txs = []
             for i in range(0, 100):
-                tx = TransferTransaction.create(addrs_to=[bob_xmss.address],
+                tx = TransferTransaction.create(addrs_to=[bob_key.address],
                                                 amounts=[10],
                                                 message_data=None,
                                                 fee=0,
-                                                xmss_pk=alice_xmss.pk)
-                tx.sign(alice_xmss)
+                                                public_key=alice_key.pk)
+                tx.sign(alice_key)
                 txs.append(tx)
-            addresses_set = {bob_xmss.address, alice_xmss.address}
+            addresses_set = {bob_key.address, alice_key.address}
             block = Block.create(config.dev, 10, b'', 100000000, txs,
-                                 alice_xmss.address, seed_height=0, seed_hash=None)
+                                 alice_key.address, seed_height=0, seed_hash=None)
             state_container = chain_manager.new_state_container(addresses_set,
                                                                 5,
                                                                 True,
@@ -484,7 +484,7 @@ class TestPublicAPI(TestCase):
             OptimizedAddressState.put_optimized_addresses_state(db_state, state_container.addresses_state)
 
             TransactionMetadata.update_tx_metadata(db_state, block, None)
-            request = qsc_pb2.GetMiniTransactionsByAddressReq(address=alice_xmss.address,
+            request = qsc_pb2.GetMiniTransactionsByAddressReq(address=alice_key.address,
                                                               item_per_page=10,
                                                               page_number=1)
             response = service.GetMiniTransactionsByAddress(request=request, context=context)
@@ -497,7 +497,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual(response.balance, 0)
 
             TransactionMetadata.update_tx_metadata(db_state, block, None)
-            request = qsc_pb2.GetMiniTransactionsByAddressReq(address=alice_xmss.address,
+            request = qsc_pb2.GetMiniTransactionsByAddressReq(address=alice_key.address,
                                                               item_per_page=8,
                                                               page_number=3)
             response = service.GetMiniTransactionsByAddress(request=request, context=context)
@@ -528,18 +528,18 @@ class TestPublicAPI(TestCase):
         service = PublicAPIService(qrlnode)
 
         # Find an address
-        bob_xmss = get_bob_xmss()
+        bob_key = get_bob_key()
 
         # Find a transaction
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
         db_state.address_used = MagicMock(return_value=False)
         tx1 = TransferTransaction.create(
-            addrs_to=[bob_xmss.address],
+            addrs_to=[bob_key.address],
             amounts=[125],
             message_data=None,
             fee=19,
-            xmss_pk=bob_xmss.pk,
-            master_addr=alice_xmss.address)
+            public_key=bob_key.pk,
+            master_addr=alice_key.address)
 
         chain_manager.tx_pool.transaction_pool = [(0, TransactionInfo(tx1, 0))]
 
@@ -550,20 +550,20 @@ class TestPublicAPI(TestCase):
         context.set_code.assert_not_called()
         self.assertIsNotNone(response.tx)
         self.assertEqual('transfer', response.tx.WhichOneof('transactionType'))
-        self.assertEqual(alice_xmss.address, response.tx.master_addr)
-        self.assertEqual(bob_xmss.pk, response.tx.public_key)
+        self.assertEqual(alice_key.address, response.tx.master_addr)
+        self.assertEqual(bob_key.pk, response.tx.public_key)
         self.assertEqual(tx1.txhash, response.tx.transaction_hash)
         self.assertEqual(b'', response.tx.signature)
 
-        self.assertEqual(bob_xmss.address, response.tx.transfer.addrs_to[0])
+        self.assertEqual(bob_key.address, response.tx.transfer.addrs_to[0])
         self.assertEqual(125, response.tx.transfer.amounts[0])
         self.assertEqual(19, response.tx.fee)
 
     def test_getBalance(self):
         with set_qrl_dir('no_data'):
             db_state = State()
-            alice_xmss = get_alice_xmss()
-            optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+            alice_key = get_alice_key()
+            optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
                                                                    nonce=25,
                                                                    balance=10,
                                                                    ots_bitfield_used_page=0,
@@ -593,7 +593,7 @@ class TestPublicAPI(TestCase):
 
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetBalanceReq()
-            request.address = get_alice_xmss().address
+            request.address = get_alice_key().address
             response = service.GetBalance(request=request, context=context)
             context.set_code.assert_not_called()
 
@@ -613,8 +613,8 @@ class TestPublicAPI(TestCase):
         """
         with set_qrl_dir('no_data'):
             db_state = State()
-            alice_xmss = get_alice_xmss()
-            optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+            alice_key = get_alice_key()
+            optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
                                                                    nonce=0,
                                                                    balance=0,
                                                                    ots_bitfield_used_page=0,
@@ -623,12 +623,12 @@ class TestPublicAPI(TestCase):
                                                                    lattice_pk_count=0,
                                                                    slaves_count=0,
                                                                    multi_sig_address_count=0)
-            AddressState.put_addresses_state(db_state, {alice_xmss.address: optimized_address_state})
+            AddressState.put_addresses_state(db_state, {alice_key.address: optimized_address_state})
 
             qrlnode = self._ots_qrlnode(db_state)
             service = PublicAPIService(qrlnode)
             context = Mock(spec=ServicerContext)
-            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+            request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
             qrlnode.get_OTS_from_signatures = Mock(return_value=42)
             response = service.GetOTS(request=request, context=context)
@@ -639,8 +639,8 @@ class TestPublicAPI(TestCase):
 
     def _reserved_ots_setup(self):
         db_state = State()
-        alice_xmss = get_alice_xmss()  # height 6 -> 64 keys, 63 is reserved
-        optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+        alice_key = get_alice_key()  # height 6 -> 64 keys, 63 is reserved
+        optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
                                                                nonce=0,
                                                                balance=0,
                                                                ots_bitfield_used_page=0,
@@ -649,9 +649,9 @@ class TestPublicAPI(TestCase):
                                                                lattice_pk_count=0,
                                                                slaves_count=0,
                                                                multi_sig_address_count=0)
-        AddressState.put_addresses_state(db_state, {alice_xmss.address: optimized_address_state})
+        AddressState.put_addresses_state(db_state, {alice_key.address: optimized_address_state})
         qrlnode = self._ots_qrlnode(db_state)
-        return qrlnode, PublicAPIService(qrlnode), alice_xmss
+        return qrlnode, PublicAPIService(qrlnode), alice_key
 
     def test_getOTS_does_not_hand_out_reserved_key_from_bitfield(self):
         """
@@ -659,9 +659,9 @@ class TestPublicAPI(TestCase):
         reports no unused index so clients cannot consume the sweep reserve.
         """
         with set_qrl_dir('no_data'):
-            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            qrlnode, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
-            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+            request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
             qrlnode._chain_manager.get_unused_ots_index2 = Mock(return_value=63)
             response = service.GetOTS(request=request, context=context)
@@ -674,9 +674,9 @@ class TestPublicAPI(TestCase):
         wallet would be told the reserved key is the next one to use.
         """
         with set_qrl_dir('no_data'):
-            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            qrlnode, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
-            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+            request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
             qrlnode.get_ots = Mock(return_value=([], None, False))
             qrlnode.get_OTS_from_signatures = Mock(return_value=63)
@@ -687,10 +687,10 @@ class TestPublicAPI(TestCase):
 
     def test_getOTS_rate_limited(self):
         with set_qrl_dir('no_data'):
-            qrlnode, service, alice_xmss = self._reserved_ots_setup()
+            qrlnode, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             context.peer.return_value = 'ipv4:1.2.3.4:1234'
-            request = qsc_pb2.GetOTSReq(address=alice_xmss.address)
+            request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
             with patch.object(config.user, 'public_api_ots_rate_limit', 2):
                 service.GetOTS(request=request, context=context)
@@ -735,8 +735,8 @@ class TestPublicAPI(TestCase):
     def test_getHeight(self):
         with set_qrl_dir('no_data'):
             db_state = State()
-            alice_xmss = get_alice_xmss()
-            optimized_address_state = OptimizedAddressState.create(address=alice_xmss.address,
+            alice_key = get_alice_key()
+            optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
                                                                    nonce=25,
                                                                    balance=10,
                                                                    ots_bitfield_used_page=0,
@@ -781,13 +781,13 @@ class TestPublicAPI(TestCase):
 
             service = PublicAPIService(qrlnode)
 
-            alice_xmss = get_alice_xmss()
+            alice_key = get_alice_key()
             b = Block.create(dev_config=config.dev,
                              block_number=1,
                              prev_headerhash=sha256(b'reveal'),
                              prev_timestamp=10,
                              transactions=[],
-                             miner_address=alice_xmss.address,
+                             miner_address=alice_key.address,
                              seed_height=0,
                              seed_hash=None)
             Block.put_block(db_state, b, None)
@@ -816,13 +816,13 @@ class TestPublicAPI(TestCase):
 
             service = PublicAPIService(qrlnode)
 
-            alice_xmss = get_alice_xmss()
+            alice_key = get_alice_key()
             b = Block.create(dev_config=config.dev,
                              block_number=1,
                              prev_headerhash=sha256(b'reveal'),
                              prev_timestamp=10,
                              transactions=[],
-                             miner_address=alice_xmss.address,
+                             miner_address=alice_key.address,
                              seed_height=0,
                              seed_hash=None)
             Block.put_block(db_state, b, None)

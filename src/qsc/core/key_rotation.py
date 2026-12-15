@@ -63,19 +63,6 @@ def profile_from_public_key(public_key: bytes, scheme: str = None) -> KeyProfile
     scheme = scheme or scheme_from_public_key(public_key)
     if scheme is not None:
         return KeyProfile(str(scheme), None)
-    # Legacy XMSS / XMSS^MT public key: descriptor(3) || root(32) || pub_seed(32).
-    # byte 0 = (signature type << 4) | hash function, byte 1 = (address format
-    # << 4) | (tree height / 2). The descriptor carries the budget; the address
-    # is never consulted.
-    if len(public_key) == 67 and (public_key[0] >> 4) in (0, 1):
-        signature_type = public_key[0] >> 4
-        height = (public_key[1] & 0x0F) << 1
-        if height == 0:
-            raise ValueError('Unsupported public key: XMSS tree height is zero')
-        if signature_type == 1:
-            return KeyProfile('xmss_mt', 1 << height)
-        hash_function = {0: 'sha2_256', 1: 'shake128', 2: 'shake256'}.get(public_key[0] & 0x0F)
-        return KeyProfile(hash_function or 'xmss', 1 << height)
     raise ValueError('Unsupported public key: no known signature scheme')
 
 

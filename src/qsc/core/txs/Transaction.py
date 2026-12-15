@@ -109,18 +109,18 @@ class Transaction(object, metaclass=ABCMeta):
     def size(self):
         return self._data.ByteSize()
 
-    # Largest XMSS signature the per-type limits were sized for (height 30).
-    XMSS_MAX_SIGNATURE_SIZE = 3140
-    # Headroom over the XMSS^MT 20/2 signature (4,966 bytes).
-    XMSSMT_MAX_SIGNATURE_SIZE = 8192
+    # Largest legacy signature the per-type limits were sized for (height 30).
+    LEGACY_MAX_SIGNATURE_SIZE = 3140
+    # Headroom over the legacy 20/2 signature (4,966 bytes).
+    LEGACY_MT_MAX_SIGNATURE_SIZE = 8192
 
     def _max_size_limit(self, base_limit: int) -> int:
         """Per-type size limit, widened for the larger modern signature schemes."""
         pk = self.PK
         if is_slhdsa_pk(pk):
-            return base_limit - self.XMSS_MAX_SIGNATURE_SIZE + SLHDSA_SIGNATURE_SIZE
-        if pk and len(pk) == 67 and (pk[0] >> 4) == 1:  # XMSS^MT descriptor
-            return base_limit - self.XMSS_MAX_SIGNATURE_SIZE + self.XMSSMT_MAX_SIGNATURE_SIZE
+            return base_limit - self.LEGACY_MAX_SIGNATURE_SIZE + SLHDSA_SIGNATURE_SIZE
+        if pk and len(pk) == 67 and (pk[0] >> 4) == 1:  # legacy descriptor
+            return base_limit - self.LEGACY_MAX_SIGNATURE_SIZE + self.LEGACY_MT_MAX_SIGNATURE_SIZE
         return base_limit
 
     @property
@@ -164,8 +164,8 @@ class Transaction(object, metaclass=ABCMeta):
         # SLH-DSA is stateless: there is no one-time-signature index.
         if is_slhdsa_pk(self.PK):
             return None
-        # The signature starts with the OTS index: 4 bytes for XMSS and 3 for
-        # XMSS^MT (tree height 20). Read the width from the key descriptor, not
+        # The signature starts with the OTS index: 4 bytes for legacy keys and
+        # 3 for 20/2 keys. Read the width from the key descriptor, not
         # from the address, so the rule works for any address format.
         index_bytes = 3 if len(self.PK) == 67 and (self.PK[0] >> 4) == 1 else 4
         return self.get_ots_from_signature(self.signature, index_bytes)

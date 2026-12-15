@@ -39,7 +39,7 @@ class SlaveTransaction(Transaction):
         return tmptxhash
 
     @staticmethod
-    def create(slave_pks: list, access_types: list, fee: int, xmss_pk: bytes, master_addr: bytes = None):
+    def create(slave_pks: list, access_types: list, fee: int, public_key: bytes, master_addr: bytes = None):
         transaction = SlaveTransaction()
 
         if master_addr:
@@ -51,7 +51,7 @@ class SlaveTransaction(Transaction):
             transaction._data.slave.access_types.append(access_type)
         transaction._data.fee = fee
 
-        transaction._data.public_key = xmss_pk
+        transaction._data.public_key = public_key
 
         transaction.validate_or_raise(verify_signature=False)
 

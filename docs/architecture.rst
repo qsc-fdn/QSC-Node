@@ -41,7 +41,7 @@ Measured on the current tree:
    * - ``qsc.crypto``
      - 11
      - 1 395
-     - SLH-DSA / XMSS / XMSS^MT / addresses / AES
+     - SLH-DSA / ML-DSA / addresses / AES
    * - ``qsc.services``
      - 8
      - 1 491

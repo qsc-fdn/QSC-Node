@@ -44,17 +44,17 @@ class TestKeyProfile(TestCase):
             key_rotation.profile_from_public_key(b'\x00' * 7)
 
     def test_budget_comes_from_the_key_capacity(self):
-        profile = key_rotation.KeyProfile('xmss', 256, b'\x33' * 39)
+        profile = key_rotation.KeyProfile('key', 256, b'\x33' * 39)
         self.assertEqual(256 - config.RESERVED_OTS_KEYS, key_rotation.usable_keys(profile))
 
     def test_reserved_keys_can_be_overridden(self):
-        profile = key_rotation.KeyProfile('xmss', 256)
+        profile = key_rotation.KeyProfile('key', 256)
         self.assertEqual(252, key_rotation.usable_keys(profile, reserved=4))
 
 
 class TestOtsStatus(TestCase):
     def setUp(self):
-        self.profile = key_rotation.KeyProfile('xmss', 256, b'\x44' * 39)
+        self.profile = key_rotation.KeyProfile('key', 256, b'\x44' * 39)
 
     def status(self, used, **kwargs):
         return key_rotation.ots_status(self.profile, _bitfield(used), reserved=4, **kwargs)
@@ -94,13 +94,13 @@ class TestOtsStatus(TestCase):
 
 class TestRecovery(TestCase):
     def test_exhausted_with_slave_is_not_blocked(self):
-        profile = key_rotation.KeyProfile('xmss', 8)
+        profile = key_rotation.KeyProfile('key', 8)
         status = key_rotation.ots_status(profile, _bitfield(8, 1), reserved=0)
         self.assertEqual(key_rotation.EXHAUSTED, status['status'])
         self.assertFalse(key_rotation.recovery_plan(status, has_slave=True)['blocked'])
         self.assertFalse(key_rotation.recovery_plan(status, sweep_signed=True)['blocked'])
 
     def test_early_state_needs_no_recovery(self):
-        profile = key_rotation.KeyProfile('xmss', 64)
+        profile = key_rotation.KeyProfile('key', 64)
         status = key_rotation.ots_status(profile, _bitfield(2, 8), reserved=4)
         self.assertFalse(key_rotation.recovery_plan(status)['blocked'])

@@ -91,22 +91,22 @@ class Wallet:
         return any([item.encrypted for item in self.address_items]) and not self.encrypted
 
     @functools.lru_cache(maxsize=20)
-    def get_xmss_by_index(self, idx, passphrase=None) -> Optional[SLHDSAKey]:
+    def get_key_by_index(self, idx, passphrase=None) -> Optional[SLHDSAKey]:
         """
-        Generates an XMSS tree based on the information contained in the wallet
+        Loads the key based on the information contained in the wallet
         :param idx: The index of the address item
         :param passphrase: passphrase to decrypt
-        :return: An XMSS tree object
+        :return: A key object
         """
         if passphrase:
             self.decrypt_item(idx, passphrase)
 
-        xmss = self._get_xmss_by_index_no_cache(idx)
+        key = self._get_key_by_index_no_cache(idx)
 
         if passphrase:
             self.encrypt_item(idx, passphrase)
 
-        return xmss
+        return key
 
     def is_encrypted(self) -> bool:
         if len(self.address_items) == 0:
@@ -122,9 +122,9 @@ class Wallet:
 
         return self.version, len(self._address_items), self.encrypted
 
-    def get_xmss_by_item(self, item: AddressItem, ots_index=-1) -> SLHDSAKey:
+    def get_key_by_item(self, item: AddressItem, ots_index=-1) -> SLHDSAKey:
         """
-        Generates an XMSS tree based on the given AddressItem
+        Loads the key based on the given AddressItem
         :param item:
         :param ots_index:
         :return:
@@ -134,25 +134,25 @@ class Wallet:
             scheme = item.hashFunction
             sk = bytes.fromhex(item.hexseed)
             pk = bytes(hstr2bin(item.pk)) if item.pk else sk[64:]
-            tmp_xmss = SLHDSAKey.from_keys(pk, sk, scheme)
-            if item.qaddress.lower() != tmp_xmss.qaddress.lower():
+            tmp_key = SLHDSAKey.from_keys(pk, sk, scheme)
+            if item.qaddress.lower() != tmp_key.qaddress.lower():
                 raise Exception("Address does not match.")
-            if item.hexseed != tmp_xmss.hexseed:
+            if item.hexseed != tmp_key.hexseed:
                 raise Exception("hexseed does not match.")
-            return tmp_xmss
+            return tmp_key
 
         raise Exception("Unsupported address item: only ML-DSA/SLH-DSA keys are supported")
 
-    def _get_xmss_by_index_no_cache(self, idx) -> Optional[SLHDSAKey]:
+    def _get_key_by_index_no_cache(self, idx) -> Optional[SLHDSAKey]:
         """
-        Generates an XMSS tree based on the information contained in the wallet
+        Loads the key based on the information contained in the wallet
         :param idx: The index of the address item
-        :return: An XMSS tree object
+        :return: A key object
         """
         if idx >= len(self._address_items):
             return None
 
-        return self.get_xmss_by_item(self._address_items[idx])
+        return self.get_key_by_item(self._address_items[idx])
 
     @staticmethod
     def _get_Qaddress(addr: bytes) -> str:
@@ -164,16 +164,16 @@ class Wallet:
         return 'Q' + bin2hstr(addr)
 
     @staticmethod
-    def _get_address_item_from_xmss(xmss: SLHDSAKey) -> AddressItem:
+    def _get_address_item_from_key(key: SLHDSAKey) -> AddressItem:
         return AddressItem(
-            qaddress=Wallet._get_Qaddress(xmss.address),
-            pk=bin2hstr(xmss.pk),
-            hexseed=xmss.hexseed,
-            mnemonic=xmss.mnemonic,
-            height=xmss.height,
-            hashFunction=xmss.hash_function,
-            signatureType=xmss.signature_type,
-            index=xmss.ots_index,
+            qaddress=Wallet._get_Qaddress(key.address),
+            pk=bin2hstr(key.pk),
+            hexseed=key.hexseed,
+            mnemonic=key.mnemonic,
+            height=key.height,
+            hashFunction=key.hash_function,
+            signatureType=key.signature_type,
+            index=key.ots_index,
             encrypted=False,
             slaves=[]
         )
@@ -184,17 +184,17 @@ class Wallet:
                 return idx, item
         return None, None
 
-    def get_xmss_by_address(self, search_addr) -> Optional[SLHDSAKey]:
+    def get_key_by_address(self, search_addr) -> Optional[SLHDSAKey]:
         search_addr_str = self._get_Qaddress(search_addr)
-        return self.get_xmss_by_qaddress(search_addr_str)
+        return self.get_key_by_qaddress(search_addr_str)
 
-    def get_xmss_by_qaddress(self, search_addr_str, passphrase: str=None) -> Optional[SLHDSAKey]:
+    def get_key_by_qaddress(self, search_addr_str, passphrase: str=None) -> Optional[SLHDSAKey]:
         idx, _ = self.get_address_item(search_addr_str)
 
         if idx is None:
             return None
 
-        return self.get_xmss_by_index(idx, passphrase)
+        return self.get_key_by_index(idx, passphrase)
 
     def set_ots_index(self, index, ots_index):
         item = self._address_items[index]
@@ -233,7 +233,7 @@ class Wallet:
     def verify_wallet(self):
         """
         Confirms that json address data is correct and valid.
-        In order to verify, it needs to create XMSS trees, so the operation
+        In order to verify, it needs to rebuild the keys, so the operation
         is time consuming
         :return: True if valid
         """
@@ -242,7 +242,7 @@ class Wallet:
         if not self.encrypted:
             try:
                 for i in range(num_items):
-                    self._get_xmss_by_index_no_cache(i)
+                    self._get_key_by_index_no_cache(i)
             except Exception as e:
                 logger.warning(e)
                 return False
@@ -429,14 +429,14 @@ class Wallet:
             logger.info("ReadWallet: reading ver1 wallet failed, this must be an old wallet")
             self._read_wallet_ver0(self.wallet_path)
 
-    def append_xmss(self, xmss):
-        tmp_item = self._get_address_item_from_xmss(xmss)
+    def append_key(self, key):
+        tmp_item = self._get_address_item_from_key(key)
         self._address_items.append(tmp_item)
 
-    def append_slave(self, slaves_xmss: list, passsphrase: str, index=-1):
+    def append_slave(self, slave_keys: list, passsphrase: str, index=-1):
         slaves_item = []
-        for xmss in slaves_xmss:
-            item = self._get_address_item_from_xmss(xmss)
+        for key in slave_keys:
+            item = self._get_address_item_from_key(key)
             if passsphrase:
                 item = self.encrypt_address_item(item, passsphrase)
             slaves_item.append(item)
@@ -452,19 +452,19 @@ class Wallet:
         elif hash_function == 'critical':
             hash_function = config.user.critical_signature_scheme
         if hash_function in SLHDSA_SCHEMES:
-            tmp_xmss = SLHDSAKey.generate(hash_function)
+            tmp_key = SLHDSAKey.generate(hash_function)
         else:
             raise ValueError("Unsupported signature scheme: %s" % hash_function)
 
-        self.append_xmss(tmp_xmss)
-        return tmp_xmss
+        self.append_key(tmp_key)
+        return tmp_key
 
     def add_slave(self, index, height, number_of_slaves=1, passphrase: str=None, hash_function="sha2_256", force=False):
         if not force:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
 
-        raise NotImplementedError("XMSS slave keys are no longer supported")
+        raise NotImplementedError("Slave keys are no longer supported")
 
     def remove(self, addr) -> bool:
         for item in self._address_items:

@@ -31,7 +31,7 @@ from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES, XMSS_MT_SCHEME
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES
 
 CONNECTION_TIMEOUT = 30
 config.create_path(config.user.wallet_dir)
@@ -42,9 +42,9 @@ def ots_locked(method):
     """
     Serialize a wallet method that selects, signs with, and persists an OTS
     index. Without this, concurrent requests for the same address share the
-    ``lru_cache``-d XMSS returned by ``Wallet.get_xmss_by_index`` and can each
+    ``lru_cache``-d key returned by ``Wallet.get_key_by_index`` and can each
     read the same ``ots_index``, signing two different transactions with the
-    same one-time key (which is catastrophic for XMSS/WOTS).
+    same one-time key.
     """
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
@@ -162,7 +162,7 @@ class WalletD:
         return SlaveTransaction.create(slave_pks=slave_pk_list,
                                        access_types=[0] * len(slave_pk_list),
                                        fee=0,
-                                       xmss_pk=signer_pk,
+                                       public_key=signer_pk,
                                        master_addr=master_addr)
 
     def load_wallet(self):
@@ -204,26 +204,23 @@ class WalletD:
             return
         self._wallet.encrypt_item(len(self._wallet.address_items) - 1, self._passphrase)
 
-    def _get_wallet_index_xmss(self, signer_address: str, ots_index: int):
+    def _get_wallet_index_key(self, signer_address: str, ots_index: int):
         index, _ = self._wallet.get_address_item(signer_address)
         if index is None:
             raise Exception("Signer Address Not Found %s" % signer_address)
-        xmss = self._wallet.get_xmss_by_index(index, self._passphrase)
+        key = self._wallet.get_key_by_index(index, self._passphrase)
         if ots_index > 0:
-            xmss.set_ots_index(ots_index)
-        return index, xmss
+            key.set_ots_index(ots_index)
+        return index, key
 
-    def get_pk_list_from_xmss_list(self, slave_xmss_list):
-        return [xmss.pk for xmss in slave_xmss_list]
+    def get_pk_list_from_key_list(self, slave_key_list):
+        return [key.pk for key in slave_key_list]
 
-    def add_new_address(self, height=config.dev.xmss_tree_height, hash_function='sha2_256') -> str:
+    def add_new_address(self, height=0, hash_function='sha2_256') -> str:
         self.authenticate()
 
         if not hash_function:
             hash_function = config.user.daily_signature_scheme
-
-        if not height:
-            height = config.dev.xmss_tree_height
 
         self._wallet.add_new_address(height, hash_function, True)
         self._encrypt_last_item()
@@ -233,7 +230,7 @@ class WalletD:
 
     @ots_locked
     def add_new_address_with_slaves(self,
-                                    height=config.dev.xmss_tree_height,
+                                    height=0,
                                     number_of_slaves=config.user.number_of_slaves,
                                     hash_function='sha2_256') -> str:
         self.authenticate()
@@ -243,12 +240,9 @@ class WalletD:
         elif hash_function == 'critical':
             hash_function = config.user.critical_signature_scheme
 
-        if hash_function in SLHDSA_SCHEMES or hash_function == XMSS_MT_SCHEME:
+        if hash_function in SLHDSA_SCHEMES:
             # Stateless keys need no slave trees; a plain address is enough.
             return self.add_new_address(height, hash_function)
-
-        if not height:
-            height = config.dev.xmss_tree_height
 
         if height < 6:
             raise Exception("Height cannot be less than 6")
@@ -259,17 +253,17 @@ class WalletD:
         if number_of_slaves > 100:
             raise Exception("Number of slaves cannot be more than 100")
 
-        xmss = self._wallet.add_new_address(height, hash_function, True)
-        slave_xmss_list = self._wallet.add_slave(index=-1,
+        key = self._wallet.add_new_address(height, hash_function, True)
+        slave_key_list = self._wallet.add_slave(index=-1,
                                                  height=height,
                                                  number_of_slaves=number_of_slaves,
                                                  hash_function=hash_function,
                                                  force=True)
         self._encrypt_last_item()
 
-        slave_pk_list = self.get_pk_list_from_xmss_list(slave_xmss_list)
-        slave_tx = self.generate_slave_tx(xmss.pk, slave_pk_list)
-        self.sign_and_push_transaction(slave_tx, xmss, -1)
+        slave_pk_list = self.get_pk_list_from_key_list(slave_key_list)
+        slave_tx = self.generate_slave_tx(key.pk, slave_pk_list)
+        self.sign_and_push_transaction(slave_tx, key, -1)
 
         self._wallet.save()
         logger.info("Added New Address With Slaves")
@@ -278,7 +272,7 @@ class WalletD:
     def add_address_from_seed(self, seed=None) -> str:
         self.authenticate()
 
-        raise ValueError("Seed-based (XMSS) address import is no longer supported")
+        raise ValueError("Seed-based address import is no longer supported")
 
     def list_address(self) -> list:
         self.authenticate()
@@ -306,10 +300,10 @@ class WalletD:
     def get_recovery_seeds(self, qaddress: str):
         self.authenticate()
 
-        xmss = self._wallet.get_xmss_by_qaddress(qaddress, self._passphrase)
-        if xmss:
+        key = self._wallet.get_key_by_qaddress(qaddress, self._passphrase)
+        if key:
             logger.info("Recovery seeds requested for %s", qaddress)
-            return xmss.hexseed, xmss.mnemonic
+            return key.hexseed, key.mnemonic
 
         raise ValueError("No such address found in wallet")
 
@@ -339,27 +333,27 @@ class WalletD:
     @ots_locked
     def sign_and_push_transaction(self,
                                   tx,
-                                  xmss,
+                                  key,
                                   index,
                                   group_index=None,
                                   slave_index=None,
                                   enable_save=True):
-        logger.info("Signing %s transaction by %s | OTS index %s", tx.type, xmss.qaddress, xmss.ots_index)
+        logger.info("Signing %s transaction by %s | OTS index %s", tx.type, key.qaddress, key.ots_index)
 
         # Reserve the one-time key *before* signing: persist the next index
         # first, so a crash between signing and writing the wallet cannot leave
         # the just-used index on disk as "next unused" (which would reuse the
-        # key on the next start). Signing advances xmss.ots_index to exactly the
+        # key on the next start). Signing advances key.ots_index to exactly the
         # reserved value, so the persisted state matches the on-chain state.
-        if enable_save and not is_slhdsa_key(xmss):
-            reserved_index = xmss.ots_index + 1
+        if enable_save and not is_slhdsa_key(key):
+            reserved_index = key.ots_index + 1
             if slave_index is None:  # noqa
                 self._wallet.set_ots_index(index, reserved_index)
             else:
                 self._wallet.set_slave_ots_index(index, group_index, slave_index, reserved_index)
 
         self.ensure_base_fee(tx)
-        tx.sign(xmss)
+        tx.sign(key)
         if not tx.validate(True):
             raise Exception("Invalid Transaction")
 
@@ -368,7 +362,7 @@ class WalletD:
         if push_transaction_resp.error_code != qsc_pb2.PushTransactionResp.SUBMITTED:
             raise Exception(push_transaction_resp.error_description)
 
-    def try_txn_with_last_slave(self, item, index, group_index, xmss=None):
+    def try_txn_with_last_slave(self, item, index, group_index, key=None):
         slave = item.slaves[group_index][-1]
 
         # Ignore usage of last 5 ots indexes for the last slave in slave group
@@ -386,15 +380,15 @@ class WalletD:
                                              slave_index,
                                              2 ** slave.height)
             return None
-        if not xmss:
+        if not key:
             target_address_item = slave
             if self._passphrase:
                 target_address_item = self._wallet.decrypt_address_item(slave, self._passphrase)
-            xmss = self._wallet.get_xmss_by_item(target_address_item, ots_index)
+            key = self._wallet.get_key_by_item(target_address_item, ots_index)
         else:
-            xmss.set_ots_index(ots_index)
+            key.set_ots_index(ots_index)
 
-        return xmss
+        return key
 
     def is_slave(self, master_address: bytes, slave_pk: bytes) -> bool:
         request = qsc_pb2.IsSlaveReq(master_address=master_address,
@@ -440,28 +434,28 @@ class WalletD:
             if self._passphrase:
                 target_address_item = self._wallet.decrypt_address_item(target_address_item, self._passphrase)
 
-            xmss = self._wallet.get_xmss_by_item(target_address_item, ots_index)
+            key = self._wallet.get_key_by_item(target_address_item, ots_index)
 
             slaves_pk = [bytes(hstr2bin(slave_item.pk)) for slave_item in item.slaves[-1]]
-            tx = self.generate_slave_tx(xmss.pk,
+            tx = self.generate_slave_tx(key.pk,
                                         slaves_pk,
                                         self.qaddress_to_address(master_qaddress))
 
             self.sign_and_push_transaction(tx,
-                                           xmss,
+                                           key,
                                            index,
                                            enable_save=False)
 
             if len(item.slaves) > 1:
-                if self.try_txn_with_last_slave(item, index, group_index, xmss):
-                    return index, len(item.slaves) - 2, len(item.slaves[group_index]) - 1, xmss
+                if self.try_txn_with_last_slave(item, index, group_index, key):
+                    return index, len(item.slaves) - 2, len(item.slaves[group_index]) - 1, key
 
         else:
             if len(item.slaves) > 1:
                 group_index = len(item.slaves) - 2
-                xmss = self.try_txn_with_last_slave(item, index, group_index)
-                if xmss:
-                    return index, group_index, len(item.slaves[group_index]) - 1, xmss
+                key = self.try_txn_with_last_slave(item, index, group_index)
+                if key:
+                    return index, group_index, len(item.slaves[group_index]) - 1, key
             group_index = len(item.slaves) - 1
             last_slaves = item.slaves[-1]
             for slave_index, slave in enumerate(last_slaves):
@@ -484,21 +478,21 @@ class WalletD:
                     if ots_index >= UNRESERVED_OTS_INDEX_START:
                         raise Exception("Fatal Error, no unused reserved OTS index")
 
-                    curr_slave_xmss = self._wallet.get_xmss_by_item(slave, ots_index)
+                    curr_slave_key = self._wallet.get_key_by_item(slave, ots_index)
 
-                    slave_xmss_list = self._wallet.add_slave(index=index,
+                    slave_key_list = self._wallet.add_slave(index=index,
                                                              height=slave.height,
                                                              number_of_slaves=config.user.number_of_slaves,
                                                              passphrase=self._passphrase,
                                                              force=True)
-                    slave_pk_list = self.get_pk_list_from_xmss_list(slave_xmss_list)
+                    slave_pk_list = self.get_pk_list_from_key_list(slave_key_list)
 
                     tx = self.generate_slave_tx(bytes(hstr2bin(slave.pk)),
                                                 slave_pk_list,
                                                 self.qaddress_to_address(item.qaddress))
 
                     self.sign_and_push_transaction(tx,
-                                                   curr_slave_xmss,
+                                                   curr_slave_key,
                                                    index,
                                                    enable_save=False)
 
@@ -511,16 +505,16 @@ class WalletD:
                                                      2 ** slave.height)
                     continue
 
-                slave_xmss = self._wallet.get_xmss_by_item(slave, ots_index)
+                slave_key = self._wallet.get_key_by_item(slave, ots_index)
 
-                return index, group_index, slave_index, slave_xmss
+                return index, group_index, slave_index, slave_key
 
         return index, -1, -1, None
 
-    def get_slave_xmss(self, master_qaddress):
-        index, group_index, slave_index, slave_xmss = self.get_slave(master_qaddress)
+    def get_slave_key(self, master_qaddress):
+        index, group_index, slave_index, slave_key = self.get_slave(master_qaddress)
 
-        return index, group_index, slave_index, slave_xmss
+        return index, group_index, slave_index, slave_key
 
     def get_slave_list(self, qaddress) -> list:
         self.authenticate()
@@ -529,13 +523,13 @@ class WalletD:
             raise Exception("Address Not Found %s" % qaddress)
         return addr_item.slaves
 
-    def verify_ots(self, signer_address, xmss, user_ots_index):
-        if is_slhdsa_key(xmss):
+    def verify_ots(self, signer_address, key, user_ots_index):
+        if is_slhdsa_key(key):
             # SLH-DSA is stateless: there is no one-time-signature index.
             return
         addr_state = self.get_address_state(signer_address)
 
-        verified_ots_index = self.get_unused_ots_index(addr_state.address, xmss.ots_index)
+        verified_ots_index = self.get_unused_ots_index(addr_state.address, key.ots_index)
 
         if verified_ots_index is None:  # noqa
             raise Exception("No Unused OTS key found")
@@ -546,7 +540,7 @@ class WalletD:
         # daemon client cannot bypass the reserve. A wallet may reserve more than
         # the protocol minimum, but never fewer.
         reserved = max(config.user.reserved_ots_keys, config.RESERVED_OTS_KEYS)
-        reserved_from = xmss.number_signatures - reserved
+        reserved_from = key.number_signatures - reserved
 
         def _check_reserved(index_to_use):
             if index_to_use >= reserved_from:
@@ -556,19 +550,19 @@ class WalletD:
                     "move the funds to a new address." % signer_address)
 
         if user_ots_index > 0:
-            _check_reserved(xmss.ots_index)
-            if verified_ots_index != xmss.ots_index:
+            _check_reserved(key.ots_index)
+            if verified_ots_index != key.ots_index:
                 raise Exception("Used OTS Index %s" % user_ots_index)
         else:
             _check_reserved(verified_ots_index)
-            xmss.set_ots_index(verified_ots_index)
+            key.set_ots_index(verified_ots_index)
 
     @ots_locked
     def transfer_all(self, signer_address: str, target_address: str, fee: int):
         """
         Sweep the entire balance of ``signer_address`` to ``target_address``.
 
-        An XMSS address can only sign ``2**height`` transactions; once every
+        A bounded (stateful) address can only sign ``2**height`` transactions; once every
         one-time key has been used no further transaction can be produced and
         the coins are locked forever. This uses the address's reserved OTS keys
         (the top ``config.RESERVED_OTS_KEYS``) to move everything out, and is the
@@ -576,7 +570,7 @@ class WalletD:
 
         The keys are consumed in order: if an attempt fails the wallet's index
         has already advanced, so the next attempt uses the next reserved key
-        instead of rewinding (XMSS cannot rewind, and re-signing with the same
+        instead of rewinding (a stateful key cannot rewind, and re-signing with the same
         key after an ambiguous broadcast could leak it). This gives a few
         retries before the address is truly exhausted.
         """
@@ -592,28 +586,28 @@ class WalletD:
         if amount <= 0:
             raise Exception("Balance (%s) is not enough to cover the fee (%s)" % (balance, fee))
 
-        xmss = self._wallet.get_xmss_by_index(index, self._passphrase)
+        key = self._wallet.get_key_by_index(index, self._passphrase)
 
         # Reconcile with on-chain OTS usage rather than trusting the (possibly
         # stale, e.g. restored-wallet) local index: pick the lowest reserved key
         # that is neither used on-chain nor below the wallet's local index (which
         # may be ahead after a previous attempt). Never sign with an already-used
         # key - that would leak the private key.
-        if not is_slhdsa_key(xmss):
+        if not is_slhdsa_key(key):
             address_state = self.get_address_state(signer_address)
             sweep_index = AddressState.find_unused_reserved_ots_index(
-                address_state.ots_bitfield, xmss.number_signatures, xmss.ots_index)
+                address_state.ots_bitfield, key.number_signatures, key.ots_index)
             if sweep_index is None:
                 raise Exception("No unused reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
-            xmss.set_ots_index(sweep_index)
+            key.set_ots_index(sweep_index)
 
         tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],
                                         amounts=[amount],
                                         message_data=None,
                                         fee=fee,
-                                        xmss_pk=xmss.pk)
+                                        public_key=key.pk)
 
-        self.sign_and_push_transaction(tx, xmss, index)
+        self.sign_and_push_transaction(tx, key, index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -626,17 +620,17 @@ class WalletD:
                            signer_address: str,
                            ots_index: int):
         self.authenticate()
-        index, xmss = self._get_wallet_index_xmss(signer_address, ots_index)
-        self.verify_ots(signer_address, xmss, user_ots_index=ots_index)
+        index, key = self._get_wallet_index_key(signer_address, ots_index)
+        self.verify_ots(signer_address, key, user_ots_index=ots_index)
 
         tx = TransferTransaction.create(addrs_to=self.qaddresses_to_address(qaddresses_to),
                                         amounts=amounts,
                                         message_data=None,
                                         fee=fee,
-                                        xmss_pk=xmss.pk,
+                                        public_key=key.pk,
                                         master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, xmss, index)
+        self.sign_and_push_transaction(tx, key, index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -647,7 +641,7 @@ class WalletD:
                                     fee: int,
                                     master_qaddress):
         self.authenticate()
-        index, group_index, slave_index, slave_xmss = self.get_slave_xmss(master_qaddress)
+        index, group_index, slave_index, slave_key = self.get_slave_key(master_qaddress)
         if slave_index == -1:
             raise Exception("No Slave Found")
 
@@ -655,10 +649,10 @@ class WalletD:
                                         amounts=amounts,
                                         message_data=None,
                                         fee=fee,
-                                        xmss_pk=slave_xmss.pk,
+                                        public_key=slave_key.pk,
                                         master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, slave_xmss, index, group_index, slave_index)
+        self.sign_and_push_transaction(tx, slave_key, index, group_index, slave_index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -670,16 +664,16 @@ class WalletD:
                           signer_address: str,
                           ots_index: int):
         self.authenticate()
-        index, xmss = self._get_wallet_index_xmss(signer_address, ots_index)
-        self.verify_ots(signer_address, xmss, user_ots_index=ots_index)
+        index, key = self._get_wallet_index_key(signer_address, ots_index)
+        self.verify_ots(signer_address, key, user_ots_index=ots_index)
 
         tx = MessageTransaction.create(message_hash=message.encode(),
                                        addr_to=None,
                                        fee=fee,
-                                       xmss_pk=xmss.pk,
+                                       public_key=key.pk,
                                        master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, xmss, index)
+        self.sign_and_push_transaction(tx, key, index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -689,17 +683,17 @@ class WalletD:
                                    fee: int,
                                    master_qaddress):
         self.authenticate()
-        index, group_index, slave_index, slave_xmss = self.get_slave_xmss(master_qaddress)
+        index, group_index, slave_index, slave_key = self.get_slave_key(master_qaddress)
         if slave_index == -1:
             raise Exception("No Slave Found")
 
         tx = MessageTransaction.create(message_hash=message.encode(),
                                        addr_to=None,
                                        fee=fee,
-                                       xmss_pk=slave_xmss.pk,
+                                       public_key=slave_key.pk,
                                        master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, slave_xmss, index, group_index, slave_index)
+        self.sign_and_push_transaction(tx, slave_key, index, group_index, slave_index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -720,8 +714,8 @@ class WalletD:
         if len(qaddresses) != len(amounts):
             raise Exception("Number of Addresses & Amounts Mismatch")
 
-        index, xmss = self._get_wallet_index_xmss(signer_address, ots_index)
-        self.verify_ots(signer_address, xmss, user_ots_index=ots_index)
+        index, key = self._get_wallet_index_key(signer_address, ots_index)
+        self.verify_ots(signer_address, key, user_ots_index=ots_index)
 
         initial_balances = []
         for idx, qaddress in enumerate(qaddresses):
@@ -733,10 +727,10 @@ class WalletD:
                                      decimals=decimals,
                                      initial_balances=initial_balances,
                                      fee=fee,
-                                     xmss_pk=xmss.pk,
+                                     public_key=key.pk,
                                      master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, xmss, index)
+        self.sign_and_push_transaction(tx, key, index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -755,7 +749,7 @@ class WalletD:
         if len(qaddresses) != len(amounts):
             raise Exception("Number of Addresses & Amounts Mismatch")
 
-        index, group_index, slave_index, slave_xmss = self.get_slave_xmss(master_qaddress)
+        index, group_index, slave_index, slave_key = self.get_slave_key(master_qaddress)
         if slave_index == -1:
             raise Exception("No Slave Found")
 
@@ -769,10 +763,10 @@ class WalletD:
                                      decimals=decimals,
                                      initial_balances=initial_balances,
                                      fee=fee,
-                                     xmss_pk=slave_xmss.pk,
+                                     public_key=slave_key.pk,
                                      master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, slave_xmss, index, group_index, slave_index)
+        self.sign_and_push_transaction(tx, slave_key, index, group_index, slave_index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -786,17 +780,17 @@ class WalletD:
                                  signer_address: str,
                                  ots_index: int):
         self.authenticate()
-        index, xmss = self._get_wallet_index_xmss(signer_address, ots_index)
-        self.verify_ots(signer_address, xmss, user_ots_index=ots_index)
+        index, key = self._get_wallet_index_key(signer_address, ots_index)
+        self.verify_ots(signer_address, key, user_ots_index=ots_index)
 
         tx = TransferTokenTransaction.create(token_txhash=bytes(hstr2bin(token_txhash)),
                                              addrs_to=self.qaddresses_to_address(qaddresses_to),
                                              amounts=amounts,
                                              fee=fee,
-                                             xmss_pk=xmss.pk,
+                                             public_key=key.pk,
                                              master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, xmss, index)
+        self.sign_and_push_transaction(tx, key, index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -808,7 +802,7 @@ class WalletD:
                                           fee: int,
                                           master_qaddress):
         self.authenticate()
-        index, group_index, slave_index, slave_xmss = self.get_slave_xmss(master_qaddress)
+        index, group_index, slave_index, slave_key = self.get_slave_key(master_qaddress)
         if slave_index == -1:
             raise Exception("No Slave Found")
 
@@ -816,10 +810,10 @@ class WalletD:
                                              addrs_to=self.qaddresses_to_address(qaddresses_to),
                                              amounts=amounts,
                                              fee=fee,
-                                             xmss_pk=slave_xmss.pk,
+                                             public_key=slave_key.pk,
                                              master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, slave_xmss, index, group_index, slave_index)
+        self.sign_and_push_transaction(tx, slave_key, index, group_index, slave_index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -832,16 +826,16 @@ class WalletD:
                         signer_address: str,
                         ots_index: int):
         self.authenticate()
-        index, xmss = self._get_wallet_index_xmss(signer_address, ots_index)
-        self.verify_ots(signer_address, xmss, user_ots_index=ots_index)
+        index, key = self._get_wallet_index_key(signer_address, ots_index)
+        self.verify_ots(signer_address, key, user_ots_index=ots_index)
 
         tx = SlaveTransaction.create(slave_pks=slave_pks,
                                      access_types=access_types,
                                      fee=fee,
-                                     xmss_pk=xmss.pk,
+                                     public_key=key.pk,
                                      master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, xmss, index)
+        self.sign_and_push_transaction(tx, key, index)
 
         return self.to_plain_transaction(tx.pbdata)
 
@@ -852,17 +846,17 @@ class WalletD:
                                  fee: int,
                                  master_qaddress):
         self.authenticate()
-        index, group_index, slave_index, slave_xmss = self.get_slave_xmss(master_qaddress)
+        index, group_index, slave_index, slave_key = self.get_slave_key(master_qaddress)
         if slave_index == -1:
             raise Exception("No Slave Found")
 
         tx = SlaveTransaction.create(slave_pks=slave_pks,
                                      access_types=access_types,
                                      fee=fee,
-                                     xmss_pk=slave_xmss.pk,
+                                     public_key=slave_key.pk,
                                      master_addr=self.qaddress_to_address(master_qaddress))
 
-        self.sign_and_push_transaction(tx, slave_xmss, index, group_index, slave_index)
+        self.sign_and_push_transaction(tx, slave_key, index, group_index, slave_index)
 
         return self.to_plain_transaction(tx.pbdata)
 

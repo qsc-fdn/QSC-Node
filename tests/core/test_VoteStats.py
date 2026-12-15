@@ -10,7 +10,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
 
 logger.initialize_default()
 
@@ -20,10 +20,10 @@ class TestVoteStats(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
-        self.random = get_alice_xmss(4)
-        self.random_signer = get_bob_xmss(4)
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
+        self.random = get_alice_key(4)
+        self.random_signer = get_bob_key(4)
         self.signatories = [self.alice.address, self.bob.address, self.random.address]
         self.weights = [20, 30, 10]
         self.threshold = 30
@@ -39,12 +39,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx = MultiSigVote.create(shared_key=spend_tx.txhash,
                                  unvote=False,
                                  fee=5,
-                                 xmss_pk=self.alice.pk)
+                                 public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -99,12 +99,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx = MultiSigVote.create(shared_key=spend_tx.txhash,
                                  unvote=False,
                                  fee=5,
-                                 xmss_pk=self.alice.pk)
+                                 public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -166,18 +166,18 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx1 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx1.sign(self.alice)
 
         tx2 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=4,
-                                  xmss_pk=self.bob.pk)
+                                  public_key=self.bob.pk)
         tx2.sign(self.bob)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -239,18 +239,18 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx1 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx1.sign(self.alice)
 
         tx2 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=4,
-                                  xmss_pk=self.bob.pk)
+                                  public_key=self.bob.pk)
         tx2.sign(self.bob)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -321,12 +321,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx = MultiSigVote.create(shared_key=spend_tx.txhash,
                                  unvote=False,
                                  fee=5,
-                                 xmss_pk=self.alice.pk)
+                                 public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -382,12 +382,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx = MultiSigVote.create(shared_key=spend_tx.txhash,
                                  unvote=False,
                                  fee=5,
-                                 xmss_pk=self.alice.pk)
+                                 public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -450,12 +450,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx = MultiSigVote.create(shared_key=spend_tx.txhash,
                                  unvote=False,
                                  fee=5,
-                                 xmss_pk=self.alice.pk)
+                                 public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -512,12 +512,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx = MultiSigVote.create(shared_key=spend_tx.txhash,
                                  unvote=False,
                                  fee=5,
-                                 xmss_pk=self.alice.pk)
+                                 public_key=self.alice.pk)
         tx.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -581,12 +581,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx1 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx1.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -635,7 +635,7 @@ class TestVoteStats(TestCase):
         tx2 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=True,
                                   fee=0,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx2.sign(self.alice)
 
         self.assertTrue(tx2.apply(self.state, state_container))
@@ -648,7 +648,7 @@ class TestVoteStats(TestCase):
         tx3 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=0,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx3.sign(self.alice)
         self.assertTrue(tx3.apply(self.state, state_container))
         VoteStats.put_all(self.state, state_container)
@@ -672,12 +672,12 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx1 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx1.sign(self.alice)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -726,7 +726,7 @@ class TestVoteStats(TestCase):
         tx2 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=True,
                                   fee=0,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx2.sign(self.alice)
 
         self.assertTrue(tx2.apply(self.state, state_container))
@@ -739,7 +739,7 @@ class TestVoteStats(TestCase):
         tx3 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=0,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx3.sign(self.alice)
         self.assertTrue(tx3.apply(self.state, state_container))
         VoteStats.put_all(self.state, state_container)
@@ -779,18 +779,18 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx1 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx1.sign(self.alice)
 
         tx2 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=4,
-                                  xmss_pk=self.bob.pk)
+                                  public_key=self.bob.pk)
         tx2.sign(self.bob)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -847,18 +847,18 @@ class TestVoteStats(TestCase):
                                         amounts=[100],
                                         expiry_block_number=15000,
                                         fee=0,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         spend_tx.sign(self.alice)
         tx1 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=5,
-                                  xmss_pk=self.alice.pk)
+                                  public_key=self.alice.pk)
         tx1.sign(self.alice)
 
         tx2 = MultiSigVote.create(shared_key=spend_tx.txhash,
                                   unvote=False,
                                   fee=4,
-                                  xmss_pk=self.bob.pk)
+                                  public_key=self.bob.pk)
         tx2.sign(self.bob)
 
         alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)

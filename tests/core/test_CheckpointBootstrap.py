@@ -11,7 +11,7 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.checkpoints import parse_checkpoint_records
 from qsc.core.state_snapshot import export_snapshot
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 class TestCheckpointBootstrap(TestCase):
@@ -23,7 +23,7 @@ class TestCheckpointBootstrap(TestCase):
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
 
                 block_one = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
                                          [], alice.address, None, None)

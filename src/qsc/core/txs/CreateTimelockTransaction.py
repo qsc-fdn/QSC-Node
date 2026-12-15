@@ -65,13 +65,13 @@ class CreateTimelockTransaction(Transaction):
         return sha256(self.get_data_bytes(chain_id))
 
     @staticmethod
-    def create(xmss_pk, beneficiary, amount: int, unlock_height: int,
+    def create(public_key, beneficiary, amount: int, unlock_height: int,
                refund_height: int, secret_hash: bytes = b'', fee: int = 0,
                master_addr: bytes = None):
         transaction = CreateTimelockTransaction()
         if master_addr:
             transaction._data.master_addr = bytes(master_addr)
-        transaction._data.public_key = bytes(xmss_pk)
+        transaction._data.public_key = bytes(public_key)
         data = transaction._data.create_timelock
         data.beneficiary = bytes(beneficiary)
         data.amount = int(amount)

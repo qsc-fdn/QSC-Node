@@ -39,7 +39,7 @@ def address_from_pk(pk: bytes) -> bytes:
     Derive a QRL address from an extended public key.
 
     Stateless PQ keys (SLH-DSA / ML-DSA) map to a 64-byte Keccak-512 address.
-    Legacy descriptor-bearing keys (including XMSS and XMSS^MT) are derived
+    Legacy descriptor-bearing keys are derived
     in-house as descriptor || H(extended_pk) || checksum, using SHA-512 for the
     SHA-512 address format and SHA-256 otherwise.
     """
@@ -71,7 +71,7 @@ def address_is_well_formed(address: bytes) -> bool:
     * a 39-byte multisig address: descriptor ``11 00 00``, a 32-byte hash and
       the last 4 bytes of SHA2-256 over the first 35.
 
-    Legacy 39- and 71-byte descriptor addresses (XMSS, XMSS^MT, SHA-512) are
+    Legacy 39- and 71-byte descriptor addresses are
     refused. No scheme on this chain can produce their signatures -- a
     transaction whose public key is not a supported stateless key is invalid
     (``Transaction.validate_or_raise``) -- so accepting one would let consensus

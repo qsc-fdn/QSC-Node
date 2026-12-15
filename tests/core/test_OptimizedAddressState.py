@@ -8,12 +8,12 @@ from qsc.core.State import State
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
-from tests.misc.helper import get_alice_xmss, get_slave_xmss, set_qrl_dir, MAINNET_UNKNOWN_HASH_FN_ADDRESS
+from tests.misc.helper import get_alice_key, get_slave_key, set_qrl_dir, MAINNET_UNKNOWN_HASH_FN_ADDRESS
 
 logger.initialize_default()
 
-alice = get_alice_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+slave = get_slave_key()
 
 
 class TestOptimizedAddressState(TestCase):
@@ -23,17 +23,17 @@ class TestOptimizedAddressState(TestCase):
 
     # TODO: Move this test to Optimized Address State
     def test_get_optimized_address_state(self):
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
 
-        alice_address = alice_xmss.address
+        alice_address = alice_key.address
         address_state = OptimizedAddressState.get_optimized_address_state(self.state, alice_address)
         self.assertTrue(isinstance(address_state.address, bytes))
 
-        alice_address = bytearray(alice_xmss.address)
+        alice_address = bytearray(alice_key.address)
         with self.assertRaises(TypeError):
             OptimizedAddressState.get_optimized_address_state(self.state, alice_address)
 
-        alice_address = alice_xmss.address
+        alice_address = alice_key.address
         address_state = OptimizedAddressState.get_optimized_address_state(self.state, alice_address)
         addresses_state = {
             alice_address: address_state
@@ -56,9 +56,9 @@ class TestOptimizedAddressState(TestCase):
         self.assertFalse(OptimizedAddressState.address_is_valid(bytes(corrupted)))
 
     def test_get_optimized_address_state2(self):
-        alice_xmss = get_alice_xmss()
+        alice_key = get_alice_key()
 
-        alice_address = alice_xmss.address
+        alice_address = alice_key.address
         address_state = OptimizedAddressState.get_optimized_address_state(self.state, alice_address)
         addresses_state = {
             alice_address: address_state

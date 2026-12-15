@@ -41,9 +41,8 @@ modules. CI runs both plus ``buf lint``.
 Native dependencies
 -------------------
 
-QSC relies on two native/compiled dependencies:
+QSC relies on one native/compiled dependency:
 
-* ``pyqrllib`` — XMSS signatures, addresses and hashing
 * ``plyvel`` — LevelDB bindings used for the state store
 
 Difficulty bookkeeping uses ``qsc.core.uint256`` (pure Python), so no
@@ -53,14 +52,6 @@ Pre-built wheels are available for most platforms, but on macOS / Apple
 Silicon they frequently need to be built from source with the adjustments
 below.
 
-Build prerequisites (Windows)::
-
-    # Install OpenSSL and set its installation prefix
-    set OPENSSL_DIR=C:\Program Files\OpenSSL-Win64
-
-The ``xmssmt`` setup script uses ``OPENSSL_DIR`` on Windows. Prefer WSL or
-Docker Desktop for reproducible native builds.
-
 Build prerequisites (macOS)::
 
     brew install cmake swig openssl@3
@@ -69,24 +60,6 @@ Build prerequisites (Debian/Ubuntu)::
 
     sudo apt -y install swig python3-dev build-essential cmake ninja-build \
         pkg-config libssl-dev
-
-pyqrllib
-~~~~~~~~
-
-``pyqrllib`` **must not link against ``libpython``**. Pre-built wheels and a
-naive source build link an absolute-path ``libpython3.x.dylib``; on systems
-where Python is statically linked (e.g. uv-managed interpreters) this loads a
-second, uninitialized Python runtime and crashes with a bus error inside
-``PyModuleDef_Init``.
-
-Build the extension as a bundle with dynamic symbol lookup instead::
-
-    # In pyqrllib's CMakeLists.txt, do not link libpython:
-    #   set(SWIG_LANG_LIBRARIES "")
-    # and add for Apple:
-    #   set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -undefined dynamic_lookup")
-
-    pip install --no-build-isolation pyqrllib
 
 plyvel
 ~~~~~~
@@ -110,43 +83,6 @@ Use ``CPPFLAGS``, not ``CFLAGS``: ``plyvel``'s extension is C++, and
 setuptools only forwards the C preprocessor flags to those sources. A static
 LevelDB also avoids needing an rpath.
 
-xmssmt wrapper (Cython extension)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The ``qsc.crypto.xmssmt`` Cython extension wraps an XMSS reference
-implementation that must be present under
-``src/qsc/crypto/xmssmt/xmss-reference/``. On macOS the build also needs the
-OpenSSL include/library paths. After populating the reference sources::
-
-    cd src/qsc/crypto/xmssmt
-    pip install Cython
-    python setup.py build_ext --inplace
-
-The parameter set is selected by ``_param_str`` in ``xmssmt.py``; the default is
-``XMSSMT-SHA2_20/2_256`` (2²⁰ OTS keys, ~4.9 KB signatures). The reference
-``params.c`` table in the pinned sources provides the ``20/2`` and ``20/4``
-variants (SHA-2/SHAKE, 192/256/512-bit). Building a different height or hash
-width requires extending that table first (e.g. the measured height-24 sets are
-not part of the pinned table).
-
-.. note::
-
-    The released ``pyqrllib`` reserves descriptor signature type ``1`` for
-    multi-sig and does not expose a dedicated XMSS^MT type, so
-    ``QRLHelper.getAddress`` / ``QRLDescriptor.fromBytes`` reject the XMSS^MT
-    descriptor. ``qsc.crypto.xmssmt`` works around this by computing the address
-    and descriptor in Python (``XMSSMT.address_from_extended_pk`` /
-    ``XMSSMTDescriptor``); the algorithm is checked against pyqrllib in
-    ``tests/crypto/test_xmssmt.py``.
-
-    ``WITH_XMSSMT`` (``src/qsc/crypto/xmss.py``) is **off by default** because
-    enabling it changes every address (a hard fork). With the wrapper built you
-    can exercise it directly::
-
-        from qsc.crypto.xmssmt.xmssmt import XMSSMT
-        m = XMSSMT(bytes(range(48)))     # height 20 -> 2**20 OTS keys
-        m.getAddress(); m.sign(b'msg'); m.getRemainingSignatures()
-
 Post-quantum schemes
 --------------------
 
@@ -154,10 +90,9 @@ Post-quantum schemes
 ``pycryptodome`` provides the legacy Keccak-512 used by the 64-byte address
 format. The ``oqs`` package on PyPI is an unrelated interpreter, not liboqs -
 do not install it. The scheme is selected by public-key length (SLH-DSA 64 B;
-ML-DSA 1,312/1,952/2,592 B; XMSS/XMSS^MT 67 B), so a transaction carries
-whichever scheme the sender used. SLH-DSA and ML-DSA addresses are ``Q`` + 128
-hex characters (a 64-byte Keccak-512 hash); XMSS/XMSS^MT keep the legacy
-descriptor addresses.
+ML-DSA 1,312/1,952/2,592 B), so a transaction carries whichever scheme the
+sender used. SLH-DSA and ML-DSA addresses are ``Q`` + 128 hex characters (a
+64-byte Keccak-512 hash).
 
 Regenerate the genesis block (SLH-DSA critical tier)::
 
@@ -209,7 +144,7 @@ Useful subsets::
 
     pytest tests/core/test_ChainManager.py     # chain/state logic
     pytest tests/blockchain/                    # end-to-end block building
-    pytest tests/crypto/                        # XMSS and SLH-DSA
+    pytest tests/crypto/                        # SLH-DSA and ML-DSA
 
 SLH-DSA and ML-DSA are provided by ``pqcrypto`` (required). Two tests covering
 the optional ``oqs`` bindings are skipped when ``oqs`` is not installed.
@@ -253,8 +188,5 @@ Troubleshooting
 ---------------
 
 * **Bus error / SIGBUS on import of a native module** — the extension is
-  linking ``libpython`` (see the ``pyqrllib`` section) or overflowing a thread
-  stack (see ``-DFORCE_USE_HEAP``).
-* **``ValueError: Multi-sig descriptor height must be zero`` /
-  ``XMSS height must be even...``** — the genesis key descriptor is invalid, or
-  a custom XMSSMT descriptor is being used with the released ``pyqrllib``.
+  linking ``libpython`` or overflowing a thread stack (see
+  ``-DFORCE_USE_HEAP``).

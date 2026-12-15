@@ -5,7 +5,7 @@ from random import shuffle
 from unittest import TestCase
 from unittest.mock import Mock, PropertyMock, patch
 
-from tests.misc.helper import get_alice_xmss, get_slave_xmss, get_random_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_slave_key, get_random_key, set_qrl_dir
 from qsc.core.misc import logger
 from qsc.core import config
 from qsc.core.State import State
@@ -14,8 +14,8 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 
 logger.initialize_default()
 
-alice = get_alice_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+slave = get_slave_key()
 
 
 class TestAddressState(TestCase):
@@ -175,9 +175,9 @@ class TestAddressState(TestCase):
         self.assertEqual(self.addr_state.ots_counter, config.dev.max_ots_tracking_index + 3)
 
     def test_ots_key_validation(self):
-        random_xmss = get_random_xmss(xmss_height=4)
-        addr = AddressState.get_default(random_xmss.address)
-        ots_indexes = list(range(0, 2 ** random_xmss.height))
+        random_key = get_random_key(height=4)
+        addr = AddressState.get_default(random_key.address)
+        ots_indexes = list(range(0, 2 ** random_key.height))
         shuffle(ots_indexes)
 
         for i in ots_indexes:
@@ -222,14 +222,14 @@ class TestAddressState(TestCase):
     def test_put_addresses_state(self):
         with set_qrl_dir('no_data'):
             with State() as state:
-                alice_xmss = get_alice_xmss()
-                alice_state = OptimizedAddressState.get_default(alice_xmss.address)
+                alice_key = get_alice_key()
+                alice_state = OptimizedAddressState.get_default(alice_key.address)
                 addresses_state = {
                     alice_state.address: alice_state,
                     b'test1': OptimizedAddressState.get_default(b'test1')
                 }
                 AddressState.put_addresses_state(state, addresses_state, None)
-                alice_state2 = OptimizedAddressState.get_optimized_address_state(state, alice_xmss.address)
+                alice_state2 = OptimizedAddressState.get_optimized_address_state(state, alice_key.address)
                 self.assertEqual(alice_state.serialize(), alice_state2.serialize())
                 test_state = OptimizedAddressState.get_optimized_address_state(state, b'test1')
                 self.assertEqual(test_state.serialize(), OptimizedAddressState.get_default(b'test1').serialize())

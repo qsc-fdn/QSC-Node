@@ -6,7 +6,7 @@ from qsc.core.State import State
 from qsc.core.misc import logger
 from qsc.core.TransactionInfo import TransactionInfo
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import get_alice_xmss, get_bob_xmss, get_slave_xmss, replacement_getTime, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, replacement_getTime, set_qrl_dir
 
 logger.initialize_default()
 
@@ -19,9 +19,9 @@ class TestSimpleTransaction(TestCase):
         with set_qrl_dir('no_data'):
             self.state = State()
 
-        self.alice = get_alice_xmss()
-        self.bob = get_bob_xmss()
-        self.slave = get_slave_xmss()
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
+        self.slave = get_slave_key()
 
         self.alice.set_ots_index(10)
         self.maxDiff = None
@@ -32,7 +32,7 @@ class TestSimpleTransaction(TestCase):
             amounts=[100],
             message_data=None,
             fee=1,
-            xmss_pk=self.alice.pk
+            public_key=self.alice.pk
         )
         self.tx._data.nonce = 1
 
@@ -42,7 +42,7 @@ class TestSimpleTransaction(TestCase):
                                         amounts=[100],
                                         message_data=None,
                                         fee=1,
-                                        xmss_pk=self.alice.pk)
+                                        public_key=self.alice.pk)
         self.assertTrue(tx)
 
     def test_create_negative_amount(self, m_logger):
@@ -51,7 +51,7 @@ class TestSimpleTransaction(TestCase):
                                        amounts=[-100],
                                        message_data=None,
                                        fee=1,
-                                       xmss_pk=self.alice.pk)
+                                       public_key=self.alice.pk)
 
     def test_create_negative_fee(self, m_logger):
         with self.assertRaises(ValueError):
@@ -59,12 +59,12 @@ class TestSimpleTransaction(TestCase):
                                        amounts=[-100],
                                        message_data=None,
                                        fee=-1,
-                                       xmss_pk=self.alice.pk)
+                                       public_key=self.alice.pk)
 
 
 
     def test_validate_tx(self, m_logger):
-        # If we change amount, fee, addr_from, addr_to, (maybe include xmss stuff) txhash should change.
+        # If we change amount, fee, addr_from, addr_to, (maybe include key stuff) txhash should change.
         # Here we use the tx already defined in setUp() for convenience.
         # We must sign the tx before validation will work.
         self.tx.sign(self.alice)
@@ -78,7 +78,7 @@ class TestSimpleTransaction(TestCase):
             amounts=[100],
             message_data=None,
             fee=1,
-            xmss_pk=self.alice.pk
+            public_key=self.alice.pk
         )
         tx.sign(self.alice)
 
@@ -96,7 +96,7 @@ class TestSimpleTransaction(TestCase):
             amounts=[100],
             message_data=None,
             fee=1,
-            xmss_pk=self.alice.pk
+            public_key=self.alice.pk
         )
         tx.sign(self.alice)
         tx._data.signature = tx.signature * 4183 + tx.signature[0:104]
@@ -170,7 +170,7 @@ class TestSimpleTransaction(TestCase):
             amounts=[100],
             message_data=None,
             fee=1,
-            xmss_pk=self.alice.pk
+            public_key=self.alice.pk
         )
         tx.sign(self.alice)
         tx2.sign(self.alice)
@@ -193,7 +193,7 @@ class TestSimpleTransaction(TestCase):
             amounts=[100],
             message_data=None,
             fee=1,
-            xmss_pk=self.bob.pk
+            public_key=self.bob.pk
         )
 
         tx.sign(self.alice)
@@ -229,7 +229,7 @@ class TestSimpleTransaction(TestCase):
             amounts=[100, 100],
             message_data=None,
             fee=1,
-            xmss_pk=self.alice.pk
+            public_key=self.alice.pk
         )
         tx.set_affected_address(affected_addresses)
         self.assertEqual(3, len(affected_addresses))

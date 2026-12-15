@@ -17,7 +17,7 @@ from qsc.core.misc.logger import RedactionFilter
 from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
 from qsc.core.security import validate_api_security
 from qsc.generated import qsc_pb2
-from tests.misc.helper import get_alice_xmss, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qrl_dir
 
 
 def _cfg(**kwargs):
@@ -173,7 +173,7 @@ class TestAdmissionByDefault(TestCase):
                 chain_manager = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
-                alice = get_alice_xmss(4)
+                alice = get_alice_key(4)
                 block = Block.create(config.dev, 1, genesis.headerhash,
                                      genesis.timestamp, [], alice.address, None, None)
                 block.set_state_root(config.dev,

@@ -22,13 +22,13 @@ from qsc.crypto.qrllib_compat import hstr2bin
 
 from tests.misc.MockHelper.mock_get_tx_metadata import GetTXMetadata
 from tests.core.test_State import gen_blocks
-from tests.misc.helper import set_qrl_dir, get_alice_xmss, get_slave_xmss, replacement_getTime, get_random_xmss
+from tests.misc.helper import set_qrl_dir, get_alice_key, get_slave_key, replacement_getTime, get_random_key
 
 logger.initialize_default()
 
 
-alice = get_alice_xmss()
-slave = get_slave_xmss()
+alice = get_alice_key()
+slave = get_slave_key()
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
@@ -168,30 +168,30 @@ class TestQRLNode(TestCase):
         """
         get_tx_metadata = GetTXMetadata()
 
-        xmss = get_alice_xmss()
-        xmss2 = get_random_xmss()
-        addr_state = OptimizedAddressState.get_default(xmss.address)
+        key = get_alice_key()
+        key2 = get_random_key()
+        addr_state = OptimizedAddressState.get_default(key.address)
         addr_state.pbdata.balance = 100
         addr_state.pbdata.transaction_hash_count = 3
         mock_get_optimized_address_state.return_value = addr_state
 
-        tx1 = CoinBase.create(config.dev, 100, xmss.address, 5)
+        tx1 = CoinBase.create(config.dev, 100, key.address, 5)
         get_tx_metadata.register_tx_metadata(tx1, 1)
 
-        tx2 = TransferTransaction.create(addrs_to=[xmss2.address],
+        tx2 = TransferTransaction.create(addrs_to=[key2.address],
                                          amounts=[10],
                                          message_data=None,
                                          fee=1,
-                                         xmss_pk=xmss.pk)
-        tx2.sign(xmss)
+                                         public_key=key.pk)
+        tx2.sign(key)
         get_tx_metadata.register_tx_metadata(tx2, 1)
 
-        tx3 = TransferTransaction.create(addrs_to=[xmss.address],
+        tx3 = TransferTransaction.create(addrs_to=[key.address],
                                          amounts=[100],
                                          message_data=None,
                                          fee=1,
-                                         xmss_pk=xmss2.pk)
-        tx3.sign(xmss)
+                                         public_key=key2.pk)
+        tx3.sign(key)
         get_tx_metadata.register_tx_metadata(tx3, 2)
 
         mock_get_paginated_data.return_value = [tx1.txhash, tx2.txhash, tx3.txhash]
@@ -225,25 +225,25 @@ class TestQRLNode(TestCase):
         """
         get_tx_metadata = GetTXMetadata()
 
-        xmss = get_alice_xmss()
-        xmss2 = get_random_xmss()
-        addr_state = OptimizedAddressState.get_default(xmss.address)
+        key = get_alice_key()
+        key2 = get_random_key()
+        addr_state = OptimizedAddressState.get_default(key.address)
         addr_state.pbdata.transaction_hash_count = 1
         mock_get_optimized_address_state.return_value = addr_state
 
         # Transaction signed by a different key
-        tx1 = TransferTransaction.create(addrs_to=[xmss.address],
+        tx1 = TransferTransaction.create(addrs_to=[key.address],
                                          amounts=[10],
                                          message_data=None,
                                          fee=1,
-                                         xmss_pk=xmss2.pk)
-        tx1.sign(xmss2)
+                                         public_key=key2.pk)
+        tx1.sign(key2)
         get_tx_metadata.register_tx_metadata(tx1, 1)
 
         mock_get_paginated_data.return_value = [tx1.txhash]
         mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
 
-        self.assertIsNone(self.qrlnode.get_OTS_from_signatures(xmss.address))
+        self.assertIsNone(self.qrlnode.get_OTS_from_signatures(key.address))
 
 
 
@@ -253,7 +253,7 @@ class TestQRLNode(TestCase):
         """
         An address with no transactions on-chain has no derivable OTS index.
         """
-        alice = get_alice_xmss()
+        alice = get_alice_key()
         addr_state = OptimizedAddressState.get_default(alice.address)
         addr_state.pbdata.transaction_hash_count = 0
         mock_get_optimized_address_state.return_value = addr_state
@@ -268,7 +268,7 @@ class TestQRLNode(TestCase):
         Reading the next-unused OTS index from the on-chain bitfield is atomic
         (holds the chain lock across the address-state and bitfield-page reads).
         """
-        alice = get_alice_xmss()
+        alice = get_alice_key()
         lock = self.chain_manager.lock
         observed = {}
 
@@ -305,8 +305,8 @@ class TestQRLNode(TestCase):
 
     def test_get_addr_from(self):
         """
-        A master XMSS tree may use a slave XMSS tree to sign for it. If this is the case, we still want to say that the
-        TX came from the master XMSS tree, not the slave.
+        A master key may use a slave key to sign for it. If this is the case, we still want to say that the
+        TX came from the master key, not the slave.
         """
         answer = self.qrlnode.get_addr_from(slave.pk, alice.address)
         self.assertEqual(answer, alice.address)

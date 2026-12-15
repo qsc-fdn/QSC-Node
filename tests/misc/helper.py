@@ -184,37 +184,37 @@ MAINNET_UNKNOWN_HASH_FN_ADDRESS = bytes(hstr2bin('0c0d00e3acde5fa627b3c0f2d72310
                                                  '667a19d811b3c99ac329028ec8abf52fc5cca6'))
 
 
-def get_alice_xmss(xmss_height=6):
+def get_alice_key(height=6):
     return _cached_key('alice')
 
 
-def get_bob_xmss(xmss_height=6):
+def get_bob_key(height=6):
     return _cached_key('bob')
 
 
-def get_slave_xmss():
+def get_slave_key():
     return _cached_key('slave')
 
 
-def get_random_xmss(xmss_height=6):
+def get_random_key(height=6):
     return SLHDSAKey.generate('ml_dsa_44')
 
 
-def get_token_transaction(xmss1, xmss2, amount1=400000000, amount2=200000000, fee=1) -> TokenTransaction:
+def get_token_transaction(key1, key2, amount1=400000000, amount2=200000000, fee=1) -> TokenTransaction:
     initial_balances = list()
-    initial_balances.append(qsc_pb2.AddressAmount(address=xmss1.address,
+    initial_balances.append(qsc_pb2.AddressAmount(address=key1.address,
                                                   amount=amount1))
-    initial_balances.append(qsc_pb2.AddressAmount(address=xmss2.address,
+    initial_balances.append(qsc_pb2.AddressAmount(address=key2.address,
                                                   amount=amount2))
 
     tx = TokenTransaction.create(symbol=b'QRL',
                                  name=b'Quantum Resistant Ledger',
-                                 owner=xmss1.address,
+                                 owner=key1.address,
                                  decimals=4,
                                  initial_balances=initial_balances,
                                  fee=fee,
-                                 xmss_pk=xmss1.pk)
-    tx.sign(xmss1)
+                                 public_key=key1.pk)
+    tx.sign(key1)
     return tx
 
 
@@ -229,24 +229,24 @@ def destroy_state():
 def get_slaves(alice_ots_index, txn_nonce):
     # [master_address: bytes, slave_seeds: list, slave_txn: json]
 
-    slave_xmss = get_slave_xmss()
-    alice_xmss = get_alice_xmss()
+    slave_key = get_slave_key()
+    alice_key = get_alice_key()
 
-    alice_xmss.set_ots_index(alice_ots_index)
-    slave_txn = SlaveTransaction.create([slave_xmss.pk],
+    alice_key.set_ots_index(alice_ots_index)
+    slave_txn = SlaveTransaction.create([slave_key.pk],
                                         [1],
                                         0,
-                                        alice_xmss.pk)
+                                        alice_key.pk)
     slave_txn._data.nonce = txn_nonce
-    slave_txn.sign(alice_xmss)
+    slave_txn.sign(alice_key)
 
-    slave_data = json.loads(json.dumps([bin2hstr(alice_xmss.address), [slave_xmss.extended_seed], slave_txn.to_json()]))
+    slave_data = json.loads(json.dumps([bin2hstr(alice_key.address), [slave_key.extended_seed], slave_txn.to_json()]))
     slave_data[0] = bytes(hstr2bin(slave_data[0]))
     return slave_data
 
 
 def get_random_master():
-    random_master = get_random_xmss(config.dev.xmss_tree_height)
+    random_master = get_random_key()
     slave_data = json.loads(json.dumps([bin2hstr(random_master.address), [random_master.extended_seed], None]))
     slave_data[0] = bytes(hstr2bin(slave_data[0]))
     return slave_data

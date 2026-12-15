@@ -431,7 +431,7 @@ def send(directory, key_path, to_hex, amount_qsc, fee_qsc=0.0, rpc=DEFAULT_RPC):
                                     amounts=[int(round(amount_qsc * SHOR))],
                                     message_data=None,
                                     fee=int(round(fee_qsc * SHOR)),
-                                    xmss_pk=key.pk)
+                                    public_key=key.pk)
     tx._data.nonce = _next_nonce(key.address, rpc)
     tx.sign(key)
     return _push(tx, rpc)
@@ -452,12 +452,12 @@ def wallet_send(directory, wallet_path, to_hex, amount_qsc, index=0, fee_qsc=0.0
     if os.path.isdir(wallet_path):
         wallet_path = os.path.join(wallet_path, 'wallet.json')
     wallet = Wallet(wallet_path=wallet_path)
-    key = wallet.get_xmss_by_index(int(index))
+    key = wallet.get_key_by_index(int(index))
     tx = TransferTransaction.create(addrs_to=[addr_bytes(to_hex)],
                                     amounts=[int(round(amount_qsc * SHOR))],
                                     message_data=b'',
                                     fee=int(round(fee_qsc * SHOR)),
-                                    xmss_pk=key.pk)
+                                    public_key=key.pk)
     tx._data.nonce = _next_nonce(key.address, rpc)
     tx.sign(key)
     return _push(tx, rpc)
@@ -469,7 +469,7 @@ def delegate(directory, key_path, validator_hex, amount_qsc, fee_qsc=0.0,
     from qsc.core.txs.DelegateTransaction import DelegateTransaction
     prepare_signing(directory)
     key = load_key(key_path)
-    tx = DelegateTransaction.create(xmss_pk=key.pk,
+    tx = DelegateTransaction.create(public_key=key.pk,
                                     validator=addr_bytes(validator_hex),
                                     amount=int(round(amount_qsc * SHOR)),
                                     fee=int(round(fee_qsc * SHOR)))
@@ -484,7 +484,7 @@ def undelegate(directory, key_path, validator_hex, amount_qsc, fee_qsc=0.0,
     from qsc.core.txs.UndelegateTransaction import UndelegateTransaction
     prepare_signing(directory)
     key = load_key(key_path)
-    tx = UndelegateTransaction.create(xmss_pk=key.pk,
+    tx = UndelegateTransaction.create(public_key=key.pk,
                                       validator=addr_bytes(validator_hex),
                                       amount=int(round(amount_qsc * SHOR)),
                                       fee=int(round(fee_qsc * SHOR)))
@@ -498,7 +498,7 @@ def withdraw_stake(directory, key_path, amount_qsc, fee_qsc=0.0, rpc=DEFAULT_RPC
     from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
     prepare_signing(directory)
     key = load_key(key_path)
-    tx = WithdrawStakeTransaction.create(xmss_pk=key.pk,
+    tx = WithdrawStakeTransaction.create(public_key=key.pk,
                                          amount=int(round(amount_qsc * SHOR)),
                                          fee=int(round(fee_qsc * SHOR)))
     tx._data.nonce = _next_nonce(key.address, rpc)

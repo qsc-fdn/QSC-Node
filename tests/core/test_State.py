@@ -10,7 +10,7 @@ from qsc.core.State import State
 from qsc.core.Block import Block
 from qsc.generated import qscstateinfo_pb2
 
-from tests.misc.helper import set_qrl_dir, get_alice_xmss, replacement_getTime, gen_blocks
+from tests.misc.helper import set_qrl_dir, get_alice_key, replacement_getTime, gen_blocks
 
 logger.initialize_default()
 
@@ -35,8 +35,8 @@ class TestState(TestCase):
         self.assertEqual(self.state.total_coin_supply, 0)
 
     def test_address_used(self):
-        alice_xmss = get_alice_xmss()
-        self.assertFalse(self.state.get_address_is_used(alice_xmss.address))
+        alice_key = get_alice_key()
+        self.assertFalse(self.state.get_address_is_used(alice_key.address))
 
     def test_get_batch(self):
         self.assertIsNotNone(self.state.batch)
@@ -74,8 +74,8 @@ class TestState(TestCase):
         self.assertIsNone(Block.get_block(self.state, block.headerhash))
 
     def test_get_block_size_limit(self):
-        alice_xmss = get_alice_xmss()
-        blocks = gen_blocks(20, self.state, alice_xmss.address)
+        alice_key = get_alice_key()
+        blocks = gen_blocks(20, self.state, alice_key.address)
         self.assertEqual(Block.get_block_size_limit(self.state, blocks[-1], config.dev),
                          config.dev.block_min_size_limit_in_bytes)
 

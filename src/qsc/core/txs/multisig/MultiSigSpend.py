@@ -67,14 +67,14 @@ class MultiSigSpend(Transaction):
                amounts: list,
                expiry_block_number: int,
                fee: int,
-               xmss_pk,
+               public_key,
                master_addr: bytes = None):
         multi_sig_spend = MultiSigSpend()
 
         if master_addr:
             multi_sig_spend._data.master_addr = master_addr
 
-        multi_sig_spend._data.public_key = bytes(xmss_pk)
+        multi_sig_spend._data.public_key = bytes(public_key)
 
         multi_sig_spend._data.multi_sig_spend.multi_sig_address = multi_sig_address
 

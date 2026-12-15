@@ -345,7 +345,7 @@ class TestPoSIntegration(TestCase):
         transfer = TransferTransaction.create(addrs_to=[recipient.address],
                                               amounts=[15 * SHOR],
                                               message_data=None, fee=0,
-                                              xmss_pk=sender.pk)
+                                              public_key=sender.pk)
         transfer.sign(sender)
         block = self._produce_block_with_txs(1, self.genesis, [transfer])
         self.assertFalse(self.chain_manager.add_block(block))
