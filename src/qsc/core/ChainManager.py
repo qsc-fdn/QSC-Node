@@ -40,6 +40,7 @@ from qsc.core.genesis_state import apply_genesis_transactions
 from qsc.core.state_commitment import (account_value_overlay, address_key, build_overlay_index,
                                         build_persistent_tree,
                                         build_persistent_tree_from_container,
+                                        build_persistent_tree_from_snapshot,
                                         build_persistent_tree_with_overlay,
                                         is_committed_address, root_for_container)
 from qsc.core.network_history import allows_duplicate_coinbase
@@ -91,6 +92,19 @@ class ChainManager:
         self._checkpoints_cache = {}
         self._state_tree = None
         self.validate_state_root = True
+        # Pre-built state tree for the next hash-rule upgrade (see
+        # pos.STATE_TREE_PREBUILD_LEAD_BLOCKS). The worker builds it from a DB
+        # snapshot; blocks committed meanwhile are recorded and replayed onto
+        # it before it is used.
+        self._shadow_lock = threading.RLock()
+        self._shadow_generation = 0
+        self._shadow_cancel = None
+        self._shadow_tree = None
+        self._shadow_tree_height = None
+        self._shadow_tree_target = None
+        self._shadow_replay = []
+        self._shadow_pending = None
+        self._shadow_building = False
         self._finality_height = 0
         self._certificates_pruned_to = 0
         self._pos_state = None
@@ -350,11 +364,14 @@ class ChainManager:
         """Make the live state tree match the hash rule at ``height``.
 
         At the migration fork every leaf key and node hash changes, so the tree
-        is rebuilt from the state DB plus the current block's overlay.
+        is rebuilt from the state DB plus the current block's overlay unless a
+        pre-built tree for this height is ready (see _maybe_prepare_shadow_tree).
         """
         want_keccak = self._state_tree_uses_keccak(height)
         if self._state_tree is not None and \
                 bool(getattr(self._state_tree, 'keccak', False)) == want_keccak:
+            return
+        if self._adopt_shadow_tree(height):
             return
         if state_container is not None:
             self._state_tree = build_persistent_tree_with_overlay(
@@ -362,6 +379,251 @@ class ChainManager:
         else:
             self._state_tree = build_persistent_tree(self._state, self._state._db,
                                                      batch, height=height)
+
+    def _invalidate_shadow_tree(self):
+        """Drop the pre-built tree and cancel any background build."""
+        with self._shadow_lock:
+            self._shadow_generation += 1
+            cancel = self._shadow_cancel
+            self._shadow_cancel = None
+            self._shadow_tree = None
+            self._shadow_tree_height = None
+            self._shadow_tree_target = None
+            self._shadow_replay = []
+            self._shadow_pending = None
+            self._shadow_building = False
+        if cancel is not None:
+            cancel.set()
+
+    def _promote_shadow_pending_locked(self):
+        """Adopt a finished background build and replay blocks applied since."""
+        if self._shadow_pending is None:
+            return
+        base_height, tree = self._shadow_pending
+        self._shadow_pending = None
+        replay = self._shadow_replay
+        self._shadow_replay = []
+        applied = int(base_height)
+        try:
+            tree.set_batch(None)
+            tree.begin()
+            for entry_height, entries in replay:
+                entry_height = int(entry_height)
+                if entry_height <= applied:
+                    continue
+                if entry_height != applied + 1:
+                    raise ValueError('gap in state-tree replay')
+                for key, value in self._entries_to_tree_updates(
+                        entries, self._shadow_tree_target):
+                    tree.update(key, value)
+                applied = entry_height
+            tree.commit()
+        except Exception as exc:
+            logger.warning('State-tree pre-build replay failed: %s', exc)
+            try:
+                tree.rollback()
+            except Exception:
+                pass
+            self._shadow_tree = None
+            self._shadow_tree_height = None
+            self._shadow_tree_target = None
+            return
+        self._shadow_tree = tree
+        self._shadow_tree_height = applied
+
+    def _shadow_root_for_block(self, block, height):
+        """Root of the pre-built tree at the block's parent, or None."""
+        with self._shadow_lock:
+            self._promote_shadow_pending_locked()
+            tree = self._shadow_tree
+            if tree is None or self._shadow_tree_target != int(height):
+                return None
+            if self._shadow_tree_height != int(height) - 1:
+                return None
+            last = self._last_block
+            if last is None or int(last.block_number) != int(height) - 1:
+                return None
+            if bytes(last.headerhash) != bytes(block.prev_headerhash):
+                return None
+            return tree.root
+
+    def _adopt_shadow_tree(self, height):
+        """Take over the pre-built tree for ``height``, or return False."""
+        with self._shadow_lock:
+            self._promote_shadow_pending_locked()
+            tree = self._shadow_tree
+            if tree is None or self._shadow_tree_target != int(height) \
+                    or self._shadow_tree_height != int(height) - 1:
+                return False
+            self._shadow_tree = None
+            self._shadow_tree_height = None
+            self._shadow_tree_target = None
+            self._shadow_building = False
+            self._shadow_replay = []
+            self._state_tree = tree
+            return True
+
+    def _maybe_prepare_shadow_tree(self):
+        """Start building the next-format state tree when an upgrade is near."""
+        height = self.height
+        if height < 0 or self._state_tree is None:
+            return
+        upgrade = pos.next_state_tree_upgrade_height(height)
+        lead = int(getattr(pos, 'STATE_TREE_PREBUILD_LEAD_BLOCKS', 0) or 0)
+        if upgrade is None or upgrade - height > lead:
+            with self._shadow_lock:
+                active = (self._shadow_tree is not None or self._shadow_building
+                          or self._shadow_pending is not None)
+            if active:
+                self._invalidate_shadow_tree()
+            return
+        with self._shadow_lock:
+            self._promote_shadow_pending_locked()
+            if self._shadow_tree_target == int(upgrade) and (
+                    self._shadow_building or self._shadow_pending is not None
+                    or self._shadow_tree is not None):
+                return
+        self._invalidate_shadow_tree()
+        with self._shadow_lock:
+            generation = self._shadow_generation
+            cancel = threading.Event()
+            self._shadow_cancel = cancel
+            self._shadow_tree_target = int(upgrade)
+            self._shadow_building = True
+            self._shadow_replay = []
+            self._shadow_tree = None
+            self._shadow_tree_height = None
+            self._shadow_pending = None
+        try:
+            snapshot = self._state._db.db.snapshot()
+        except Exception as exc:
+            logger.warning('Could not snapshot state for tree pre-build: %s', exc)
+            with self._shadow_lock:
+                self._shadow_building = False
+                self._shadow_tree_target = None
+            return
+        db = self._state._db
+        worker = threading.Thread(target=self._shadow_tree_worker,
+                                  args=(snapshot, db, int(upgrade), int(height),
+                                        generation, cancel),
+                                  name='qsc-state-tree-preload', daemon=True)
+        worker.start()
+        logger.info('Started state-tree pre-build for height #%s from #%s', upgrade, height)
+
+    def _shadow_tree_worker(self, snapshot, db, tree_height, base_height, generation, cancel):
+        tree = None
+        try:
+            tree = build_persistent_tree_from_snapshot(
+                snapshot, db, height=tree_height, cancelled=cancel.is_set)
+        except Exception as exc:
+            logger.warning('State-tree pre-build for #%s failed: %s', tree_height, exc)
+        finally:
+            try:
+                snapshot.close()
+            except Exception:
+                pass
+        with self._shadow_lock:
+            if generation != self._shadow_generation or cancel.is_set():
+                return
+            self._shadow_building = False
+            if tree is not None:
+                tree._db = db
+                self._shadow_pending = (int(base_height), tree)
+
+    def _block_tree_entries(self, state_container, overlay_index=None):
+        """Leaf values a block writes to the state tree, without keys.
+
+        Keys depend on the tree format (SHA-256 or Keccak-512) and are built
+        for a height by _entries_to_tree_updates. Values do not depend on the
+        format, so they are computed once for both the live tree and a
+        pre-built tree in the next format.
+        """
+        entries = []
+        if overlay_index is None and state_container.addresses_state:
+            overlay_index = build_overlay_index(state_container)
+        for address, account in state_container.addresses_state.items():
+            if is_committed_address(address):
+                entries.append(('address', bytes(address),
+                                account_value_overlay(self._state._db, address, account,
+                                                      state_container,
+                                                      overlay_index=overlay_index)))
+        reg = state_container.validator_registry
+        if reg is None or len(reg.entries) == 0:
+            entries.append(('registry', None, None))
+        else:
+            entries.append(('registry', None, registry_value(reg)))
+        book = state_container.delegation_book
+        if book is None or len(book.entries) == 0:
+            entries.append(('delegation', None, None))
+        else:
+            entries.append(('delegation', None, book_value(book)))
+        added, removed = self._timelock_change_ids(state_container)
+        records = {bytes(record.timelock): record
+                   for record in (state_container.timelock_set.records
+                                  if state_container.timelock_set is not None else [])}
+        for lock_id in added:
+            record = records.get(bytes(lock_id))
+            if record is not None:
+                entries.append(('timelock', bytes(lock_id), timelock.entry_value(record)))
+        for lock_id in removed:
+            entries.append(('timelock', bytes(lock_id), None))
+        record = getattr(state_container, 'policy_record', None)
+        if record is None or not (record.revision or len(record.active) or len(record.scheduled)):
+            entries.append(('policy', None, None))
+        else:
+            entries.append(('policy', None, policy_value(record)))
+        return entries
+
+    @staticmethod
+    def _entries_to_tree_updates(entries, key_height):
+        """Turn leaf entries into (key, value) updates for a tree format."""
+        updates = []
+        for kind, ident, value in entries:
+            if kind == 'address':
+                key = address_key(ident, height=key_height)
+            elif kind == 'registry':
+                key = address_key(registry_address_at(key_height), height=key_height)
+            elif kind == 'delegation':
+                key = address_key(delegation_book_address_at(key_height), height=key_height)
+            elif kind == 'timelock':
+                key = timelock.entry_key(ident, height=key_height)
+            else:
+                key = address_key(policy_address_at(key_height), height=key_height)
+            updates.append((key, value))
+        return updates
+
+    def _mirror_block_updates_to_shadow(self, block_height, entries, batch):
+        """Keep the pre-built tree in step with an applied block."""
+        with self._shadow_lock:
+            self._promote_shadow_pending_locked()
+            if self._shadow_building:
+                if len(self._shadow_replay) >= max(64, int(pos.STATE_TREE_PREBUILD_LEAD_BLOCKS)):
+                    self._invalidate_shadow_tree()
+                    return
+                self._shadow_replay.append((int(block_height), entries))
+                return
+            tree = self._shadow_tree
+            if tree is None or self._shadow_tree_height != int(block_height) - 1:
+                return
+            try:
+                updates = self._entries_to_tree_updates(entries, self._shadow_tree_target)
+                tree.set_batch(batch)
+                tree.begin()
+                for key, value in updates:
+                    tree.update(key, value)
+            except Exception as exc:
+                logger.warning('State-tree pre-build update failed at #%s: %s',
+                               block_height, exc)
+                try:
+                    tree.rollback()
+                except Exception:
+                    pass
+                self._shadow_tree = None
+                self._shadow_tree_height = None
+                self._shadow_tree_target = None
+                return
+            tree.commit()
+            self._shadow_tree_height = int(block_height)
 
     def _commit_validator_registry(self, state_container, height=None):
         reg = state_container.validator_registry
@@ -1215,7 +1477,7 @@ class ChainManager:
         # is exempt too: a node that fast-synced its state has nothing before
         # the checkpoint to check that certificate against.
         floor = certificate_verification_floor(self._get_checkpoints())
-        if floor is not None and parent_block.block_number < floor:
+        if floor is not None and parent_block.block_number <= floor:
             return True
         certificate = bytes(certificate or b'')
         if not certificate:
@@ -1650,6 +1912,7 @@ class ChainManager:
             except Exception as exc:
                 logger.warning('State history pruning failed on load: %s', exc)
 
+        self._maybe_prepare_shadow_tree()
         return True
 
     def _update_chainstate(self, block: Block, batch):
@@ -1859,6 +2122,7 @@ class ChainManager:
         :return:
         """
         with self.lock:
+            self._invalidate_shadow_tree()
             start = 0
             try:
                 start = hash_path.index(self._last_block.headerhash) + 1
@@ -1910,6 +2174,7 @@ class ChainManager:
         True on a successful switch, False if it bailed (e.g. beyond re-org limit).
         """
         logger.info("Triggered Fork Recovery")
+        self._invalidate_shadow_tree()
         # This condition only becomes true, when fork recovery was interrupted
         if fork_state.fork_point_headerhash:
             logger.info("Recovering from last fork recovery interruption")
@@ -2137,7 +2402,14 @@ class ChainManager:
         if self._state_tree is None:
             return 0
         keep = keep_blocks or getattr(config.user, 'state_root_retention_blocks', 1000)
+        with self._shadow_lock:
+            if self._shadow_building or self._shadow_pending is not None:
+                return 0
+            shadow_root = (bytes(self._shadow_tree.root)
+                           if self._shadow_tree is not None else None)
         roots = set()
+        if shadow_root:
+            roots.add(shadow_root)
         genesis_block = self.get_block_by_number(0)
         if genesis_block is not None:
             roots.add(bytes(genesis_block.blockheader.state_root))
@@ -2408,6 +2680,7 @@ class ChainManager:
                 return False
 
             logger.info('Added Block #%s %s', block.block_number, bin2hstr(block.headerhash))
+            self._maybe_prepare_shadow_tree()
             interval = int(getattr(config.user, 'state_prune_interval_blocks', 0) or 0)
             if interval > 0 and block.block_number % interval == 0:
                 try:
@@ -2720,15 +2993,9 @@ class ChainManager:
         self._state_tree.begin()
         overlay_index = (build_overlay_index(state_container)
                          if state_container.addresses_state else None)
-        for address, account in state_container.addresses_state.items():
-            if is_committed_address(address):
-                self._state_tree.update(address_key(address, height=block_height),
-                                        account_value_overlay(self._state._db, address, account, state_container,
-                                                              overlay_index=overlay_index))
-        self._commit_validator_registry(state_container, height=block_height)
-        self._commit_delegation_book(state_container, height=block_height)
-        self._commit_timelock_set(state_container, height=block_height)
-        self._commit_policy(state_container, height=block_height)
+        entries = self._block_tree_entries(state_container, overlay_index)
+        for key, value in self._entries_to_tree_updates(entries, block_height):
+            self._state_tree.update(key, value)
         computed_root = self._state_tree.root
         if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
             self._state_tree.rollback()
@@ -2737,6 +3004,7 @@ class ChainManager:
                            bin2hstr(computed_root))
             return False
         self._state_tree.commit()
+        self._mirror_block_updates_to_shadow(block_height, entries, batch)
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
         self._state.put_delegation_book(state_container.delegation_book, batch)
@@ -2804,9 +3072,18 @@ class ChainManager:
         want_keccak = self._state_tree_uses_keccak(block_height)
         if self._state_tree is None or \
                 bool(getattr(self._state_tree, 'keccak', False)) != want_keccak:
-            # A fork boundary (or a missing tree) rebuilds from DB state plus
-            # this block's already-applied overlay; do not mutate the live tree
+            # A fork boundary (or a missing tree) starts from the pre-built
+            # tree when it is ready, or rebuilds from DB state plus this
+            # block's already-applied overlay; do not mutate the live tree
             # while evaluating a candidate block.
+            shadow_root = self._shadow_root_for_block(block, block_height)
+            if shadow_root is not None:
+                temp_tree = ContentAddressedStateTree(self._state._db, batch=batch,
+                                                      root=shadow_root)
+                entries = self._block_tree_entries(state_container)
+                for key, value in self._entries_to_tree_updates(entries, block_height):
+                    temp_tree.update(key, value)
+                return temp_tree.root
             temp_tree = build_persistent_tree_with_overlay(
                 self._state, state_container, self._state._db, batch,
                 height=block_height)
@@ -2828,6 +3105,7 @@ class ChainManager:
         return root
 
     def revert_state_changes(self, block, batch) -> bool:
+        self._invalidate_shadow_tree()
         address_set = set()
 
         coinbase_tx = Transaction.from_pbdata(block.transactions[0])
@@ -3066,6 +3344,8 @@ class ChainManager:
             return None
 
         block_metadata = self.get_block_metadata(headerhash)
+        if block_metadata is None:
+            return None
         prev_block_metadata = self.get_block_metadata(block.prev_headerhash)
         prev_block = self.get_block(block.prev_headerhash)
 
@@ -3084,17 +3364,18 @@ class ChainManager:
             if prev_block.block_number == 0:
                 data_point.time_last = config.dev.block_timing_in_seconds
 
-            movavg = self.get_measurement(config.dev,
-                                          block.timestamp,
-                                          block.prev_headerhash,
-                                          prev_block_metadata)
-            data_point.time_movavg = movavg
+            if prev_block_metadata is not None:
+                movavg = self.get_measurement(config.dev,
+                                              block.timestamp,
+                                              block.prev_headerhash,
+                                              prev_block_metadata)
+                data_point.time_movavg = movavg
 
-            try:
-                # FIXME: need to consider average difficulty here
-                data_point.hash_power = int(data_point.difficulty) * (config.dev.block_timing_in_seconds / movavg)
-            except ZeroDivisionError:
-                data_point.hash_power = 0
+                try:
+                    # FIXME: need to consider average difficulty here
+                    data_point.hash_power = int(data_point.difficulty) * (config.dev.block_timing_in_seconds / movavg)
+                except ZeroDivisionError:
+                    data_point.hash_power = 0
 
         return data_point
 

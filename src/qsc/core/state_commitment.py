@@ -496,3 +496,84 @@ def _update_policy_leaf(tree, state_container, height=None) -> None:
         tree.update(key, policy_value(record))
     else:
         tree.update(key, None)
+
+
+class _SnapshotReader:
+    """Read account state from a LevelDB snapshot, write tree nodes live.
+
+    The pre-build runs in a background thread while the chain keeps adding
+    blocks. Reads come from the snapshot so those blocks cannot change the
+    result; new SMT nodes are content-addressed, so writing them to the live
+    DB right away is safe.
+    """
+
+    def __init__(self, snapshot, db):
+        self._snapshot = snapshot
+        self._db = db
+
+    @property
+    def db(self):
+        return self._snapshot
+
+    def get_raw(self, key):
+        value = self._snapshot.get(bytes(key), default=None)
+        if value is None:
+            value = self._db.get_optional(bytes(key))
+        if value is None:
+            raise KeyError
+        return bytes(value)
+
+    def get_optional(self, key):
+        value = self._snapshot.get(bytes(key), default=None)
+        if value is None:
+            value = self._db.get_optional(bytes(key))
+        return None if value is None else bytes(value)
+
+    def put_raw(self, key, value, batch=None):
+        self._db.put_raw(key, value, batch)
+
+    def delete(self, key, batch=None):
+        self._db.delete(key, batch)
+
+
+def build_persistent_tree_from_snapshot(snapshot, db, height=None,
+                                        cancelled=None, flush_every=128):
+    """Build a new-format state tree from a DB snapshot in the background.
+
+    Every leaf key and node hash uses the rule at ``height``. Blocks
+    committed after the snapshot are replayed on top by the caller. Returns
+    None when ``cancelled`` becomes true.
+    """
+    reader = _SnapshotReader(snapshot, db)
+    tree = ContentAddressedStateTree(reader, batch=None, height=height)
+    tree.CACHE_LIMIT = max(int(getattr(tree, 'CACHE_LIMIT', 0)), 262144)
+    batch = db.get_batch()
+    tree.set_batch(batch)
+    count = 0
+    for raw_key in snapshot.iterator(include_value=False):
+        key = bytes(raw_key)
+        if key in _RESERVED_DB_KEYS or not is_committed_address(key):
+            continue
+        if cancelled is not None and cancelled():
+            return None
+        account = _load_account(reader, key)
+        tree.update(address_key(key, height=height),
+                    account_value_overlay(reader, key, account, None, None))
+        count += 1
+        if count % max(1, int(flush_every)) == 0:
+            db.write_batch(batch)
+            tree.commit()
+            batch = db.get_batch()
+            tree.set_batch(batch)
+    registry_leaf = _registry_leaf_value(reader)
+    if registry_leaf is not None:
+        tree.update(address_key(registry_address_at(height), height=height), registry_leaf)
+    policy_leaf = _policy_leaf_value(reader)
+    if policy_leaf is not None:
+        tree.update(address_key(policy_address_at(height), height=height), policy_leaf)
+    _update_timelock_leaves_from_db(tree, reader, height)
+    _update_delegation_leaf(tree, reader, height)
+    db.write_batch(batch)
+    tree.commit()
+    tree.set_batch(None)
+    return tree

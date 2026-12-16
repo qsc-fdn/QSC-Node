@@ -432,7 +432,42 @@ ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT = 2420
 # Consensus hash migration: at and after this height block headers,
 # transactions, Merkle/state trees, PoS draws and certificates use legacy
 # Keccak-512 (64-byte digests). Older blocks keep SHA-256.
-KECCAK512_ACTIVATION_HEIGHT = 3100
+KECCAK512_ACTIVATION_HEIGHT = 3200
+
+# State-tree pre-build. A state-tree hash change replaces every leaf key and
+# every node hash, so the new tree cannot be derived from the old one step by
+# step: a node has to rebuild it from the full state. At height 3,200 that
+# rebuild took longer than a block slot and split the proposers. A node now
+# starts the new-format tree in a background thread this many heights before
+# the boundary and keeps it in step with each block, so the upgrade block
+# only applies its own changes. Local policy only: it changes when a node
+# prepares, never what is valid.
+STATE_TREE_PREBUILD_LEAD_BLOCKS = 288
+
+# Extra time the round-0 proposer keeps the slot at a state-tree upgrade
+# height. During this time no later round is selected, so one proposer makes
+# the first block in the new format instead of several racing. Local policy
+# only: block validity accepts any round.
+UPGRADE_HEIGHT_ROUND_GRACE_INTERVALS = 12
+
+
+def state_tree_upgrade_heights():
+    """Heights where the state-tree hash rule changes."""
+    return (int(KECCAK512_ACTIVATION_HEIGHT),)
+
+
+def next_state_tree_upgrade_height(height):
+    """First state-tree upgrade height above ``height``, or None."""
+    height = int(height)
+    for boundary in state_tree_upgrade_heights():
+        if height < boundary:
+            return boundary
+    return None
+
+
+def is_state_tree_upgrade_height(height):
+    """True when the block at ``height`` is the first in a new tree format."""
+    return int(height) in state_tree_upgrade_heights()
 
 
 def attester_stake_required(height: int) -> bool:
