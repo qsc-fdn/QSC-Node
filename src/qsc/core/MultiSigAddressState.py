@@ -3,6 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
 from qsc.crypto.qrllib_compat import hstr2bin, sha2_256
+from qsc.crypto.misc import keccak512
 
 from collections import namedtuple
 from qsc.crypto.misc import address_is_well_formed
@@ -68,8 +69,17 @@ class MultiSigAddressState(object):
         return self._data.multi_sig_spend_count
 
     @staticmethod
-    def generate_multi_sig_address(creation_tx_hash: bytes) -> bytes:
+    def generate_multi_sig_address(creation_tx_hash: bytes, height=None) -> bytes:
         desc = bytes(hstr2bin('110000'))
+        creation_tx_hash = bytes(creation_tx_hash)
+        use_keccak = len(creation_tx_hash) == 64
+        if height is not None and not use_keccak:
+            from qsc.core import pos
+            use_keccak = int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT)
+        if use_keccak:
+            prev_hash = bytes(keccak512(desc + creation_tx_hash))
+            new_hash = bytes(keccak512(desc + prev_hash))[-4:]
+            return desc + prev_hash + new_hash
         prev_hash = bytes(sha2_256(desc + creation_tx_hash))
         new_hash = bytes(sha2_256(desc + prev_hash))[-4:]
         return desc + prev_hash + new_hash
@@ -134,7 +144,7 @@ class MultiSigAddressState(object):
 
     @staticmethod
     def address_is_valid(address: bytes) -> bool:
-        if len(address) != 39 or address[0:1] != b'\x11':
+        if len(address) not in (39, 71) or address[0:1] != b'\x11':
             return False
 
         # Warning: Never pass this validation True for Coinbase Address

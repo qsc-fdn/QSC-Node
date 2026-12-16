@@ -31,7 +31,7 @@ has a window in which the claim is the only possible spend. That window is what
 makes the primitive usable for escrow and for the settlement leg of a payment
 channel.
 """
-from qsc.crypto.misc import address_from_pk, sha256
+from qsc.crypto.misc import address_from_pk, sha256, hash_for_height
 from qsc.generated import qsc_pb2
 
 # One committed leaf per outstanding lock, so an update is O(1) in the number
@@ -84,9 +84,9 @@ def set_from_value(value: bytes) -> qsc_pb2.TimelockSet:
     return pbdata
 
 
-def entry_key(lock_id: bytes) -> bytes:
+def entry_key(lock_id: bytes, height=None) -> bytes:
     """State-tree key for one lock's committed record."""
-    return sha256(ENTRY_KEY_DOMAIN + bytes(lock_id))
+    return hash_for_height(ENTRY_KEY_DOMAIN + bytes(lock_id), height)
 
 
 def entry_db_key(lock_id: bytes) -> bytes:
@@ -127,7 +127,7 @@ def changes(pbdata: qsc_pb2.TimelockSet, previous_ids) -> tuple:
     return current - previous, previous - current
 
 
-def escrow_address(timelock: bytes) -> bytes:
+def escrow_address(timelock: bytes, height=None) -> bytes:
     """Address that holds one lock's coin; derived from the lock id.
 
     Deterministic, so every node agrees. It is built through the normal address
@@ -137,13 +137,13 @@ def escrow_address(timelock: bytes) -> bytes:
     consensus. No key pair is published for it, so no signature can move the
     coin: only the claim and refund transactions can.
     """
-    seed = (sha256(ESCROW_DOMAIN + bytes(timelock)) +
-            sha256(b'QSC-TIMELOCK-ESCROW-KEY' + bytes(timelock)))
+    seed = (hash_for_height(ESCROW_DOMAIN + bytes(timelock), height) +
+            hash_for_height(b'QSC-TIMELOCK-ESCROW-KEY' + bytes(timelock), height))
     return address_from_pk(seed)
 
 
-def secret_hash(secret: bytes) -> bytes:
-    return sha256(bytes(secret))
+def secret_hash(secret: bytes, height=None) -> bytes:
+    return hash_for_height(bytes(secret), height)
 
 
 def find(pbdata: qsc_pb2.TimelockSet, timelock: bytes):

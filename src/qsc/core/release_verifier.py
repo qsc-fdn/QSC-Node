@@ -4,8 +4,10 @@
 """
 TUF-style release metadata verification (compact reference).
 
-A release document lists downloadable artifacts by size and SHA-256 and is
-signed by a threshold of release keys. The node downloads to a staging area,
+A release document lists downloadable artifacts by size and Keccak-512 digest
+(old SHA-256 metadata is still accepted) and is signed by a threshold of
+release keys.
+ The node downloads to a staging area,
 verifies the metadata and then the artifact hashes; it never executes anything
 it has not verified. Key roles are split: artifact/config signing keys must not
 be the same as manifest signing keys (distinct offline keyrings).
@@ -17,6 +19,10 @@ expiry, monotonic sequence, and hash-pinned artifacts.
 import hashlib
 import os
 import re
+
+from Crypto.Hash import keccak
+
+from qsc.crypto.misc import keccak512
 from datetime import datetime, timedelta, timezone
 
 from qsc.network_manifest import (DEFAULT_CLOCK_SKEW_SECONDS, ManifestError,
@@ -26,6 +32,7 @@ RELEASE_VERSION = 1
 RELEASE_DOMAIN = b'QSC-RELEASE-V1'
 RELEASE_FIELDS = ('release_version', 'sequence', 'published_at', 'expires_at', 'artifacts')
 SHA256_HEX = re.compile(r'^[0-9a-fA-F]{64}$')
+KECCAK512_HEX = re.compile(r'^[0-9a-fA-F]{128}$')
 _CHUNK = 1024 * 1024
 
 
@@ -50,7 +57,8 @@ def _validate_artifacts(artifacts):
         if not isinstance(artifact, dict):
             raise ReleaseError('artifact must be an object')
         name = artifact.get('name')
-        digest = artifact.get('sha256')
+        digest_keccak = artifact.get('keccak512')
+        digest_sha256 = artifact.get('sha256')
         size = artifact.get('size')
         if not isinstance(name, str) or not name or len(name) > 255:
             raise ReleaseError('artifact name must be a non-empty string of at most 255 characters')
@@ -59,7 +67,13 @@ def _validate_artifacts(artifacts):
             raise ReleaseError('unsafe artifact name: %r' % name)
         if name in names:
             raise ReleaseError('duplicate artifact name: %s' % name)
-        if not isinstance(digest, str) or not SHA256_HEX.match(digest):
+        if digest_keccak is None and digest_sha256 is None:
+            raise ReleaseError('missing digest for %s' % name)
+        if digest_keccak is not None and (not isinstance(digest_keccak, str)
+                                          or not KECCAK512_HEX.match(digest_keccak)):
+            raise ReleaseError('invalid keccak512 for %s' % name)
+        if digest_sha256 is not None and (not isinstance(digest_sha256, str)
+                                          or not SHA256_HEX.match(digest_sha256)):
             raise ReleaseError('invalid sha256 for %s' % name)
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise ReleaseError('invalid size for %s' % name)
@@ -80,12 +94,12 @@ def make_release(sequence: int, published_at: str, expires_at: str, artifacts: l
 
 
 def artifact_entry(path: str, name: str = None) -> dict:
-    digest = hashlib.sha256()
+    digest = keccak.new(digest_bits=512)
     with open(path, 'rb') as f:
         for chunk in iter(lambda: f.read(_CHUNK), b''):
             digest.update(chunk)
     return {'name': name or os.path.basename(path),
-            'sha256': digest.hexdigest(),
+            'keccak512': digest.hexdigest(),
             'size': os.path.getsize(path)}
 
 
@@ -142,7 +156,7 @@ def verify_release(metadata: dict, keyring: dict, threshold: int,
         'metadata': metadata,
         'artifacts': {artifact['name']: artifact for artifact in metadata['artifacts']},
         'signers': signers,
-        'release_hash': hashlib.sha256(canonical_json(metadata)).hexdigest(),
+        'release_hash': keccak512(canonical_json(metadata)).hex(),
     }
 
 
@@ -151,13 +165,22 @@ def verify_artifact(path: str, artifact: dict) -> str:
     if not isinstance(expected_size, int) or os.path.getsize(path) != expected_size:
         raise ReleaseError('size mismatch for %s (expected %s, got %s)' %
                            (path, expected_size, os.path.getsize(path)))
-    digest = hashlib.sha256()
+    digest_keccak = keccak.new(digest_bits=512)
+    digest_sha256 = hashlib.sha256()
     with open(path, 'rb') as f:
         for chunk in iter(lambda: f.read(_CHUNK), b''):
-            digest.update(chunk)
-    actual = digest.hexdigest()
-    expected = artifact.get('sha256', '').lower()
-    if actual != expected:
+            digest_keccak.update(chunk)
+            digest_sha256.update(chunk)
+    actual_keccak = digest_keccak.hexdigest()
+    actual_sha256 = digest_sha256.hexdigest()
+    expected_keccak = artifact.get('keccak512')
+    expected_sha256 = artifact.get('sha256')
+    if expected_keccak is not None and actual_keccak != str(expected_keccak).lower():
+        raise ReleaseError('keccak512 mismatch for %s (expected %s, got %s)' %
+                           (path, expected_keccak, actual_keccak))
+    if expected_keccak is None and expected_sha256 is not None and actual_sha256 != str(expected_sha256).lower():
         raise ReleaseError('sha256 mismatch for %s (expected %s, got %s)' %
-                           (path, expected, actual))
-    return actual
+                           (path, expected_sha256, actual_sha256))
+    if expected_keccak is None and expected_sha256 is None:
+        raise ReleaseError('missing digest for %s' % path)
+    return actual_keccak if expected_keccak is not None else actual_sha256

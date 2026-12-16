@@ -97,7 +97,8 @@ class TransferTokenTransaction(Transaction):
             logger.info('TransferTokenTransaction [%s] Invalid Fee = %d', bin2hstr(self.txhash), self.fee)
             return False
 
-        if len(self.token_txhash) != 32:
+        expected_token_hash_len = 64 if self.version >= 2 else 32
+        if len(self.token_txhash) != expected_token_hash_len:
             logger.warning('[TransferTokenTransaction] Invalid token txn hash length %d', len(self.token_txhash))
             return False
 

@@ -40,8 +40,7 @@ class RefundTimelockTransaction(Transaction):
                 self.fee.to_bytes(8, 'big'))
 
     def _payload_hash(self, chain_id=None):
-        from qsc.crypto.misc import sha256
-        return sha256(self.get_data_bytes(chain_id))
+        return self._hash_for_version(self.get_data_bytes(chain_id))
 
     @staticmethod
     def create(public_key, timelock_id, record, fee: int = 0, master_addr: bytes = None):
@@ -63,7 +62,8 @@ class RefundTimelockTransaction(Transaction):
     def _validate_custom(self):
         if not self.validate_size():
             return False
-        if len(self.timelock_id) != 32:
+        expected_lock_len = 64 if self.version >= 2 else 32
+        if len(self.timelock_id) != expected_lock_len:
             logger.warning('[RefundTimelockTransaction] malformed lock id')
             return False
         if self.fee < 0:
