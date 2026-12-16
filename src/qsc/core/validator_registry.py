@@ -184,7 +184,8 @@ def count_free_attesters(pbdata: qsc_pb2.ValidatorRegistry, staked_lookup=None,
     return total
 
 
-def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
+def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+                 height: int = 0) -> bool:
     """Tombstone the registry entry for ``address`` after a proven offence."""
     entry = find_by_address(pbdata, bytes(address))
     if entry is None:
@@ -192,6 +193,23 @@ def mark_slashed(pbdata: qsc_pb2.ValidatorRegistry, address: bytes) -> bool:
     if entry.slashed:
         return False
     entry.slashed = True
+    if height:
+        entry.slashed_height = int(height)
+    return True
+
+
+def mark_reinstated(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
+                    height: int) -> bool:
+    """Clear the slashed flag and record the height the key returned at.
+
+    Burned stake and dropped delegations stay gone; the key must stake again.
+    The height is kept as the cutoff that rejects old slash evidence.
+    """
+    entry = find_by_address(pbdata, bytes(address))
+    if entry is None or not bool(getattr(entry, 'slashed', False)):
+        return False
+    entry.slashed = False
+    entry.slashed_height = int(height)
     return True
 
 

@@ -1163,6 +1163,7 @@ message Transaction {
         CreateTimelock create_timelock = 29;
         ClaimTimelock claim_timelock = 30;
         RefundTimelock refund_timelock = 31;
+        ReinstateValidator reinstate_validator = 34;
     }
 
     // Transaction envelope version, bound into the signed digest and the
@@ -1370,6 +1371,12 @@ message Transaction {
     // registered proposer key signs the transaction, which is what makes the
     // exit attributable.
     message DeregisterValidator {
+    }
+
+    // A slashed validator asks to rejoin after the mandatory cooldown. Signed
+    // by the validator key; it clears the slashed flag but restores no coin.
+    message ReinstateValidator {
+        uint64 prior_slashed_height = 1;
     }
 
     // Delegates spendable balance to a registered validator's consensus weight.
@@ -1595,6 +1602,11 @@ message ValidatorRegistryEntry {
     uint64 attester_window = 13;
     uint32 attester_signed = 14;
     uint32 attester_missed = 15;
+    // Block height of the last slash or reinstatement. While slashed it is
+    // when the slash took effect (the reinstatement cooldown starts there).
+    // After reinstatement it is the height the key returned at, so old slash
+    // evidence at or below it cannot slash the key a second time.
+    uint64 slashed_height = 16;
 }
 
 // One delegator's stake attributed to one validator. The delegator keeps the
