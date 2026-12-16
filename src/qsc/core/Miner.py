@@ -14,6 +14,7 @@ from qsc.core.misc import logger, ntp
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
+from qsc.core.txs.ReinstateValidatorTransaction import ReinstateValidatorTransaction
 from qsc.core import chainid, delegation, pos
 from qsc.core.formulas import block_reward, tail_emission_reward
 from qsc.crypto.misc import certificate_digest
@@ -270,7 +271,8 @@ class Miner:
                 continue
             is_free = tx.fee < base_fee * tx.size
             if is_free:
-                if not isinstance(tx, (SlashTransaction, RegisterValidatorTransaction)):
+                if not isinstance(tx, (SlashTransaction, RegisterValidatorTransaction,
+                                       ReinstateValidatorTransaction)):
                     continue
                 if free_txs >= free_budget:
                     continue

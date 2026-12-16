@@ -17,6 +17,7 @@ when finality itself stops advancing.
 
 Node layout is discovered automatically:
   * <base>/node-<a|b|c|d>       preferred
+  * <base>/attester-1          free attester node (votes, cannot propose)
   * ~/.qsc                     fallback for validator-a
 Override the base with QSC_NET_DIR (default ~/.qsc-mainnet-validators).
 Override the interpreter with QSC_NET_PYTHON.
@@ -32,10 +33,10 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, 'src'))
 BASE = os.path.expanduser(os.environ.get('QSC_NET_DIR', '~/.qsc-mainnet-validators'))
-NAMES = ('a', 'b', 'c', 'd')
-PORTS = {'a': 19009, 'b': 19109, 'c': 19209, 'd': 19309}
+NAMES = ('a', 'b', 'c', 'd', 'attester-1')
+PORTS = {'a': 19009, 'b': 19109, 'c': 19209, 'd': 19309, 'attester-1': 19109}
 # Start order: the hub/cloud dialer (b) joins once the others are listening.
-START_ORDER = ('a', 'c', 'd', 'b')
+START_ORDER = ('a', 'c', 'd', 'b', 'attester-1')
 # Gap between starts. All four validators share 127.0.0.1, so a peer that is not
 # listening yet fails the PQ handshake and its IP (i.e. every local peer) is
 # banned for ban_minutes -- starting them at the same instant kills the mesh.
@@ -67,10 +68,14 @@ def python_bin():
     raise SystemExit('no python interpreter found')
 
 
+def node_dir_name(name):
+    return name if name == 'attester-1' else 'node-' + name
+
+
 def node_dirs():
     dirs = {}
     for name in NAMES:
-        cand = os.path.join(BASE, 'node-' + name)
+        cand = os.path.join(BASE, node_dir_name(name))
         if os.path.isdir(cand):
             dirs[name] = cand
     fallback = os.path.expanduser('~/.qsc')
@@ -221,13 +226,15 @@ def wait_finalizing(dirs, timeout=150):
     return {n: node_state(PORTS[n]) for n in dirs}
 
 
-def check_once(dirs, restarts, dry_run=False):
+def check_once(dirs, restarts, dry_run=False, last_heights=None):
     """One health pass over the local validators; returns the cluster tip.
 
     A validator is restarted when its process is gone, when its public API
     stops answering, or when it falls HEALTH_LAG_BLOCKS behind the best local
-    height for two consecutive passes. Bans are cleared before any restart so
-    the restarted node is not immediately re-banned by its own peers.
+    height and stops advancing. A node that is still catching up is left alone:
+    restarting a syncing node throws away its download progress. Bans are
+    cleared before any restart so the restarted node is not immediately
+    re-banned by its own peers.
     """
     if paused():
         return 0
@@ -239,11 +246,15 @@ def check_once(dirs, restarts, dry_run=False):
         state = states[name]
         pid = read_pid(d)
         problems = []
+        previous = last_heights.get(name) if last_heights is not None else None
+        advancing = previous is None or (state is not None and state[0] > previous)
+        if last_heights is not None and state is not None:
+            last_heights[name] = state[0]
         if not alive(pid):
             problems.append('process not running')
         elif state is None:
             problems.append('api %d not answering' % PORTS[name])
-        elif tip and tip - state[0] > HEALTH_LAG_BLOCKS:
+        elif tip and tip - state[0] > HEALTH_LAG_BLOCKS and not advancing:
             problems.append('behind the cluster (%d vs %d)' % (state[0], tip))
         if bans_pending(d):
             if dry_run:
@@ -277,12 +288,14 @@ def check_once(dirs, restarts, dry_run=False):
 
 def watch(dirs, interval=15, once=False, dry_run=False):
     restarts = {}
+    last_heights = {}
     last_finalized = None
     last_progress = time.time()
     watchdog_log('watching %s (interval %ds%s)' % (
         ', '.join(sorted(dirs)), interval, ', dry run' if dry_run else ''))
     while True:
-        tip = check_once(dirs, restarts, dry_run=dry_run)
+        tip = check_once(dirs, restarts, dry_run=dry_run,
+                         last_heights=last_heights)
         finalized = 0
         for name in dirs:
             state = node_state(PORTS[name])
@@ -292,9 +305,9 @@ def watch(dirs, interval=15, once=False, dry_run=False):
             last_finalized = finalized
             last_progress = time.time()
         elif time.time() - last_progress >= FINALITY_STALL_SECONDS:
-            watchdog_log('finality has not advanced past %d for %ds: quorum needs 4 of '
-                         '6 validators, so a local validator or a cloud peer is down' % (
-                             finalized, time.time() - last_progress))
+            watchdog_log('finality has not advanced past %d for %ds: a voting '
+                         'validator or a cloud peer is down, or its votes are '
+                         'being ignored' % (finalized, time.time() - last_progress))
             last_progress = time.time()
         if once:
             return tip
