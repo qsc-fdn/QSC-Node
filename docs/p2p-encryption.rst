@@ -8,7 +8,10 @@ the normal P2P port. The design uses:
 
 * **Falcon-1024** as the node's long-term identity signature.
 * **ML-KEM-1024** for an ephemeral key encapsulation per connection.
-* **HKDF-SHA256** to derive directional AES-256-GCM keys.
+* **HKDF-SHA256** to derive directional AES-256-GCM keys; the handshake
+transcript hash and the user-facing identity fingerprint use legacy Keccak-512
+(64 bytes, 128 hex characters). Existing 64-character SHA-256 fingerprints are
+still accepted in ``p2p_pq_trusted_identities``.
 
 Handshake
 ---------
@@ -63,7 +66,8 @@ the ephemeral peer key presented during that handshake.
 Trusted identities and registry claims
 --------------------------------------
 
-A node can keep a list of accepted Falcon identity fingerprints under
+A node can keep a list of accepted Falcon identity fingerprints (128 hex
+characters, or the legacy 64-character SHA-256 form) under
 ``p2p_pq_trusted_identities`` and drop every other peer with
 ``p2p_pq_require_trusted: true``. The fingerprint of a node is printed by
 ``qsc-run-node`` and logged at startup.

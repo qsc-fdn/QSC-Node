@@ -80,7 +80,7 @@ class TestFromGenesis(TestCase):
         pair = _pair('ml_dsa_44')
         for height in (0, 1, 3_600, 1_000_000):
             tx = _tx(pair)
-            tx.sign(pair)
+            tx.sign(pair, height=height)
             tx.signature_scheme = 0
             with self.assertRaises(ValueError) as caught:
                 tx.validate_or_raise(height=height)
@@ -155,7 +155,7 @@ class TestBelowTheGate(TestCase):
     def test_signing_names_no_scheme(self, _gate):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
-        tx.sign(pair)
+        tx.sign(pair, height=FUTURE_GATE - 1)
         self.assertEqual(0, tx.signature_scheme)
         self.assertTrue(tx.validate_or_raise(height=FUTURE_GATE - 1))
 
@@ -172,7 +172,7 @@ class TestBelowTheGate(TestCase):
     def test_a_tag_is_rejected_before_the_gate(self, _gate):
         pair = _pair('ml_dsa_44')
         tx = _tx(pair)
-        tx.sign(pair)
+        tx.sign(pair, height=FUTURE_GATE - 1)
         tx.signature_scheme = slhdsa.scheme_id('ml_dsa_44')
         tx.update_txhash()
         with self.assertRaises(ValueError) as caught:

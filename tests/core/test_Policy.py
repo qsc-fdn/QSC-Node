@@ -127,13 +127,14 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(policy.policy_from_value(b'').revision, 0)
 
     def test_digest_matches_the_shared_vector(self):
-        # tests/codec_vectors.json in QSC_governance pins this exact digest, so
-        # the tool and the node cannot drift apart on the approval framing.
+        # This effective height is after the Keccak-512 fork, so the shared
+        # vector uses the 64-byte digest and QSC_governance must use it too.
         digest = policy.approval_digest(
             b'chain-qsc-test', NS_SCHEMES, [('ml_dsa_44', b'disabled')], 1_010_000, 0)
         self.assertEqual(
             digest.hex(),
-            '68581cd762bbfaece577b6e0290e4ee67ee3a74e653050e7d377530eae40ce8d')
+            'c25e62f09e991a162d1635dea0375c14ece5565b7f5b50556fcd4c745f024e4670f216919342fe5b0dde4bd6cd2fe25f395dc311d19cfa321876851df62507cc')
+        self.assertEqual(64, len(digest))
 
     def test_digest_excludes_description_and_is_order_independent(self):
         first = policy.approval_digest(b'c', NS_SCHEMES,

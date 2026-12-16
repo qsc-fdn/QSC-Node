@@ -8,7 +8,7 @@ from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.validator_registry import is_slashed, mark_slashed
 from qsc.crypto import slhdsa
-from qsc.crypto.misc import address_from_pk, sha256
+from qsc.crypto.misc import address_from_pk
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 SLASH_DOMAIN = b'QSC-SLASH-V1'
@@ -84,7 +84,7 @@ class SlashTransaction(Transaction):
     def generate_txhash(self, chain_id=None):
         # Slash evidence is chain-independent: the votes it carries are bound to
         # the chain ID by verify_evidence().
-        return sha256(self.get_data_bytes())
+        return self._hash_for_version(self.get_data_bytes())
 
     @staticmethod
     def create(public_key, algorithm, height, hash_a, signature_a, hash_b, signature_b,
@@ -159,7 +159,8 @@ class SlashTransaction(Transaction):
             return False
         if self.master_addr and bytes(self.master_addr) != address_from_pk(bytes(slash.public_key)):
             return False
-        if len(slash.hash_a) != 32 or len(slash.hash_b) != 32:
+        hash_len = 64 if self.version >= 2 else 32
+        if len(slash.hash_a) != hash_len or len(slash.hash_b) != hash_len:
             return False
         if slash.hash_a == slash.hash_b:
             return False
@@ -176,7 +177,8 @@ class SlashTransaction(Transaction):
         if len(slash.header_a) > MAX_EVIDENCE_HEADER_BYTES or \
                 len(slash.header_b) > MAX_EVIDENCE_HEADER_BYTES:
             return False
-        if len(slash.hash_a) != 32 or len(slash.hash_b) != 32:
+        hash_len = 64 if self.version >= 2 else 32
+        if len(slash.hash_a) != hash_len or len(slash.hash_b) != hash_len:
             return False
         if slash.hash_a == slash.hash_b:
             return False
@@ -198,7 +200,8 @@ class SlashTransaction(Transaction):
             header = BlockHeader(qsc_pb2.BlockHeader.FromString(bytes(raw)))
         except Exception:
             return None
-        if len(bytes(header.headerhash)) != 32:
+        expected_header_len = 64 if int(header.block_number) >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+        if len(bytes(header.headerhash)) != expected_header_len:
             return None
         if int(header.block_number) != int(slash.height):
             return None
@@ -235,6 +238,13 @@ class SlashTransaction(Transaction):
                                       slash.height, slash.hash_b, slash.signature_b))
 
     def validate_or_raise(self, verify_signature=True, height=None):
+        from qsc.core.txs.Transaction import TX_VERSION, TX_VERSION_KECCAK512, tx_version_at
+        expected_version = (tx_version_at(height) if height is not None else None)
+        if expected_version is not None:
+            if self.version != expected_version:
+                raise ValueError('Unsupported transaction version: %d' % self.version)
+        elif self.version not in (TX_VERSION, TX_VERSION_KECCAK512):
+            raise ValueError('Unsupported transaction version: %d' % self.version)
         if not self._validate_custom():
             raise ValueError('Custom validation failed')
         if self.txhash != self.generate_txhash():

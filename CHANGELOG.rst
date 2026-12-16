@@ -8,6 +8,16 @@ Version 0.1.0
 Changed
 -------
 
+- Consensus hashes move from SHA-256 to legacy Keccak-512 (64-byte digests)
+  from block 3,100 (``pos.KECCAK512_ACTIVATION_HEIGHT``). Header and transaction
+  versions become 2 at the fork, with 64-byte transaction ids, Merkle roots,
+  state roots, state-tree keys and nodes, PoS draws, finality votes and
+  certificates, and moved reserved registry/policy/delegation addresses. Blocks
+  below 3,100 keep SHA-256 and old snapshots and proofs still load. Wallet
+  encryption writes version 3 (QSCW3, Keccak-512 derivation) and still reads
+  old payloads. P2P fingerprints are 128 hex characters, trusted-identity lists
+  accept both lengths, and the manifest/release verifier uses Keccak-512 while
+  accepting old SHA-256 metadata.
 - The version string is ``0.1.0`` in ``qsc.__version__``, the package metadata
   and the image. It was ``1.5.0``, which was a legacy number.
 - The second audit pass is fixed from block 1,460. Delegated stake counts once

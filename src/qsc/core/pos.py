@@ -7,11 +7,10 @@ Provides the deterministic validator-set, proposer-selection and signed-header
 layer used by block production (``Miner``) and block validation
 (``ChainManager._validate_pos_proposer``).
 """
-import hashlib
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-from qsc.crypto.misc import sha256
+from qsc.crypto.misc import sha256, hash_for_height
 from qsc.crypto import slhdsa
 from qsc.core.misc.helper import parse_qaddress
 
@@ -200,7 +199,7 @@ CERTIFICATE_COMMITTEE_THRESHOLD = 100
 CERTIFICATE_COMMITTEE_SIZE = 100
 
 # Certificate storage. The header hash commits the certificate by digest
-# (``sha256('QSC-POS-CERT-V1' + certificate)``), so the header carries that
+# (``H('QSC-POS-CERT-V1' + certificate)``), so the header carries that
 # digest and the certificate itself rides in the block body. Header hashes are
 # unchanged: a header holding the digest and a header holding the certificate
 # hash to the same value. The point is size and retention: a header is ~3.9 kB
@@ -422,6 +421,11 @@ ATTESTER_REWARD_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 # blocks already committed keep their validity.
 ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT = 2420
 
+# Consensus hash migration: at and after this height block headers,
+# transactions, Merkle/state trees, PoS draws and certificates use legacy
+# Keccak-512 (64-byte digests). Older blocks keep SHA-256.
+KECCAK512_ACTIVATION_HEIGHT = 3100
+
 
 def attester_stake_required(height: int) -> bool:
     """Whether a free attester must hold ``ATTESTER_MIN_STAKE`` at ``height``."""
@@ -527,8 +531,8 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
     totals = delegated_totals(book)
     outgoing = delegated_out_totals(book)
     delegated_lookup = totals.get
-    digest = hashlib.sha256(registry.SerializeToString(deterministic=True)).digest()
-    book_digest = hashlib.sha256(book.SerializeToString(deterministic=True)).digest()
+    digest = hash_for_height(registry.SerializeToString(deterministic=True), height)
+    book_digest = hash_for_height(book.SerializeToString(deterministic=True), height)
     cache = getattr(chain_manager, '_validator_cache', None)
     if not isinstance(cache, dict):
         cache = {}
@@ -817,8 +821,9 @@ def epoch_seed_for(chain_manager, height: int, parent_hash: bytes = b'') -> byte
     headerhash = bytes(block.headerhash)
     key = (anchor_height, headerhash)
     if key not in cache:
-        cache[key] = sha256(EPOCH_SEED_DOMAIN +
-                            anchor_height.to_bytes(8, 'big') + headerhash)
+        cache[key] = hash_for_height(
+            EPOCH_SEED_DOMAIN + anchor_height.to_bytes(8, 'big') + headerhash,
+            anchor_height)
         while len(cache) > 64:
             cache.pop(next(iter(cache)))
     return cache[key]
@@ -873,7 +878,7 @@ def select_proposer(validators: Iterable[Validator], height: int,
         seed += int(round_number).to_bytes(4, 'big')
     for validator in ordered:
         seed += validator.key_id.encode() + validator.stake.to_bytes(16, 'big')
-    draw = int.from_bytes(sha256(seed), 'big') % total
+    draw = int.from_bytes(hash_for_height(seed, height), 'big') % total
     cumulative = 0
     for validator in ordered:
         cumulative += validator.stake
@@ -1171,13 +1176,13 @@ def attester_is_evictable(signed: int, missed: int) -> bool:
 
 
 def attester_committee(key_ids: Iterable[str], seed: bytes,
-                       size: int = None) -> set:
+                       size: int = None, height=None) -> set:
     """The attesters drawn to sign and earn in one epoch.
 
     A pure function of the committed epoch seed and the active key ids, so
     every node draws the same keys from a tier that holds up to
     ``MAX_FREE_ATTESTERS``. Each key is ranked by
-    ``sha256(domain + seed + key_id)``, which the seed fixes an epoch ahead, and
+    ``H(domain + seed + key_id)``, which the seed fixes an epoch ahead, and
     every key has the same chance. A tier smaller than ``size`` gives every key
     a place.
     """
@@ -1191,7 +1196,7 @@ def attester_committee(key_ids: Iterable[str], seed: bytes,
         key_id = str(key_id or '')
         if not key_id:
             continue
-        ranked.append((sha256(ATTESTER_DRAW_DOMAIN + seed + key_id.encode()),
+        ranked.append((hash_for_height(ATTESTER_DRAW_DOMAIN + seed + key_id.encode(), height),
                        key_id))
     ranked.sort()
     return {key_id for _, key_id in ranked[:int(size)]}

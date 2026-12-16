@@ -19,7 +19,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.StateContainer import StateContainer
 from qsc.core.misc import logger
 from qsc.core.txs import build_tx as main_build_tx
-from qsc.crypto.misc import sha256
+from qsc.crypto.misc import sha256, hash_for_version
 from qsc.generated import qsc_pb2
 
 CODEMAP = {
@@ -63,6 +63,16 @@ LEGACY_PAYLOAD_FORK_HEIGHT = 1200
 # by the signature and the transaction hash, so a future envelope is a new
 # version number rather than another activation-height gate.
 TX_VERSION = 1
+# Keccak-512 (64-byte) envelope introduced at the hash migration fork.
+TX_VERSION_KECCAK512 = 2
+
+
+def tx_version_at(height) -> int:
+    """Transaction envelope version that applies at ``height``."""
+    from qsc.core import pos
+    if height is not None and int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
+        return TX_VERSION_KECCAK512
+    return TX_VERSION
 
 
 def scheme_tag_activation_height() -> int:
@@ -275,6 +285,9 @@ class Transaction(object, metaclass=ABCMeta):
     def update_txhash(self):
         self._data.transaction_hash = self.generate_txhash()
 
+    def _hash_for_version(self, data: bytes) -> bytes:
+        return hash_for_version(bytes(data), self.version, TX_VERSION_KECCAK512)
+
     def _payload_hash(self, chain_id=None) -> bytes:
         """Payload hash under a given signing chain ID.
 
@@ -292,15 +305,16 @@ class Transaction(object, metaclass=ABCMeta):
         key = (payload_hash, bytes(self.signature), bytes(self.PK),
                self.nonce.to_bytes(8, byteorder='big', signed=False),
                self._scheme_tag(), self._version_tag())
-        return sha256(b''.join(key))
+        return self._hash_for_version(b''.join(key))
 
     def _signable_hash_for_payload(self, payload_hash: bytes, chain_id) -> bytes:
         """Signature digest over one payload digest, current envelope form."""
         tx_type = CODEMAP.get(self.type or '', 0)
-        return sha256(TX_SIGNING_DOMAIN + bytes(chain_id) + bytes([tx_type]) +
-                      self._version_tag() +
-                      self.nonce.to_bytes(8, byteorder='big', signed=False) +
-                      payload_hash + self._scheme_tag())
+        return self._hash_for_version(
+            TX_SIGNING_DOMAIN + bytes(chain_id) + bytes([tx_type]) +
+            self._version_tag() +
+            self.nonce.to_bytes(8, byteorder='big', signed=False) +
+            payload_hash + self._scheme_tag())
 
     def _version_tag(self) -> bytes:
         """The envelope version as hashed bytes, or b'' for an unversioned one."""
@@ -321,12 +335,12 @@ class Transaction(object, metaclass=ABCMeta):
                    nonce, tag, version)
             if key != self._txhash_key:
                 self._txhash_key = key
-                self._txhash_value = sha256(b''.join(key))
+                self._txhash_value = self._hash_for_version(b''.join(key))
             return self._txhash_value
         key = (self._payload_hash(chain_id), bytes(self.signature), bytes(self.PK), tag)
         if key != self._txhash_key:
             self._txhash_key = key
-            self._txhash_value = sha256(b''.join(key))
+            self._txhash_value = self._hash_for_version(b''.join(key))
         return self._txhash_value
 
     def get_data_bytes(self) -> bytes:
@@ -342,9 +356,10 @@ class Transaction(object, metaclass=ABCMeta):
         :return:
         """
         data = self.get_data_bytes()
-        if data != self._data_hash_key:
-            self._data_hash_key = data
-            self._data_hash_value = sha256(data)
+        cache_key = (data, self.version)
+        if cache_key != self._data_hash_key:
+            self._data_hash_key = cache_key
+            self._data_hash_value = self._hash_for_version(data)
         return self._data_hash_value
 
     def _signing_chain_id(self, chain_id=None) -> bytes:
@@ -377,26 +392,33 @@ class Transaction(object, metaclass=ABCMeta):
                 not getattr(config.user, 'tx_signing_domain_enabled', True)):
             return self._payload_hash(chain_id)
         data = self.get_signable_bytes(chain_id)
-        if data != self._signable_key:
-            self._signable_key = data
-            self._signable_value = sha256(data)
+        cache_key = (data, self.version)
+        if cache_key != self._signable_key:
+            self._signable_key = cache_key
+            self._signable_value = self._hash_for_version(data)
         return self._signable_value
 
-    def sign(self, object_with_sign_method):
-        # Signing happens off-chain, so the tag is decided from the height the
-        # transaction is meant to land in -- the height its signing chain ID
-        # already uses. Below the gate the field stays 0 and the bytes are what
-        # they always were.
+    def sign(self, object_with_sign_method, height=None):
+        # Signing happens off-chain. Wallets pass the node's next block height so
+        # the envelope version, scheme tag and chain ID all match where the
+        # transaction will land. Without a height, use the local chain height.
+        signing_height = (int(height) if height is not None
+                          else chainid.next_block_height())
         scheme = getattr(object_with_sign_method, 'scheme', None)
         if scheme is None:
             scheme = scheme_from_public_key(self.PK)
         if scheme is None:
             raise ValueError("Unsupported public key for signing")
         self.signature_scheme = (scheme_id(scheme) if
-                                 chainid.next_block_height() >= scheme_tag_activation_height()
+                                 signing_height >= scheme_tag_activation_height()
                                  else 0)
-        self._data.version = TX_VERSION
-        self._data.signature = object_with_sign_method.sign(self.get_signable_hash())
+        self._data.version = tx_version_at(signing_height)
+        self._txhash_key = None
+        self._txhash_value = None
+        self._signable_key = None
+        self._signable_value = None
+        self._data.signature = object_with_sign_method.sign(
+            self.get_signable_hash(chainid.signing_chain_id(signing_height)))
         self.update_txhash()
 
     def set_affected_address(self, addresses_set: set):
@@ -619,7 +641,12 @@ class Transaction(object, metaclass=ABCMeta):
         :return: True if the exception is valid, exceptions otherwise
         :rtype: bool
         """
-        if self.version != TX_VERSION:
+        expected_version = (tx_version_at(height) if height is not None
+                            else None)
+        if expected_version is not None:
+            if self.version != expected_version:
+                raise ValueError("Unsupported transaction version: %d" % self.version)
+        elif self.version not in (TX_VERSION, TX_VERSION_KECCAK512):
             raise ValueError("Unsupported transaction version: %d" % self.version)
 
         if not self._validate_custom():

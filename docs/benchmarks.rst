@@ -92,9 +92,10 @@ Profiling a 200-transfer block (Apple silicon, ML-DSA-44, unique recipients):
 * LevelDB was configured with a 5 KB block cache. It is now configurable
   (``db_cache_size``, default 64 MiB) with a 32 MiB write buffer and a larger
   file limit, which matters for sync, state-root reads and API queries.
-* The SMT memoizes address keys and uses a direct SHA-256 fast path for node
-  hashes; the miner commits its prepared tree batch when its own block is
-  added, avoiding a redundant tree rebuild.
+* The SMT memoizes address keys and keeps a fast direct hash path for node
+  hashes (SHA-256 below block 3,100, legacy Keccak-512 at and above it); the
+  miner commits its prepared tree batch when its own block is added, avoiding a
+  redundant tree rebuild.
 * Auxiliary account-state prefix scans are intentionally still exhaustive:
   state roots must commit orphaned auxiliary entries for consensus
   compatibility, even when account counters are zero.

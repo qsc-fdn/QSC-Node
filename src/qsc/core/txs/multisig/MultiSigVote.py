@@ -4,7 +4,6 @@ from qsc.core.State import State
 from qsc.core.StateContainer import StateContainer
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.crypto.misc import sha256
 from qsc.generated import qsclegacy_pb2
 
 
@@ -43,7 +42,7 @@ class MultiSigVote(Transaction):
                        self.shared_key +
                        self.unvote.to_bytes(1, byteorder='big', signed=False))
 
-        return sha256(tmp_tx_hash)
+        return self._hash_for_version(tmp_tx_hash)
 
     @staticmethod
     def create(shared_key: bytes,

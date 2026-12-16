@@ -216,11 +216,13 @@ class WalletD:
     def get_pk_list_from_key_list(self, slave_key_list):
         return [key.pk for key in slave_key_list]
 
-    def add_new_address(self, height=0, hash_function='sha2_256') -> str:
+    def add_new_address(self, height=0, hash_function=None) -> str:
         self.authenticate()
 
-        if not hash_function:
+        if not hash_function or hash_function == 'daily':
             hash_function = config.user.daily_signature_scheme
+        elif hash_function == 'critical':
+            hash_function = config.user.critical_signature_scheme
 
         self._wallet.add_new_address(height, hash_function, True)
         self._encrypt_last_item()
@@ -232,7 +234,7 @@ class WalletD:
     def add_new_address_with_slaves(self,
                                     height=0,
                                     number_of_slaves=config.user.number_of_slaves,
-                                    hash_function='sha2_256') -> str:
+                                    hash_function=None) -> str:
         self.authenticate()
 
         if not hash_function or hash_function == 'daily':
@@ -330,6 +332,13 @@ class WalletD:
         if tx.fee < required:
             tx._data.fee = required
 
+    def _next_block_height(self) -> int:
+        try:
+            return int(self.get_height()) + 1
+        except Exception:
+            from qsc.core import chainid
+            return chainid.next_block_height()
+
     @ots_locked
     def sign_and_push_transaction(self,
                                   tx,
@@ -353,8 +362,9 @@ class WalletD:
                 self._wallet.set_slave_ots_index(index, group_index, slave_index, reserved_index)
 
         self.ensure_base_fee(tx)
-        tx.sign(key)
-        if not tx.validate(True):
+        signing_height = self._next_block_height()
+        tx.sign(key, height=signing_height)
+        if not tx.validate(True, height=signing_height):
             raise Exception("Invalid Transaction")
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)

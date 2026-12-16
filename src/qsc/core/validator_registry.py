@@ -19,12 +19,23 @@ historical state root.
 """
 import hashlib
 
-from qsc.crypto.misc import address_from_pk
+from qsc.crypto.misc import address_from_pk, keccak512
 from qsc.generated import qsc_pb2
 
 # A reserved 32-byte "address" whose state-tree leaf stores the registry. It is
 # not a spendable account; it is only a key under which the registry is committed.
-POS_REGISTRY_ADDRESS = hashlib.sha256(b'QSC-POS-VALIDATOR-REGISTRY').digest()
+POS_REGISTRY_DOMAIN = b'QSC-POS-VALIDATOR-REGISTRY'
+POS_REGISTRY_ADDRESS = hashlib.sha256(POS_REGISTRY_DOMAIN).digest()
+POS_REGISTRY_ADDRESS_KECCAK = keccak512(POS_REGISTRY_DOMAIN)
+
+
+def registry_address_at(height=None) -> bytes:
+    """Reserved registry leaf address for ``height``."""
+    if height is not None:
+        from qsc.core import pos
+        if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
+            return POS_REGISTRY_ADDRESS_KECCAK
+    return POS_REGISTRY_ADDRESS
 
 REGISTRY_VALUE_VERSION = b'QSC-VALIDATOR-REGISTRY-V1'
 
