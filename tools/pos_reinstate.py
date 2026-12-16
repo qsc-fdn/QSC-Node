@@ -45,6 +45,10 @@ def _height(stub):
     return int(resp.info.block_height)
 
 
+def _signing_height(stub):
+    return _height(stub) + 1
+
+
 def _push(stub, tx, label):
     resp = stub.PushTransaction(qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata),
                                 timeout=10)
@@ -85,7 +89,7 @@ def main():
     reinstate = ReinstateValidatorTransaction.create(
         key.pk, prior_slashed_height=args.prior_slashed_height, fee=0)
     reinstate._data.nonce = _nonce(stub, key) + 1
-    reinstate.sign(key)
+    reinstate.sign(key, height=_signing_height(stub))
     if not _push(stub, reinstate, 'reinstate'):
         raise SystemExit(1)
 
@@ -102,7 +106,7 @@ def main():
         raise SystemExit('reinstate transaction was not included in time')
     stake = StakeTransaction.create(key.pk, int(args.amount * SHOR), 0)
     stake._data.nonce = int(reinstate._data.nonce) + 1
-    stake.sign(key)
+    stake.sign(key, height=_signing_height(stub))
     if not _push(stub, stake, 'stake'):
         raise SystemExit(1)
 
