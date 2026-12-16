@@ -139,6 +139,12 @@ def escrow_address(timelock: bytes, height=None) -> bytes:
     """
     seed = (hash_for_height(ESCROW_DOMAIN + bytes(timelock), height) +
             hash_for_height(b'QSC-TIMELOCK-ESCROW-KEY' + bytes(timelock), height))
+    # Before the fork both hashes are 32 bytes, so the seed is 64 bytes and
+    # address_from_pk takes its stateless-key branch. At and after the fork
+    # both hashes are 64 bytes: fold the seed back to 64 bytes so the same
+    # branch is used and the escrow stays an ordinary account address.
+    if len(seed) != 64:
+        seed = hash_for_height(seed, height)
     return address_from_pk(seed)
 
 
