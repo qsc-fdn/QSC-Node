@@ -140,6 +140,14 @@ class Miner:
         overdue = ntp.getTime() - (parent_block.timestamp + interval)
         if overdue < 0:
             return 0
+        if pos.is_state_tree_upgrade_height(height):
+            # A new tree format can make the first block slower than usual.
+            # Keep the round-0 slot longer so one proposer makes the block
+            # instead of several rounds racing and splitting the votes.
+            grace = interval * max(1, int(getattr(pos, 'UPGRADE_HEIGHT_ROUND_GRACE_INTERVALS', 1)))
+            if overdue < grace:
+                return 0
+            overdue -= grace
         return min(pos.MAX_PROPOSAL_ROUND, int(overdue // interval) + 1)
 
     def _pos_mode(self, block_number=None):
