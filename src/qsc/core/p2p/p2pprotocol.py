@@ -350,12 +350,16 @@ class P2PProtocol(Protocol):
         finality = getattr(node, 'finality_manager', None)
         if finality is None:
             return
-        votes = finality.rebroadcastable_votes()
-        if not votes:
-            # Nothing signed yet (a node that has just started): vote for the
-            # tip we hold. vote_tip is a no-op once this height is voted on.
-            finality.vote_tip(self.factory.last_block)
+        try:
             votes = finality.rebroadcastable_votes()
+            if not votes:
+                # Nothing signed yet (a node that has just started): vote for the
+                # tip we hold. vote_tip is a no-op once this height is voted on.
+                finality.vote_tip(self.factory.last_block)
+                votes = finality.rebroadcastable_votes()
+            votes = list(votes)
+        except TypeError:
+            return
         for vote in votes:
             self.send(qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.FV,
                                                   fvData=vote))
