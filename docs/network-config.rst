@@ -75,7 +75,7 @@ plus the payload hash), so the payload cannot be swapped after signing.
           "update_channel": "https://updates.example/qsc"
         }
       },
-      "payload_hash": "<sha256 of canonical payload>",
+      "payload_hash": "<keccak512 of canonical payload>",
       "signatures": [
         {"key_id": "classical-1", "algorithm": "ed25519", "signature": "<hex>"},
         {"key_id": "pq-1", "algorithm": "ml_dsa_44", "signature": "<hex>"}
@@ -86,7 +86,8 @@ Verification performed by every node, on every fetch
 ----------------------------------------------------
 
 1. Structural checks and ``manifest_version``.
-2. ``payload_hash`` matches the canonical payload.
+2. ``payload_hash`` matches the canonical payload (Keccak-512; the old SHA-256
+   value is still accepted for existing signed manifests).
 3. At least ``threshold`` distinct, cryptographically valid signatures from
    keys in the compiled keyring (fail-closed on any invalid signature).
 4. The manifest is fresh (``issued_at``/``expires_at`` with a small clock-skew
@@ -256,7 +257,8 @@ Software updates
 Binaries are delivered separately. ``tools/qsc_release.py`` verifies TUF-style
 release metadata: threshold signatures over a domain-separated canonical
 document, an expiry window, a monotonic sequence, and per-artifact size and
-SHA-256. The config server never serves binaries or trust roots, and release
+Keccak-512 digest (``keccak512``; old ``sha256`` metadata is still accepted).
+The config server never serves binaries or trust roots, and release
 keys are a separate offline keyring from the manifest keys.
 
 .. code-block:: console

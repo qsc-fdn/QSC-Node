@@ -16,7 +16,7 @@ from qsc.core.misc import logger, ntp
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pObservable import P2PObservable
 from qsc.core.p2p.pq_handshake import (PQChannel, PQHandshake, PQHandshakeError,
-                                       identity_fingerprint)
+                                       identity_fingerprint, identity_fingerprint_legacy)
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 OUT_FACTOR = 0.9
@@ -285,7 +285,9 @@ class P2PProtocol(Protocol):
                 trusted = set()
             else:
                 trusted = {str(entry).lower() for entry in trusted}
-            if trusted and fingerprint not in trusted:
+            legacy_fingerprint = identity_fingerprint_legacy(
+                bytes(self._pq_handshake._peer_hello.falcon_pk)).lower()
+            if trusted and fingerprint not in trusted and legacy_fingerprint not in trusted:
                 require = getattr(self.factory, 'pq_require_trusted', False)
                 # A cloud node registers the address it serves on, so a peer
                 # that connects from a claimed address is a node the chain

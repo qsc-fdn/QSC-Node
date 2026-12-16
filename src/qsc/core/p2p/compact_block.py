@@ -8,11 +8,9 @@ transaction ids for the rest of the block. A receiver rebuilds the block from
 its mempool; if any transaction is missing or ambiguous it falls back to the
 existing full-block request path.
 """
-from hashlib import sha256
-
 from qsc.core.Block import Block
 from qsc.core.BlockHeader import BlockHeader
-from qsc.crypto.misc import merkle_tx_hash
+from qsc.crypto.misc import merkle_tx_hash, hash_for_height
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 SHORT_TXID_LEN = 6
@@ -24,14 +22,18 @@ class CompactBlockIncomplete(Exception):
     pass
 
 
-def compact_msg_hash(headerhash: bytes) -> bytes:
-    return sha256(COMPACT_HASH_TAG + bytes(headerhash)).digest()
+def compact_msg_hash(headerhash: bytes, height=None) -> bytes:
+    if height is None and len(bytes(headerhash)) == 64:
+        from qsc.core import pos
+        height = pos.KECCAK512_ACTIVATION_HEIGHT
+    return hash_for_height(COMPACT_HASH_TAG + bytes(headerhash), height)
 
 
 def build_compact(block: Block) -> qsclegacy_pb2.CBData:
     if not block.transactions:
         raise ValueError('block has no transactions')
-    compact = qsclegacy_pb2.CBData(hash=compact_msg_hash(block.headerhash))
+    compact = qsclegacy_pb2.CBData(hash=compact_msg_hash(block.headerhash,
+                                                         height=block.block_number))
     compact.header.CopyFrom(block.blockheader.pbdata)
     compact.coinbase.CopyFrom(block.transactions[0])
     for transaction in block.transactions[1:]:
@@ -66,6 +68,6 @@ def reconstruct_compact(compact: qsclegacy_pb2.CBData, tx_pool) -> Block:
     block_pbdata.transactions.extend(transactions)
     block = Block(block_pbdata)
     hashed_transactions = [transaction.transaction_hash for transaction in block.transactions]
-    if merkle_tx_hash(hashed_transactions) != block.blockheader.tx_merkle_root:
+    if merkle_tx_hash(hashed_transactions, height=block.block_number) != block.blockheader.tx_merkle_root:
         raise CompactBlockIncomplete('merkle root mismatch')
     return block

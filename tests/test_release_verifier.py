@@ -44,9 +44,9 @@ class TestReleaseVerifier(TestCase):
         result = rv.verify_release(metadata, keyring, 2, now=NOW)
         self.assertEqual({'key-0', 'key-1'}, result['signers'])
         self.assertIn('qsc-node.tar.gz', result['artifacts'])
-        self.assertEqual(len(result['release_hash']), 64)
+        self.assertEqual(len(result['release_hash']), 128)
         self.assertEqual(rv.verify_artifact(self.artifact_path, result['artifacts']['qsc-node.tar.gz']),
-                         result['artifacts']['qsc-node.tar.gz']['sha256'])
+                         result['artifacts']['qsc-node.tar.gz']['keccak512'])
 
     def test_insufficient_signatures(self):
         metadata, keyring = self._signed(algorithms=('ed25519',))
@@ -67,7 +67,7 @@ class TestReleaseVerifier(TestCase):
     def test_tampered_artifacts_rejected(self):
         metadata, keyring = self._signed()
         tampered = copy.deepcopy(metadata)
-        tampered['artifacts'][0]['sha256'] = '00' * 32
+        tampered['artifacts'][0]['keccak512'] = '00' * 64
         with self.assertRaises(rv.ReleaseError):
             rv.verify_release(tampered, keyring, 2, now=NOW)
 

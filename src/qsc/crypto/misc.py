@@ -7,6 +7,7 @@ from functools import lru_cache
 
 from qsc.crypto.qrllib_compat import sha2_256, hstr2bin, sha2_256_n
 from qsc.crypto.address import address_from_pk as _slhdsa_address_from_pk
+from qsc.crypto.address import keccak_512
 
 ADDRESS_DESCRIPTOR_SIZE = 3
 ADDRESS_HASH_SIZE = 32
@@ -22,7 +23,38 @@ ADDRESS_SIZE_SHA512 = ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512 + ADDRE
 CERTIFICATE_DIGEST_DOMAIN = b'QSC-POS-CERT-V1'
 
 
-def certificate_digest(certificate: bytes) -> bytes:
+# Legacy Keccak-512 hash used for consensus data at and after the migration
+# fork. Pre-fork data keeps SHA-256 through the height helpers below.
+def keccak512(message: bytes) -> bytes:
+    """Legacy Keccak-512 (64-byte) digest of ``message``."""
+    return keccak_512(bytes(message))
+
+
+def hash_for_height(data: bytes, height) -> bytes:
+    """Hash consensus data with the rule active at ``height``.
+
+    ``None`` means pre-fork (SHA-256), so historical calls keep their old
+    values unless they pass a height at or above the fork.
+    """
+    if height is not None:
+        from qsc.core import pos
+        if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
+            return keccak512(data)
+    return sha256(data)
+
+
+def hash_at(data: bytes, height) -> bytes:
+    """Alias for :func:`hash_for_height`."""
+    return hash_for_height(data, height)
+
+
+def hash_for_version(data: bytes, version: int, new_version: int) -> bytes:
+    if int(version) >= int(new_version):
+        return keccak512(data)
+    return sha256(data)
+
+
+def certificate_digest(certificate: bytes, height=None) -> bytes:
     """The 32 bytes a block header commits for a finality certificate.
 
     A header hashes these bytes whether it carries the certificate itself or
@@ -30,7 +62,7 @@ def certificate_digest(certificate: bytes) -> bytes:
     produce the same header hash. That is what lets a node drop old certificate
     bytes without invalidating a header hash a peer already has.
     """
-    return sha256(CERTIFICATE_DIGEST_DOMAIN + bytes(certificate))
+    return hash_for_height(CERTIFICATE_DIGEST_DOMAIN + bytes(certificate), height)
 
 
 @lru_cache(maxsize=8192)
@@ -89,10 +121,14 @@ def address_is_well_formed(address: bytes) -> bool:
     address = bytes(address)
     if len(address) == 64:
         return True
-    if (len(address) == ADDRESS_SIZE
-            and address[:ADDRESS_DESCRIPTOR_SIZE] == MULTISIG_ADDRESS_DESCRIPTOR):
+    if address[:ADDRESS_DESCRIPTOR_SIZE] != MULTISIG_ADDRESS_DESCRIPTOR:
+        return False
+    if len(address) == ADDRESS_SIZE:
         payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE]
         return hashlib.sha256(payload).digest()[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
+    if len(address) == ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512 + ADDRESS_CHECKSUM_SIZE:
+        payload = address[:ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512]
+        return keccak512(payload)[-ADDRESS_CHECKSUM_SIZE:] == address[-ADDRESS_CHECKSUM_SIZE:]
     return False
 
 
@@ -137,7 +173,7 @@ TX_NODE_DOMAIN = b'QSC-TX-NODE'
 TX_ROOT_DOMAIN = b'QSC-TX-ROOT'
 
 
-def merkle_tx_hash(hashes):
+def merkle_tx_hash(hashes, height=None):
     """Root of a block's transaction tree.
 
     Every leaf is ``H(QSC-TX-LEAF || txhash)``, every internal node
@@ -159,16 +195,19 @@ def merkle_tx_hash(hashes):
         # A single hash in hex rather than a list of hashes.
         return hstr2bin(hashes)
 
-    leaves = [sha256(TX_LEAF_DOMAIN + bytes(txhash)) for txhash in hashes]
+    def _h(data):
+        return hash_for_height(data, height)
+
+    leaves = [_h(TX_LEAF_DOMAIN + bytes(txhash)) for txhash in hashes]
     count = len(leaves)
     if count == 0:
-        return sha256(TX_ROOT_DOMAIN + (0).to_bytes(4, 'big'))
+        return _h(TX_ROOT_DOMAIN + (0).to_bytes(4, 'big'))
 
     level = leaves
     while len(level) > 1:
         if len(level) % 2:
             level = level + [level[-1]]
-        level = [sha256(TX_NODE_DOMAIN + level[i] + level[i + 1])
+        level = [_h(TX_NODE_DOMAIN + level[i] + level[i + 1])
                  for i in range(0, len(level), 2)]
 
-    return sha256(TX_ROOT_DOMAIN + count.to_bytes(4, 'big') + level[0])
+    return _h(TX_ROOT_DOMAIN + count.to_bytes(4, 'big') + level[0])

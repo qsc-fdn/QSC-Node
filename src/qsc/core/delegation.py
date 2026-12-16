@@ -29,7 +29,19 @@ from qsc.generated import qsc_pb2
 
 # Reserved 32-byte "address" whose state-tree leaf stores the delegation book.
 # Not a spendable account: only a key under which the book is committed.
-DELEGATION_BOOK_ADDRESS = hashlib.sha256(b'QSC-POS-DELEGATION-BOOK').digest()
+from qsc.crypto.misc import keccak512
+
+DELEGATION_BOOK_DOMAIN = b'QSC-POS-DELEGATION-BOOK'
+DELEGATION_BOOK_ADDRESS = hashlib.sha256(DELEGATION_BOOK_DOMAIN).digest()
+DELEGATION_BOOK_ADDRESS_KECCAK = keccak512(DELEGATION_BOOK_DOMAIN)
+
+
+def delegation_book_address_at(height=None) -> bytes:
+    if height is not None:
+        from qsc.core import pos
+        if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
+            return DELEGATION_BOOK_ADDRESS_KECCAK
+    return DELEGATION_BOOK_ADDRESS
 
 BOOK_VALUE_VERSION = b'QSC-DELEGATION-BOOK-V1'
 

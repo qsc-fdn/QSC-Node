@@ -155,7 +155,7 @@ class Block(object):
             hashedtransactions.append(tx.txhash)
             Block._copy_tx_pbdata_into_block(block, tx)  # copy memory rather than sym link
 
-        txs_hash = merkle_tx_hash(hashedtransactions)  # FIXME: Find a better name, type changes
+        txs_hash = merkle_tx_hash(hashedtransactions, height=block_number)  # FIXME: Find a better name, type changes
 
         tmp_blockheader = BlockHeader.create(dev_config=dev_config,
                                              blocknumber=block_number,
@@ -200,7 +200,7 @@ class Block(object):
         for tx in self.transactions:
             hashedtransactions.append(tx.transaction_hash)
 
-        self.blockheader.update_merkle_root(dev_config, merkle_tx_hash(hashedtransactions))
+        self.blockheader.update_merkle_root(dev_config, merkle_tx_hash(hashedtransactions, height=self.block_number))
 
         self._data.header.MergeFrom(self.blockheader.pbdata)
 
@@ -234,7 +234,7 @@ class Block(object):
                 return b'', ('Block #%s carries a finality certificate before activation'
                              % self.block_number)
             return b'', None
-        if body_certificate and certificate_digest(body_certificate) != digest:
+        if body_certificate and certificate_digest(body_certificate, height=self.block_number) != digest:
             return b'', ('Block #%s certificate does not match its committed digest'
                          % self.block_number)
         return body_certificate, None
@@ -433,7 +433,7 @@ class Block(object):
         genesis_timestamp = genesis_block.timestamp if genesis_block is not None else None
         if not self.blockheader.validate(fee_reward,
                                          coinbase_amount,
-                                         merkle_tx_hash(hashedtransactions),
+                                         merkle_tx_hash(hashedtransactions, height=self.block_number),
                                          dev_config,
                                          chain_manager.total_coin_supply,
                                          genesis_timestamp):
@@ -496,7 +496,7 @@ class Block(object):
         genesis_timestamp = genesis_block.timestamp if genesis_block is not None else None
         return self.blockheader.validate(fee_reward,
                                          coinbase_amount,
-                                         merkle_tx_hash(hashedtransactions),
+                                         merkle_tx_hash(hashedtransactions, height=self.block_number),
                                          dev_config,
                                          parent_supply,
                                          genesis_timestamp)

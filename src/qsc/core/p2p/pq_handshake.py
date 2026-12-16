@@ -22,11 +22,12 @@ try:
 except ImportError:  # pragma: no cover - depends on the pqcrypto release
     falcon_1024 = None
     FALCON_AVAILABLE = False
+from qsc.crypto.address import keccak_512
 from qsc.generated import qsclegacy_pb2
 
 HELLO_DOMAIN = b'QSC-P2P-PQ-HELLO-V1'
 ACK_DOMAIN = b'QSC-P2P-PQ-ACK-V1'
-TRANSCRIPT_DOMAIN = b'QSC-P2P-PQ-TRANSCRIPT-V1'
+TRANSCRIPT_DOMAIN = b'QSC-P2P-PQ-TRANSCRIPT-V2'
 KEY_INFO = b'QSC-P2P-PQ-KEYS-V1'
 IDENTITY_ALGORITHM = 'falcon_1024'
 # Must cover the largest block (16 MiB) plus framing/signature overhead, and
@@ -41,6 +42,12 @@ class PQHandshakeError(Exception):
 
 
 def identity_fingerprint(public_key: bytes) -> str:
+    """128-character Keccak-512 fingerprint of a peer identity key."""
+    return keccak_512(bytes(public_key)).hex()
+
+
+def identity_fingerprint_legacy(public_key: bytes) -> str:
+    """Old 64-character SHA-256 fingerprint, accepted for existing pins."""
     return hashlib.sha256(bytes(public_key)).hexdigest()
 
 
@@ -172,9 +179,9 @@ class PQHandshake(object):
 
     def connection_key(self) -> bytes:
         client_hello, server_hello = self._canonical_hellos()
-        return hashlib.sha256(TRANSCRIPT_DOMAIN +
-                              len(client_hello).to_bytes(4, 'big') + client_hello +
-                              len(server_hello).to_bytes(4, 'big') + server_hello).digest()
+        return keccak_512(TRANSCRIPT_DOMAIN +
+                          len(client_hello).to_bytes(4, 'big') + client_hello +
+                          len(server_hello).to_bytes(4, 'big') + server_hello)
 
     def _transcript(self, ciphertext: bytes) -> bytes:
         client_hello, server_hello = self._canonical_hellos()
@@ -184,7 +191,7 @@ class PQHandshake(object):
                 len(ciphertext).to_bytes(4, 'big') + bytes(ciphertext))
 
     def _derive_keys(self, shared_secret: bytes, ciphertext: bytes):
-        transcript_hash = hashlib.sha256(self._transcript(ciphertext)).digest()
+        transcript_hash = keccak_512(self._transcript(ciphertext))
         key_material = HKDF(algorithm=hashes.SHA256(),
                             length=64,
                             salt=transcript_hash,
@@ -215,7 +222,7 @@ class PQHandshake(object):
             raise PQHandshakeError('unexpected handshake ack')
         if len(ack.ciphertext) != ml_kem_1024.CIPHERTEXT_SIZE:
             raise PQHandshakeError('invalid ML-KEM ciphertext')
-        transcript_hash = hashlib.sha256(self._transcript(ack.ciphertext)).digest()
+        transcript_hash = keccak_512(self._transcript(ack.ciphertext))
         if bytes(ack.transcript_hash) != transcript_hash:
             raise PQHandshakeError('transcript mismatch')
         if not falcon_1024.verify(bytes(self._peer_hello.falcon_pk),

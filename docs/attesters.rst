@@ -730,7 +730,8 @@ Open findings:
    stake, and no rule prevents that. Publish the height early, and publish the
    independent-operator count that operators should reach before it.
 6. **The certificate digest tag is fixed.** A header commits
-   ``sha256('QSC-POS-CERT-V1' + certificate)``. Certificates at version 2 and 3
+   ``H('QSC-POS-CERT-V1' + certificate)``, with ``H`` switching from SHA-256 to
+   legacy Keccak-512 at block 3,100. Certificates at version 2 and 3
    would still be committed under a tag that says V1. Bump or rename the tag
    with the certificate version.
 7. **Liveness.** 67 of 100 drawn slots must sign, so a third of the drawn

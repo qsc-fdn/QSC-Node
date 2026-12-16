@@ -140,7 +140,9 @@ Where the certificate is stored
 A certificate is one signature per signer, so it grows with the signer count:
 about 10 kB at a six-validator keyring and about 160 kB at a full 100-signer
 committee. A header commits the certificate for its parent by hashing
-``sha256('QSC-POS-CERT-V1' || certificate)`` into the header hash; carrying the
+``H('QSC-POS-CERT-V1' || certificate)`` into the header hash, where ``H`` is
+SHA-256 before block 3,100 and legacy Keccak-512 (64 bytes) from block 3,100;
+carrying the
 bytes themselves would mean 160 kB of signatures in every header a node stores
 forever, which is why the header has no field for them.
 

@@ -18,11 +18,14 @@ from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core import delegation, timelock
-from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value, book_value
+from qsc.core.delegation import (DELEGATION_BOOK_ADDRESS, DELEGATION_BOOK_ADDRESS_KECCAK,
+                                 book_from_value, book_value, delegation_book_address_at)
 from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree, address_key
-from qsc.core.policy import (POLICY_ADDRESS, policy_from_value, policy_value)
-from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
-                                         registry_value)
+from qsc.core.policy import (POLICY_ADDRESS, POLICY_ADDRESS_KECCAK, policy_address_at,
+                             policy_from_value, policy_value)
+from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS,
+                                         POS_REGISTRY_ADDRESS_KECCAK, registry_address_at,
+                                         registry_from_value, registry_value)
 from qsc.generated import qsc_pb2
 
 ZERO_ADDRESS = b'\x00' * 32
@@ -241,21 +244,23 @@ def account_value_overlay(db, address: bytes, address_state, state_container,
     return _serialize_entries(_committed_entries(address, entries))
 
 
-def state_root(address_states: dict) -> bytes:
+def state_root(address_states: dict, height=None) -> bytes:
     """Compute the root for ``{address: account_state}`` (no auxiliary DB state)."""
-    tree = SparseMerkleTree()
+    tree = SparseMerkleTree(height=height)
     for address, address_state in address_states.items():
         if is_committed_address(address):
-            tree.update(address_key(address), account_value(address_state))
+            tree.update(address_key(address, height=height), account_value(address_state))
     return tree.root
 
 
 def account_proof(tree: SparseMerkleTree, address: bytes) -> dict:
-    return tree.prove(address_key(address))
+    return tree.prove(address_key(address, keccak=tree.keccak))
 
 
 def verify_account_proof(address: bytes, value: bytes, siblings: list, root: bytes) -> bool:
-    return SparseMerkleTree.verify_proof(address_key(address), value, siblings, root)
+    keccak = len(bytes(root)) == 64 or bool(siblings and len(bytes(siblings[0])) == 64)
+    return SparseMerkleTree.verify_proof(address_key(address, keccak=keccak), value,
+                                         siblings, root)
 
 
 def is_committed_address(address: bytes) -> bool:
@@ -263,8 +268,9 @@ def is_committed_address(address: bytes) -> bool:
     if not isinstance(address, (bytes, bytearray)):
         return False
     return (bytes(address) == ZERO_ADDRESS
-            or bytes(address) == POS_REGISTRY_ADDRESS
-            or bytes(address) == POLICY_ADDRESS
+            or bytes(address) in (POS_REGISTRY_ADDRESS, POS_REGISTRY_ADDRESS_KECCAK,
+                                  POLICY_ADDRESS, POLICY_ADDRESS_KECCAK,
+                                  DELEGATION_BOOK_ADDRESS, DELEGATION_BOOK_ADDRESS_KECCAK)
             or AddressState.address_is_valid(address)
             or MultiSigAddressState.address_is_valid(address))
 
@@ -295,90 +301,146 @@ def _policy_leaf_value(db):
     return policy_value(record)
 
 
-def state_root_from_state(state) -> bytes:
+_RESERVED_DB_KEYS = (POS_REGISTRY_ADDRESS, POLICY_ADDRESS, DELEGATION_BOOK_ADDRESS,
+                     POS_REGISTRY_ADDRESS_KECCAK, POLICY_ADDRESS_KECCAK,
+                     DELEGATION_BOOK_ADDRESS_KECCAK)
+
+
+def state_root_from_state(state, height=None) -> bytes:
     """Compute the root over all committed accounts (including auxiliary state)."""
-    tree = SparseMerkleTree()
+    tree = SparseMerkleTree(height=height)
     for key, _ in list(state._db.db):
-        if bytes(key) in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS, DELEGATION_BOOK_ADDRESS):
+        if bytes(key) in _RESERVED_DB_KEYS:
             continue
         if not is_committed_address(key):
             continue
         account = _load_account(state._db, key)
-        tree.update(address_key(key), account_value_db(state._db, key, account))
+        tree.update(address_key(key, height=height), account_value_db(state._db, key, account))
     registry_leaf = _registry_leaf_value(state._db)
     if registry_leaf is not None:
-        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_leaf)
+        tree.update(address_key(registry_address_at(height), height=height), registry_leaf)
     policy_leaf = _policy_leaf_value(state._db)
     if policy_leaf is not None:
-        tree.update(address_key(POLICY_ADDRESS), policy_leaf)
-    _update_timelock_leaves_from_db(tree, state._db)
-    _update_delegation_leaf(tree, state._db)
+        tree.update(address_key(policy_address_at(height), height=height), policy_leaf)
+    _update_timelock_leaves_from_db(tree, state._db, height)
+    _update_delegation_leaf(tree, state._db, height)
     return tree.root
 
 
-def build_persistent_tree(state, db, batch=None) -> ContentAddressedStateTree:
-    tree = ContentAddressedStateTree(db, batch=batch)
+def build_persistent_tree(state, db, batch=None, height=None) -> ContentAddressedStateTree:
+    tree = ContentAddressedStateTree(db, batch=batch, height=height)
     for key, _ in list(state._db.db):
-        if bytes(key) in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS, DELEGATION_BOOK_ADDRESS):
+        if bytes(key) in _RESERVED_DB_KEYS:
             continue
         if not is_committed_address(key):
             continue
         account = _load_account(db, key)
-        tree.update(address_key(key), account_value_db(db, key, account))
+        tree.update(address_key(key, height=height), account_value_db(db, key, account))
     registry_leaf = _registry_leaf_value(db)
     if registry_leaf is not None:
-        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_leaf)
+        tree.update(address_key(registry_address_at(height), height=height), registry_leaf)
     policy_leaf = _policy_leaf_value(db)
     if policy_leaf is not None:
-        tree.update(address_key(POLICY_ADDRESS), policy_leaf)
-    _update_timelock_leaves_from_db(tree, db)
-    _update_delegation_leaf(tree, db)
+        tree.update(address_key(policy_address_at(height), height=height), policy_leaf)
+    _update_timelock_leaves_from_db(tree, db, height)
+    _update_delegation_leaf(tree, db, height)
     return tree
 
 
-def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None) -> ContentAddressedStateTree:
-    tree = ContentAddressedStateTree(db, batch=batch)
+def build_persistent_tree_from_accounts(state, accounts: dict, db, batch=None,
+                                        height=None) -> ContentAddressedStateTree:
+    tree = ContentAddressedStateTree(db, batch=batch, height=height)
     for address, account in accounts.items():
         if is_committed_address(address):
-            tree.update(address_key(address), account_value(account))
+            tree.update(address_key(address, height=height), account_value(account))
     return tree
 
 
-def root_for_container(db, state_container) -> bytes:
-    tree = SparseMerkleTree()
+def root_for_container(db, state_container, height=None) -> bytes:
+    if height is None:
+        height = getattr(state_container, 'block_number', None)
+    tree = SparseMerkleTree(height=height)
     overlay_index = build_overlay_index(state_container) if state_container.addresses_state else None
     for address, account in state_container.addresses_state.items():
         if is_committed_address(address):
-            tree.update(address_key(address),
+            tree.update(address_key(address, height=height),
                         account_value_overlay(db, address, account, state_container,
                                               overlay_index=overlay_index))
     reg = getattr(state_container, 'validator_registry', None)
     if reg is not None and len(reg.entries):
-        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
-    _update_policy_leaf(tree, state_container)
-    _update_timelock_leaves_overlay(tree, state_container)
-    _update_delegation_leaf_overlay(tree, state_container)
+        tree.update(address_key(registry_address_at(height), height=height),
+                    registry_value(reg))
+    _update_policy_leaf(tree, state_container, height)
+    _update_timelock_leaves_overlay(tree, state_container, height)
+    _update_delegation_leaf_overlay(tree, state_container, height)
     return tree.root
 
 
-def build_persistent_tree_from_container(state, state_container, db, batch=None) -> ContentAddressedStateTree:
-    tree = ContentAddressedStateTree(db, batch=batch)
+def build_persistent_tree_from_container(state, state_container, db, batch=None,
+                                         height=None) -> ContentAddressedStateTree:
+    if height is None:
+        height = getattr(state_container, 'block_number', None)
+    tree = ContentAddressedStateTree(db, batch=batch, height=height)
     overlay_index = build_overlay_index(state_container) if state_container.addresses_state else None
     for address, account in state_container.addresses_state.items():
         if is_committed_address(address):
-            tree.update(address_key(address),
+            tree.update(address_key(address, height=height),
                         account_value_overlay(db, address, account, state_container,
                                               overlay_index=overlay_index))
     reg = getattr(state_container, 'validator_registry', None)
     if reg is not None and len(reg.entries):
-        tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
-    _update_policy_leaf(tree, state_container)
-    _update_timelock_leaves_overlay(tree, state_container)
-    _update_delegation_leaf_overlay(tree, state_container)
+        tree.update(address_key(registry_address_at(height), height=height),
+                    registry_value(reg))
+    _update_policy_leaf(tree, state_container, height)
+    _update_timelock_leaves_overlay(tree, state_container, height)
+    _update_delegation_leaf_overlay(tree, state_container, height)
     return tree
 
 
-def _update_delegation_leaf(tree, db) -> None:
+def build_persistent_tree_with_overlay(state, state_container, db, batch=None,
+                                       height=None) -> ContentAddressedStateTree:
+    """Rebuild a full content-addressed tree from DB state plus a block overlay.
+
+    Used at the hash migration fork, where every leaf key and node hash changes
+    and the incremental tree from the parent cannot be reused. Accounts already
+    in the DB are read there and overlaid with this block's changes; new accounts
+    in the container are added too. Registry, policy, timelock and delegation
+    leaves come from the container.
+    """
+    if height is None:
+        height = getattr(state_container, 'block_number', None)
+    tree = ContentAddressedStateTree(db, batch=batch, height=height)
+    overlay_index = (build_overlay_index(state_container)
+                     if state_container.addresses_state else None)
+    seen = set()
+    for raw_key, _ in list(state._db.db):
+        key = bytes(raw_key)
+        if key in _RESERVED_DB_KEYS or not is_committed_address(key):
+            continue
+        account = state_container.addresses_state.get(key)
+        if account is None:
+            account = _load_account(db, key)
+        tree.update(address_key(key, height=height),
+                    account_value_overlay(db, key, account, state_container,
+                                          overlay_index=overlay_index))
+        seen.add(key)
+    for address, account in state_container.addresses_state.items():
+        if bytes(address) in seen or not is_committed_address(address):
+            continue
+        tree.update(address_key(address, height=height),
+                    account_value_overlay(db, address, account, state_container,
+                                          overlay_index=overlay_index))
+    reg = getattr(state_container, 'validator_registry', None)
+    if reg is not None and len(reg.entries):
+        tree.update(address_key(registry_address_at(height), height=height),
+                    registry_value(reg))
+    _update_policy_leaf(tree, state_container, height)
+    _update_timelock_leaves_overlay(tree, state_container, height)
+    _update_delegation_leaf_overlay(tree, state_container, height)
+    return tree
+
+
+def _update_delegation_leaf(tree, db, height=None) -> None:
     """Commit the delegation book, or clear the leaf when nobody delegates."""
     try:
         raw = bytes(db.get_raw(DELEGATION_BOOK_ADDRESS))
@@ -386,16 +448,18 @@ def _update_delegation_leaf(tree, db) -> None:
         return
     book = book_from_value(raw)
     if len(book.entries):
-        tree.update(address_key(DELEGATION_BOOK_ADDRESS), book_value(book))
+        tree.update(address_key(delegation_book_address_at(height), height=height),
+                    book_value(book))
 
 
-def _update_delegation_leaf_overlay(tree, state_container) -> None:
+def _update_delegation_leaf_overlay(tree, state_container, height=None) -> None:
     book = getattr(state_container, 'delegation_book', None)
     if book is not None and len(book.entries):
-        tree.update(address_key(DELEGATION_BOOK_ADDRESS), book_value(book))
+        tree.update(address_key(delegation_book_address_at(height), height=height),
+                    book_value(book))
 
 
-def _update_timelock_leaves(tree, records) -> None:
+def _update_timelock_leaves(tree, records, height=None) -> None:
     """One committed leaf per outstanding lock.
 
     The set is a working form, not a committed encoding: a block that creates or
@@ -403,10 +467,10 @@ def _update_timelock_leaves(tree, records) -> None:
     for all of them on every block.
     """
     for record in (records or ()):
-        tree.update(timelock.entry_key(record.timelock), timelock.entry_value(record))
+        tree.update(timelock.entry_key(record.timelock, height=height), timelock.entry_value(record))
 
 
-def _update_timelock_leaves_from_db(tree, db) -> None:
+def _update_timelock_leaves_from_db(tree, db, height=None) -> None:
     try:
         rows = list(db.db.iterator(prefix=timelock.DB_PREFIX))
     except Exception:
@@ -416,18 +480,19 @@ def _update_timelock_leaves_from_db(tree, db) -> None:
         if record is None:
             continue
         lock_id = bytes(key)[len(timelock.DB_PREFIX):]
-        tree.update(timelock.entry_key(lock_id), timelock.entry_value(record))
+        tree.update(timelock.entry_key(lock_id, height=height), timelock.entry_value(record))
 
 
-def _update_timelock_leaves_overlay(tree, state_container) -> None:
+def _update_timelock_leaves_overlay(tree, state_container, height=None) -> None:
     locks = getattr(state_container, 'timelock_set', None)
-    _update_timelock_leaves(tree, locks.records if locks is not None else ())
+    _update_timelock_leaves(tree, locks.records if locks is not None else (), height)
 
 
-def _update_policy_leaf(tree, state_container) -> None:
+def _update_policy_leaf(tree, state_container, height=None) -> None:
     """Commit the container's record, or clear the leaf when there is none."""
     record = getattr(state_container, 'policy_record', None)
+    key = address_key(policy_address_at(height), height=height)
     if record is not None and (record.revision or record.active or record.scheduled):
-        tree.update(address_key(POLICY_ADDRESS), policy_value(record))
+        tree.update(key, policy_value(record))
     else:
-        tree.update(address_key(POLICY_ADDRESS), None)
+        tree.update(key, None)

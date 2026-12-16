@@ -45,8 +45,7 @@ class ClaimTimelockTransaction(Transaction):
                 self.fee.to_bytes(8, 'big'))
 
     def _payload_hash(self, chain_id=None):
-        from qsc.crypto.misc import sha256
-        return sha256(self.get_data_bytes(chain_id))
+        return self._hash_for_version(self.get_data_bytes(chain_id))
 
     @staticmethod
     def create(public_key, timelock_id, record, secret: bytes = b'', fee: int = 0,
@@ -71,7 +70,8 @@ class ClaimTimelockTransaction(Transaction):
     def _validate_custom(self):
         if not self.validate_size():
             return False
-        if len(self.timelock_id) != 32:
+        expected_lock_len = 64 if self.version >= 2 else 32
+        if len(self.timelock_id) != expected_lock_len:
             logger.warning('[ClaimTimelockTransaction] malformed lock id')
             return False
         if self.fee < 0:
@@ -107,7 +107,8 @@ class ClaimTimelockTransaction(Transaction):
             # only possible spend, so it is refused rather than raced.
             logger.warning('[ClaimTimelockTransaction] the refund window has opened')
             return False
-        if record.secret_hash and timelock.secret_hash(self.secret) != bytes(record.secret_hash):
+        hash_height = pos.KECCAK512_ACTIVATION_HEIGHT if self.version >= 2 else None
+        if record.secret_hash and timelock.secret_hash(self.secret, height=hash_height) != bytes(record.secret_hash):
             logger.warning('[ClaimTimelockTransaction] wrong or missing secret')
             return False
         address_state = state_container.addresses_state[self.addr_from]

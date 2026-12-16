@@ -371,7 +371,8 @@ class Miner:
             # protobuf header, so this is the one write; set_state_root() below
             # then hashes the digest into the header hash.
             block.pbdata.pos_certificate = certificate
-            block.pbdata.header.certificate_digest = certificate_digest(certificate)
+            block.pbdata.header.certificate_digest = certificate_digest(
+                certificate, height=block.block_number)
 
         if proposal_round:
             # The round is a header field, so it has to be set once the block is
