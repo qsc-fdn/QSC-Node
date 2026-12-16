@@ -42,8 +42,7 @@ class DelegateTransaction(Transaction):
                 self.fee.to_bytes(8, 'big'))
 
     def _payload_hash(self, chain_id=None):
-        from qsc.crypto.misc import sha256
-        return sha256(self.get_data_bytes(chain_id))
+        return self._hash_for_version(self.get_data_bytes(chain_id))
 
     @staticmethod
     def create(public_key, validator, amount: int, fee: int, master_addr: bytes = None):

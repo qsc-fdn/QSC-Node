@@ -39,15 +39,20 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.genesis_state import apply_genesis_transactions
 from qsc.core.state_commitment import (account_value_overlay, address_key, build_overlay_index,
                                         build_persistent_tree,
-                                        build_persistent_tree_from_container, is_committed_address,
-                                        root_for_container)
+                                        build_persistent_tree_from_container,
+                                        build_persistent_tree_with_overlay,
+                                        is_committed_address, root_for_container)
 from qsc.core.network_history import allows_duplicate_coinbase
 from qsc.core.state_tree import ContentAddressedStateTree
-from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value, record_rule
+from qsc.core.policy import (POLICY_ADDRESS, POLICY_ADDRESS_KECCAK, policy_address_at,
+                             policy_from_value, policy_value, record_rule)
 from qsc.core import delegation
-from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_value
+from qsc.core.delegation import (DELEGATION_BOOK_ADDRESS, DELEGATION_BOOK_ADDRESS_KECCAK,
+                                 book_value, delegation_book_address_at)
 from qsc.core import timelock
-from qsc.core.validator_registry import POS_REGISTRY_ADDRESS, registry_value
+from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS,
+                                         POS_REGISTRY_ADDRESS_KECCAK,
+                                         registry_address_at, registry_value)
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core import pos
 from qsc.core.txs.Transaction import Transaction
@@ -265,7 +270,8 @@ class ChainManager:
             return cache[key]
         pbdata = None
         try:
-            proof = self._state_tree.prove_at(state_root, address_key(address))
+            proof = self._state_tree.prove_at(
+                state_root, address_key(address, keccak=len(state_root) == 64))
         except (KeyError, ValueError):
             proof = None
         value = proof.get('value') if proof else None
@@ -328,19 +334,44 @@ class ChainManager:
         block = self.get_block(bytes(headerhash))
         if block is None or self._state_tree is None:
             return qsc_pb2.ValidatorRegistry()
+        height = int(block.block_number)
         try:
-            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
-                                              address_key(POS_REGISTRY_ADDRESS))
+            proof = self._state_tree.prove_at(
+                bytes(block.blockheader.state_root),
+                address_key(registry_address_at(height), height=height))
         except (KeyError, ValueError):
             return qsc_pb2.ValidatorRegistry()
         return registry_from_value(proof.get('value'))
 
-    def _commit_validator_registry(self, state_container):
-        reg = state_container.validator_registry
-        if reg is None or len(reg.entries) == 0:
-            self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), None)
+    def _state_tree_uses_keccak(self, height) -> bool:
+        return int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT)
+
+    def _ensure_state_tree_for_height(self, height, state_container=None, batch=None):
+        """Make the live state tree match the hash rule at ``height``.
+
+        At the migration fork every leaf key and node hash changes, so the tree
+        is rebuilt from the state DB plus the current block's overlay.
+        """
+        want_keccak = self._state_tree_uses_keccak(height)
+        if self._state_tree is not None and \
+                bool(getattr(self._state_tree, 'keccak', False)) == want_keccak:
+            return
+        if state_container is not None:
+            self._state_tree = build_persistent_tree_with_overlay(
+                self._state, state_container, self._state._db, batch, height=height)
         else:
-            self._state_tree.update(address_key(POS_REGISTRY_ADDRESS), registry_value(reg))
+            self._state_tree = build_persistent_tree(self._state, self._state._db,
+                                                     batch, height=height)
+
+    def _commit_validator_registry(self, state_container, height=None):
+        reg = state_container.validator_registry
+        if height is None:
+            height = state_container.block_number
+        key = address_key(registry_address_at(height), height=height)
+        if reg is None or len(reg.entries) == 0:
+            self._state_tree.update(key, None)
+        else:
+            self._state_tree.update(key, registry_value(reg))
 
     def get_delegation_book(self):
         """Delegation book from the live state DB (empty before any delegation)."""
@@ -361,9 +392,11 @@ class ChainManager:
         block = self.get_block(bytes(headerhash))
         if block is None or self._state_tree is None:
             return qsc_pb2.DelegationBook()
+        height = int(block.block_number)
         try:
-            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
-                                              address_key(DELEGATION_BOOK_ADDRESS))
+            proof = self._state_tree.prove_at(
+                bytes(block.blockheader.state_root),
+                address_key(delegation_book_address_at(height), height=height))
         except (KeyError, ValueError):
             return qsc_pb2.DelegationBook()
         return book_from_value(proof.get('value'))
@@ -380,7 +413,7 @@ class ChainManager:
         return timelock.changes(state_container.timelock_set,
                                 getattr(state_container, 'timelock_ids_at_load', ()))
 
-    def _commit_timelock_set(self, state_container):
+    def _commit_timelock_set(self, state_container, height=None):
         """Write only the leaves of the locks this block added or settled.
 
         Each lock has its own leaf, so creating or claiming one no longer
@@ -390,20 +423,25 @@ class ChainManager:
         records = {bytes(record.timelock): record
                    for record in (state_container.timelock_set.records
                                   if state_container.timelock_set is not None else [])}
+        if height is None:
+            height = state_container.block_number
         for lock_id in added:
             record = records.get(bytes(lock_id))
             if record is not None:
-                self._state_tree.update(timelock.entry_key(lock_id),
+                self._state_tree.update(timelock.entry_key(lock_id, height=height),
                                         timelock.entry_value(record))
         for lock_id in removed:
-            self._state_tree.update(timelock.entry_key(lock_id), None)
+            self._state_tree.update(timelock.entry_key(lock_id, height=height), None)
 
-    def _commit_delegation_book(self, state_container):
+    def _commit_delegation_book(self, state_container, height=None):
         book = state_container.delegation_book
+        if height is None:
+            height = state_container.block_number
+        key = address_key(delegation_book_address_at(height), height=height)
         if book is None or len(book.entries) == 0:
-            self._state_tree.update(address_key(DELEGATION_BOOK_ADDRESS), None)
+            self._state_tree.update(key, None)
         else:
-            self._state_tree.update(address_key(DELEGATION_BOOK_ADDRESS), book_value(book))
+            self._state_tree.update(key, book_value(book))
 
     def get_policy(self):
         """Policy record from the live state DB (empty record = defaults in force)."""
@@ -421,9 +459,11 @@ class ChainManager:
         block = self.get_block(bytes(headerhash))
         if block is None or self._state_tree is None:
             return policy_from_value(b'')
+        height = int(block.block_number)
         try:
-            proof = self._state_tree.prove_at(bytes(block.blockheader.state_root),
-                                              address_key(POLICY_ADDRESS))
+            proof = self._state_tree.prove_at(
+                bytes(block.blockheader.state_root),
+                address_key(policy_address_at(height), height=height))
         except (KeyError, ValueError):
             return policy_from_value(b'')
         return policy_from_value(proof.get('value'))
@@ -439,8 +479,11 @@ class ChainManager:
         tree = getattr(self, '_state_tree', None)
         if tree is None or not state_root:
             return policy_from_value(b'')
+        state_root = bytes(state_root)
+        keccak = len(state_root) == 64
+        address = POLICY_ADDRESS_KECCAK if keccak else POLICY_ADDRESS
         try:
-            proof = tree.prove_at(bytes(state_root), address_key(POLICY_ADDRESS))
+            proof = tree.prove_at(state_root, address_key(address, keccak=keccak))
         except (KeyError, ValueError):
             return policy_from_value(b'')
         return policy_from_value(proof.get('value'))
@@ -457,12 +500,15 @@ class ChainManager:
             return None
         return self._policy_at_root(parent.blockheader.state_root)
 
-    def _commit_policy(self, state_container):
+    def _commit_policy(self, state_container, height=None):
         record = getattr(state_container, 'policy_record', None)
+        if height is None:
+            height = state_container.block_number
+        key = address_key(policy_address_at(height), height=height)
         if record is None or not (record.revision or len(record.active) or len(record.scheduled)):
-            self._state_tree.update(address_key(POLICY_ADDRESS), None)
+            self._state_tree.update(key, None)
         else:
-            self._state_tree.update(address_key(POLICY_ADDRESS), policy_value(record))
+            self._state_tree.update(key, policy_value(record))
 
     def approval_rule_in_force(self, state_container):
         """Rule a policy update is judged by: the record's, else the bootstrap."""
@@ -965,7 +1011,7 @@ class ChainManager:
         drawn = cache.get(key)
         if drawn is None:
             size = min(int(pos.ATTESTER_COMMITTEE_SIZE), len(eligible))
-            drawn = pos.attester_committee(eligible, seed, size=size)
+            drawn = pos.attester_committee(eligible, seed, size=size, height=height)
             cache[key] = drawn
             while len(cache) > 8:
                 cache.pop(next(iter(cache)))
@@ -1169,7 +1215,7 @@ class ChainManager:
         # is exempt too: a node that fast-synced its state has nothing before
         # the checkpoint to check that certificate against.
         floor = certificate_verification_floor(self._get_checkpoints())
-        if floor is not None and parent_block.block_number <= floor:
+        if floor is not None and parent_block.block_number < floor:
             return True
         certificate = bytes(certificate or b'')
         if not certificate:
@@ -1566,7 +1612,7 @@ class ChainManager:
                 raise Exception('Genesis supply mismatch: tracked %s, expected %s' %
                                 (self._state.total_coin_supply, expected_supply))
             self._state_tree = build_persistent_tree_from_container(
-                self._state, state_container, self._state._db, None)
+                self._state, state_container, self._state._db, None, height=0)
             self._state._db.put_raw(b'state_root', root)
             self._state.update_mainchain_height(0, None)
             self._last_block = genesis_block
@@ -1580,7 +1626,9 @@ class ChainManager:
                 self._state_tree.check_root(tip_root)
             else:
                 # Legacy chain without a committed state root: rebuild once.
-                self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+                self._state_tree = build_persistent_tree(
+                    self._state, self._state._db, None,
+                    height=int(self._last_block.block_number))
                 tip_root = self._state_tree.root
             self._state._db.put_raw(b'state_root', tip_root)
             fork_state = self._state.get_fork_state()
@@ -2663,20 +2711,21 @@ class ChainManager:
         # height everywhere.
         self.count_attester_liveness(block, state_container)
 
-        if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+        block_height = int(block.block_number)
+        self._ensure_state_tree_for_height(block_height, state_container, batch)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         overlay_index = (build_overlay_index(state_container)
                          if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container,
-                                                                                    overlay_index=overlay_index))
-        self._commit_validator_registry(state_container)
-        self._commit_delegation_book(state_container)
-        self._commit_timelock_set(state_container)
-        self._commit_policy(state_container)
+                self._state_tree.update(address_key(address, height=block_height),
+                                        account_value_overlay(self._state._db, address, account, state_container,
+                                                              overlay_index=overlay_index))
+        self._commit_validator_registry(state_container, height=block_height)
+        self._commit_delegation_book(state_container, height=block_height)
+        self._commit_timelock_set(state_container, height=block_height)
+        self._commit_policy(state_container, height=block_height)
         computed_root = self._state_tree.root
         if self.validate_state_root and bytes(block.blockheader.state_root) != computed_root:
             self._state_tree.rollback()
@@ -2742,25 +2791,35 @@ class ChainManager:
 
     def compute_state_root_from_container(self, block: Block, state_container,
                                           batch=None) -> bytes:
-        if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
         if batch is None:
             batch = self._state.batch
+        block_height = int(block.block_number)
+        # The candidate block must carry the same attester liveness update the
+        # block will get when it is applied, or the state root it publishes is
+        # not the root its peers compute.
+        self.count_attester_liveness(block, state_container)
+        want_keccak = self._state_tree_uses_keccak(block_height)
+        if self._state_tree is None or \
+                bool(getattr(self._state_tree, 'keccak', False)) != want_keccak:
+            # A fork boundary (or a missing tree) rebuilds from DB state plus
+            # this block's already-applied overlay; do not mutate the live tree
+            # while evaluating a candidate block.
+            temp_tree = build_persistent_tree_with_overlay(
+                self._state, state_container, self._state._db, batch,
+                height=block_height)
+            return temp_tree.root
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         overlay_index = (build_overlay_index(state_container)
                          if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container,
-                                                                                    overlay_index=overlay_index))
-        # The candidate block must carry the same attester liveness update the
-        # block will get when it is applied, or the state root it publishes is
-        # not the root its peers compute.
-        self.count_attester_liveness(block, state_container)
-        self._commit_validator_registry(state_container)
-        self._commit_delegation_book(state_container)
-        self._commit_timelock_set(state_container)
+                self._state_tree.update(address_key(address, height=block_height),
+                                        account_value_overlay(self._state._db, address, account, state_container,
+                                                              overlay_index=overlay_index))
+        self._commit_validator_registry(state_container, height=block_height)
+        self._commit_delegation_book(state_container, height=block_height)
+        self._commit_timelock_set(state_container, height=block_height)
         root = self._state_tree.root
         self._state_tree.rollback()
         return root
@@ -2849,20 +2908,21 @@ class ChainManager:
             logger.warning("Failed to Revert Vote Stats")
             return False
 
-        if self._state_tree is None:
-            self._state_tree = build_persistent_tree(self._state, self._state._db, None)
+        parent_height = int(block.block_number) - 1
+        self._ensure_state_tree_for_height(parent_height, state_container, batch)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
         overlay_index = (build_overlay_index(state_container)
                          if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address), account_value_overlay(self._state._db, address, account, state_container,
-                                                                                    overlay_index=overlay_index))
-        self._commit_validator_registry(state_container)
-        self._commit_delegation_book(state_container)
-        self._commit_timelock_set(state_container)
-        self._commit_policy(state_container)
+                self._state_tree.update(address_key(address, height=parent_height),
+                                        account_value_overlay(self._state._db, address, account, state_container,
+                                                              overlay_index=overlay_index))
+        self._commit_validator_registry(state_container, height=parent_height)
+        self._commit_delegation_book(state_container, height=parent_height)
+        self._commit_timelock_set(state_container, height=parent_height)
+        self._commit_policy(state_container, height=parent_height)
         computed_root = self._state_tree.root
         parent = Block.get_block(self._state, block.prev_headerhash)
         parent_root = bytes(parent.blockheader.state_root) if parent else None

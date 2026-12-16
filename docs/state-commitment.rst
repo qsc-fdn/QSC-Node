@@ -38,17 +38,22 @@ Status:
 Design
 ------
 
-QSC uses a depth-256 **sparse Merkle tree**:
+QSC uses a depth-256 **sparse Merkle tree**. Below ``pos.KECCAK512_ACTIVATION_HEIGHT``
+(block 3,100) it uses SHA-256 with 32-byte values. At and above the fork it uses
+legacy Keccak-512 with 64-byte values; the tree depth stays 256, the path uses
+the first 256 bits of the key, and the leaf commits the full key. Snapshots and
+proofs carry a version (snapshot version 2), while version-1 snapshots still load.
 
-* **Key:** ``SHA-256("QSC-STATE-KEY" || address)``.
+* **Key:** ``SHA-256("QSC-STATE-KEY" || address)`` before the fork, and
+  ``Keccak-512("QSC-STATE-KEY" || address)`` at and after it.
 * **Value:** ``b"QSC-ACCOUNT-V3"`` followed by the sorted
   ``(length, key, length, value)`` entries for the primary account record and
   consensus-relevant auxiliary state (tokens/slaves/lattice/multisig and the
   OTS bitfield). Paginated transaction/inbox hashes are excluded and remain
   only in the state DB.
-* **Leaf:** ``SHA-256("QSC-SMT-LEAF" || key || value)``; absence is the empty
-  leaf.
-* **Node:** ``SHA-256("QSC-SMT-NODE" || left || right)``.
+* **Leaf:** ``H("QSC-SMT-LEAF" || key || value)``; absence is the empty leaf.
+* **Node:** ``H("QSC-SMT-NODE" || left || right)``; ``H`` is SHA-256 before the
+  fork and Keccak-512 from the fork.
 * **Empty subtree roots** are precomputed per height with
   ``SHA-256("QSC-SMT-EMPTY")`` as the base.
 

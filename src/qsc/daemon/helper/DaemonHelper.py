@@ -459,7 +459,7 @@ class Wallet:
         self.append_key(tmp_key)
         return tmp_key
 
-    def add_slave(self, index, height, number_of_slaves=1, passphrase: str=None, hash_function="sha2_256", force=False):
+    def add_slave(self, index, height, number_of_slaves=1, passphrase: str=None, hash_function=None, force=False):
         if not force:
             if self.encrypted or self.encrypted_partially:
                 raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")

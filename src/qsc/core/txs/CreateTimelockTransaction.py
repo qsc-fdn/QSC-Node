@@ -50,7 +50,8 @@ class CreateTimelockTransaction(Transaction):
 
     @property
     def escrow(self):
-        return timelock.escrow_address(self.txhash)
+        height = pos.KECCAK512_ACTIVATION_HEIGHT if self.version >= 2 else None
+        return timelock.escrow_address(self.txhash, height=height)
 
     def get_data_bytes(self, chain_id=None):
         return (CREATE_TIMELOCK_DOMAIN + self._signing_chain_id(chain_id) +
@@ -61,8 +62,7 @@ class CreateTimelockTransaction(Transaction):
                 self.secret_hash + self.fee.to_bytes(8, 'big'))
 
     def _payload_hash(self, chain_id=None):
-        from qsc.crypto.misc import sha256
-        return sha256(self.get_data_bytes(chain_id))
+        return self._hash_for_version(self.get_data_bytes(chain_id))
 
     @staticmethod
     def create(public_key, beneficiary, amount: int, unlock_height: int,
@@ -109,8 +109,10 @@ class CreateTimelockTransaction(Transaction):
         if self.refund_height <= self.unlock_height:
             logger.warning('[CreateTimelockTransaction] refund must follow the unlock')
             return False
-        if self.secret_hash and len(self.secret_hash) != 32:
-            logger.warning('[CreateTimelockTransaction] secret hash must be 32 bytes')
+        expected_secret_len = 64 if self.version >= 2 else 32
+        if self.secret_hash and len(self.secret_hash) != expected_secret_len:
+            logger.warning('[CreateTimelockTransaction] secret hash must be %d bytes',
+                           expected_secret_len)
             return False
         return True
 
