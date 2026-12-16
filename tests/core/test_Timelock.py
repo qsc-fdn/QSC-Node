@@ -36,6 +36,20 @@ class TestTimelockSet(TestCase):
         # A well-formed account address, so the escrow balance is committed.
         self.assertEqual(64, len(timelock.escrow_address(LOCK)))
 
+    def test_escrow_address_at_and_after_keccak_fork(self):
+        fork = pos.KECCAK512_ACTIVATION_HEIGHT
+        before = timelock.escrow_address(LOCK, fork - 1)
+        at_fork = timelock.escrow_address(LOCK, fork)
+        self.assertEqual(64, len(before))
+        self.assertEqual(64, len(at_fork))
+        self.assertEqual(at_fork, timelock.escrow_address(LOCK, fork))
+        self.assertNotEqual(before, at_fork)
+        # The first byte of the 128-byte seed decides rejection or a wrong
+        # legacy address in address_from_pk; all labels must be valid.
+        for index in range(64):
+            self.assertEqual(64, len(timelock.escrow_address(
+                index.to_bytes(32, 'big'), fork)))
+
     def test_round_trip_and_canonical_order(self):
         first = qsc_pb2.TimelockSet()
         timelock.add(first, b'\x02' * 32, SENDER, BENEFICIARY, b'\x05' * 32, 10, 5, 9)
