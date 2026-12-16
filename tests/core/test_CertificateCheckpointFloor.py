@@ -86,13 +86,15 @@ class TestVerificationBelowTheFloor(TestCase):
         self.assertTrue(manager.validate_pos_certificate(self._parent(4000), b'',
                                                          child_height=4001))
 
-    def test_a_missing_certificate_is_still_rejected_from_the_floor_up(self):
+    def test_a_missing_certificate_is_still_rejected_above_the_floor(self):
         config.user.manifest_checkpoints = [{'height': 5000, 'hash': HASH_B}]
         manager = self._manager()
-        # At the checkpoint the hash is checked directly, so the block above it
-        # must still prove its parent final.
-        self.assertFalse(manager.validate_pos_certificate(self._parent(5000), b'',
-                                                          child_height=5001))
+        # The checkpoint block is pinned by the checkpoint hash. Blocks above
+        # it must still prove their parent final.
+        self.assertTrue(manager.validate_pos_certificate(self._parent(5000), b'',
+                                                         child_height=5001))
+        self.assertFalse(manager.validate_pos_certificate(self._parent(5001), b'',
+                                                          child_height=5002))
 
     def test_without_a_checkpoint_every_certificate_is_required(self):
         manager = self._manager()

@@ -31,17 +31,17 @@ class _Signer(object):
 class TestHashHelpers(TestCase):
     def test_height_selects_the_hash(self):
         self.assertEqual(sha256(b'data'), hash_for_height(b'data', 3099))
-        self.assertEqual(keccak512(b'data'), hash_for_height(b'data', 3100))
+        self.assertEqual(keccak512(b'data'), hash_for_height(b'data', 3200))
         self.assertEqual(64, len(keccak512(b'data')))
         self.assertEqual(32, len(address_key(b'addr', height=3099)))
-        self.assertEqual(64, len(address_key(b'addr', height=3100)))
+        self.assertEqual(64, len(address_key(b'addr', height=3200)))
 
     def test_merkle_root_switches_at_the_fork(self):
         ids = [b'\x01' * 32, b'\x02' * 32]
         self.assertEqual(32, len(merkle_tx_hash(ids, height=3099)))
-        self.assertEqual(64, len(merkle_tx_hash(ids, height=3100)))
+        self.assertEqual(64, len(merkle_tx_hash(ids, height=3200)))
         self.assertEqual(32, len(certificate_digest(b'cert', height=3099)))
-        self.assertEqual(64, len(certificate_digest(b'cert', height=3100)))
+        self.assertEqual(64, len(certificate_digest(b'cert', height=3200)))
 
 
 class TestHeaderAtFork(TestCase):
@@ -50,7 +50,7 @@ class TestHeaderAtFork(TestCase):
                                  bytes(32), 0, None, None)
         self.assertEqual(BlockHeader.HEADER_VERSION, old.version)
         self.assertEqual(32, len(old.headerhash))
-        new = BlockHeader.create(config.dev, 3100, old.headerhash, old.timestamp,
+        new = BlockHeader.create(config.dev, 3200, old.headerhash, old.timestamp,
                                  bytes(64), 0, None, None)
         self.assertEqual(BlockHeader.HEADER_VERSION_KECCAK512, new.version)
         self.assertEqual(64, len(new.headerhash))
@@ -71,12 +71,12 @@ class TestTransactionAtFork(TestCase):
         self.assertEqual(32, len(old_tx.txhash))
         new_tx = self._tx()
         signer = _Signer()
-        new_tx.sign(signer, height=3100)
+        new_tx.sign(signer, height=3200)
         self.assertEqual(2, new_tx.version)
         self.assertEqual(64, len(new_tx.txhash))
         self.assertEqual(64, len(signer.message))
         self.assertFalse(new_tx.validate(False, height=3099))
-        self.assertTrue(new_tx.validate(False, height=3100))
+        self.assertTrue(new_tx.validate(False, height=3200))
 
 
 class TestStateTreeAtFork(TestCase):
@@ -85,8 +85,8 @@ class TestStateTreeAtFork(TestCase):
         from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree
         from tests.misc.helper import set_qrl_dir
 
-        tree = SparseMerkleTree(height=3100)
-        key = address_key(b'account', height=3100)
+        tree = SparseMerkleTree(height=3200)
+        key = address_key(b'account', height=3200)
         tree.update(key, b'value')
         self.assertEqual(64, len(tree.root))
         proof = tree.prove(key)
@@ -94,7 +94,7 @@ class TestStateTreeAtFork(TestCase):
                                                       proof['siblings'], tree.root))
         with set_qrl_dir('no_data'):
             state = State()
-            cat = ContentAddressedStateTree(state._db, height=3100)
+            cat = ContentAddressedStateTree(state._db, height=3200)
             cat.update(key, b'value')
             root = cat.root
             self.assertEqual(64, len(root))
@@ -110,7 +110,7 @@ class TestStateTreeAtFork(TestCase):
         address2 = b'\x33' * 64
         state2 = OptimizedAddressState.get_default(address2)
         old_root = sc.state_root({address: state, address2: state2}, height=3099)
-        new_root = sc.state_root({address: state, address2: state2}, height=3100)
+        new_root = sc.state_root({address: state, address2: state2}, height=3200)
         self.assertEqual(32, len(old_root))
         self.assertEqual(64, len(new_root))
         self.assertNotEqual(old_root, new_root)
@@ -118,24 +118,24 @@ class TestStateTreeAtFork(TestCase):
     def test_reserved_addresses_are_64_bytes_at_fork(self):
         from qsc.core import delegation, policy, validator_registry
         self.assertEqual(32, len(validator_registry.registry_address_at(3099)))
-        self.assertEqual(64, len(validator_registry.registry_address_at(3100)))
-        self.assertEqual(64, len(policy.policy_address_at(3100)))
-        self.assertEqual(64, len(delegation.delegation_book_address_at(3100)))
+        self.assertEqual(64, len(validator_registry.registry_address_at(3200)))
+        self.assertEqual(64, len(policy.policy_address_at(3200)))
+        self.assertEqual(64, len(delegation.delegation_book_address_at(3200)))
 
 
 class TestFinalityAtFork(TestCase):
     def test_committee_draw_uses_64_byte_seed(self):
         keyring = {'v%d' % i: {} for i in range(101)}
         weights = {'v%d' % i: 1000 for i in range(101)}
-        draws = finality.committee_draws(keyring, weights, 3100, b'\x01' * 64)
+        draws = finality.committee_draws(keyring, weights, 3200, b'\x01' * 64)
         self.assertEqual(100, sum(draws.values()))
         with self.assertRaises(finality.FinalityError):
-            finality.committee_draws(keyring, weights, 3100, b'\x01' * 32)
+            finality.committee_draws(keyring, weights, 3200, b'\x01' * 32)
         self.assertIsNotNone(finality.committee_draws(
             keyring, weights, 3099, b'\x01' * 32))
 
     def test_certificate_id_is_keccak_at_fork(self):
-        cert = {'height': 3100, 'headerhash': b'\x05' * 64,
+        cert = {'height': 3200, 'headerhash': b'\x05' * 64,
                 'signers': [{'key_id': 'v1', 'signature': b'\x08' * 8}]}
         self.assertEqual(128, len(finality.certificate_id(cert)))
         old = {'height': 3099, 'headerhash': b'\x05' * 32,

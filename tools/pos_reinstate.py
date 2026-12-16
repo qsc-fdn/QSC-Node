@@ -7,7 +7,7 @@ The key must be the validator's own ML-DSA/SLH-DSA key file (pos-*.json).
 
 Example:
     PYTHONPATH=src python tools/pos_reinstate.py \
-        --key ~/.qsc-mainnet-validators/fleet-keys/e/pos-e.json \
+        --key ../QSC_deploy/deploy/keys/fleet-keys/e/pos-e.json \
         --rpc 127.0.0.1:19009 --network mainnet
 """
 import argparse
