@@ -714,7 +714,8 @@ class FinalityManager:
             headerhash = bytes(saved[1])
         except (TypeError, ValueError, IndexError):
             return
-        if height > 0 and len(headerhash) == 32:
+        expected_len = 64 if height >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+        if height > 0 and len(headerhash) == expected_len:
             self._last_voted = (height, headerhash)
             self._last_voted_height = height
 

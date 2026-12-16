@@ -2251,7 +2251,8 @@ class ChainManager:
         """Persist the highest (height, block) this node has signed a vote for."""
         height = int(height)
         headerhash = bytes(headerhash)
-        if len(headerhash) != 32:
+        expected_len = 64 if height >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+        if len(headerhash) != expected_len:
             return
         with self.lock:
             if height < self._last_vote_height:
@@ -2309,7 +2310,9 @@ class ChainManager:
             last_hash_hex = str(data.get('last_vote_hash', '') or '')
             if last_height > 0 and last_hash_hex:
                 last_hash = bytes.fromhex(last_hash_hex)
-                if len(last_hash) == 32:
+                expected_len = (64 if last_height >= int(pos.KECCAK512_ACTIVATION_HEIGHT)
+                                else 32)
+                if len(last_hash) == expected_len:
                     self._last_vote_height = last_height
                     self._last_vote_hash = last_hash
             height = int(data.get('height', 0))
