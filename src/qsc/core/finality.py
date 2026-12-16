@@ -605,6 +605,8 @@ class FinalityManager:
         self._last_voted = None
         self._last_vote_message = None
         self._last_voted_height = 0
+        self._voted_this_run = False
+        self._load_last_vote()
 
     @property
     def threshold(self):
@@ -637,6 +639,17 @@ class FinalityManager:
             }
         return keyring
 
+    def _key_reinstated(self, key_id: str) -> bool:
+        """True when the chain registry holds ``key_id`` and it is not slashed."""
+        try:
+            registry = self._chain_manager.get_validator_registry()
+        except Exception:
+            return False
+        for entry in getattr(registry, 'entries', []):
+            if str(entry.key_id) == str(key_id):
+                return not bool(getattr(entry, 'slashed', False))
+        return False
+
     def _keyring_at(self, height) -> dict:
         """Signer keyring as of ``height``'s committed state (on-chain registry)."""
         return self._registry_keyring(self._chain_manager, height) or self._keyring
@@ -667,7 +680,31 @@ class FinalityManager:
 
     def set_key(self, key: dict):
         self._key = key
+        self._last_vote_message = None
+        self._load_last_vote()
+
+    def _load_last_vote(self):
+        """Reload the last signed vote so a restart cannot equivocate."""
         self._last_voted = None
+        self._last_voted_height = 0
+        self._voted_this_run = False
+        getter = getattr(self._chain_manager, 'get_last_vote', None)
+        if not callable(getter):
+            return
+        try:
+            saved = getter()
+        except Exception:
+            return
+        if not saved:
+            return
+        try:
+            height = int(saved[0])
+            headerhash = bytes(saved[1])
+        except (TypeError, ValueError, IndexError):
+            return
+        if height > 0 and len(headerhash) == 32:
+            self._last_voted = (height, headerhash)
+            self._last_voted_height = height
 
     def set_broadcast(self, func):
         self._broadcast = func
@@ -729,7 +766,15 @@ class FinalityManager:
             if finalized_block is None or bytes(finalized_block.headerhash) != headerhash:
                 return False
         if vote.key_id in self._equivocated:
-            return False
+            if self._key_reinstated(vote.key_id):
+                # The chain cleared this key. Forget the old local ban so a
+                # reinstated validator can vote again without a node restart.
+                self._equivocated.discard(vote.key_id)
+                clearer = getattr(self._chain_manager, 'clear_equivocation', None)
+                if callable(clearer):
+                    clearer(vote.key_id)
+            else:
+                return False
         if not verify_vote(vote, keyring, policy_record=self._policy_at(max(0, height - 1))):
             logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
             return False
@@ -875,19 +920,44 @@ class FinalityManager:
     def vote_tip(self, block):
         if self._key is None or block is None:
             return None
-        if block.block_number <= self._last_voted_height:
+        height = int(block.block_number)
+        headerhash = bytes(block.headerhash)
+        if height < self._last_voted_height:
             return None
+        if height == self._last_voted_height:
+            same_block = (self._last_voted is not None and
+                          int(self._last_voted[0]) == height and
+                          bytes(self._last_voted[1]) == headerhash)
+            if not same_block:
+                logger.warning('Refusing to vote for a different block at #%d: '
+                               'already voted %s', height,
+                               bytes(self._last_voted[1]).hex()
+                               if self._last_voted is not None else 'unknown')
+                return None
+            if self._voted_this_run:
+                return None
         if not self._in_attester_draw(block):
             return None
         vote = make_vote(self._key['key_id'], self._key['algorithm'],
-                         self._key['secret_key'], block.block_number, block.headerhash)
-        self._last_voted = (block.block_number, bytes(block.headerhash))
-        self._last_voted_height = block.block_number
+                         self._key['secret_key'], height, headerhash)
+        self._last_voted = (height, headerhash)
+        self._last_voted_height = height
+        self._voted_this_run = True
         self._last_vote_message = vote
+        self._remember_last_vote(height, headerhash)
         self.on_vote(vote)
         if self._broadcast is not None:
             self._broadcast(vote)
         return vote
+
+    def _remember_last_vote(self, height: int, headerhash: bytes):
+        recorder = getattr(self._chain_manager, 'record_last_vote', None)
+        if not callable(recorder):
+            return
+        try:
+            recorder(int(height), bytes(headerhash))
+        except Exception as exc:
+            logger.warning('Could not persist last finality vote: %s', exc)
 
     def confirm_loaded_tip(self, block) -> bool:
         """Make the loaded tip certifiable by this node.
@@ -919,6 +989,8 @@ class FinalityManager:
         self._votes.setdefault((height, headerhash), set()).add(key_id)
         self._last_voted = (height, headerhash)
         self._last_voted_height = height
+        self._voted_this_run = True
+        self._remember_last_vote(height, headerhash)
         # Peers rebroadcast the vote they last signed when a connection opens.
         # A node restored from disk has just re-signed its tip, so it must be
         # able to answer the same way or a restart leaves every peer one vote
@@ -935,6 +1007,41 @@ class FinalityManager:
         cannot equivocate: it is the same height and hash we already voted for.
         """
         return self._last_vote_message
+
+    def rebroadcastable_votes(self, limit: int = 32):
+        """Recent valid votes this node holds, for a new or restarted peer.
+
+        A restarted validator needs the quorum's votes for the finalized tip,
+        and a relay that saw those votes before the restart must hand them over
+        again. Sending the same signed message never creates a new vote.
+        """
+        votes = []
+        seen = set()
+
+        def add(vote):
+            key = (int(getattr(vote, 'height', 0)),
+                   str(getattr(vote, 'key_id', '')),
+                   bytes(getattr(vote, 'headerhash', b'')))
+            if key in seen:
+                return
+            seen.add(key)
+            votes.append(vote)
+
+        if isinstance(self._last_vote_message, qsclegacy_pb2.FinalityVote):
+            add(self._last_vote_message)
+        try:
+            finalized = int(self._chain_manager.finalized_height())
+        except Exception:
+            finalized = 0
+        items = [(int(height), str(key_id), vote)
+                 for (height, key_id), vote in self._first_vote_obj.items()
+                 if int(height) >= finalized]
+        items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        for _, _, vote in items:
+            if len(votes) >= int(limit):
+                break
+            add(vote)
+        return votes
 
     def _prune_vote_history(self):
         # Keep first votes for everything from the finalized height up: pruning

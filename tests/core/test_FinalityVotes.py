@@ -61,6 +61,16 @@ class TestFinalityVotes(TestCase):
 
 
 
+    def test_key_reinstated_checks_chain_registry(self):
+        from types import SimpleNamespace
+        manager = FinalityManager(self.chain_manager, self.keyring)
+        entry = SimpleNamespace(key_id='v0', slashed=False)
+        registry = SimpleNamespace(entries=[entry])
+        with patch.object(self.chain_manager, 'get_validator_registry', return_value=registry):
+            self.assertTrue(manager._key_reinstated('v0'))
+            entry.slashed = True
+            self.assertFalse(manager._key_reinstated('v0'))
+
     def test_malformed_vote_hash_is_rejected(self):
         manager = FinalityManager(self.chain_manager, self.keyring)
         vote = self._vote(0)
@@ -214,6 +224,45 @@ class TestFinalityVotes(TestCase):
         replacement.headerhash = b'\x99' * 32
         self.assertIsNone(manager.vote_tip(replacement))
         callback.assert_not_called()
+
+    def test_restart_reuses_same_vote_and_refuses_a_conflicting_one(self):
+        _, secret = self.keys[0]
+        key = {'key_id': 'v0', 'algorithm': 'ed25519', 'secret_key': secret}
+        self.chain_manager.record_last_vote(self.block_one.block_number,
+                                            self.block_one.headerhash)
+        manager = FinalityManager(self.chain_manager, self.keyring, key)
+        callback = Mock()
+        manager.set_on_equivocation(callback)
+
+        # A restart may re-sign the same block it already voted for.
+        self.assertIsNotNone(manager.vote_tip(self.block_one))
+        self.assertIsNone(manager.vote_tip(self.block_one))
+        replacement = Mock()
+        replacement.block_number = self.block_one.block_number
+        replacement.headerhash = b'\x99' * 32
+        self.assertIsNone(manager.vote_tip(replacement))
+        self.assertFalse(self.chain_manager.get_equivocated_keys())
+        callback.assert_not_called()
+
+    def test_rebroadcastable_votes_include_held_peer_votes(self):
+        _, secret = self.keys[0]
+        key = {'key_id': 'v0', 'algorithm': 'ed25519', 'secret_key': secret}
+        manager = FinalityManager(self.chain_manager, self.keyring, key)
+        self.assertIsNotNone(manager.vote_tip(self.block_one))
+        manager._first_vote_obj[(self.block_one.block_number, 'v1')] = self._vote(1)
+        votes = manager.rebroadcastable_votes()
+        self.assertIn('v0', {vote.key_id for vote in votes})
+        self.assertIn('v1', {vote.key_id for vote in votes})
+
+    def test_last_vote_is_written_to_finality_json(self):
+        path = os.path.join(config.user.qsc_dir, 'finality.json')
+        self.chain_manager.record_last_vote(2, self.block_two.headerhash)
+        with open(path) as handle:
+            data = json.load(handle)
+        self.assertEqual(2, data['last_vote_height'])
+        self.assertEqual(self.block_two.headerhash.hex(), data['last_vote_hash'])
+        self.assertEqual((2, self.block_two.headerhash),
+                         self.chain_manager.get_last_vote())
 
 
 class _FakeHeader(object):

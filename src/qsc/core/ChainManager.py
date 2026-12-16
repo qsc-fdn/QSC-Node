@@ -56,6 +56,7 @@ from qsc.core.txs.LatticeTransaction import LatticeTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
+from qsc.core.txs.ReinstateValidatorTransaction import ReinstateValidatorTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
 from qsc.core.TransactionPool import TransactionPool
@@ -91,6 +92,10 @@ class ChainManager:
         self._finality_hash = None
         self._equivocated_keys = set()
         self._slash_evidence = []
+        # The last finality vote this node signed, persisted so a restart
+        # cannot sign a different block at the same height (equivocation).
+        self._last_vote_height = 0
+        self._last_vote_hash = None
         # Lets chainid resolve the local tip for transaction signing/validation.
         chainid.set_height_getter(lambda: self.height)
 
@@ -717,7 +722,8 @@ class ChainManager:
     def transaction_meets_base_fee(block, tx) -> bool:
         # Slashing and liveness charges carry chain-derivable evidence and a
         # zero fee by rule, so they are never judged against the base fee.
-        if isinstance(tx, (CoinBase, SlashTransaction, PenalizeLivenessTransaction)):
+        if isinstance(tx, (CoinBase, SlashTransaction, PenalizeLivenessTransaction,
+                           ReinstateValidatorTransaction)):
             return True
         return tx.fee >= int(block.blockheader.base_fee) * tx.size
 
@@ -2161,6 +2167,9 @@ class ChainManager:
                 payload['equivocated'] = sorted(self._equivocated_keys)
             if self._slash_evidence:
                 payload['slash_evidence'] = list(self._slash_evidence)
+            if self._last_vote_height > 0 and self._last_vote_hash is not None:
+                payload['last_vote_height'] = int(self._last_vote_height)
+                payload['last_vote_hash'] = bytes(self._last_vote_hash).hex()
             atomic_write(path, json.dumps(payload, sort_keys=True).encode('utf-8'))
         except OSError as exc:
             logger.warning('Could not persist finality state: %s', exc)
@@ -2173,6 +2182,48 @@ class ChainManager:
 
     def get_equivocated_keys(self):
         return set(self._equivocated_keys)
+
+    def clear_equivocation(self, key_id: str):
+        """Forget a local equivocation record after the chain reinstates a key."""
+        key_id = str(key_id)
+        with self.lock:
+            changed = False
+            if key_id in self._equivocated_keys:
+                self._equivocated_keys.discard(key_id)
+                changed = True
+            kept = [entry for entry in self._slash_evidence
+                    if str(entry.get('key_id', '')) != key_id]
+            if len(kept) != len(self._slash_evidence):
+                self._slash_evidence = kept
+                changed = True
+            if changed:
+                self._persist_finality()
+
+    def record_last_vote(self, height: int, headerhash: bytes):
+        """Persist the highest (height, block) this node has signed a vote for."""
+        height = int(height)
+        headerhash = bytes(headerhash)
+        if len(headerhash) != 32:
+            return
+        with self.lock:
+            if height < self._last_vote_height:
+                return
+            if height == self._last_vote_height:
+                if self._last_vote_hash is None:
+                    self._last_vote_hash = headerhash
+                elif bytes(self._last_vote_hash) == headerhash:
+                    return
+                else:
+                    return
+            else:
+                self._last_vote_height = height
+                self._last_vote_hash = headerhash
+            self._persist_finality()
+
+    def get_last_vote(self):
+        if self._last_vote_height > 0 and self._last_vote_hash is not None:
+            return (int(self._last_vote_height), bytes(self._last_vote_hash))
+        return None
 
     def record_slash_evidence(self, first_vote, second_vote):
         with self.lock:
@@ -2206,6 +2257,13 @@ class ChainManager:
             evidence = data.get('slash_evidence', [])
             self._slash_evidence = [entry for entry in evidence
                                     if isinstance(entry, dict)][:100]
+            last_height = int(data.get('last_vote_height', 0) or 0)
+            last_hash_hex = str(data.get('last_vote_hash', '') or '')
+            if last_height > 0 and last_hash_hex:
+                last_hash = bytes.fromhex(last_hash_hex)
+                if len(last_hash) == 32:
+                    self._last_vote_height = last_height
+                    self._last_vote_hash = last_hash
             height = int(data.get('height', 0))
             hash_hex = data.get('hash', '')
             headerhash = bytes.fromhex(hash_hex) if hash_hex else None

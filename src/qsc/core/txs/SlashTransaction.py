@@ -6,7 +6,7 @@ from qsc.core.BlockHeader import BlockHeader
 from qsc.core.finality import verify_vote_signature
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import is_slashed, mark_slashed
+from qsc.core.validator_registry import find_by_address, is_slashed, mark_slashed
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk, sha256
 from qsc.generated import qsc_pb2, qsclegacy_pb2
@@ -290,6 +290,12 @@ class SlashTransaction(Transaction):
         if is_slashed(state_container.validator_registry, self.addr_from):
             logger.warning('[SlashTransaction] key is already slashed')
             return False
+        if int(state_container.block_number) >= int(pos.REINSTATEMENT_ACTIVATION_HEIGHT):
+            entry = find_by_address(state_container.validator_registry, self.addr_from)
+            cutoff = int(getattr(entry, 'slashed_height', 0) or 0) if entry is not None else 0
+            if cutoff and int(self.height) <= cutoff:
+                logger.warning('[SlashTransaction] evidence predates the last slash or reinstatement')
+                return False
         # The delegations the burn will drop must be stated, so a revert can put
         # them back without relying on container memory a revert does not have.
         dropped = [(bytes(entry.delegator), bytes(entry.validator), int(entry.amount))
@@ -325,7 +331,10 @@ class SlashTransaction(Transaction):
         # Tombstone the key. Burning the stake alone left the registry entry in
         # place, so the same key could stake again and rejoin the proposer set;
         # the offence now follows the key for the life of the chain.
-        mark_slashed(state_container.validator_registry, self.addr_from)
+        slash_height = int(state_container.block_number)
+        if slash_height < int(pos.REINSTATEMENT_ACTIVATION_HEIGHT):
+            slash_height = 0
+        mark_slashed(state_container.validator_registry, self.addr_from, slash_height)
         # The burned stake may have been delegated to other validators. Those
         # entries now point at coin that does not exist, so they are dropped:
         # otherwise the backed validators would keep weight the chain can no

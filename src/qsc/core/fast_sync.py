@@ -12,8 +12,11 @@ The trust anchor is ``config.user.manifest_checkpoints`` (a list of ``{height,
 hash, block_difficulty, cumulative_difficulty, last_headers}``). A checkpoint
 without difficulty metadata cannot be used for fast sync and is skipped.
 """
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
+
+import grpc
 
 from qsc.core import config, pos
 from qsc.core.Block import Block
@@ -21,6 +24,21 @@ from qsc.core.checkpoints import CheckpointError, configured_checkpoint_records
 from qsc.core.misc.grpc_config import channel as grpc_channel
 from qsc.core.state_snapshot import fetch_snapshot
 from qsc.generated import qsc_pb2, qsc_pb2_grpc
+
+
+_RETRYABLE = (grpc.StatusCode.RESOURCE_EXHAUSTED, grpc.StatusCode.UNAVAILABLE)
+
+
+def _rpc_with_retry(call, attempts=8, base_delay=2.0):
+    """Retry a fast-sync RPC when the peer rate-limits or is briefly busy."""
+    for attempt in range(attempts):
+        try:
+            return call()
+        except grpc.RpcError as exc:
+            code = exc.code() if hasattr(exc, 'code') else None
+            if code not in _RETRYABLE or attempt + 1 >= attempts:
+                raise
+            time.sleep(base_delay * (attempt + 1))
 
 
 def checkpoint_for_height(peer_height: int) -> Optional[tuple]:
@@ -65,14 +83,15 @@ def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = Non
     if prior_count is None:
         prior_count = default_prior_count()
     stub = qsc_pb2_grpc.PublicAPIStub(grpc_channel(server))
-    response = stub.GetBlockByNumber(
-        qsc_pb2.GetBlockByNumberReq(block_number=checkpoint_height), timeout=30)
+    response = _rpc_with_retry(lambda: stub.GetBlockByNumber(
+        qsc_pb2.GetBlockByNumberReq(block_number=checkpoint_height), timeout=30))
     block = Block(response.block)
     if block.block_number != int(checkpoint_height):
         raise ValueError('peer returned block #%d for checkpoint #%d'
                          % (block.block_number, checkpoint_height))
     snapshot = fetch_snapshot(
-        lambda request: stub.GetStateSnapshot(request, timeout=60),
+        lambda request: _rpc_with_retry(
+            lambda: stub.GetStateSnapshot(request, timeout=60)),
         header_hash=block.headerhash)
     # The prior blocks are the checkpoint's ancestor chain. Fetch them in
     # parallel (the window is one epoch long) and verify the linkage here, so
@@ -82,8 +101,8 @@ def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = Non
     numbers = list(range(checkpoint_height - 1, start - 1, -1))
 
     def grab(number):
-        answer = stub.GetBlockByNumber(
-            qsc_pb2.GetBlockByNumberReq(block_number=number), timeout=30)
+        answer = _rpc_with_retry(lambda: stub.GetBlockByNumber(
+            qsc_pb2.GetBlockByNumberReq(block_number=number), timeout=30))
         fetched_block = Block(answer.block)
         if fetched_block.block_number != number:
             raise ValueError('peer returned block #%d for height #%d'
@@ -92,6 +111,8 @@ def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = Non
 
     fetched = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
+        # The retry sleeps one worker on a short rate-limit window; more
+        # workers than needed to fill the gap only make the limit worse.
         for prior_block in pool.map(grab, numbers):
             fetched[prior_block.block_number] = prior_block
 

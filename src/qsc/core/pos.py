@@ -86,6 +86,14 @@ MAX_PROPOSAL_ROUND = 64
 # short enough that an operator can leave in a maintenance window.
 EXIT_DELAY_BLOCKS = 288
 
+# Validator reinstatement. A slashed key may ask to rejoin after a cooldown.
+# The slash already burned its stake and removed its delegations; reinstatement
+# restores the key identity only, and the validator must bond stake again.
+# The cooldown gives an operator time to stop a faulty node before the key can
+# sign again. It does not undo the slash penalty.
+REINSTATEMENT_ACTIVATION_HEIGHT = 3100
+SLASH_REINSTATEMENT_DELAY_BLOCKS = 144
+
 # Liveness accounting. A validator that was the round-0 proposer for a height
 # and did not produce that block is counted as having missed it. The count is
 # *derived* from the headers rather than committed: the header records who

@@ -46,6 +46,7 @@ CODEMAP = {
     'create_timelock': 21,
     'claim_timelock': 22,
     'refund_timelock': 23,
+    'reinstate_validator': 24,
 }
 
 
