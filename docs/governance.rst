@@ -47,9 +47,11 @@ weight.
 -------------
 
 One reserved address, ``policy.POLICY_ADDRESS``
-(``sha256('QSC-POLICY-REGISTRY')``), holds a deterministic protobuf record as a
-single state-tree leaf, committed verbatim under the ``QSC-POLICY-V1`` version
-prefix. The address is not a spendable account. Absent record means the compiled
+(``sha256('QSC-POLICY-REGISTRY')`` before the fork and
+``keccak512('QSC-POLICY-REGISTRY')`` from block 3,100), holds a deterministic
+protobuf record as a single state-tree leaf, committed verbatim under the
+``QSC-POLICY-V1`` version prefix.
+ The address is not a spendable account. Absent record means the compiled
 defaults, so a chain that never writes policy behaves exactly as before the
 feature existed, and clearing the record restores the previous state root.
 
@@ -87,10 +89,13 @@ so a retired algorithm cannot rewrite the record.
 
 Every approval signs one digest, framed as::
 
-    sha256("QSC-POLICY-APPROVAL-V1" || u32(len(chain_id)) || chain_id
-           || namespace || 0x00
-           || for each change sorted by key: key || 0x00 || u32(len(value)) || value
-           || u64(effective_height) || u64(expiry_height))
+    H("QSC-POLICY-APPROVAL-V1" || u32(len(chain_id)) || chain_id
+      || namespace || 0x00
+      || for each change sorted by key: key || 0x00 || u32(len(value)) || value
+      || u64(effective_height) || u64(expiry_height))
+
+``H`` is SHA-256 below block 3,100 and legacy Keccak-512 (64 bytes) at and above
+it.
 
 Fee, nonce and the paying account are excluded so approvals can be collected
 before anyone builds the transaction, and ``chain_id`` prevents cross-chain

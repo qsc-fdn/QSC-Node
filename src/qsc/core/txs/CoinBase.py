@@ -22,6 +22,8 @@ class CoinBase(Transaction):
         # CoinBase carries no public key; widen the limit for the larger
         # address formats and for multi-recipient PoS rewards.
         base = 133 + 16 + max(0, min(len(self.addr_to), 71) - 39)
+        if self.version >= 2:
+            base += 32
         return base + sum(len(address) + 24 for address, _, _, _ in self.rewards)
 
     @property
@@ -69,6 +71,8 @@ class CoinBase(Transaction):
     def create(dev_config: DevConfig, amount, miner_address, block_number, rewards=None,
                proposer_payout=None, proposer_stake=None):
         transaction = CoinBase()
+        from qsc.core.txs.Transaction import tx_version_at
+        transaction._data.version = tx_version_at(block_number)
         transaction._data.master_addr = dev_config.coinbase_address
         transaction._data.coinbase.addr_to = miner_address
         transaction._data.coinbase.amount = amount

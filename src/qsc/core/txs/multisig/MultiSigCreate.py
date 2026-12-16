@@ -7,7 +7,6 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.crypto.misc import sha256
 from qsc.generated import qsclegacy_pb2
 
 
@@ -54,7 +53,7 @@ class MultiSigCreate(Transaction):
                          self.signatories[index] +
                          self.weights[index].to_bytes(8, byteorder='big', signed=False))
 
-        return sha256(tmptxhash)
+        return self._hash_for_version(tmptxhash)
 
     @staticmethod
     def create(signatories: list, weights: list, threshold: int, fee, public_key, master_addr: bytes = None):

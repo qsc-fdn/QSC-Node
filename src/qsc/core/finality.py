@@ -11,7 +11,6 @@ the already-trusted manifest keyring, and votes are advisory attestations that
 are checked against the local chain before finalization.
 """
 import bisect
-import hashlib
 import json
 import os
 import struct
@@ -24,7 +23,7 @@ from qsc.core import chainid, delegation
 from qsc.core.misc import logger
 from qsc.crypto import slhdsa
 from qsc.core import pos
-from qsc.crypto.misc import address_from_pk
+from qsc.crypto.misc import address_from_pk, hash_for_height, keccak512
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 DOMAIN = b'QSC-FINALITY-VOTE-V1'
@@ -102,16 +101,17 @@ def committee_draws(keyring: dict, weights: dict, height: int, seed_hash: bytes,
     if not committee_applies(keyring, height, weights):
         return None
     seed_hash = bytes(seed_hash)
-    if len(seed_hash) != 32:
-        raise FinalityError('committee seed hash must be 32 bytes')
+    expected_seed_len = 64 if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+    if len(seed_hash) != expected_seed_len:
+        raise FinalityError('committee seed hash must be %d bytes' % expected_seed_len)
     weights = {str(key_id): int(stake) for key_id, stake in (weights or {}).items()
                if int(stake) > 0 and str(key_id) in keyring}
     if not weights:
         return None
     if slots is None:
         slots = int(pos.CERTIFICATE_COMMITTEE_SIZE)
-    seed = hashlib.sha256(COMMITTEE_DOMAIN + struct.pack('>Q', int(height))
-                          + bytes(seed_hash)).digest()
+    seed = hash_for_height(COMMITTEE_DOMAIN + struct.pack('>Q', int(height))
+                           + bytes(seed_hash), height)
     ordered = sorted(weights)
     cumulative = []
     running = 0
@@ -122,7 +122,7 @@ def committee_draws(keyring: dict, weights: dict, height: int, seed_hash: bytes,
     counts = {}
     for index in range(int(slots)):
         draw = int.from_bytes(
-            hashlib.sha256(COMMITTEE_SLOT_DOMAIN + seed + struct.pack('>I', index)).digest(),
+            hash_for_height(COMMITTEE_SLOT_DOMAIN + seed + struct.pack('>I', index), height),
             'big') % total
         key_id = ordered[bisect.bisect_right(cumulative, draw)]
         counts[key_id] = counts.get(key_id, 0) + 1
@@ -176,7 +176,8 @@ def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
 
 
 def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict, policy_record=None) -> bool:
-    if len(bytes(vote.headerhash)) != 32 or not vote.signature:
+    expected_len = 64 if int(vote.height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+    if len(bytes(vote.headerhash)) != expected_len or not vote.signature:
         return False
     entry = (keyring or {}).get(vote.key_id)
     if not isinstance(entry, dict):
@@ -267,7 +268,8 @@ def decode_certificate(raw: bytes):
     except DecodeError:
         return None
     headerhash = bytes(message.headerhash)
-    if int(message.version) != CERTIFICATE_VERSION or len(headerhash) != 32:
+    expected_len = 64 if int(message.height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+    if int(message.version) != CERTIFICATE_VERSION or len(headerhash) != expected_len:
         return None
     if not message.signers or len(message.signers) > MAX_CERTIFICATE_SIGNERS:
         return None
@@ -307,7 +309,7 @@ def certificate_size(cert: dict) -> int:
 
 def certificate_id(cert: dict) -> str:
     """Stable digest over the canonical encoding."""
-    return hashlib.sha256(certificate_bytes(cert)).hexdigest()
+    return hash_for_height(certificate_bytes(cert), cert.get('height')).hex()
 
 
 def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
@@ -327,8 +329,9 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
     """
     height = int(height)
     headerhash = bytes(headerhash)
-    if len(headerhash) != 32:
-        raise FinalityError('certificate header hash must be 32 bytes')
+    expected_len = 64 if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+    if len(headerhash) != expected_len:
+        raise FinalityError('certificate header hash must be %d bytes' % expected_len)
     eligible = committee if committee is not None else keyring
 
     signers = {}
@@ -415,7 +418,8 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
         headerhash = bytes(cert['headerhash'])
     except (KeyError, TypeError, ValueError):
         return False
-    if len(headerhash) != 32:
+    expected_len = 64 if height >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+    if len(headerhash) != expected_len:
         return False
 
     keyring = keyring or {}
@@ -622,8 +626,12 @@ class FinalityManager:
                 registry = chain_manager.get_validator_registry_at(int(height))
         except Exception:
             return {}
+        try:
+            entries = iter(getattr(registry, 'entries', None))
+        except TypeError:
+            return {}
         keyring = {}
-        for entry in registry.entries:
+        for entry in entries:
             if not entry.key_id or not entry.public_key:
                 continue
             # A slashed key is tombstoned and its votes stop counting.
@@ -660,8 +668,12 @@ class FinalityManager:
             registry = self._chain_manager.get_validator_registry_at_hash(bytes(parent_hash))
         except Exception:
             return {}
+        try:
+            entries = iter(getattr(registry, 'entries', None))
+        except TypeError:
+            return {}
         keyring = {}
-        for entry in registry.entries:
+        for entry in entries:
             if not entry.key_id or not entry.public_key:
                 continue
             if bool(getattr(entry, 'slashed', False)):
@@ -742,9 +754,9 @@ class FinalityManager:
         if not keyring:
             return False
         headerhash = bytes(vote.headerhash)
-        identity_digest = hashlib.sha256(
+        identity_digest = hash_for_height(
             struct.pack('>Q', height) + vote.key_id.encode() +
-            headerhash + bytes(vote.signature)).digest()
+            headerhash + bytes(vote.signature), height)
         identity = (height, identity_digest)
         if identity in self._seen_votes:
             return False

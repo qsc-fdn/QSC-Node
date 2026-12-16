@@ -198,6 +198,17 @@ def _public_get_address_balance(ctx, address):
     return get_optimized_address_state_resp.state.balance
 
 
+def _node_next_height(ctx) -> int:
+    """Ask the node which height the next transaction will land in."""
+    try:
+        stub = ctx.obj.get_stub_public_api()
+        height = stub.GetHeight(qsc_pb2.GetHeightReq(), timeout=CONNECTION_TIMEOUT)
+        return int(height.height) + 1
+    except Exception:
+        from qsc.core import chainid
+        return chainid.next_block_height()
+
+
 def _public_get_address_state(ctx, address):
     stub = ctx.obj.get_stub_public_api()
     request = qsc_pb2.GetAddressStateReq(address=parse_qaddress(address))
@@ -659,7 +670,7 @@ def tx_message(ctx, src, master, addr_to, message, fee, ots_key_index):
                                        fee=fee_shor,
                                        public_key=address_src_pk,
                                        master_addr=master_addr)
-        tx.sign(src_key)
+        tx.sign(src_key, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
@@ -723,7 +734,7 @@ def tx_multi_sig_create(ctx, src, master, threshold, fee, ots_key_index):
                                    public_key=address_src_pk,
                                    master_addr=master_addr)
 
-        tx.sign(src_key)
+        tx.sign(src_key, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
@@ -798,7 +809,7 @@ def tx_multi_sig_spend(ctx, src, master, multi_sig_address, dsts, amounts, expir
                                   master_addr=master_addr)
 
         # Sign transaction
-        tx.sign(signing_object)
+        tx.sign(signing_object, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         if not tx.validate():
@@ -897,7 +908,7 @@ def tx_transfer(ctx, src, master, dsts, amounts, message_data, fee, ots_key_inde
                                         master_addr=master_addr)
 
         # Sign transaction
-        tx.sign(signing_object)
+        tx.sign(signing_object, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         # Print result
@@ -987,7 +998,7 @@ def tx_transfer_all(ctx, src, dst, fee):
                                         message_data=None,
                                         fee=fee_shor,
                                         public_key=src_key.pk)
-        tx.sign(src_key)
+        tx.sign(src_key, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         txjson = tx_unbase64(tx.to_json())
@@ -1080,7 +1091,7 @@ def tx_token(ctx, src, master, symbol, name, owner, decimals, fee, ots_key_index
                                      public_key=address_src_pk,
                                      master_addr=master_addr)
 
-        tx.sign(src_key)
+        tx.sign(src_key, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
@@ -1143,7 +1154,7 @@ def tx_transfertoken(ctx, src, master, token_txhash, dsts, amounts, decimals, fe
                                              fee=fee_shor,
                                              public_key=address_src_pk,
                                              master_addr=master_addr)
-        tx.sign(src_key)
+        tx.sign(src_key, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
 
         push_transaction_req = qsc_pb2.PushTransactionReq(transaction_signed=tx.pbdata)
@@ -1200,7 +1211,7 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
                                      fee=fee_shor,
                                      public_key=address_src_pk,
                                      master_addr=master_addr)
-        tx.sign(src_key)
+        tx.sign(src_key, height=_node_next_height(ctx))
         _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
         with open('slaves.json', 'w') as f:
             json.dump([bin2hstr(src_key.address), slave_seeds, tx.to_json()], f)
@@ -1212,7 +1223,7 @@ def slave_tx_generate(ctx, src, master, number_of_slaves, access_type, fee, pk, 
 
 
 def _push_stake_transaction(ctx, tx, src_key):
-    tx.sign(src_key)
+    tx.sign(src_key, height=_node_next_height(ctx))
     _persist_ots_index(ctx, src_key.qaddress, src_key.ots_index)
     if not tx.validate():
         click.echo("It was not possible to validate the signature")
@@ -1340,7 +1351,7 @@ def tx_register_validator(ctx, proposer_key, key_id, fee, attester, ip):
         tx._data.nonce = optimized.state.nonce + 1
 
         key = SLHDSAKey.from_keys(public_key, secret_key, algorithm)
-        tx.sign(key)
+        tx.sign(key, height=_node_next_height(ctx))
         if not tx.validate():
             click.echo("It was not possible to validate the signature")
             quit(1)

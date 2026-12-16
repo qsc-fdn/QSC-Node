@@ -58,7 +58,7 @@ class TestSLHDSABlock(TestCase):
                 block.headerhash,
                 chainid.signing_chain_id(block.block_number))
 
-            self.assertTrue(mock_blockchain.add_block(block))
+            self.assertTrue(chain_manager.add_block(block, check_admission=False))
 
             alice_after = OptimizedAddressState.get_optimized_address_state(state, alice.address)
             bob_after = OptimizedAddressState.get_optimized_address_state(state, bob.address)

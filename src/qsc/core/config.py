@@ -148,12 +148,12 @@ def validate_config_values(data, defaults):
     if not isinstance(trusted, list):
         raise ConfigError('p2p_pq_trusted_identities must be a list of fingerprints')
     for fingerprint in trusted:
-        if not isinstance(fingerprint, str) or len(fingerprint) != 64:
-            raise ConfigError('p2p_pq_trusted_identities entries must be sha256 hex')
+        if not isinstance(fingerprint, str) or len(fingerprint) not in (64, 128):
+            raise ConfigError('p2p_pq_trusted_identities entries must be 64 or 128 hex characters')
         try:
             bytes.fromhex(fingerprint)
         except ValueError:
-            raise ConfigError('p2p_pq_trusted_identities entries must be sha256 hex')
+            raise ConfigError('p2p_pq_trusted_identities entries must be 64 or 128 hex characters')
     if normalized.get('p2p_pq_require_trusted',
                       defaults.get('p2p_pq_require_trusted', False)) and not trusted:
         raise ConfigError('p2p_pq_require_trusted needs p2p_pq_trusted_identities')
@@ -270,7 +270,8 @@ class UserConfig(object):
         self.p2p_pq_handshake_timeout = 2.0
         self.p2p_pq_identity_path = None
         self.p2p_pq_pins = {}
-        # Fingerprints (sha256 of the Falcon public key) of peers whose channel
+        # Fingerprints (Keccak-512 of the Falcon public key, or legacy SHA-256)
+        # of peers whose channel
         # is authenticated, not merely confidential. An empty set leaves the
         # channel unauthenticated; a non-empty set is the trust anchor, and
         # requiring it drops any peer that is not in it.

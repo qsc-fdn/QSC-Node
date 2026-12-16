@@ -24,6 +24,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from qsc.crypto import slhdsa
+from qsc.crypto.misc import keccak512
 
 MANIFEST_VERSION = 1
 DOMAIN = b'QSC-NETWORK-MANIFEST-V1'
@@ -62,6 +63,11 @@ def canonical_json(value) -> bytes:
 
 
 def payload_hash(payload: dict) -> bytes:
+    return keccak512(canonical_json(payload))
+
+
+def legacy_payload_hash(payload: dict) -> bytes:
+    """Old SHA-256 payload hash, accepted when verifying existing manifests."""
     return hashlib.sha256(canonical_json(payload)).digest()
 
 
@@ -71,8 +77,8 @@ def signed_bytes(envelope: dict) -> bytes:
 
 
 def manifest_hash(envelope: dict) -> bytes:
-    """Stable hash for gossip/transparency logs (covers the signatures too)."""
-    return hashlib.sha256(canonical_json(envelope)).digest()
+    """Stable Keccak-512 hash for gossip/transparency logs (covers signatures too)."""
+    return keccak512(canonical_json(envelope))
 
 
 def make_envelope(payload: dict,
@@ -213,8 +219,8 @@ def _validate_structure(envelope: dict):
         raise ManifestError('payload_hash must be a string')
     if not isinstance(envelope['issued_at'], str) or not isinstance(envelope['expires_at'], str):
         raise ManifestError('issued_at and expires_at must be strings')
-    expected = payload_hash(payload).hex()
-    if envelope['payload_hash'].lower() != expected:
+    expected_hashes = {payload_hash(payload).hex(), legacy_payload_hash(payload).hex()}
+    if envelope['payload_hash'].lower() not in expected_hashes:
         raise ManifestError('payload_hash does not match payload')
     if not isinstance(envelope.get('signatures'), list) or not envelope['signatures']:
         raise ManifestError('signatures must be a non-empty list')

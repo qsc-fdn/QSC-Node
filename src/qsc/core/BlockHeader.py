@@ -6,7 +6,7 @@ from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.core.config import DevConfig, user as user_config
 from qsc.core.formulas import block_reward, tail_emission_reward
 from qsc.core.misc import ntp, logger
-from qsc.crypto.misc import sha256, certificate_digest
+from qsc.crypto.misc import sha256, keccak512, certificate_digest
 from qsc.generated import qsc_pb2
 
 
@@ -87,15 +87,32 @@ class BlockHeader(object):
 
     HEADERHASH_DOMAIN = b'QSC-HEADER-V2'
     HEADER_VERSION = 1
+    HEADER_VERSION_KECCAK512 = 2
+
+    @staticmethod
+    def version_at_height(height: int) -> int:
+        """Header layout version that applies at ``height``."""
+        from qsc.core import pos
+        if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
+            return BlockHeader.HEADER_VERSION_KECCAK512
+        return BlockHeader.HEADER_VERSION
+
+    def _is_keccak512(self) -> bool:
+        return self.version >= self.HEADER_VERSION_KECCAK512
+
+    def _hash_size(self) -> int:
+        return 64 if self._is_keccak512() else 32
 
     def generate_headerhash(self, dev_config: DevConfig):
-        """PoS block hash: SHA-256 over every consensus header field.
+        """PoS block hash over every consensus header field.
 
-        Every field is fixed width, so appending one cannot collide with a
-        payload that happens to end in the same bytes. ``version`` and ``round``
-        are part of the preimage: the version names the header layout, and the
-        round has to be committed or a block's identity would not include which
-        proposer signed it.
+        Version 1 uses SHA-256 with 32-byte digests. Version 2 uses legacy
+        Keccak-512 with 64-byte digests. Every field is fixed width for its
+        version, so appending one cannot collide with a payload that happens
+        to end in the same bytes. ``version`` and ``round`` are part of the
+        preimage: the version names the header layout, and the round has to be
+        committed or a block's identity would not include which proposer signed
+        it.
         """
         payload = (self.HEADERHASH_DOMAIN +
                    int(self.version).to_bytes(4, byteorder='big', signed=False) +
@@ -105,7 +122,7 @@ class BlockHeader(object):
                    self.block_reward.to_bytes(8, byteorder='big', signed=False) +
                    self.fee_reward.to_bytes(8, byteorder='big', signed=False) +
                    self.tx_merkle_root +
-                   (self.state_root or bytes(32)) +
+                   (self.state_root or bytes(self._hash_size())) +
                    self.base_fee.to_bytes(8, byteorder='big', signed=False) +
                    int(self.round_number).to_bytes(4, byteorder='big', signed=False))
         # The finality certificate is committed by its digest, and only when one
@@ -115,7 +132,7 @@ class BlockHeader(object):
         digest = bytes(self.certificate_digest or b'')
         if digest:
             payload += digest
-        return sha256(payload)
+        return keccak512(payload) if self._is_keccak512() else sha256(payload)
 
     @staticmethod
     def create(dev_config: DevConfig,
@@ -130,7 +147,7 @@ class BlockHeader(object):
                base_fee: int = 0,
                total_coin_supply: int = None):
         bh = BlockHeader()
-        bh._data.version = BlockHeader.HEADER_VERSION
+        bh._data.version = BlockHeader.version_at_height(blocknumber)
         bh._data.block_number = blocknumber
 
         if bh._data.block_number != 0:
@@ -151,13 +168,13 @@ class BlockHeader(object):
         bh._data.hash_header_prev = prev_headerhash
         bh._data.merkle_root = hashedtransactions
         bh._data.reward_fee = fee_reward
-        bh._data.state_root = bytes(state_root or bytes(32))
+        bh._data.state_root = bytes(state_root or bytes(bh._hash_size()))
         bh._data.base_fee = int(base_fee)
 
         bh._data.reward_block = bh.block_reward_calc(blocknumber, dev_config, total_coin_supply)
 
         if seed_hash is None:
-            seed_hash = bytes(32)
+            seed_hash = bytes(bh._hash_size())
         if seed_height is None:
             seed_height = 0
 
@@ -214,8 +231,29 @@ class BlockHeader(object):
             logger.warning('Block Timestamp %s', self.timestamp)
             return False
 
-        if int(self._data.version) != BlockHeader.HEADER_VERSION:
-            logger.warning('Unsupported block header version %s', self._data.version)
+        expected_version = BlockHeader.version_at_height(self.block_number)
+        if int(self._data.version) != expected_version:
+            logger.warning('Unsupported block header version %s for block #%s (expected %s)',
+                           self._data.version, self.block_number, expected_version)
+            return False
+
+        hash_len = self._hash_size()
+        from qsc.core import pos
+        boundary = (int(self.block_number) ==
+                    int(pos.KECCAK512_ACTIVATION_HEIGHT) and self._is_keccak512())
+        if len(bytes(self.headerhash)) != hash_len:
+            logger.warning('Invalid header hash length for block #%s', self.block_number)
+            return False
+        if len(bytes(self.prev_headerhash)) != hash_len and not (
+                boundary and len(bytes(self.prev_headerhash)) == 32):
+            logger.warning('Invalid previous header hash length for block #%s', self.block_number)
+            return False
+        if len(bytes(self.tx_merkle_root)) != hash_len or len(bytes(self.state_root)) != hash_len:
+            logger.warning('Invalid merkle or state root length for block #%s', self.block_number)
+            return False
+        digest = bytes(self.certificate_digest or b'')
+        if digest and len(digest) != hash_len:
+            logger.warning('Invalid certificate digest length for block #%s', self.block_number)
             return False
 
         generated_hash = self.generate_headerhash(dev_config)

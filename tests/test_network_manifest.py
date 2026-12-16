@@ -55,7 +55,7 @@ class TestNetworkManifest(TestCase):
                                     now=NOW)
         self.assertEqual({'classical', 'pq'}, result['signers'])
         self.assertEqual(PAYLOAD[nm.OPERATIONAL], result['operational'])
-        self.assertEqual(len(result['manifest_hash']), 32)
+        self.assertEqual(len(result['manifest_hash']), 64)
 
     def test_insufficient_signatures(self):
         keys = [make_key('ed25519', 'classical'), make_key('ml_dsa_44', 'pq')]

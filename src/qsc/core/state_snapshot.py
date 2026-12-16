@@ -20,14 +20,18 @@ from qsc.core.state_commitment import (account_raw_entries, account_value_from_e
                                        address_key, build_persistent_tree,
                                        is_committed_address)
 from qsc.core.state_tree import SparseMerkleTree
-from qsc.core.delegation import DELEGATION_BOOK_ADDRESS, book_from_value, book_value
-from qsc.core.policy import POLICY_ADDRESS, policy_from_value, policy_value
+from qsc.core.delegation import (DELEGATION_BOOK_ADDRESS, DELEGATION_BOOK_ADDRESS_KECCAK,
+                                 book_from_value, book_value, delegation_book_address_at)
+from qsc.core.policy import (POLICY_ADDRESS, POLICY_ADDRESS_KECCAK, policy_address_at,
+                             policy_from_value, policy_value)
 from qsc.core import timelock
-from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS, registry_from_value,
-                                         registry_value)
+from qsc.core.validator_registry import (POS_REGISTRY_ADDRESS,
+                                         POS_REGISTRY_ADDRESS_KECCAK, registry_address_at,
+                                         registry_from_value, registry_value)
 from qsc.generated import qsc_pb2
 
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
+SUPPORTED_SNAPSHOT_VERSIONS = (1, 2)
 SNAPSHOT_SUFFIX = '.json.zst'
 LEGACY_SNAPSHOT_SUFFIX = '.json'
 ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
@@ -70,7 +74,9 @@ def is_committed_account(address) -> bool:
     """True for committed spendable accounts (excludes reserved markers)."""
     return (is_committed_address(address)
             and bytes(address) not in (POS_REGISTRY_ADDRESS, POLICY_ADDRESS,
-                                       DELEGATION_BOOK_ADDRESS))
+                                       DELEGATION_BOOK_ADDRESS,
+                                       POS_REGISTRY_ADDRESS_KECCAK, POLICY_ADDRESS_KECCAK,
+                                       DELEGATION_BOOK_ADDRESS_KECCAK))
 
 
 def _registry_snapshot(state) -> dict:
@@ -192,11 +198,12 @@ def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100
 
 def export_snapshot(state, block) -> dict:
     accounts = []
-    tree = SparseMerkleTree()
+    height = int(block.block_number)
+    tree = SparseMerkleTree(height=height)
     for key in committed_addresses(state):
         account = snapshot_account(state, key)
         value = bytes.fromhex(account['value'])
-        tree.update(address_key(key), value)
+        tree.update(address_key(key, height=height), value)
         accounts.append(account)
 
     registry = _registry_snapshot(state)
@@ -209,24 +216,27 @@ def export_snapshot(state, block) -> dict:
         'accounts': accounts,
     }
     if registry is not None:
-        tree.update(address_key(POS_REGISTRY_ADDRESS), bytes.fromhex(registry['value']))
+        tree.update(address_key(registry_address_at(height), height=height),
+                    bytes.fromhex(registry['value']))
         snapshot['validator_registry'] = registry
 
     policy_snapshot = _policy_snapshot(state)
     if policy_snapshot is not None:
-        tree.update(address_key(POLICY_ADDRESS), bytes.fromhex(policy_snapshot['value']))
+        tree.update(address_key(policy_address_at(height), height=height),
+                    bytes.fromhex(policy_snapshot['value']))
         snapshot['policy'] = policy_snapshot
 
     delegation = _delegation_snapshot(state)
     if delegation is not None:
-        tree.update(address_key(DELEGATION_BOOK_ADDRESS),
+        tree.update(address_key(delegation_book_address_at(height), height=height),
                     bytes.fromhex(delegation['value']))
         snapshot['delegation_book'] = delegation
 
     locks = _timelock_snapshot(state)
     if locks is not None:
         for record in timelock.set_from_value(bytes.fromhex(locks['raw'])).records:
-            tree.update(timelock.entry_key(record.timelock), timelock.entry_value(record))
+            tree.update(timelock.entry_key(record.timelock, height=height),
+                        timelock.entry_value(record))
         snapshot['timelock_set'] = locks
 
     root = tree.root
@@ -238,16 +248,17 @@ def export_snapshot(state, block) -> dict:
 
 
 def verify_snapshot(snapshot: dict) -> bytes:
-    if snapshot.get('version') != SNAPSHOT_VERSION:
+    if snapshot.get('version') not in SUPPORTED_SNAPSHOT_VERSIONS:
         raise ValueError('unsupported snapshot version')
-    tree = SparseMerkleTree()
+    height = int(snapshot.get('block_number', 0) or 0)
+    tree = SparseMerkleTree(height=height)
     for entry in snapshot.get('accounts', []):
         address = bytes.fromhex(entry['address'])
         value = bytes.fromhex(entry['value'])
         raw = {bytes.fromhex(key): bytes.fromhex(val) for key, val in entry['raw']}
         if account_value_from_entries(address, raw) != value:
             raise ValueError('account value does not match its raw state')
-        tree.update(address_key(address), value)
+        tree.update(address_key(address, height=height), value)
     registry = snapshot.get('validator_registry')
     if registry is not None:
         raw = bytes.fromhex(registry['raw'])
@@ -256,7 +267,8 @@ def verify_snapshot(snapshot: dict) -> bytes:
             raise ValueError('empty validator registry in snapshot')
         if registry_value(reg).hex() != registry['value']:
             raise ValueError('validator registry value mismatch')
-        tree.update(address_key(POS_REGISTRY_ADDRESS), bytes.fromhex(registry['value']))
+        tree.update(address_key(registry_address_at(height), height=height),
+                    bytes.fromhex(registry['value']))
     policy_snapshot = snapshot.get('policy')
     if policy_snapshot is not None:
         record = policy_from_value(bytes.fromhex(policy_snapshot['raw']))
@@ -264,7 +276,8 @@ def verify_snapshot(snapshot: dict) -> bytes:
             raise ValueError('empty policy record in snapshot')
         if policy_value(record).hex() != policy_snapshot['value']:
             raise ValueError('policy value mismatch')
-        tree.update(address_key(POLICY_ADDRESS), bytes.fromhex(policy_snapshot['value']))
+        tree.update(address_key(policy_address_at(height), height=height),
+                    bytes.fromhex(policy_snapshot['value']))
     delegation = snapshot.get('delegation_book')
     if delegation is not None:
         book = book_from_value(bytes.fromhex(delegation['raw']))
@@ -272,7 +285,7 @@ def verify_snapshot(snapshot: dict) -> bytes:
             raise ValueError('empty delegation book in snapshot')
         if book_value(book).hex() != delegation['value']:
             raise ValueError('delegation book value mismatch')
-        tree.update(address_key(DELEGATION_BOOK_ADDRESS),
+        tree.update(address_key(delegation_book_address_at(height), height=height),
                     bytes.fromhex(delegation['value']))
     locks = snapshot.get('timelock_set')
     if locks is not None:
@@ -280,7 +293,8 @@ def verify_snapshot(snapshot: dict) -> bytes:
         if len(lock_set.records) == 0:
             raise ValueError('empty timelock set in snapshot')
         for record in lock_set.records:
-            tree.update(timelock.entry_key(record.timelock), timelock.entry_value(record))
+            tree.update(timelock.entry_key(record.timelock, height=height),
+                        timelock.entry_value(record))
     root = tree.root
     if root != bytes.fromhex(snapshot['state_root']):
         raise ValueError('snapshot state root mismatch')
@@ -311,7 +325,8 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
     state._db.put_raw(b'state_root', root, batch)
     if batch is not None:
         state.write_batch(batch)
-    tree = build_persistent_tree(state, state._db, None)
+    tree = build_persistent_tree(state, state._db, None,
+                                 height=int(snapshot.get('block_number', 0) or 0))
     if tree.root != root:
         raise ValueError('imported state root mismatch')
     return root

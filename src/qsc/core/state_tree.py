@@ -4,10 +4,12 @@
 """
 Sparse Merkle tree (SMT) used for QSC's state commitment.
 
-Keys are 32-byte hashes (``address_key``); values are canonical account bytes or
-``None`` for absence. The tree is depth 256, so every key has a unique path and
-non-inclusion proofs are possible. Hash functions are domain-separated SHA-256,
-which keeps the commitment independent of the signature scheme.
+Keys are hashes (``address_key``): 32 bytes with SHA-256 below the migration
+fork, 64 bytes with legacy Keccak-512 at and above it. Values are canonical
+account bytes or ``None`` for absence. The tree is depth 256 and uses the first
+256 bits of the key for the path, so every path is unique and non-inclusion
+proofs are possible. Hash functions are domain-separated, which keeps the
+commitment independent of the signature scheme.
 
 The first implementation is in-memory; a persistent backend can store the same
 ``(level, prefix) -> hash`` nodes in LevelDB without changing the proof format.
@@ -15,8 +17,11 @@ The first implementation is in-memory; a persistent backend can store the same
 import hashlib
 from functools import lru_cache
 
+from qsc.crypto.address import keccak_512
+
 DEPTH = 256
 ZERO = b'\x00' * 32
+ZERO_KECCAK = b'\x00' * 64
 
 KEY_DOMAIN = b'QSC-STATE-KEY'
 LEAF_DOMAIN = b'QSC-SMT-LEAF'
@@ -24,38 +29,83 @@ NODE_DOMAIN = b'QSC-SMT-NODE'
 EMPTY_DOMAIN = b'QSC-SMT-EMPTY'
 
 
-def _hash(*parts: bytes) -> bytes:
-    return hashlib.sha256(b''.join(parts)).digest()
+def _hash_parts(parts, keccak: bool = False) -> bytes:
+    data = b''.join(parts)
+    if keccak:
+        return keccak_512(data)
+    return hashlib.sha256(data).digest()
 
 
-# EMPTY[h] is the root of an empty subtree of height h (EMPTY[0] is an empty leaf).
-EMPTY = [_hash(EMPTY_DOMAIN)]
+def _use_keccak(height=None) -> bool:
+    if height is None:
+        return False
+    from qsc.core import pos
+    return int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT)
+
+
+# EMPTY[h] (SHA-256) and EMPTY_KECCAK[h] (Keccak-512) are the roots of an
+# empty subtree of height h; index 0 is an empty leaf.
+EMPTY = [_hash_parts((EMPTY_DOMAIN,), False)]
+EMPTY_KECCAK = [_hash_parts((EMPTY_DOMAIN,), True)]
 for _ in range(DEPTH):
-    EMPTY.append(_hash(NODE_DOMAIN, EMPTY[-1], EMPTY[-1]))
+    EMPTY.append(_hash_parts((NODE_DOMAIN, EMPTY[-1], EMPTY[-1]), False))
+    EMPTY_KECCAK.append(_hash_parts((NODE_DOMAIN, EMPTY_KECCAK[-1], EMPTY_KECCAK[-1]), True))
+
+
+def _empty_table(keccak: bool):
+    return EMPTY_KECCAK if keccak else EMPTY
+
+
+def _is_new_key(key: bytes) -> bool:
+    return len(key) == 64
+
+
+def _path_int(key: bytes) -> int:
+    """First 256 bits of the key select the SMT path."""
+    return int.from_bytes(bytes(key[:32]), 'big')
 
 
 @lru_cache(maxsize=131072)
-def address_key(address: bytes) -> bytes:
+def _address_key_cached(address: bytes, keccak: bool) -> bytes:
+    return _hash_parts((KEY_DOMAIN, address), keccak)
+
+
+def address_key(address: bytes, height=None, keccak: bool = None) -> bytes:
     if not isinstance(address, (bytes, bytearray)) or not address:
         raise ValueError('address must be non-empty bytes')
-    return hashlib.sha256(KEY_DOMAIN + bytes(address)).digest()
+    if keccak is None:
+        keccak = _use_keccak(height)
+    return _address_key_cached(bytes(address), bool(keccak))
 
 
-def leaf_hash(key: bytes, value: bytes = None) -> bytes:
+def leaf_hash(key: bytes, value: bytes = None, keccak: bool = None) -> bytes:
+    if keccak is None:
+        keccak = _is_new_key(bytes(key))
+    empty = EMPTY_KECCAK[0] if keccak else EMPTY[0]
     if value is None:
-        return EMPTY[0]
-    return _hash(LEAF_DOMAIN, bytes(key), bytes(value))
+        return empty
+    return _hash_parts((LEAF_DOMAIN, bytes(key), bytes(value)), bool(keccak))
 
 
-def node_hash(left: bytes, right: bytes) -> bytes:
-    return hashlib.sha256(NODE_DOMAIN + left + right).digest()
+def node_hash(left: bytes, right: bytes, keccak: bool = None) -> bytes:
+    if keccak is None:
+        keccak = _is_new_key(bytes(left))
+    return _hash_parts((NODE_DOMAIN, bytes(left), bytes(right)), bool(keccak))
 
 
 class SparseMerkleTree:
-    def __init__(self):
+    def __init__(self, height=None, keccak: bool = None):
         # (level, prefix) -> hash. Absent entries are the default empty subtree.
+        self.keccak = _use_keccak(height) if keccak is None else bool(keccak)
+        self._empty = _empty_table(self.keccak)
+        self._key_len = 64 if self.keccak else 32
         self._nodes = {}
         self._values = {}
+
+    def _key_int(self, key) -> int:
+        if not isinstance(key, (bytes, bytearray)) or len(key) != self._key_len:
+            raise ValueError('SMT key must be %d bytes' % self._key_len)
+        return _path_int(bytes(key))
 
     def __len__(self):
         return len(self._values)
@@ -64,16 +114,14 @@ class SparseMerkleTree:
         return self._values.get(bytes(key))
 
     def _get(self, level: int, prefix: int) -> bytes:
-        return self._nodes.get((level, prefix), EMPTY[DEPTH - level])
+        return self._nodes.get((level, prefix), self._empty[DEPTH - level])
 
     def update(self, key: bytes, value: bytes = None):
-        if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
-            raise ValueError('SMT key must be 32 bytes')
         key = bytes(key)
-        key_int = int.from_bytes(key, 'big')
+        key_int = self._key_int(key)
 
-        leaf = leaf_hash(key, value)
-        if leaf == EMPTY[0]:
+        leaf = leaf_hash(key, value, self.keccak)
+        if leaf == self._empty[0]:
             self._nodes.pop((DEPTH, key_int), None)
             self._values.pop(key, None)
         else:
@@ -84,8 +132,8 @@ class SparseMerkleTree:
             prefix = key_int >> (DEPTH - level)
             left = self._get(level + 1, prefix << 1)
             right = self._get(level + 1, (prefix << 1) | 1)
-            node = node_hash(left, right)
-            if node == EMPTY[DEPTH - level]:
+            node = node_hash(left, right, self.keccak)
+            if node == self._empty[DEPTH - level]:
                 self._nodes.pop((level, prefix), None)
             else:
                 self._nodes[(level, prefix)] = node
@@ -100,9 +148,7 @@ class SparseMerkleTree:
 
     def prove(self, key: bytes) -> dict:
         key = bytes(key)
-        if len(key) != 32:
-            raise ValueError('SMT key must be 32 bytes')
-        key_int = int.from_bytes(key, 'big')
+        key_int = self._key_int(key)
         siblings = []
         for level in range(DEPTH - 1, -1, -1):
             child_prefix = key_int >> (DEPTH - 1 - level)
@@ -111,21 +157,27 @@ class SparseMerkleTree:
 
     @staticmethod
     def verify_proof(key: bytes, value: bytes, siblings: list, root: bytes) -> bool:
-        if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
+        if not isinstance(key, (bytes, bytearray)):
+            return False
+        root = bytes(root)
+        keccak = len(root) == 64 or len(bytes(key)) == 64
+        key_len = 64 if keccak else 32
+        hash_len = 64 if keccak else 32
+        if len(key) != key_len:
             return False
         if not isinstance(siblings, list) or len(siblings) != DEPTH:
             return False
-        key_int = int.from_bytes(bytes(key), 'big')
-        node = leaf_hash(bytes(key), value)
+        key_int = _path_int(bytes(key))
+        node = leaf_hash(bytes(key), value, keccak)
         for index, sibling in enumerate(siblings):
-            if not isinstance(sibling, (bytes, bytearray)) or len(sibling) != 32:
+            if not isinstance(sibling, (bytes, bytearray)) or len(sibling) != hash_len:
                 return False
             bit = (key_int >> index) & 1
             if bit == 0:
-                node = node_hash(node, bytes(sibling))
+                node = node_hash(node, bytes(sibling), keccak)
             else:
-                node = node_hash(bytes(sibling), node)
-        return node == bytes(root)
+                node = node_hash(bytes(sibling), node, keccak)
+        return node == root
 
 
 _MISSING = object()
@@ -148,9 +200,12 @@ class PersistentStateTree:
     discard the LevelDB batch used for the rejected block.
     """
 
-    def __init__(self, db, batch=None):
+    def __init__(self, db, batch=None, height=None, keccak: bool = None):
         self._db = db
         self._batch = batch
+        self.keccak = _use_keccak(height) if keccak is None else bool(keccak)
+        self._empty = _empty_table(self.keccak)
+        self._key_len = 64 if self.keccak else 32
         self._nodes = {}
         self._values = {}
         self._journal = None
@@ -185,7 +240,7 @@ class PersistentStateTree:
             return self._nodes[cache_key]
         value = self._db.get_optional(node_key(level, prefix))
         if value is None:
-            value = EMPTY[DEPTH - level]
+            value = self._empty[DEPTH - level]
         else:
             value = bytes(value)
         self._nodes[cache_key] = value
@@ -195,7 +250,7 @@ class PersistentStateTree:
         cache_key = (level, prefix)
         self._record('node', cache_key, self._nodes)
         self._nodes[cache_key] = value
-        if value == EMPTY[DEPTH - level]:
+        if value == self._empty[DEPTH - level]:
             self._db.delete(node_key(level, prefix), self._batch)
         else:
             self._db.put_raw(node_key(level, prefix), value, self._batch)
@@ -220,15 +275,15 @@ class PersistentStateTree:
             self._db.put_raw(value_key(key), value, self._batch)
 
     def update(self, key: bytes, value: bytes = None):
-        if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
-            raise ValueError('SMT key must be 32 bytes')
+        if not isinstance(key, (bytes, bytearray)) or len(key) != self._key_len:
+            raise ValueError('SMT key must be %d bytes' % self._key_len)
         key = bytes(key)
-        key_int = int.from_bytes(key, 'big')
+        key_int = _path_int(key)
         self._write_value(key, value)
 
-        leaf = leaf_hash(key, value)
-        if leaf == EMPTY[0]:
-            self._write_node(DEPTH, key_int, EMPTY[0])
+        leaf = leaf_hash(key, value, self.keccak)
+        if leaf == self._empty[0]:
+            self._write_node(DEPTH, key_int, self._empty[0])
         else:
             self._write_node(DEPTH, key_int, leaf)
 
@@ -236,7 +291,7 @@ class PersistentStateTree:
             prefix = key_int >> (DEPTH - level)
             left = self._read_node(level + 1, prefix << 1)
             right = self._read_node(level + 1, (prefix << 1) | 1)
-            self._write_node(level, prefix, node_hash(left, right))
+            self._write_node(level, prefix, node_hash(left, right, self.keccak))
 
     def update_many(self, items):
         for key, value in items:
@@ -248,9 +303,9 @@ class PersistentStateTree:
 
     def prove(self, key: bytes) -> dict:
         key = bytes(key)
-        if len(key) != 32:
-            raise ValueError('SMT key must be 32 bytes')
-        key_int = int.from_bytes(key, 'big')
+        if len(key) != self._key_len:
+            raise ValueError('SMT key must be %d bytes' % self._key_len)
+        key_int = _path_int(key)
         siblings = []
         for level in range(DEPTH - 1, -1, -1):
             child_prefix = key_int >> (DEPTH - 1 - level)
@@ -278,10 +333,15 @@ class ContentAddressedStateTree:
     # and each stake read paid one database lookup per tree level (P-01).
     CACHE_LIMIT = 65536
 
-    def __init__(self, db, batch=None, root: bytes = None):
+    def __init__(self, db, batch=None, root: bytes = None, height=None, keccak: bool = None):
         self._db = db
         self._batch = batch
-        self._root = bytes(root) if root is not None else EMPTY[DEPTH]
+        if keccak is None:
+            keccak = (len(bytes(root)) == 64) if root is not None else _use_keccak(height)
+        self.keccak = bool(keccak)
+        self._empty = _empty_table(self.keccak)
+        self._key_len = 64 if self.keccak else 32
+        self._root = bytes(root) if root is not None else self._empty[DEPTH]
         self._start_root = self._root
         self._nodes = {}
         self._leaves = {}
@@ -322,7 +382,8 @@ class ContentAddressedStateTree:
 
     def check_root(self, root: bytes = None):
         root = bytes(root if root is not None else self._root)
-        if root != EMPTY[DEPTH]:
+        empty = _empty_table(len(root) == 64)
+        if root != empty[DEPTH]:
             self._read_node(root)
         return True
 
@@ -331,9 +392,10 @@ class ContentAddressedStateTree:
         if cached is not None:
             return cached
         data = self._db.get_raw(NODE_TABLE + node_hash)
-        if len(data) != 64:
+        child_len = 64 if len(node_hash) == 64 else 32
+        if len(data) != child_len * 2:
             raise ValueError('Invalid SMT node')
-        children = (bytes(data[:32]), bytes(data[32:]))
+        children = (bytes(data[:child_len]), bytes(data[child_len:]))
         self._nodes[node_hash] = children
         self._trim_cache()
         return children
@@ -365,17 +427,17 @@ class ContentAddressedStateTree:
         self._trim_cache()
 
     def update(self, key: bytes, value: bytes = None):
-        if not isinstance(key, (bytes, bytearray)) or len(key) != 32:
-            raise ValueError('SMT key must be 32 bytes')
+        if not isinstance(key, (bytes, bytearray)) or len(key) != self._key_len:
+            raise ValueError('SMT key must be %d bytes' % self._key_len)
         key = bytes(key)
-        key_int = int.from_bytes(key, 'big')
+        key_int = _path_int(key)
 
         siblings = []
         node = self._root
         for level in range(DEPTH):
             height = DEPTH - level
-            if node == EMPTY[height]:
-                left = right = EMPTY[height - 1]
+            if node == self._empty[height]:
+                left = right = self._empty[height - 1]
             else:
                 left, right = self._read_node(node)
             bit = (key_int >> (DEPTH - 1 - level)) & 1
@@ -386,7 +448,7 @@ class ContentAddressedStateTree:
             siblings.append(sibling)
             node = child
 
-        leaf = leaf_hash(key, value)
+        leaf = leaf_hash(key, value, self.keccak)
         self._write_leaf(leaf, value)
         child = leaf
         for level in range(DEPTH - 1, -1, -1):
@@ -396,9 +458,9 @@ class ContentAddressedStateTree:
                 left, right = child, sibling
             else:
                 left, right = sibling, child
-            node = node_hash(left, right)
+            node = node_hash(left, right, self.keccak)
             height = DEPTH - level
-            if node != EMPTY[height]:
+            if node != self._empty[height]:
                 self._write_node(node, left, right)
             child = node
         self._root = child
@@ -409,15 +471,19 @@ class ContentAddressedStateTree:
 
     def prove_at(self, root: bytes, key: bytes) -> dict:
         key = bytes(key)
-        if len(key) != 32:
-            raise ValueError('SMT key must be 32 bytes')
-        key_int = int.from_bytes(key, 'big')
+        root = bytes(root)
+        keccak = len(root) == 64
+        key_len = 64 if keccak else 32
+        if len(key) != key_len:
+            raise ValueError('SMT key must be %d bytes for this root' % key_len)
+        empty = _empty_table(keccak)
+        key_int = _path_int(key)
         siblings = []
-        node = bytes(root)
+        node = root
         for level in range(DEPTH):
             height = DEPTH - level
-            if node == EMPTY[height]:
-                left = right = EMPTY[height - 1]
+            if node == empty[height]:
+                left = right = empty[height - 1]
             else:
                 left, right = self._read_node(node)
             bit = (key_int >> (DEPTH - 1 - level)) & 1
@@ -427,7 +493,7 @@ class ContentAddressedStateTree:
                 sibling, child = left, right
             siblings.append(sibling)
             node = child
-        value = self._read_leaf(node) if node != EMPTY[0] else None
+        value = self._read_leaf(node) if node != empty[0] else None
         return {'key': key, 'value': value, 'siblings': list(reversed(siblings))}
 
     def prove(self, key: bytes) -> dict:
@@ -440,7 +506,8 @@ class ContentAddressedStateTree:
         stack = [(bytes(root), DEPTH) for root in retained_roots]
         while stack:
             node, height = stack.pop()
-            if node == EMPTY[height]:
+            empty = _empty_table(len(node) == 64)
+            if node == empty[height]:
                 continue
             if height == 0:
                 marked_leaves.add(node)

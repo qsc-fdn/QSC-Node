@@ -44,6 +44,12 @@ work, so they change no state root and can go live at once. Commit the working
 tree before a release, and do not call the R and B fixes live until the chain
 passes 1,460.
 
+**Hash migration note:** the consensus hash moves from SHA-256 to legacy
+Keccak-512 at block 3,100 (``pos.KECCAK512_ACTIVATION_HEIGHT``). This is a
+consensus change: every node must run the same build before that height. The
+state root is rebuilt from the same account data at the fork, and old
+snapshots, proofs and wallet payloads remain readable.
+
 
 Summary
 -------

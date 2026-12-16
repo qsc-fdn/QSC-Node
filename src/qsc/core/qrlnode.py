@@ -1258,7 +1258,9 @@ class QRLNode:
         if tree is None:
             return {'error': 'state_tree_unavailable'}
         try:
-            proof = tree.prove_at(block.blockheader.state_root, address_key(bytes(address)))
+            height = int(block.block_number)
+            proof = tree.prove_at(block.blockheader.state_root,
+                                  address_key(bytes(address), height=height))
         except (KeyError, ValueError):
             return {'error': 'proof_not_available'}
         return {

@@ -20,7 +20,7 @@ class TestPQIdentity(TestCase):
         self.assertEqual(first['public_key'], second['public_key'])
         self.assertEqual(first['secret_key'], second['secret_key'])
         self.assertEqual(0o600, stat.S_IMODE(os.stat(path).st_mode))
-        self.assertEqual(64, len(identity_fingerprint(first['public_key'])))
+        self.assertEqual(128, len(identity_fingerprint(first['public_key'])))
 
 
 class TestPQHandshake(TestCase):

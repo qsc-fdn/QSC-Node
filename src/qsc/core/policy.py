@@ -19,7 +19,19 @@ from typing import Callable, NamedTuple
 from qsc.generated import qsc_pb2
 
 # Reserved address for the committed record. Not a spendable account.
-POLICY_ADDRESS = hashlib.sha256(b'QSC-POLICY-REGISTRY').digest()
+from qsc.crypto.misc import keccak512, hash_for_height
+
+POLICY_ADDRESS_DOMAIN = b'QSC-POLICY-REGISTRY'
+POLICY_ADDRESS = hashlib.sha256(POLICY_ADDRESS_DOMAIN).digest()
+POLICY_ADDRESS_KECCAK = keccak512(POLICY_ADDRESS_DOMAIN)
+
+
+def policy_address_at(height=None) -> bytes:
+    if height is not None:
+        from qsc.core import pos
+        if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
+            return POLICY_ADDRESS_KECCAK
+    return POLICY_ADDRESS
 
 POLICY_VALUE_VERSION = b'QSC-POLICY-V1'
 
@@ -311,10 +323,13 @@ def approval_digest(chain_id: bytes, namespace: str, changes, effective_height: 
 
     Framing (pinned, and mirrored by QSC_governance):
 
-        sha256(domain || u32(len(chain_id)) || chain_id || namespace || 0x00
-               || for each change sorted by key: key || 0x00 || u32(len(value))
-                  || value
-               || u64(effective_height) || u64(expiry_height))
+        H(domain || u32(len(chain_id)) || chain_id || namespace || 0x00
+          || for each change sorted by key: key || 0x00 || u32(len(value))
+             || value
+          || u64(effective_height) || u64(expiry_height))
+
+    ``H`` is SHA-256 below ``pos.KECCAK512_ACTIVATION_HEIGHT`` and legacy
+    Keccak-512 at and above it.
 
     Fee, nonce and the paying account are deliberately excluded, so approvals can
     be collected before anyone builds the transaction; ``chain_id`` prevents
@@ -329,7 +344,7 @@ def approval_digest(chain_id: bytes, namespace: str, changes, effective_height: 
         out += len(value).to_bytes(4, 'big') + value
     out += int(effective_height).to_bytes(8, 'big')
     out += int(expiry_height or 0).to_bytes(8, 'big')
-    return hashlib.sha256(bytes(out)).digest()
+    return hash_for_height(bytes(out), effective_height)
 
 
 # --- approval weight (§4.3) --------------------------------------------------
