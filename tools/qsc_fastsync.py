@@ -62,12 +62,21 @@ def _fetch(args):
     stub = qsc_pb2_grpc.PublicAPIStub(channel)
     response = stub.GetBlockByNumber(
         qsc_pb2.GetBlockByNumberReq(block_number=args.checkpoint_height))
-    block = Block(response.block)
-    if bytes(block.headerhash) != record['hash']:
-        raise SystemExit('checkpoint block hash does not match the signed manifest')
+    from qsc.core.checkpoints import validate_block_body, validate_block_header
 
-    snapshot = fetch_snapshot(lambda request: stub.GetStateSnapshot(request),
-                              header_hash=block.headerhash)
+    block = Block(response.block)
+    validate_block_header(block, expected_hash=record['hash'],
+                          expected_height=args.checkpoint_height)
+    validate_block_body(block)
+    expected_supply = record.get('total_coin_supply')
+    if expected_supply is None:
+        raise SystemExit('checkpoint has no total_coin_supply in the signed manifest')
+    snapshot = fetch_snapshot(
+        lambda request: stub.GetStateSnapshot(request),
+        header_hash=block.headerhash,
+        expected_block_number=args.checkpoint_height,
+        expected_state_root=bytes(block.blockheader.state_root),
+        expected_total_coin_supply=expected_supply)
     prior = []
     start = max(0, args.checkpoint_height - args.prior_count)
     for number in range(start, args.checkpoint_height):
