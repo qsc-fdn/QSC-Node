@@ -621,8 +621,10 @@ class TestPoSCheckpointBootstrap(TestCase):
                 self.assertTrue(chain_manager.add_block(block_one))
 
                 snapshot = export_snapshot(state, block_one)
-                # PoS checkpoint needs only {height, hash} - no difficulty metadata.
-                record = {'hash': block_one.headerhash}
+                # PoS checkpoint needs no difficulty metadata, but the signed
+                # record must commit the total supply the snapshot carries.
+                record = {'hash': block_one.headerhash,
+                          'total_coin_supply': int(snapshot['total_coin_supply'])}
                 self.assertIn('validator_registry', snapshot)
 
             GenesisBlock.instance = None
@@ -631,7 +633,7 @@ class TestPoSCheckpointBootstrap(TestCase):
                 fresh = State()
                 bootstrapped = ChainManager(fresh)
                 self.assertTrue(bootstrapped.bootstrap_from_checkpoint(
-                    block_one, snapshot, record, prior_blocks=None))
+                    block_one, snapshot, record, prior_blocks=[genesis]))
                 self.assertEqual(1, bootstrapped.height)
                 registry = bootstrapped.get_validator_registry()
                 self.assertEqual(self.NUM_VALIDATORS, len(registry.entries))

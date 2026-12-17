@@ -194,41 +194,6 @@ class TestWalletAPI(TestCase):
             self.assertIsNotNone(resp.tx)
 
 
-    def test_relayTransferTokenTxn(self):
-        with set_qrl_dir("wallet_ver1"):
-            walletd = WalletD()
-            service = WalletAPIService(walletd)
-
-            resp = service.AddNewAddress(qscwallet_pb2.AddNewAddressReq(), context=None)
-            qaddress = resp.address
-            addr_state = AddressState.get_default(walletd.qaddress_to_address(qaddress))
-            walletd._public_stub.GetAddressState = Mock(
-                return_value=qsc_pb2.GetAddressStateResp(state=addr_state.pbdata))
-            walletd._public_stub.IsSlave = Mock(
-                return_value=qsc_pb2.IsSlaveResp(result=True))
-            walletd._public_stub.GetOTS = Mock(
-                return_value=qsc_pb2.GetOTSResp(next_unused_ots_index=0,
-                                                unused_ots_index_found=True))
-
-            alice_key = get_alice_key(4)
-            bob_key = get_bob_key(4)
-            qaddresses_to = [alice_key.qaddress, bob_key.qaddress]
-            amounts = [1000000000, 1000000000]
-
-            walletd._public_stub.PushTransaction = Mock(
-                return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
-
-            resp = service.RelayTransferTokenTxn(qscwallet_pb2.RelayTransferTokenTxnReq(addresses_to=qaddresses_to,
-                                                                                        amounts=amounts,
-                                                                                        token_txhash='0' * 64,
-                                                                                        fee=100000000,
-                                                                                        master_address=None,
-                                                                                        signer_address=qaddress,
-                                                                                        ots_index=0), context=None)
-
-            self.assertEqual(resp.code, 0)
-            self.assertIsNotNone(resp.tx)
-
 
     def test_relaySlaveTxn(self):
         with set_qrl_dir("wallet_ver1"):

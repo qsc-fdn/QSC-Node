@@ -70,6 +70,24 @@ class TestStateSnapshot(TestCase):
                 tampered['state_root'] = '00' * 32
                 with self.assertRaises(ValueError):
                     verify_snapshot(tampered)
+
+                tampered = copy.deepcopy(snapshot)
+                address = bytes.fromhex(tampered['accounts'][0]['address'])
+                tampered['accounts'][0]['raw'].append(
+                    [(b'p_tx_hash_' + address + b'_0').hex(), '00'])
+                with self.assertRaises(ValueError):
+                    verify_snapshot(tampered)
+
+                tampered = copy.deepcopy(snapshot)
+                tampered['total_coin_supply'] += 1
+                with self.assertRaises(ValueError):
+                    verify_snapshot(tampered,
+                                    expected_total_coin_supply=snapshot['total_coin_supply'])
+
+                tampered = copy.deepcopy(snapshot)
+                tampered['total_coin_supply'] = None
+                with self.assertRaises(ValueError):
+                    verify_snapshot(tampered)
         finally:
             GenesisBlock.instance = None
 
@@ -147,5 +165,8 @@ class TestSnapshotWithLocksAndDelegations(TestCase):
                 self.assertEqual(700, delegation.amount_of(imported_book, sender, validator))
                 # The rebuilt state commits the same leaves it was given.
                 self.assertEqual(root, sc.state_root_from_state(imported))
+                # A second import into a non-empty state is refused.
+                with self.assertRaises(ValueError):
+                    import_snapshot(imported, snapshot)
         finally:
             GenesisBlock.instance = None

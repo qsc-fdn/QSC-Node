@@ -148,7 +148,20 @@ def escrow_address(timelock: bytes, height=None) -> bytes:
     return address_from_pk(seed)
 
 
-def secret_hash(secret: bytes, height=None) -> bytes:
+def secret_hash(secret: bytes, height=None, version=None) -> bytes:
+    """Hash a timelock secret with the rule for an explicit height or version.
+
+    A pre-fork lock (version 1, height below ``KECCAK512_ACTIVATION_HEIGHT``)
+    uses SHA-256; a post-fork lock (version 2) uses 64-byte legacy Keccak-512.
+    Callers must state which rule they use: omitting both arguments is an error
+    so a post-fork lock cannot silently get a 32-byte pre-fork digest.
+    """
+    if height is None:
+        if version is None:
+            raise ValueError('secret_hash needs an explicit height or transaction version')
+        from qsc.core import pos
+        height = (int(pos.KECCAK512_ACTIVATION_HEIGHT)
+                  if int(version) >= 2 else 0)
     return hash_for_height(bytes(secret), height)
 
 

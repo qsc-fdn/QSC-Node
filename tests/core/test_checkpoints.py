@@ -66,12 +66,14 @@ class TestCheckpointMetadata(TestCase):
             'block_difficulty': '01' * 32,
             'cumulative_difficulty': '02' * 32,
             'last_headers': ['bb' * 32, 'cc' * 32],
+            'total_coin_supply': 12345,
         }])[10]
         self.assertEqual(bytes.fromhex(header), record['hash'])
         self.assertEqual(bytes.fromhex('01' * 32), record['block_difficulty'])
         self.assertEqual(bytes.fromhex('02' * 32), record['cumulative_difficulty'])
         self.assertEqual([bytes.fromhex('bb' * 32), bytes.fromhex('cc' * 32)],
                          record['last_headers'])
+        self.assertEqual(12345, record['total_coin_supply'])
         self.assertEqual({10: bytes.fromhex(header)}, cp.parse_checkpoints([{
             'height': 10, 'hash': header}]))
 
@@ -79,6 +81,9 @@ class TestCheckpointMetadata(TestCase):
         bad = [
             {'height': 1, 'hash': 'aa' * 32, 'block_difficulty': 'zz'},
             {'height': 1, 'hash': 'aa' * 32, 'cumulative_difficulty': 'aa'},
+            {'height': 1, 'hash': 'aa' * 32, 'total_coin_supply': -1},
+            {'height': 1, 'hash': 'aa' * 32, 'total_coin_supply': True},
+            {'height': 1, 'hash': 'aa' * 32, 'total_coin_supply': '100'},
             {'height': 1, 'hash': 'aa' * 32, 'last_headers': 'not-a-list'},
             {'height': 1, 'hash': 'aa' * 32, 'last_headers': ['zz' * 32]},
             {'height': 1, 'hash': 'aa' * 32,

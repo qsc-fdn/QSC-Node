@@ -20,9 +20,10 @@ import grpc
 
 from qsc.core import config, pos
 from qsc.core.Block import Block
-from qsc.core.checkpoints import CheckpointError, configured_checkpoint_records
+from qsc.core.checkpoints import (CheckpointError, configured_checkpoint_records,
+                                  validate_block_body, validate_block_header)
 from qsc.core.misc.grpc_config import channel as grpc_channel
-from qsc.core.state_snapshot import fetch_snapshot
+from qsc.core.state_snapshot import fetch_snapshot, verify_snapshot
 from qsc.generated import qsc_pb2, qsc_pb2_grpc
 
 
@@ -60,6 +61,10 @@ def checkpoint_for_height(peer_height: int) -> Optional[tuple]:
         if not pos_enabled and (record.get('block_difficulty') is None
                                 or record.get('cumulative_difficulty') is None):
             continue
+        # The snapshot's supply feeds block rewards and emission. Without a
+        # supply value in the signed checkpoint metadata it is not authenticated.
+        if record.get('total_coin_supply') is None:
+            continue
         usable.append(height)
     if not usable:
         return None
@@ -89,10 +94,19 @@ def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = Non
     if block.block_number != int(checkpoint_height):
         raise ValueError('peer returned block #%d for checkpoint #%d'
                          % (block.block_number, checkpoint_height))
+    validate_block_header(block, expected_hash=record['hash'],
+                          expected_height=checkpoint_height)
+    validate_block_body(block)
+    expected_supply = record.get('total_coin_supply')
+    if expected_supply is None:
+        raise ValueError('checkpoint has no authenticated total supply')
     snapshot = fetch_snapshot(
         lambda request: _rpc_with_retry(
             lambda: stub.GetStateSnapshot(request, timeout=60)),
-        header_hash=block.headerhash)
+        header_hash=block.headerhash,
+        expected_block_number=checkpoint_height,
+        expected_state_root=bytes(block.blockheader.state_root),
+        expected_total_coin_supply=expected_supply)
     # The prior blocks are the checkpoint's ancestor chain. Fetch them in
     # parallel (the window is one epoch long) and verify the linkage here, so
     # an imported snapshot is anchored to the block it claims, not to an
@@ -120,16 +134,45 @@ def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = Non
     expected_hash = bytes(block.prev_headerhash)
     for number in numbers:
         prior_block = fetched[number]
-        if bytes(prior_block.headerhash) != expected_hash:
-            raise ValueError('prior blocks are not linked at height #%d' % number)
+        validate_block_header(prior_block, expected_hash=expected_hash,
+                              expected_height=number)
+        validate_block_body(prior_block)
         prior.append(prior_block)
         expected_hash = bytes(prior_block.prev_headerhash)
     prior.reverse()
     return block, snapshot, prior
 
 
+def validate_prior_chain(block: Block, prior_blocks: list) -> None:
+    """Authenticate every provided prior block against the checkpoint chain.
+
+    The checkpoint hash commits its ``prev_headerhash``; recomputing each prior
+    block's header hash and requiring it to match that link authenticates the
+    whole provided chain back to the oldest block. Block numbers must be
+    contiguous and end at the checkpoint's parent.
+    """
+    prior = sorted(list(prior_blocks or []), key=lambda item: int(item.block_number))
+    if not prior:
+        return
+    expected_number = int(block.block_number) - 1
+    expected_hash = bytes(block.prev_headerhash)
+    for prior_block in reversed(prior):
+        if int(prior_block.block_number) != expected_number:
+            raise ValueError('prior block #%d is out of sequence' % prior_block.block_number)
+        validate_block_header(prior_block, expected_hash=expected_hash,
+                              expected_height=expected_number)
+        validate_block_body(prior_block)
+        expected_hash = bytes(prior_block.prev_headerhash)
+        expected_number -= 1
+
+
 def apply_checkpoint(chain_manager, block: Block, snapshot: dict, record: dict, prior: list):
     """Import the verified snapshot and jump the chain to the checkpoint height."""
+    verify_snapshot(snapshot,
+                    expected_state_root=bytes(block.blockheader.state_root),
+                    expected_header_hash=bytes(block.headerhash),
+                    expected_block_number=int(block.block_number),
+                    expected_total_coin_supply=record.get('total_coin_supply'))
     chain_manager.bootstrap_from_checkpoint(block, snapshot, record, prior_blocks=prior)
 
 

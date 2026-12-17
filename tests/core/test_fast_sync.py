@@ -16,7 +16,7 @@ class TestFastSync(TestCase):
             delattr(config.user, 'manifest_checkpoints')
 
     def _record(self, height, with_metadata=True):
-        entry = {'height': height, 'hash': '11' * 32}
+        entry = {'height': height, 'hash': '11' * 32, 'total_coin_supply': 0}
         if with_metadata:
             entry['block_difficulty'] = '22' * 32
             entry['cumulative_difficulty'] = '33' * 32
@@ -36,6 +36,10 @@ class TestFastSync(TestCase):
         result = checkpoint_for_height(2000)
         self.assertIsNotNone(result)
         self.assertEqual(100, result[0])
+
+    def test_checkpoint_without_supply_is_not_used_for_fast_sync(self):
+        self._set_checkpoints([{'height': 100, 'hash': '11' * 32}])
+        self.assertIsNone(checkpoint_for_height(2000))
 
     def test_fast_sync_server(self):
         previous = config.user.fast_sync_peer_api_port

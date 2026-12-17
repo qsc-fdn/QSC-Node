@@ -25,11 +25,18 @@ def _record(amount=1000, unlock=100, refund=200, secret=b''):
     record.amount = amount
     record.unlock_height = unlock
     record.refund_height = refund
-    record.secret_hash = timelock.secret_hash(secret) if secret else b''
+    record.secret_hash = timelock.secret_hash(secret, version=1) if secret else b''
     return record
 
 
 class TestTimelockSet(TestCase):
+    def test_secret_hash_needs_an_explicit_rule(self):
+        with self.assertRaises(ValueError):
+            timelock.secret_hash(b'open sesame')
+        self.assertEqual(32, len(timelock.secret_hash(b'open sesame', version=1)))
+        self.assertEqual(64, len(timelock.secret_hash(b'open sesame', version=2)))
+        self.assertEqual(64, len(timelock.secret_hash(b'open sesame', height=pos.KECCAK512_ACTIVATION_HEIGHT)))
+
     def test_escrow_address_is_deterministic_and_not_an_account(self):
         self.assertEqual(timelock.escrow_address(LOCK), timelock.escrow_address(LOCK))
         self.assertNotEqual(timelock.escrow_address(LOCK), LOCK)

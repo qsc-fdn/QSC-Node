@@ -16,10 +16,10 @@ from typing import Optional
 import zstandard as zstd
 
 from qsc.core.misc.fileutils import atomic_write
-from qsc.core.state_commitment import (account_raw_entries, account_value_from_entries,
-                                       address_key, build_persistent_tree,
-                                       is_committed_address)
-from qsc.core.state_tree import SparseMerkleTree
+from qsc.core.state_commitment import (AUX_PREFIXES, UNCOMMITTED_AUX_PREFIXES,
+                                       account_raw_entries, account_value_from_entries,
+                                       address_key, is_committed_address)
+from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree
 from qsc.core.delegation import (DELEGATION_BOOK_ADDRESS, DELEGATION_BOOK_ADDRESS_KECCAK,
                                  book_from_value, book_value, delegation_book_address_at)
 from qsc.core.policy import (POLICY_ADDRESS, POLICY_ADDRESS_KECCAK, policy_address_at,
@@ -35,6 +35,10 @@ SUPPORTED_SNAPSHOT_VERSIONS = (1, 2)
 SNAPSHOT_SUFFIX = '.json.zst'
 LEGACY_SNAPSHOT_SUFFIX = '.json'
 ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
+MAX_SNAPSHOT_PAGES = 200_000
+MAX_SNAPSHOT_ACCOUNTS = 20_000_000
+MAX_SNAPSHOT_RAW_ENTRIES = 4096
+MAX_SNAPSHOT_RAW_BYTES = 16 * 1024 * 1024
 
 
 def encode_snapshot(snapshot: dict, compress: bool = True) -> bytes:
@@ -127,8 +131,15 @@ def _policy_snapshot(state) -> dict:
     return {'raw': raw.hex(), 'value': policy_value(record).hex()}
 
 
+def _committed_account_raw(address: bytes, raw: dict) -> dict:
+    address = bytes(address)
+    return {bytes(key): bytes(value) for key, value in raw.items()
+            if bytes(key) == address
+            or not any(bytes(key).startswith(prefix) for prefix in UNCOMMITTED_AUX_PREFIXES)}
+
+
 def snapshot_account(state, address: bytes) -> dict:
-    raw = account_raw_entries(state._db, address)
+    raw = _committed_account_raw(address, account_raw_entries(state._db, address))
     value = account_value_from_entries(address, raw)
     return {
         'address': bytes(address).hex(),
@@ -247,16 +258,85 @@ def export_snapshot(state, block) -> dict:
     return snapshot
 
 
-def verify_snapshot(snapshot: dict) -> bytes:
+def _validate_account_raw(address: bytes, raw: dict) -> None:
+    """Reject raw rows that do not belong to this committed account."""
+    address = bytes(address)
+    if address not in raw:
+        raise ValueError('snapshot account has no primary record')
+    if len(raw) > MAX_SNAPSHOT_RAW_ENTRIES:
+        raise ValueError('snapshot account has too many raw entries')
+    size = 0
+    for key, value in raw.items():
+        size += len(key) + len(value)
+        if size > MAX_SNAPSHOT_RAW_BYTES:
+            raise ValueError('snapshot account raw state is too large')
+        if key == address:
+            continue
+        allowed = False
+        for prefix in AUX_PREFIXES:
+            if prefix in UNCOMMITTED_AUX_PREFIXES:
+                continue
+            if key.startswith(prefix + address + b'_'):
+                allowed = True
+                break
+        if not allowed:
+            raise ValueError('snapshot account contains a disallowed raw key')
+
+
+def verify_snapshot(snapshot: dict, expected_state_root: bytes = None,
+                    expected_header_hash: bytes = None,
+                    expected_block_number: int = None,
+                    expected_total_coin_supply: int = None) -> bytes:
     if snapshot.get('version') not in SUPPORTED_SNAPSHOT_VERSIONS:
         raise ValueError('unsupported snapshot version')
     height = int(snapshot.get('block_number', 0) or 0)
+    if height < 0:
+        raise ValueError('invalid snapshot block number')
+    supply = snapshot.get('total_coin_supply')
+    if isinstance(supply, bool) or not isinstance(supply, int) or supply < 0:
+        raise ValueError('snapshot total supply is missing or invalid')
+    if expected_block_number is not None and int(height) != int(expected_block_number):
+        raise ValueError('snapshot block number does not match the checkpoint')
+    header_hash = bytes.fromhex(snapshot['header_hash'])
+    if expected_header_hash is not None and header_hash != bytes(expected_header_hash):
+        raise ValueError('snapshot header hash does not match the checkpoint')
+    if expected_total_coin_supply is None:
+        # If this snapshot names a configured signed checkpoint, bind its
+        # supply to the checkpoint metadata too.
+        from qsc.core.checkpoints import CheckpointError, configured_checkpoint_records
+        try:
+            records = configured_checkpoint_records()
+        except CheckpointError:
+            records = {}
+        for record in records.values():
+            if bytes(record.get('hash') or b'') == header_hash \
+                    and record.get('total_coin_supply') is not None:
+                expected_total_coin_supply = record['total_coin_supply']
+                break
+    if expected_total_coin_supply is not None \
+            and int(supply) != int(expected_total_coin_supply):
+        raise ValueError('snapshot total supply does not match the checkpoint')
+    accounts = snapshot.get('accounts')
+    if not isinstance(accounts, list) or len(accounts) > MAX_SNAPSHOT_ACCOUNTS:
+        raise ValueError('invalid snapshot account list')
     tree = SparseMerkleTree(height=height)
-    for entry in snapshot.get('accounts', []):
+    seen = set()
+    for entry in accounts:
         address = bytes.fromhex(entry['address'])
+        if address in seen:
+            raise ValueError('duplicate account in snapshot')
+        seen.add(address)
         value = bytes.fromhex(entry['value'])
-        raw = {bytes.fromhex(key): bytes.fromhex(val) for key, val in entry['raw']}
-        if account_value_from_entries(address, raw) != value:
+        try:
+            raw = {bytes.fromhex(key): bytes.fromhex(val) for key, val in entry['raw']}
+        except (TypeError, ValueError):
+            raise ValueError('malformed raw account state in snapshot')
+        _validate_account_raw(address, raw)
+        try:
+            computed_value = account_value_from_entries(address, raw)
+        except Exception:
+            raise ValueError('account raw state is malformed')
+        if computed_value != value:
             raise ValueError('account value does not match its raw state')
         tree.update(address_key(address, height=height), value)
     registry = snapshot.get('validator_registry')
@@ -296,14 +376,43 @@ def verify_snapshot(snapshot: dict) -> bytes:
             tree.update(timelock.entry_key(record.timelock, height=height),
                         timelock.entry_value(record))
     root = tree.root
-    if root != bytes.fromhex(snapshot['state_root']):
+    state_root = bytes.fromhex(snapshot['state_root'])
+    if expected_state_root is not None and state_root != bytes(expected_state_root):
+        raise ValueError('snapshot state root does not match the checkpoint')
+    if root != state_root:
         raise ValueError('snapshot state root mismatch')
     return root
 
 
-def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
-    """Write a verified snapshot into a (preferably empty) state DB."""
-    root = verify_snapshot(snapshot)
+def _state_is_empty(state) -> bool:
+    if int(state.get_mainchain_height()) >= 0:
+        return False
+    for key, _ in state._db.db:
+        if bytes(key) not in (b'state_version', b'upgrade_schedule'):
+            return False
+    return True
+
+
+def import_snapshot(state, snapshot: dict, batch=None, expected_state_root: bytes = None,
+                    expected_header_hash: bytes = None, expected_block_number: int = None,
+                    expected_total_coin_supply: int = None) -> bytes:
+    """Write a verified snapshot into an empty state DB in one batch.
+
+    Verification runs before any write. The snapshot rows and the state-tree
+    nodes are queued in one LevelDB batch; if a caller supplies the batch it
+    owns the commit, otherwise this call commits it only after the root check
+    passes. A failure leaves the database unchanged.
+    """
+    if not _state_is_empty(state):
+        raise ValueError('snapshot import needs an empty state DB')
+    root = verify_snapshot(snapshot, expected_state_root=expected_state_root,
+                           expected_header_hash=expected_header_hash,
+                           expected_block_number=expected_block_number,
+                           expected_total_coin_supply=expected_total_coin_supply)
+    height = int(snapshot.get('block_number', 0) or 0)
+    own_batch = batch is None
+    if own_batch:
+        batch = state._db.get_batch()
     for entry in snapshot['accounts']:
         for key, value in entry['raw']:
             state._db.put_raw(bytes.fromhex(key), bytes.fromhex(value), batch)
@@ -323,20 +432,37 @@ def import_snapshot(state, snapshot: dict, batch=None) -> bytes:
                       int(snapshot['total_coin_supply']).to_bytes(8, 'big', signed=False),
                       batch)
     state._db.put_raw(b'state_root', root, batch)
-    if batch is not None:
-        state.write_batch(batch)
-    tree = build_persistent_tree(state, state._db, None,
-                                 height=int(snapshot.get('block_number', 0) or 0))
+    # Rebuild the content-addressed tree nodes into the same batch without
+    # reading back uncommitted rows from the DB.
+    tree = ContentAddressedStateTree(state._db, batch=batch, height=height)
+    for entry in snapshot['accounts']:
+        tree.update(address_key(bytes.fromhex(entry['address']), height=height),
+                    bytes.fromhex(entry['value']))
+    if registry is not None:
+        tree.update(address_key(registry_address_at(height), height=height),
+                    bytes.fromhex(registry['value']))
+    if policy_snapshot is not None:
+        tree.update(address_key(policy_address_at(height), height=height),
+                    bytes.fromhex(policy_snapshot['value']))
+    if delegation is not None:
+        tree.update(address_key(delegation_book_address_at(height), height=height),
+                    bytes.fromhex(delegation['value']))
+    if locks is not None:
+        for record in timelock.set_from_value(bytes.fromhex(locks['raw'])).records:
+            tree.update(timelock.entry_key(record.timelock, height=height),
+                        timelock.entry_value(record))
     if tree.root != root:
         raise ValueError('imported state root mismatch')
+    if own_batch:
+        state.write_batch(batch)
     return root
 
 
-MAX_SNAPSHOT_PAGES = 200_000
-MAX_SNAPSHOT_ACCOUNTS = 20_000_000
 
-
-def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: int = 200) -> dict:
+def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: int = 200,
+                   expected_block_number: Optional[int] = None,
+                   expected_state_root: Optional[bytes] = None,
+                   expected_total_coin_supply: Optional[int] = None) -> dict:
     """Download and verify a snapshot using a function ``request(req) -> resp``.
 
     The page loop is bounded: a malicious peer cannot keep the importer
@@ -359,6 +485,8 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
         response = request_fn(request)
         current = (bytes(response.header_hash), int(response.block_number),
                    bytes(response.state_root), int(response.total_coin_supply))
+        if int(response.total_coin_supply) < 0:
+            raise ValueError('snapshot total supply is invalid')
         if meta is None:
             meta = current
         elif current != meta:
@@ -412,5 +540,9 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
     if timelock_raw:
         lock_set = timelock.set_from_value(timelock_raw)
         snapshot['timelock_set'] = {'raw': timelock.set_value(lock_set).hex()}
-    verify_snapshot(snapshot)
+    verify_snapshot(snapshot,
+                    expected_state_root=expected_state_root,
+                    expected_header_hash=header_hash,
+                    expected_block_number=expected_block_number,
+                    expected_total_coin_supply=expected_total_coin_supply)
     return snapshot
