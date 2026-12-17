@@ -105,6 +105,7 @@ class ChainManager:
         self._shadow_replay = []
         self._shadow_pending = None
         self._shadow_building = False
+        self._shadow_base_hash = None
         self._finality_height = 0
         self._certificates_pruned_to = 0
         self._pos_state = None
@@ -392,6 +393,7 @@ class ChainManager:
             self._shadow_replay = []
             self._shadow_pending = None
             self._shadow_building = False
+            self._shadow_base_hash = None
         if cancel is not None:
             cancel.set()
 
@@ -399,15 +401,25 @@ class ChainManager:
         """Adopt a finished background build and replay blocks applied since."""
         if self._shadow_pending is None:
             return
-        base_height, tree = self._shadow_pending
+        pending = self._shadow_pending
         self._shadow_pending = None
+        if len(pending) == 3:
+            base_height, base_hash, tree = pending
+        else:
+            base_height, tree = pending
+            base_hash = None
         replay = self._shadow_replay
         self._shadow_replay = []
         applied = int(base_height)
         try:
             tree.set_batch(None)
             tree.begin()
-            for entry_height, entries in replay:
+            for item in replay:
+                if len(item) == 3:
+                    entry_height, entry_hash, entries = item
+                else:
+                    entry_height, entries = item
+                    entry_hash = None
                 entry_height = int(entry_height)
                 if entry_height <= applied:
                     continue
@@ -417,6 +429,8 @@ class ChainManager:
                         entries, self._shadow_tree_target):
                     tree.update(key, value)
                 applied = entry_height
+                if entry_hash is not None:
+                    base_hash = bytes(entry_hash)
             tree.commit()
         except Exception as exc:
             logger.warning('State-tree pre-build replay failed: %s', exc)
@@ -427,9 +441,11 @@ class ChainManager:
             self._shadow_tree = None
             self._shadow_tree_height = None
             self._shadow_tree_target = None
+            self._shadow_base_hash = None
             return
         self._shadow_tree = tree
         self._shadow_tree_height = applied
+        self._shadow_base_hash = base_hash
 
     def _shadow_root_for_block(self, block, height):
         """Root of the pre-built tree at the block's parent, or None."""
@@ -445,6 +461,9 @@ class ChainManager:
                 return None
             if bytes(last.headerhash) != bytes(block.prev_headerhash):
                 return None
+            if self._shadow_base_hash is None \
+                    or bytes(self._shadow_base_hash) != bytes(last.headerhash):
+                return None
             return tree.root
 
     def _adopt_shadow_tree(self, height):
@@ -452,12 +471,22 @@ class ChainManager:
         with self._shadow_lock:
             self._promote_shadow_pending_locked()
             tree = self._shadow_tree
-            if tree is None or self._shadow_tree_target != int(height) \
-                    or self._shadow_tree_height != int(height) - 1:
+            if tree is None:
+                return False
+            last = self._last_block
+            valid = (self._shadow_tree_target == int(height)
+                     and self._shadow_tree_height == int(height) - 1
+                     and last is not None
+                     and int(last.block_number) == int(height) - 1
+                     and self._shadow_base_hash is not None
+                     and bytes(self._shadow_base_hash) == bytes(last.headerhash))
+            if not valid:
+                self._invalidate_shadow_tree()
                 return False
             self._shadow_tree = None
             self._shadow_tree_height = None
             self._shadow_tree_target = None
+            self._shadow_base_hash = None
             self._shadow_building = False
             self._shadow_replay = []
             self._state_tree = tree
@@ -493,7 +522,10 @@ class ChainManager:
             self._shadow_replay = []
             self._shadow_tree = None
             self._shadow_tree_height = None
+            self._shadow_base_hash = None
             self._shadow_pending = None
+            base_hash = (bytes(self._last_block.headerhash)
+                         if self._last_block is not None else None)
         try:
             snapshot = self._state._db.db.snapshot()
         except Exception as exc:
@@ -505,12 +537,13 @@ class ChainManager:
         db = self._state._db
         worker = threading.Thread(target=self._shadow_tree_worker,
                                   args=(snapshot, db, int(upgrade), int(height),
-                                        generation, cancel),
+                                        base_hash, generation, cancel),
                                   name='qsc-state-tree-preload', daemon=True)
         worker.start()
         logger.info('Started state-tree pre-build for height #%s from #%s', upgrade, height)
 
-    def _shadow_tree_worker(self, snapshot, db, tree_height, base_height, generation, cancel):
+    def _shadow_tree_worker(self, snapshot, db, tree_height, base_height, base_hash,
+                            generation, cancel):
         tree = None
         try:
             tree = build_persistent_tree_from_snapshot(
@@ -528,7 +561,7 @@ class ChainManager:
             self._shadow_building = False
             if tree is not None:
                 tree._db = db
-                self._shadow_pending = (int(base_height), tree)
+                self._shadow_pending = (int(base_height), base_hash, tree)
 
     def _block_tree_entries(self, state_container, overlay_index=None):
         """Leaf values a block writes to the state tree, without keys.
@@ -592,7 +625,8 @@ class ChainManager:
             updates.append((key, value))
         return updates
 
-    def _mirror_block_updates_to_shadow(self, block_height, entries, batch):
+    def _mirror_block_updates_to_shadow(self, block_height, entries, batch,
+                                        block_hash=None, parent_hash=None):
         """Keep the pre-built tree in step with an applied block."""
         with self._shadow_lock:
             self._promote_shadow_pending_locked()
@@ -600,17 +634,28 @@ class ChainManager:
                 if len(self._shadow_replay) >= max(64, int(pos.STATE_TREE_PREBUILD_LEAD_BLOCKS)):
                     self._invalidate_shadow_tree()
                     return
-                self._shadow_replay.append((int(block_height), entries))
+                self._shadow_replay.append((int(block_height), block_hash, entries))
                 return
             tree = self._shadow_tree
             if tree is None or self._shadow_tree_height != int(block_height) - 1:
                 return
+            if parent_hash is not None and (
+                    self._shadow_base_hash is None
+                    or bytes(self._shadow_base_hash) != bytes(parent_hash)):
+                self._invalidate_shadow_tree()
+                return
+            # Keep the shadow tree's writes out of the block batch: a failed
+            # mirror must not leave queued tree nodes behind when the block
+            # batch is discarded or committed.
             try:
                 updates = self._entries_to_tree_updates(entries, self._shadow_tree_target)
-                tree.set_batch(batch)
+                shadow_batch = self._state.batch
+                tree.set_batch(shadow_batch)
                 tree.begin()
                 for key, value in updates:
                     tree.update(key, value)
+                tree.commit()
+                self._state.write_batch(shadow_batch)
             except Exception as exc:
                 logger.warning('State-tree pre-build update failed at #%s: %s',
                                block_height, exc)
@@ -621,9 +666,11 @@ class ChainManager:
                 self._shadow_tree = None
                 self._shadow_tree_height = None
                 self._shadow_tree_target = None
+                self._shadow_base_hash = None
                 return
-            tree.commit()
             self._shadow_tree_height = int(block_height)
+            if block_hash is not None:
+                self._shadow_base_hash = bytes(block_hash)
 
     def _commit_validator_registry(self, state_container, height=None):
         reg = state_container.validator_registry
@@ -1963,6 +2010,7 @@ class ChainManager:
         last_block_metadata = BlockMetadata.get_block_metadata(self._state, self._last_block.headerhash)
         if last_block_metadata is None:
             logger.warning("Could not find log metadata for %s", bin2hstr(self._last_block.headerhash))
+            self._invalidate_shadow_tree()
             return False
 
         last_block_difficulty = int(uint256_to_string(last_block_metadata.cumulative_difficulty))
@@ -1975,6 +2023,7 @@ class ChainManager:
             if not self._pos_branch_should_win(block):
                 logger.debug('Ignoring side block #%s (loses fork choice)',
                              block.block_number)
+                self._invalidate_shadow_tree()
                 return False
 
         new_block_metadata = self._add_block_metadata(block, dev_config, batch)
@@ -1987,6 +2036,7 @@ class ChainManager:
                 self._state.write_batch(batch)
                 return self._fork_recovery(block, fork_state)
             if not self._update_chainstate(block, batch):
+                self._invalidate_shadow_tree()
                 return False
             if check_stale:
                 self.tx_pool.check_stale_txn(self.new_state_container,
@@ -2001,6 +2051,7 @@ class ChainManager:
                 return self._fork_recovery(block, fork_state)
 
             if not self._update_chainstate(block, batch):
+                self._invalidate_shadow_tree()
                 return False
             if check_stale:
                 self.tx_pool.check_stale_txn(self.new_state_container,
@@ -2245,26 +2296,32 @@ class ChainManager:
 
     def _bootstrap_from_checkpoint_locked(self, block: Block, snapshot: dict, record: dict,
                                           prior_blocks: list = None) -> bool:
-        from qsc.core.state_snapshot import import_snapshot
+        from qsc.core import fast_sync
+        from qsc.core.checkpoints import validate_block_body, validate_block_header
+        from qsc.core.state_snapshot import import_snapshot, verify_snapshot
         from qsc.core.state_tree import ContentAddressedStateTree
+
+        if self._state.get_mainchain_height() >= 0 or any(
+                bytes(key) not in (b'state_version', b'upgrade_schedule')
+                for key, _ in self._state._db.db):
+            raise ValueError('checkpoint bootstrap needs an empty state DB')
 
         if bytes(block.headerhash) != bytes(record['hash']):
             raise ValueError('checkpoint block hash mismatch')
-
-        root = import_snapshot(self._state, snapshot)
-        if root != bytes(block.blockheader.state_root):
-            raise ValueError('snapshot state root does not match the checkpoint header')
-
-        for prior in prior_blocks or []:
-            Block.put_block(self._state, prior, None)
-            mapping = qsc_pb2.BlockNumberMapping(headerhash=prior.headerhash,
-                                                 prev_headerhash=prior.prev_headerhash)
-            Block.put_block_number_mapping(self._state, prior.block_number, mapping, None)
-
-        Block.put_block(self._state, block, None)
-        mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
-                                             prev_headerhash=block.prev_headerhash)
-        Block.put_block_number_mapping(self._state, block.block_number, mapping, None)
+        validate_block_header(block, expected_hash=record['hash'],
+                              expected_height=block.block_number)
+        validate_block_body(block)
+        prior = list(prior_blocks or [])
+        fast_sync.validate_prior_chain(block, prior)
+        expected_supply = record.get('total_coin_supply')
+        if expected_supply is None:
+            raise ValueError('checkpoint has no authenticated total supply')
+        root = verify_snapshot(
+            snapshot,
+            expected_state_root=bytes(block.blockheader.state_root),
+            expected_header_hash=bytes(block.headerhash),
+            expected_block_number=int(block.block_number),
+            expected_total_coin_supply=expected_supply)
 
         if getattr(config.user, 'pos_enabled', False):
             difficulty = string_to_uint256(str(config.user.genesis_difficulty))
@@ -2279,15 +2336,35 @@ class ChainManager:
             metadata = BlockMetadata.create(block_difficulty=record['block_difficulty'],
                                             cumulative_difficulty=record['cumulative_difficulty'])
             metadata.pbdata.last_N_headerhashes.extend(record['last_headers'])
-        BlockMetadata.put_block_metadata(self._state, block.headerhash, metadata, None)
 
-        self._state.update_mainchain_height(block.block_number, None)
-        self._state.update_re_org_limit(block.block_number, None)
+        # Validate every block, header and metadata field before mutating the
+        # database, then write the snapshot, blocks and metadata in one batch.
+        batch = self._state.batch
+        root = import_snapshot(
+            self._state, snapshot, batch=batch,
+            expected_state_root=bytes(block.blockheader.state_root),
+            expected_header_hash=bytes(block.headerhash),
+            expected_block_number=int(block.block_number),
+            expected_total_coin_supply=expected_supply)
+        for prior_block in prior:
+            Block.put_block(self._state, prior_block, batch)
+            mapping = qsc_pb2.BlockNumberMapping(headerhash=prior_block.headerhash,
+                                                 prev_headerhash=prior_block.prev_headerhash)
+            Block.put_block_number_mapping(self._state, prior_block.block_number, mapping, batch)
+        Block.put_block(self._state, block, batch)
+        mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
+                                             prev_headerhash=block.prev_headerhash)
+        Block.put_block_number_mapping(self._state, block.block_number, mapping, batch)
+        BlockMetadata.put_block_metadata(self._state, block.headerhash, metadata, batch)
+        self._state.update_mainchain_height(block.block_number, batch)
+        self._state.update_re_org_limit(block.block_number, batch)
+        self._state._db.put_raw(b'state_root', root, batch)
+        self._state.write_batch(batch)
+
         self._last_block = block
         self.current_difficulty = string_to_uint256(uint256_to_string(bytes(metadata.block_difficulty)))
         self._state_tree = ContentAddressedStateTree(self._state._db, root=root)
         self._state_tree.check_root(root)
-        self._state._db.put_raw(b'state_root', root)
         return True
 
     def prune_block_bodies(self, keep_blocks: int = 1000):
@@ -2674,6 +2751,7 @@ class ChainManager:
                 logger.error('Exception while adding block #%s: %s',
                              block.block_number, exc)
                 logger.exception(exc)
+                self._invalidate_shadow_tree()
                 block_flag = False
             if not block_flag:
                 logger.warning("[ChainManager] Failed to Add Block #%s", block.block_number)
@@ -3004,7 +3082,9 @@ class ChainManager:
                            bin2hstr(computed_root))
             return False
         self._state_tree.commit()
-        self._mirror_block_updates_to_shadow(block_height, entries, batch)
+        self._mirror_block_updates_to_shadow(block_height, entries, batch,
+                                            block_hash=bytes(block.headerhash),
+                                            parent_hash=bytes(block.prev_headerhash))
         self._state._db.put_raw(b'state_root', computed_root, batch)
         self._state.put_validator_registry(state_container.validator_registry, batch)
         self._state.put_delegation_book(state_container.delegation_book, batch)
@@ -3100,6 +3180,7 @@ class ChainManager:
         self._commit_validator_registry(state_container, height=block_height)
         self._commit_delegation_book(state_container, height=block_height)
         self._commit_timelock_set(state_container, height=block_height)
+        self._commit_policy(state_container, height=block_height)
         root = self._state_tree.root
         self._state_tree.rollback()
         return root

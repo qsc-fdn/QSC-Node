@@ -886,3 +886,88 @@ class TestOptionalReads(TestCase):
             tree = ContentAddressedStateTree(state._db)
             proof = tree.prove(address_key(b'\x77' * 64))
             self.assertIsNone(proof['value'])
+
+
+class TestPolicyInCandidateRoot(TestCase):
+    """K-01: a candidate block's state root includes the policy leaf."""
+
+    def test_policy_update_changes_the_candidate_root(self):
+        from qsc.core.state_commitment import build_persistent_tree_with_overlay
+
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                state = State()
+                manager = ChainManager(state)
+                genesis = GenesisBlock()
+                self.assertTrue(manager.load(genesis))
+                alice = get_alice_key(4)
+                block = Block.create(config.dev, 1, genesis.headerhash, genesis.timestamp,
+                                     [], alice.address, None, None)
+                container = manager.new_state_container(
+                    set(), 1, False, None, parent_headerhash=genesis.headerhash)
+                container.policy_record = qsc_pb2.PolicyRecord(revision=1)
+                root = manager.compute_state_root_from_container(block, container)
+                expected = build_persistent_tree_with_overlay(
+                    state, container, state._db, None, height=1).root
+                self.assertEqual(expected, root)
+                empty = manager.new_state_container(
+                    set(), 1, False, None, parent_headerhash=genesis.headerhash)
+                self.assertNotEqual(root, manager.compute_state_root_from_container(block, empty))
+        finally:
+            GenesisBlock.instance = None
+
+
+class TestShadowTreeSafety(TestCase):
+    """K-02 and K-03: shadow writes are isolated and adoption checks the tip."""
+
+    def test_failed_mirror_leaves_the_caller_batch_clean(self):
+        from qsc.core.state_tree import ContentAddressedStateTree
+
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                state = State()
+                manager = ChainManager(state)
+                genesis = GenesisBlock()
+                self.assertTrue(manager.load(genesis))
+                tree = ContentAddressedStateTree(state._db, height=1)
+
+                def boom(key, value=None):
+                    state._db.put_raw(b'SHADOW_ORPHAN', b'x', tree._batch)
+                    raise RuntimeError('mirror failed')
+
+                tree.update = boom
+                manager._shadow_tree = tree
+                manager._shadow_tree_height = 0
+                manager._shadow_tree_target = 1
+                manager._shadow_base_hash = bytes(genesis.headerhash)
+                caller_batch = state.batch
+                manager._mirror_block_updates_to_shadow(
+                    1, [('registry', None, b'x')], caller_batch,
+                    block_hash=b'\x22' * 32, parent_hash=bytes(genesis.headerhash))
+                state.write_batch(caller_batch)
+                self.assertIsNone(state._db.get_optional(b'SHADOW_ORPHAN'))
+                self.assertIsNone(manager._shadow_tree)
+        finally:
+            GenesisBlock.instance = None
+
+    def test_adopt_rejects_a_tree_from_another_branch(self):
+        from qsc.core.state_tree import ContentAddressedStateTree
+
+        GenesisBlock.instance = None
+        try:
+            with set_qrl_dir('no_data'):
+                state = State()
+                manager = ChainManager(state)
+                genesis = GenesisBlock()
+                self.assertTrue(manager.load(genesis))
+                tree = ContentAddressedStateTree(state._db, height=1)
+                manager._shadow_tree = tree
+                manager._shadow_tree_height = 0
+                manager._shadow_tree_target = 1
+                manager._shadow_base_hash = b'\x11' * 32
+                self.assertFalse(manager._adopt_shadow_tree(1))
+                self.assertIsNone(manager._shadow_tree)
+        finally:
+            GenesisBlock.instance = None
