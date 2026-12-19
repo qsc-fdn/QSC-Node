@@ -219,6 +219,8 @@ share are protocol constants in ``qsc.core.pos`` (``SIGNED_ACTIVATION_HEIGHT``,
 are not read from local config. ``pos_activation_height``, ``pos_min_stake``,
 ``pos_attester_fraction``, ``pos_bootstrap_id``, ``pos_proposer_public_key`` and
 ``pos_proposer_algorithm`` remain accepted for compatibility but are ignored.
+The bond is ``pos.min_stake_at(height)``: 1,000 QSC below height 4,800 and
+100,000 QSC from height 4,800.
 
 The proposer key file (``pos_proposer_key``) contains this node's secret key and
 must remain private. The initial validator registry is seeded into the genesis
@@ -250,8 +252,10 @@ block interval is ``pos_block_interval`` (60 s, shared by testnet and
 mainnet). There is no mining cost or hashrate to configure; ``mining_*``
 settings are vestigial.
 
-Bonded staking uses ``stake_activation_height``, ``stake_unbonding_blocks``
-(default 20,160) and ``finality_min_stake`` (default 1,000 QSC). The state
+Bonded staking uses ``stake_activation_height`` and ``stake_unbonding_blocks``
+(default 20,160). The minimum bond is the protocol floor
+``pos.min_stake_at(height)`` (1,000 QSC below height 4,800, 100,000 QSC from
+height 4,800). The state
 commitment includes ``staked_balance``, ``unbonding_balance`` and
 ``unbonding_height`` per account. ``prune_state_history_on_load`` (default
 true) prunes stale tree nodes at startup, retaining the last
