@@ -93,6 +93,7 @@ class UndelegateTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         address_state = state_container.addresses_state[self.addr_from]
+        self._save_unbonding_height(state_container)
         if not delegation.subtract(state_container.delegation_book, self.addr_from,
                                    self.validator, self.amount):
             logger.warning('[UndelegateTransaction] failed to remove the delegation')
@@ -108,7 +109,8 @@ class UndelegateTransaction(Transaction):
 
     def revert(self, state, state_container) -> bool:
         address_state = state_container.addresses_state[self.addr_from]
-        address_state.set_unbonding_height(0)
+        previous_height = self._prior_unbonding_height(state_container)
+        address_state.set_unbonding_height(int(previous_height) if previous_height is not None else 0)
         address_state.update_unbonding_balance(self.amount, subtract=True)
         address_state.update_staked_balance(self.amount)
         address_state.update_balance(state_container, self.fee)

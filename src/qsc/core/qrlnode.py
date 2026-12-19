@@ -343,7 +343,28 @@ class QRLNode:
 
         self._wire_certificate_provider()
         self._confirm_loaded_tip()
+        self._warn_min_stake_cutover()
         self._block_processor.start()
+
+    def _warn_min_stake_cutover(self):
+        """Warn when a live validator is below the 100,000 QSC cutover floor."""
+        if self._chain_manager is None:
+            return
+        activation = int(pos.MIN_STAKE_100K_ACTIVATION_HEIGHT)
+        height = int(self._chain_manager.height)
+        if height >= activation:
+            return
+        try:
+            short = pos.cutover_shortfall(
+                self._chain_manager, height + 1,
+                min_stake=int(pos.MIN_STAKE_100K))
+        except Exception:
+            return
+        if short:
+            logger.warning('Minimum stake cutover at #%d: %d active validator(s) '
+                           'are below 100,000 QSC: %s', activation, len(short),
+                           ', '.join('%s=%d shor' % (key_id, int(stake))
+                                     for key_id, _address, stake in short))
 
     def _confirm_loaded_tip(self):
         """Sign our own chain tip so a restart can propose on top of it.

@@ -181,9 +181,15 @@ class RegisterValidatorTransaction(Transaction):
         # One IP backs one node. Without this, a single host could register a
         # bonded validator and up to MAX_FREE_ATTESTERS attester keys that all run on the same
         # machine and take the whole attester share.
-        if self.ip and find_by_ip(registry, self.ip) is not None:
-            logger.warning('[RegisterValidatorTransaction] ip already registered')
-            return False
+        if self.ip:
+            if int(state_container.block_number) >= int(pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT):
+                existing = find_by_ip(registry, self.ip,
+                                      height=state_container.block_number)
+            else:
+                existing = find_by_ip(registry, self.ip)
+            if existing is not None:
+                logger.warning('[RegisterValidatorTransaction] ip already registered')
+                return False
         if state_container.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
             # A full registry must reject the transaction rather than consume a
             # nonce and silently not register (L-3).
@@ -205,7 +211,7 @@ class RegisterValidatorTransaction(Transaction):
                     staked_lookup=(lambda address: getattr(
                         state_container.addresses_state.get(bytes(address)),
                         'staked_balance', 0)),
-                    min_stake=pos.MIN_STAKE,
+                    min_stake=pos.min_stake_at(state_container.block_number),
                     height=int(state_container.block_number))
                 if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
@@ -219,7 +225,7 @@ class RegisterValidatorTransaction(Transaction):
                 if (pos.attester_stake_required(state_container.block_number) and
                         int(getattr(state_container.addresses_state.get(
                             bytes(self.addr_from)), 'staked_balance', 0)) <
-                        int(pos.ATTESTER_MIN_STAKE)):
+                        int(pos.attester_min_stake_at(state_container.block_number))):
                     logger.warning('[RegisterValidatorTransaction] attester stake is too small')
                     return False
                 return True
@@ -229,7 +235,7 @@ class RegisterValidatorTransaction(Transaction):
             # to the registrant's staked balance, so it is refundable through the
             # normal unbonding path and counts toward consensus weight.
             if state_container.addresses_state[self.addr_from].balance < \
-                    int(pos.REGISTRATION_BOND):
+                    int(pos.registration_bond_at(state_container.block_number)):
                 logger.warning('[RegisterValidatorTransaction] registration bond not met')
                 return False
         return True
@@ -253,7 +259,7 @@ class RegisterValidatorTransaction(Transaction):
             return False
         address_state = state_container.addresses_state[self.addr_from]
         if added and bond_active and not self.attester_only:
-            bond = int(pos.REGISTRATION_BOND)
+            bond = int(pos.registration_bond_at(state_container.block_number))
             address_state.update_balance(state_container, bond, subtract=True)
             address_state.update_staked_balance(bond)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
@@ -269,7 +275,7 @@ class RegisterValidatorTransaction(Transaction):
                 break
         address_state = state_container.addresses_state[self.addr_from]
         if self._bond_active(state_container) and not self.attester_only:
-            bond = int(pos.REGISTRATION_BOND)
+            bond = int(pos.registration_bond_at(state_container.block_number))
             address_state.update_staked_balance(bond, subtract=True)
             address_state.update_balance(state_container, bond)
         if deposit:

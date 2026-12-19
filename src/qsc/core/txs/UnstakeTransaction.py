@@ -78,6 +78,7 @@ class UnstakeTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         address_state = state_container.addresses_state[self.addr_from]
+        self._save_unbonding_height(state_container)
         address_state.update_balance(state_container, self.fee, subtract=True)
         address_state.update_staked_balance(self.amount, subtract=True)
         address_state.update_unbonding_balance(self.amount)
@@ -95,6 +96,7 @@ class UnstakeTransaction(Transaction):
         address_state.update_balance(state_container, self.fee)
         address_state.update_staked_balance(self.amount)
         address_state.update_unbonding_balance(self.amount, subtract=True)
-        address_state.set_unbonding_height(0)
+        previous_height = self._prior_unbonding_height(state_container)
+        address_state.set_unbonding_height(int(previous_height) if previous_height is not None else 0)
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)

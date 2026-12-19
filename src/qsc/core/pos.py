@@ -31,7 +31,37 @@ from qsc.core.misc.helper import parse_qaddress
 # exactly the bond), so a decaying *threshold* alone can never admit anyone new,
 # and a decaying *bond* only makes the registry cheaper to spam later, when it
 # is fullest.
-MIN_STAKE = 1_000 * 10 ** 9  # 1,000 QSC
+MIN_STAKE = 1_000 * 10 ** 9  # 1,000 QSC (legacy value before activation)
+# From MIN_STAKE_100K_ACTIVATION_HEIGHT the bonded threshold rises to 100,000
+# QSC. Every node must apply the same value at the same height, so this is a
+# protocol constant and not a local setting. Old blocks keep the old threshold
+# so their proposer and certificate rules still validate.
+MIN_STAKE_100K = 100_000 * 10 ** 9  # 100,000 QSC
+MIN_STAKE_100K_ACTIVATION_HEIGHT = 4800
+# A validator gets this share of the floor as a buffer before liveness eviction,
+# so one missed block at the exact floor does not permanently deregister it.
+LIVENESS_EVICTION_BUFFER_BPS = 5000
+
+
+def min_stake_at(height) -> int:
+    """Minimum bonded stake in force at ``height``."""
+    try:
+        h = int(height)
+    except (TypeError, ValueError):
+        return MIN_STAKE
+    if h >= int(MIN_STAKE_100K_ACTIVATION_HEIGHT):
+        return MIN_STAKE_100K
+    return MIN_STAKE
+
+
+def registration_bond_at(height) -> int:
+    """Registration bond in force at ``height``."""
+    return min_stake_at(height)
+
+
+def eligibility_min_stake_at(height) -> int:
+    """Stake floor for a validator's weight and rewards at ``height``."""
+    return min_stake_at(height)
 SIGNED_ACTIVATION_HEIGHT = 0
 
 # Liveness rule for finality: a bonded validator that produced no block in this
@@ -129,11 +159,17 @@ LIVENESS_PENALTY_ACTIVATION_HEIGHT = 0
 TIMELOCK_ACTIVATION_HEIGHT = 0
 
 
-def liveness_penalty(missed: int, available: int) -> int:
-    """Stake to burn for ``missed`` heights, capped at what the account holds."""
+def liveness_penalty(missed: int, available: int, height=None) -> int:
+    """Stake to burn for ``missed`` heights, capped at what the account holds.
+
+    From the activation height the charge is 10% of the new floor.
+    """
     missed = max(0, int(missed))
     available = max(0, int(available))
-    return min(available, missed * int(LIVENESS_PENALTY_PER_MISS))
+    per_miss = int(LIVENESS_PENALTY_PER_MISS)
+    if height is not None and int(height) >= int(MIN_STAKE_100K_ACTIVATION_HEIGHT):
+        per_miss = int(MIN_STAKE_100K) // 10
+    return min(available, missed * per_miss)
 # Separate activation boundary from the hardening batch and from finality
 # certificates: a node that applied exits early would compute a different
 # proposer set for the same height than its peers.
@@ -339,8 +375,8 @@ def slash_reporter_reward(burned: int, height: int) -> int:
     if int(height) < SLASH_REPORTER_ACTIVATION_HEIGHT:
         return 0
     burned = max(0, int(burned))
-    return min(int(SLASH_REPORTER_REWARD_CAP),
-               burned * int(SLASH_REPORTER_REWARD_BPS) // 10000)
+    cap = int(min_stake_at(height)) // 10
+    return min(cap, burned * int(SLASH_REPORTER_REWARD_BPS) // 10000)
 
 
 # Downtime evidence pays a reporter the same way equivocation evidence does: a
@@ -358,8 +394,8 @@ def liveness_reporter_reward(charge: int, height: int) -> int:
     if int(height) < LIVENESS_REPORTER_ACTIVATION_HEIGHT:
         return 0
     charge = max(0, int(charge))
-    return min(int(LIVENESS_REPORTER_REWARD_CAP),
-               charge * int(LIVENESS_REPORTER_REWARD_BPS) // 10000)
+    cap = int(min_stake_at(height)) // 10
+    return min(cap, charge * int(LIVENESS_REPORTER_REWARD_BPS) // 10000)
 
 
 # Share of the attester pool paid to the attesters that signed, in basis points.
@@ -392,10 +428,20 @@ DELEGATION_COMMISSION_BPS = 1000
 # A delegator keeps its coin staked on its own account. When that account is
 # also a validator, the same coin would count in its own weight and in the
 # weight of the validator it backed. From this height a validator's weight is
-# its own stake minus what it delegated out, plus what was delegated to it, so
-# every coin counts once. It shares the audit-pass fork height, and a block
-# below it keeps the old weights.
-DELEGATED_WEIGHT_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
+# its own stake minus what it delegated out, plus capped incoming stake, so
+# every coin counts once. The cap starts at the 4,800 hard cutover so it does
+# not change weights of blocks already built under the old rule; below it the
+# historical ``own + delegated_in`` weight applies.
+DELEGATED_WEIGHT_ACTIVATION_HEIGHT = MIN_STAKE_100K_ACTIVATION_HEIGHT
+# Second audit follow-up consensus changes start here: timelock escrow
+# settlement, withdrawal unbonding-height cleanup, policy approval rule and
+# delegation reward split. All nodes must run this build before height 4,900
+# so a mixed build cannot compute two state roots.
+AUDIT_FOLLOWUP_ACTIVATION_HEIGHT = 4900
+# The governance approval-rule encoding, height-gated rule lookup and
+# active/delegated approval weight changes start at the follow-up height, so
+# historical policy replay keeps the old rule.
+POLICY_APPROVAL_ACTIVATION_HEIGHT = AUDIT_FOLLOWUP_ACTIVATION_HEIGHT
 
 # Smallest delegation the book accepts from the audit fork on. Every entry is
 # a plausible coinbase recipient, so a book filled with dust would cost block
@@ -403,6 +449,11 @@ DELEGATED_WEIGHT_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 # costs more than ten bonds.
 MIN_DELEGATION = MIN_STAKE // 100
 MIN_DELEGATION_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
+
+
+def min_delegation_at(height) -> int:
+    """Smallest delegation accepted at ``height``."""
+    return int(min_stake_at(height)) // 100
 
 # A charge that burns a delegator's stake below the principal it delegated out
 # leaves weight behind coin that no longer exists. From this height the charge
@@ -416,6 +467,11 @@ DELEGATION_TRIM_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 # reward for a drawn slot cannot turn a key into a proposer by itself. It is
 # below ``MIN_STAKE`` by design: the key is still an attester, not a proposer.
 ATTESTER_MIN_STAKE = MIN_STAKE // 20
+
+
+def attester_min_stake_at(height) -> int:
+    """Stake a bond-free attester must hold at ``height``."""
+    return int(min_stake_at(height)) // 20
 # From this height an attester share is paid to the spendable balance instead
 # of auto-staking in the pending pool. The key must stake on purpose to become
 # a proposer.
@@ -476,13 +532,18 @@ def attester_stake_required(height: int) -> bool:
             int(ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT))
 
 
+DELEGATED_WEIGHT_CAP_MULTIPLE = 1
+
+
 def delegated_weight(staked: int, delegated_in: int, delegated_out: int,
                      height: int) -> int:
     """Consensus weight of a validator, with each coin counted once.
 
     ``staked`` is the account's own staked balance, which already holds the
     principal it delegated out. Below the activation height the historical
-    rule applies: the own stake plus everything delegated in.
+    rule applies: the own stake plus everything delegated in. From activation,
+    incoming weight is capped at ``DELEGATED_WEIGHT_CAP_MULTIPLE`` times the
+    validator's own slashable stake.
     """
     staked = max(0, int(staked))
     delegated_in = max(0, int(delegated_in))
@@ -490,7 +551,8 @@ def delegated_weight(staked: int, delegated_in: int, delegated_out: int,
     if int(height) < DELEGATED_WEIGHT_ACTIVATION_HEIGHT:
         return staked + delegated_in
     own = max(0, staked - delegated_out)
-    return own + delegated_in
+    cap = own * int(DELEGATED_WEIGHT_CAP_MULTIPLE)
+    return own + min(delegated_in, cap)
 
 
 PROPOSER_DOMAIN = b'QSC-POS-PROPOSER-V1'
@@ -503,6 +565,9 @@ class Validator:
     stake: int
     public_key: bytes = b''
     algorithm: str = ''
+    # Weight from the validator's own stake, kept separate from delegated
+    # weight so reward split pays delegators only the part their stake earned.
+    own_stake: int = None
 
 
 def active_validators(stakes: Mapping[str, int], addresses: Mapping[str, bytes] = None,
@@ -544,7 +609,7 @@ def validators_from_chain(chain_manager, records, height: int, min_stake: int = 
 
 
 def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
-                             parent_hash: bytes = b'') -> list:
+                             parent_hash: bytes = b'', active_height: int = None) -> list:
     """Active proposer set as of the state a block is built on.
 
     When ``parent_hash`` is supplied the registry and stakes are read from that
@@ -583,11 +648,13 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
             chain_manager._validator_cache = cache
         except AttributeError:
             pass
-    key = (int(height), digest, book_digest, int(min_stake), parent_hash.hex())
+    key = (int(height), digest, book_digest, int(min_stake), parent_hash.hex(),
+           None if active_height is None else int(active_height))
     if key in cache:
         return cache[key]
     validators = to_validators(registry, chain_manager, height, min_stake=min_stake,
                                staked_lookup=staked_lookup,
+                               active_height=active_height,
                                delegated_lookup=(lambda address: int(delegated_lookup(bytes(address)) or 0)),
                                delegated_out_lookup=(
                                    lambda address: int(outgoing.get(bytes(address)) or 0)))
@@ -595,6 +662,57 @@ def validators_from_registry(chain_manager, height: int, min_stake: int = 0,
     while len(cache) > 64:
         cache.pop(next(iter(cache)))
     return validators
+
+
+def cutover_shortfall(chain_manager, height: int, parent_hash: bytes = b'',
+                      min_stake: int = None) -> list:
+    """Active validators below the own-stake floor at a parent state.
+
+    Returns ``[(key_id, address, own_stake), ...]`` for the registry and stakes
+    at ``height - 1`` (or at ``parent_hash`` when supplied). Own stake is the
+    staked balance minus any stake delegated out, the same rule used by
+    ``validator_registry.to_validators``. An operator can use this before
+    ``MIN_STAKE_100K_ACTIVATION_HEIGHT`` to verify that every live validator has
+    topped up to 100,000 QSC; the activation itself stays a hard cutover when
+    the list is empty.
+    """
+    from qsc.core.delegation import delegated_out_totals
+    from qsc.core.validator_registry import entry_is_active
+    floor = int(min_stake if min_stake is not None else min_stake_at(height))
+    parent_hash = bytes(parent_hash or b'')
+    lookup_height = max(0, int(height) - 1)
+    if parent_hash:
+        parent = chain_manager.get_block(parent_hash)
+        if parent is not None:
+            lookup_height = int(parent.block_number)
+        registry = chain_manager.get_validator_registry_at_hash(parent_hash)
+        staked_lookup = (lambda address:
+                         chain_manager.get_staked_balance_at_hash(parent_hash, address))
+        book = chain_manager.get_delegation_book_at_hash(parent_hash)
+    else:
+        registry = chain_manager.get_validator_registry_at(lookup_height)
+        staked_lookup = (lambda address:
+                         chain_manager.get_staked_balance_at(lookup_height, address))
+        book = chain_manager.get_delegation_book_at(lookup_height)
+    try:
+        outgoing = delegated_out_totals(book)
+    except Exception:
+        outgoing = {}
+    subtract_delegated = int(height) >= int(DELEGATED_WEIGHT_ACTIVATION_HEIGHT)
+    short = []
+    for entry in getattr(registry, 'entries', []) or []:
+        if not entry_is_active(entry, lookup_height):
+            continue
+        address = bytes(entry.address)
+        try:
+            stake = int(staked_lookup(address) or 0)
+        except Exception:
+            stake = 0
+        if subtract_delegated:
+            stake = max(0, stake - int(outgoing.get(address, 0) or 0))
+        if stake < floor:
+            short.append((str(entry.key_id), address, stake))
+    return sorted(short, key=lambda item: item[0])
 
 
 def proposal_round(blockheader) -> int:
@@ -638,8 +756,9 @@ def proposer_for(chain_manager, height: int, parent_hash: bytes = b'',
         if parent is not None:
             lookup_height = parent.block_number
     validators = validators_from_registry(chain_manager, lookup_height,
-                                          min_stake=MIN_STAKE,
-                                          parent_hash=parent_hash)
+                                          min_stake=eligibility_min_stake_at(height),
+                                          parent_hash=parent_hash,
+                                          active_height=height)
     if not validators:
         return None
     if epoch_seed is None:
@@ -1073,13 +1192,33 @@ class PoSState:
             return False
         previous = self.latest_votes.get(validator.key_id)
         if previous is not None:
-            if previous[0] > height or (previous[0] == height and previous[1] != header_hash):
+            if previous[0] > height:
+                return False
+            if previous[0] == height and previous[1] != header_hash:
                 return False
         self.latest_votes[validator.key_id] = (height, header_hash)
         key = (height, header_hash)
         self.attestations.setdefault(key, set()).add(validator.key_id)
         self._pending_keys.add(key)
         return True
+
+    def remove_attestations(self, key_id: str) -> None:
+        """Drop every local attestation from ``key_id`` after equivocation.
+
+        The key is banned locally, so its earlier votes must no longer count
+        toward justification or fork choice. Justification already reached is
+        not undone; only the mutable vote sets and the latest-vote map change.
+        """
+        self.latest_votes.pop(key_id, None)
+        empty = []
+        for key, signers in self.attestations.items():
+            if key_id in signers:
+                signers.discard(key_id)
+                if not signers:
+                    empty.append(key)
+        for key in empty:
+            del self.attestations[key]
+            self._pending_keys.discard(key)
 
     def attempt_justify(self, validators: Mapping[str, Validator], chain_id: bytes = b''):
         """Justify every vote set that can now reach two thirds of the stake.
@@ -1160,7 +1299,14 @@ def ghost_head(validators: Mapping[str, Validator], blocks: Mapping,
         while node in blocks:
             scores[node] = scores.get(node, 0) + validator.stake
             node = blocks[node]
-    head = next(iter(blocks))
+    # Start from the root of the map, not an arbitrary insertion-order key:
+    # callers insert the canonical tip first, which has no children in the map
+    # and would always win.
+    roots = [candidate for candidate, parent in blocks.items() if parent not in blocks]
+    if roots:
+        head = max(roots, key=lambda candidate: (scores.get(candidate, 0), candidate))
+    else:
+        head = next(iter(blocks))
     while True:
         children = {child: scores.get(child, 0)
                     for child, parent in blocks.items() if parent == head}
@@ -1277,7 +1423,9 @@ def attester_only_distribution(addresses: Iterable[bytes], amount: int,
     split), so one address cannot be paid twice.
     """
     if min_stake is None:
-        min_stake = MIN_STAKE
+        if height is None:
+            raise ValueError('height or min_stake is required')
+        min_stake = min_stake_at(height)
     amount = max(0, int(amount))
     if amount <= 0:
         return []
@@ -1312,7 +1460,8 @@ def attester_only_distribution(addresses: Iterable[bytes], amount: int,
 def attester_distribution(validators: Iterable[Validator], pool: int,
                           pending_lookup, min_stake: int = None,
                           delegators_lookup=None,
-                          commission_bps: int = 0) -> list:
+                          commission_bps: int = 0,
+                          height: int = None) -> list:
     """Deterministic split of the attester pool over the bonded validator set.
 
     The distribution is a pure function of committed parent state (registry,
@@ -1330,7 +1479,9 @@ def attester_distribution(validators: Iterable[Validator], pool: int,
     Returns ``[(address, amount, payout, stake), ...]`` sorted by address.
     """
     if min_stake is None:
-        min_stake = MIN_STAKE
+        if height is None:
+            raise ValueError('height or min_stake is required')
+        min_stake = min_stake_at(height)
     pool = int(pool)
     active = sorted((validator for validator in validators
                      if int(validator.stake) >= int(min_stake) and int(validator.stake) > 0),
@@ -1355,7 +1506,20 @@ def attester_distribution(validators: Iterable[Validator], pool: int,
                 delegators = []
         if delegators:
             delegated_total = sum(int(amount) for _, amount in delegators)
-            remainder = int(share) * (10000 - int(commission_bps)) // 10000
+            # Only the share earned by delegated weight is passed on. The
+            # validator keeps the share earned by its own stake plus its
+            # commission on the delegated part. The correct split starts at
+            # the audit follow-up height; older blocks keep the historical
+            # split so replaying history still validates.
+            split_share = int(share)
+            if height is not None and int(height) >= int(AUDIT_FOLLOWUP_ACTIVATION_HEIGHT):
+                own_weight = getattr(validator, 'own_stake', None)
+                if own_weight is None:
+                    own_weight = int(validator.stake)
+                total_weight = max(1, int(validator.stake))
+                delegated_weight_part = max(0, total_weight - int(own_weight))
+                split_share = int(share) * delegated_weight_part // total_weight
+            remainder = split_share * (10000 - int(commission_bps)) // 10000
             paid = 0
             if delegated_total > 0 and remainder > 0:
                 for delegator, amount in sorted(delegators,

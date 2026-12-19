@@ -233,18 +233,63 @@ def is_scheme_disabled(record: qsc_pb2.PolicyRecord, scheme: str, height: int) -
     return scheme_state(record, scheme, height) == SCHEME_DISABLED
 
 
-def record_rule(record: qsc_pb2.PolicyRecord, min_stake: int = None) -> qsc_pb2.ApprovalRule:
-    """The approval rule in force: the record's, else the compiled bootstrap."""
-    if record is not None and record.HasField('approval'):
+def record_rule(record: qsc_pb2.PolicyRecord, min_stake: int = None,
+                height: int = None) -> qsc_pb2.ApprovalRule:
+    """The approval rule in force: the active entry at ``height``, else bootstrap.
+
+    From ``pos.POLICY_APPROVAL_ACTIVATION_HEIGHT`` a scheduled approval rule
+    must not change governance before its ``effective_height``. When the height
+    is known, read the entry in force first; the cached ``record.approval`` is
+    only a fallback for older records that carry no approval entries at all.
+    Below the activation height the old cached-field lookup stays, so replay of
+    older blocks gives the historical rule.
+    """
+    from qsc.core import pos
+    active_rule = (height is not None and
+                   int(height) >= int(pos.POLICY_APPROVAL_ACTIVATION_HEIGHT))
+    has_approval_entries = bool(record is not None and any(
+        entry.namespace == NS_APPROVAL and entry.key == APPROVAL_RULE_KEY
+        for entry in tuple(record.active) + tuple(record.scheduled)))
+    if record is not None and active_rule:
+        value = value_at(record, NS_APPROVAL, APPROVAL_RULE_KEY, int(height))
+        if value:
+            try:
+                rule = decode_approval_rule(value)
+                if rule.threshold_den:
+                    return rule
+            except PolicyError:
+                pass
+        if has_approval_entries:
+            # An entry exists but none is in force yet. A pre-fix record cached
+            # the scheduled future rule on apply; do not return that rule early.
+            # The cached field is still the prior rule when it differs from all
+            # future scheduled values.
+            future_values = set()
+            for entry in tuple(record.active) + tuple(record.scheduled):
+                if (entry.namespace == NS_APPROVAL and
+                        entry.key == APPROVAL_RULE_KEY and
+                        int(entry.effective_height) > int(height)):
+                    future_values.add(bytes(entry.value))
+            if record.HasField('approval') and record.approval.threshold_den:
+                cached = bytes(record.approval.SerializeToString(deterministic=True))
+                if cached not in future_values:
+                    return record.approval
+        elif record.HasField('approval'):
+            rule = record.approval
+            if rule.threshold_den:
+                return rule
+    elif record is not None and record.HasField('approval'):
         rule = record.approval
         if rule.threshold_den:
             return rule
     if min_stake is None:
+        if height is None:
+            raise ValueError('height or min_stake is required')
         # Imported lazily: pos pulls in the address helpers, which import State,
         # which imports this module.
         from qsc.core import pos as _pos
 
-        min_stake = _pos.MIN_STAKE
+        min_stake = _pos.min_stake_at(height)
     rule = qsc_pb2.ApprovalRule()
     rule.kind = 'stake_weighted'
     rule.threshold_num = 2
@@ -360,19 +405,51 @@ def approval_weight(state_container, registry, rule, digest: bytes, approvals):
 
     Returns ``(approved_weight, total_weight, counted_by_address, ignored_reasons)``.
     """
+    from qsc.core import pos
+    from qsc.core.validator_registry import entry_is_active
     stake_of = getattr(state_container, 'stake_lookup', None)
+    delegated_of = getattr(state_container, 'delegated_lookup', None)
+    out_of = getattr(state_container, 'delegated_out_lookup', None)
+    height = int(getattr(state_container, 'block_number', 0) or 0)
+    new_weight_rule = height >= int(pos.POLICY_APPROVAL_ACTIVATION_HEIGHT)
     eligible = {}
     total = 0
     for entry in registry.entries:
+        if new_weight_rule and bool(getattr(entry, 'slashed', False)):
+            continue
+        if new_weight_rule and height and not entry_is_active(entry, height):
+            continue
         address = bytes(entry.address)
         if stake_of is not None:
-            stake = int(stake_of(address))
+            raw_stake = int(stake_of(address))
         else:
             account = state_container.addresses_state.get(address)
-            stake = int(getattr(account, 'staked_balance', 0)) if account is not None else 0
-        if stake >= rule.min_stake:
-            eligible[bytes(entry.public_key)] = (address, str(entry.algorithm), stake)
-            total += stake
+            raw_stake = int(getattr(account, 'staked_balance', 0)) if account is not None else 0
+        if not new_weight_rule:
+            if raw_stake >= int(rule.min_stake):
+                eligible[bytes(entry.public_key)] = (address, str(entry.algorithm), raw_stake)
+                total += raw_stake
+            continue
+        out = 0
+        if out_of is not None:
+            try:
+                out = int(out_of(address) or 0)
+            except Exception:
+                out = 0
+        own = max(0, raw_stake - out)
+        if own < int(rule.min_stake):
+            continue
+        delegated = 0
+        if delegated_of is not None:
+            try:
+                delegated = int(delegated_of(address) or 0)
+            except Exception:
+                delegated = 0
+        weight = pos.delegated_weight(raw_stake, delegated, out, height)
+        if weight <= 0:
+            continue
+        eligible[bytes(entry.public_key)] = (address, str(entry.algorithm), weight)
+        total += weight
 
     counted = {}
     ignored = []
@@ -530,7 +607,22 @@ def apply_update(record: qsc_pb2.PolicyRecord, namespace: str, changes, effectiv
     if config is None:
         # Same rule as validation: a node never commits a policy it cannot read.
         raise PolicyError('unknown policy namespace %r' % (namespace,))
-    if config.apply is not None:
+    # Apply cached hooks from entries in force at this block. From the policy
+    # activation height the approval rule waits for its effective_height and
+    # must not change the cached rule now. Below it the old immediate cache
+    # write stays, so historical replay commits the historical record bytes.
+    from qsc.core import pos
+    audit_active = int(block_number) >= int(pos.POLICY_APPROVAL_ACTIVATION_HEIGHT)
+    if audit_active and namespace == NS_APPROVAL:
+        value = value_at(updated, NS_APPROVAL, APPROVAL_RULE_KEY, int(block_number))
+        if value:
+            try:
+                decoded = decode_approval_rule(value)
+                if decoded.threshold_den:
+                    updated.approval.CopyFrom(decoded)
+            except PolicyError:
+                pass
+    elif config.apply is not None:
         config.apply(updated, changes)
 
     updated.revision = int(updated.revision) + 1

@@ -399,7 +399,7 @@ class Transaction(object, metaclass=ABCMeta):
             self._signable_value = self._hash_for_version(data)
         return self._signable_value
 
-    def sign(self, object_with_sign_method, height=None):
+    def sign(self, object_with_sign_method, height=None, chain_id=None):
         # Signing happens off-chain. Wallets pass the node's next block height so
         # the envelope version, scheme tag and chain ID all match where the
         # transaction will land. Without a height, use the local chain height.
@@ -418,8 +418,10 @@ class Transaction(object, metaclass=ABCMeta):
         self._txhash_value = None
         self._signable_key = None
         self._signable_value = None
+        signing_chain_id = (bytes(chain_id) if chain_id is not None
+                            else chainid.signing_chain_id(signing_height))
         self._data.signature = object_with_sign_method.sign(
-            self.get_signable_hash(chainid.signing_chain_id(signing_height)))
+            self.get_signable_hash(signing_chain_id))
         self.update_txhash()
 
     def set_affected_address(self, addresses_set: set):
@@ -738,6 +740,37 @@ class Transaction(object, metaclass=ABCMeta):
         pbdata.ParseFromString(bytes(data))
         tx = Transaction(pbdata)
         return tx
+
+    def _save_unbonding_height(self, state_container) -> None:
+        saved = getattr(state_container, 'prior_unbonding_heights', None)
+        if not isinstance(saved, dict):
+            saved = {}
+            state_container.prior_unbonding_heights = saved
+        try:
+            previous = int(getattr(
+                state_container.addresses_state[self.addr_from], 'unbonding_height', 0))
+        except (TypeError, ValueError):
+            previous = 0
+        saved[bytes(self.txhash)] = previous
+
+    def _prior_unbonding_height(self, state_container):
+        saved = getattr(state_container, 'prior_unbonding_heights', None)
+        if isinstance(saved, dict) and bytes(self.txhash) in saved:
+            return int(saved[bytes(self.txhash)])
+        legacy = getattr(state_container, 'withdraw_prior_unbonding_height', None)
+        if isinstance(legacy, dict) and bytes(self.addr_from) in legacy:
+            return int(legacy[bytes(self.addr_from)])
+        chain_manager = getattr(state_container, 'chain_manager', None)
+        parent_hash = bytes(getattr(state_container, 'parent_headerhash', b'') or b'')
+        if chain_manager is not None and parent_hash:
+            try:
+                parent_state = chain_manager.committed_account_at_parent(
+                    parent_hash, self.addr_from)
+                if parent_state is not None:
+                    return int(parent_state.unbonding_height)
+            except Exception:
+                pass
+        return None
 
     def _apply_state_changes_for_PK(self,
                                     state_container: StateContainer) -> bool:

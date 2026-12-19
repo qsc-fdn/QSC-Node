@@ -34,28 +34,20 @@ class BlockRepository:
         return BlockMetadata.get_block_metadata(self._state, header_hash)
 
     def get_headerhashes(self, start_blocknumber):
-        start_blocknumber = max(0, start_blocknumber)
+        start_blocknumber = max(0, int(start_blocknumber))
         end_blocknumber = min(self._last_block().block_number,
                               start_blocknumber + 2 * config.dev.reorg_limit)
-        total_expected_headerhash = end_blocknumber - start_blocknumber + 1
-
         node_header_hash = qsc_pb2.NodeHeaderHash()
         node_header_hash.block_number = start_blocknumber
-
-        block = Block.get_block_by_number(self._state, end_blocknumber)
-        block_headerhash = block.headerhash
-        node_header_hash.headerhashes.append(block_headerhash)
-        end_blocknumber -= 1
-
-        while end_blocknumber >= start_blocknumber:
-            block_metadata = BlockMetadata.get_block_metadata(self._state, block_headerhash)
-            for headerhash in block_metadata.last_N_headerhashes[-1::-1]:
-                node_header_hash.headerhashes.append(headerhash)
-            end_blocknumber -= len(block_metadata.last_N_headerhashes)
-            if len(block_metadata.last_N_headerhashes) == 0:
-                break
-            block_headerhash = block_metadata.last_N_headerhashes[0]
-
-        node_header_hash.headerhashes[:] = node_header_hash.headerhashes[-1::-1]
-        del node_header_hash.headerhashes[:len(node_header_hash.headerhashes) - total_expected_headerhash]
+        if end_blocknumber < start_blocknumber:
+            return node_header_hash
+        # Read the canonical hash by height directly. Walking metadata is an
+        # optimization that fails open (misaligned list) when metadata is
+        # missing, as it was for fast-synced blocks; a short window is cheap.
+        for number in range(start_blocknumber, end_blocknumber + 1):
+            headerhash = Block.get_block_header_hash_by_number(self._state, number)
+            if not headerhash:
+                node_header_hash.headerhashes[:] = []
+                return node_header_hash
+            node_header_hash.headerhashes.append(headerhash)
         return node_header_hash

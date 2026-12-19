@@ -9,7 +9,7 @@ from qsc.core import config
 from twisted.internet import reactor
 from qsc.core.config import DevConfig
 from qsc.core.Block import Block
-from qsc.core.TransactionPool import TransactionPool
+from qsc.core.TransactionPool import TransactionPool, is_zero_fee_protocol_transaction
 from qsc.core.misc import logger, ntp
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
@@ -279,8 +279,7 @@ class Miner:
                 continue
             is_free = tx.fee < base_fee * tx.size
             if is_free:
-                if not isinstance(tx, (SlashTransaction, RegisterValidatorTransaction,
-                                       ReinstateValidatorTransaction)):
+                if not is_zero_fee_protocol_transaction(tx):
                     continue
                 if free_txs >= free_budget:
                     continue
@@ -357,7 +356,8 @@ class Miner:
             proposer_staked = int(proposer_state.staked_balance) if proposer_state is not None else 0
             proposer_pending = self._chain_manager.get_pending_reward(miner_address)
             proposer_payout, proposer_stake = pos.reward_allocation(
-                proposer_staked, proposer_pending, proposer_credit, pos.MIN_STAKE)
+                proposer_staked, proposer_pending, proposer_credit,
+                pos.eligibility_min_stake_at(last_block.block_number + 1))
 
         block = Block.create(dev_config=dev_config,
                              block_number=last_block.block_number + 1,

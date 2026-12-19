@@ -344,6 +344,20 @@ class SlashTransaction(Transaction):
         slash_height = int(state_container.block_number)
         if slash_height < int(pos.REINSTATEMENT_ACTIVATION_HEIGHT):
             slash_height = 0
+        from qsc.core.validator_registry import find_by_address as _find_entry
+        try:
+            prior_entry = _find_entry(state_container.validator_registry, self.addr_from)
+        except Exception:
+            prior_entry = None
+        if prior_entry is not None:
+            saved = getattr(state_container, 'slash_prior_slashed_height', None)
+            if not isinstance(saved, dict):
+                saved = {}
+                try:
+                    state_container.slash_prior_slashed_height = saved
+                except Exception:
+                    pass
+            saved[bytes(self.addr_from)] = int(getattr(prior_entry, 'slashed_height', 0) or 0)
         mark_slashed(state_container.validator_registry, self.addr_from, slash_height)
         # The burned stake may have been delegated to other validators. Those
         # entries now point at coin that does not exist, so they are dropped:
@@ -372,6 +386,22 @@ class SlashTransaction(Transaction):
         entry = find_by_address(state_container.validator_registry, self.addr_from)
         if entry is not None:
             entry.slashed = False
+            saved = getattr(state_container, 'slash_prior_slashed_height', {})
+            prior_height = saved.get(bytes(self.addr_from)) if isinstance(saved, dict) else None
+            if prior_height is None:
+                chain_manager = getattr(state_container, 'chain_manager', None)
+                parent_hash = getattr(state_container, 'parent_headerhash', b'') or b''
+                if (chain_manager is not None and isinstance(parent_hash, (bytes, bytearray))
+                        and parent_hash):
+                    try:
+                        parent_registry = chain_manager.get_validator_registry_at_hash(bytes(parent_hash))
+                        parent_entry = find_by_address(parent_registry, self.addr_from)
+                        if parent_entry is not None:
+                            prior_height = int(getattr(parent_entry, 'slashed_height', 0) or 0)
+                    except Exception:
+                        prior_height = None
+            if prior_height is not None:
+                entry.slashed_height = int(prior_height)
         burned = int(self._data.slash.staked_amount) + int(self._data.slash.unbonding_amount)
         reporter = self.reporter
         reward = pos.slash_reporter_reward(burned, state_container.block_number) if reporter else 0

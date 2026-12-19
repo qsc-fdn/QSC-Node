@@ -116,9 +116,14 @@ class ClaimTimelockTransaction(Transaction):
             logger.warning('[ClaimTimelockTransaction] insufficient balance for fee')
             return False
         escrow_state = state_container.addresses_state[bytes(record.escrow)]
-        if escrow_state.balance != int(record.amount):
-            # The escrow account has no key, so this can only be a state bug or a
-            # corrupted set; either way the claim must not proceed on a guess.
+        if int(state_container.block_number) >= int(pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT):
+            if escrow_state.balance < int(record.amount):
+                # The escrow account has no key, so this can only be a state bug or a
+                # corrupted set; either way the claim must not proceed on a guess.
+                logger.warning('[ClaimTimelockTransaction] escrow balance is below the lock')
+                return False
+        elif escrow_state.balance != int(record.amount):
+            # Before the follow-up height the escrow must hold the exact lock.
             logger.warning('[ClaimTimelockTransaction] escrow balance does not match the lock')
             return False
         return True
@@ -127,9 +132,23 @@ class ClaimTimelockTransaction(Transaction):
         record = self.record
         address_state = state_container.addresses_state[self.addr_from]
         escrow_state = state_container.addresses_state[bytes(record.escrow)]
+        # From the follow-up height settlement sweeps the whole escrow account,
+        # so any overpayment above record.amount leaves with the beneficiary
+        # instead of staying locked forever. Before that height only the lock
+        # amount moves, matching the earlier build.
+        if int(getattr(state_container, 'block_number', 0) or 0) >= int(
+                pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT):
+            settled = int(escrow_state.balance)
+        else:
+            settled = int(record.amount)
         address_state.update_balance(state_container, self.fee, subtract=True)
-        escrow_state.update_balance(state_container, int(record.amount), subtract=True)
-        address_state.update_balance(state_container, int(record.amount))
+        escrow_state.update_balance(state_container, settled, subtract=True)
+        address_state.update_balance(state_container, settled)
+        saved = getattr(state_container, 'timelock_settled_amounts', None)
+        if not isinstance(saved, dict):
+            saved = {}
+            state_container.timelock_settled_amounts = saved
+        saved[bytes(self.txhash)] = settled
         if not timelock.remove(state_container.timelock_set, self.timelock_id):
             logger.warning('[ClaimTimelockTransaction] failed to settle the lock')
             return False
@@ -140,8 +159,32 @@ class ClaimTimelockTransaction(Transaction):
         record = self.record
         address_state = state_container.addresses_state[self.addr_from]
         escrow_state = state_container.addresses_state[bytes(record.escrow)]
-        address_state.update_balance(state_container, int(record.amount), subtract=True)
-        escrow_state.update_balance(state_container, int(record.amount))
+        if int(getattr(state_container, 'block_number', 0) or 0) >= int(
+                pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT):
+            saved = getattr(state_container, 'timelock_settled_amounts', None)
+            settled = saved.get(bytes(self.txhash)) if isinstance(saved, dict) else None
+            if settled is None:
+                settled = timelock.read_settled_amount(state, self.txhash)
+            if settled is not None and int(settled) < int(record.amount):
+                settled = None
+            if settled is None:
+                settled = int(record.amount)
+                chain_manager = getattr(state_container, 'chain_manager', None)
+                parent_hash = bytes(getattr(state_container, 'parent_headerhash', b'') or b'')
+                if chain_manager is not None and parent_hash:
+                    try:
+                        parent_state = chain_manager.committed_account_at_parent(
+                            parent_hash, bytes(record.escrow))
+                        if parent_state is not None and int(parent_state.balance) >= int(record.amount):
+                            settled = int(parent_state.balance)
+                    except Exception:
+                        pass
+        else:
+            settled = int(record.amount)
+        timelock.remove_settled_amount(
+            state, self.txhash, getattr(state_container, 'batch', None))
+        address_state.update_balance(state_container, settled, subtract=True)
+        escrow_state.update_balance(state_container, settled)
         address_state.update_balance(state_container, self.fee)
         if not timelock.restore(state_container.timelock_set, record):
             logger.warning('[ClaimTimelockTransaction] failed to restore the lock')

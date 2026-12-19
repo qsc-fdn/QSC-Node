@@ -43,7 +43,7 @@ PORT_FIELDS = {
 NON_NEGATIVE_FIELDS = {
     'genesis_timestamp', 'genesis_difficulty',
     'mining_pause', 'pos_activation_height', 'pos_block_interval',
-    'pos_signed_activation_height', 'pos_min_stake', 'pos_attester_fraction',
+    'pos_signed_activation_height', 'pos_attester_fraction',
     'stake_unbonding_blocks', 'chain_id_activation_height',
     'max_redundant_connections', 'peer_q_size',
     'block_download_window', 'block_download_stall_seconds',
@@ -91,7 +91,7 @@ def _config_model(defaults):
 # Keys accepted from older releases but no longer used. They are dropped while
 # loading so existing config.yml files keep working; delete the line when
 # upgrading. Block production is Proof-of-Stake and needs no hashing threads.
-LEGACY_IGNORED_FIELDS = {'mining_thread_count'}
+LEGACY_IGNORED_FIELDS = {'mining_thread_count', 'pos_min_stake'}
 
 
 def validate_config_values(data, defaults):
@@ -220,12 +220,9 @@ class UserConfig(object):
         # is correct for a new network; an existing network must schedule a
         # future height before upgrading (see docs/chain-id.rst).
         self.chain_id_activation_height = 0
-        # Kept for tooling/display only: proposer eligibility is the protocol
-        # constant pos.MIN_STAKE so nodes cannot disagree about it.
         # Deprecated: the bond and attester share are protocol constants
-        # (pos.MIN_STAKE, pos.ATTESTER_FRACTION_BPS) because the coinbase is
-        # validated against them.
-        self.pos_min_stake = 1000000000000  # 1,000 QSC (display only; pos.MIN_STAKE is the rule)
+        # (pos.min_stake_at(height), pos.ATTESTER_FRACTION_BPS) because the
+        # coinbase and eligibility are validated against them.
         self.pos_attester_fraction = 2000  # 20% (basis points)
         self.stake_unbonding_blocks = 14 * 24 * 60  # 14 days at a 60s target (testnets override)
 
@@ -610,9 +607,6 @@ class DevConfig(object):
         # ======================================
         self.stake_activation_height = 0
         self.stake_unbonding_blocks = 14 * 24 * 60  # 14 days at a 60s target
-        # Display only; the rule is the protocol constant pos.MIN_STAKE. Kept in
-        # step with it so dashboards do not advertise the wrong bond.
-        self.finality_min_stake = int(1000 * self.shor_per_quanta)
 
         # ======================================
         # # FOUNDATION MULTI-SIG ADDRESSES
