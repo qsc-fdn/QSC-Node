@@ -75,7 +75,7 @@ class DelegateTransaction(Transaction):
             logger.warning('[DelegateTransaction] delegation not activated')
             return False
         if (int(state_container.block_number) >= int(pos.MIN_DELEGATION_ACTIVATION_HEIGHT)
-                and self.amount < int(pos.MIN_DELEGATION)):
+                and self.amount < int(pos.min_delegation_at(state_container.block_number))):
             # The book holds 1,024 entries for the whole chain, and each entry
             # can become a coinbase recipient. A floor makes a book full of
             # dust cost real coin instead of one unit per slot.
