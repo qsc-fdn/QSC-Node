@@ -125,8 +125,10 @@ def _send_account(stub, key, start_nonce, count, recipient, amount, fee, check_s
 
 
 def run(args):
+    from qsc.core import chainid
     primary = _stub(args.rpc_port, args.host)
     follower = _stub(args.follow_port, args.host) if args.follow_port else None
+    chainid.set_height_getter(lambda: int(primary.GetHeight(qsc_pb2.GetHeightReq(), timeout=10).height))
     before_stats = _chain_stats(primary)
     before_node = _node(primary)
     before_follow = _node(follower) if follower else None
@@ -280,6 +282,7 @@ def main(argv=None):
     parser.add_argument('--timeout', type=int, default=600)
     parser.add_argument('--json-out', default=None)
     args = parser.parse_args(argv)
+    config.user.network_type = args.network_type
     config.user.genesis_prev_headerhash = (b'Final Testnet' if args.network_type == 'testnet'
                                            else b'in the middle of every difficulty lies opportunity')
     try:

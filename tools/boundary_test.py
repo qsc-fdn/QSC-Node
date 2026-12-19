@@ -126,8 +126,10 @@ def _snapshot_pages(stub, page_size):
 
 
 def run(args):
+    from qsc.core import chainid
     stub = _stub(args.rpc_port, args.host)
     follower = _stub(args.follow_port, args.host) if args.follow_port else None
+    chainid.set_height_getter(lambda: int(stub.GetHeight(qsc_pb2.GetHeightReq(), timeout=10).height))
     founder_key, founder_address = _load_founder(args.funding_key, args.funding_index)
     if args.key_file:
         records = json.load(open(os.path.expanduser(args.key_file)))
@@ -244,6 +246,7 @@ def main(argv=None):
     parser.add_argument('--snapshot-page-size', type=int, default=2)
     parser.add_argument('--timeout', type=int, default=600)
     args = parser.parse_args(argv)
+    config.user.network_type = args.network_type
     config.user.genesis_prev_headerhash = (b'Final Testnet' if args.network_type == 'testnet'
                                            else b'in the middle of every difficulty lies opportunity')
     try:

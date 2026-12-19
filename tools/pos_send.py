@@ -46,6 +46,7 @@ def main():
                         help='chain id used for signing')
     args = parser.parse_args()
 
+    config.user.network_type = args.network
     if args.network == 'testnet':
         config.user.genesis_prev_headerhash = b'Final Testnet'
 
@@ -60,7 +61,8 @@ def main():
     nonce = stub.GetAddressState(qsc_pb2.GetAddressStateReq(address=key.address),
                                  timeout=5).state.nonce
     tx._data.nonce = nonce + 1
-    tx.sign(key)
+    next_height = int(stub.GetHeight(qsc_pb2.GetHeightReq(), timeout=5).height) + 1
+    tx.sign(key, height=next_height)
 
     print('send: amount=%d shor x %d, fee=%d, nonce=%d, txhash=%s' %
           (amount, len(addrs), fee, tx._data.nonce, tx.txhash.hex()))

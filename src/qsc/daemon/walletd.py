@@ -327,8 +327,53 @@ class WalletD:
         except Exception:
             return 0
 
-    def ensure_base_fee(self, tx):
-        required = self._base_fee() * tx.size
+    def _signed_size_estimate(self, tx, key, signing_height, fee=None):
+        """Serialized size of ``tx`` once signed, without signing it.
+
+        The signature and its envelope fields are added by ``tx.sign`` after
+        the fee is chosen. Use a placeholder of the exact signature length and
+        the committed hash length, so the base fee covers the signed bytes.
+        """
+        from qsc.core.txs.Transaction import (scheme_tag_activation_height,
+                                               tx_version_at)
+        from qsc.crypto.slhdsa import scheme_from_public_key, scheme_id
+        scheme = (getattr(key, 'scheme', None)
+                  or getattr(key, 'hash_function', None)
+                  or scheme_from_public_key(tx.PK))
+        if scheme not in SLHDSA_SCHEMES:
+            raise ValueError('Unsupported signature scheme: %r' % (scheme,))
+        candidate = qsc_pb2.Transaction()
+        candidate.CopyFrom(tx.pbdata)
+        version = tx_version_at(signing_height)
+        candidate.version = version
+        candidate.signature_scheme = (scheme_id(scheme)
+                                      if signing_height >= scheme_tag_activation_height()
+                                      else 0)
+        candidate.signature = b'\x00' * int(SLHDSA_SCHEMES[scheme].SIGNATURE_SIZE)
+        candidate.transaction_hash = b'\x00' * (64 if version >= 2 else 32)
+        if fee is not None:
+            candidate.fee = int(fee)
+        return candidate.ByteSize()
+
+    def _required_base_fee(self, tx, key, signing_height) -> int:
+        base_fee = self._base_fee()
+        if base_fee <= 0:
+            return 0
+        fee = max(int(tx.fee), 0)
+        for _ in range(8):
+            required = base_fee * self._signed_size_estimate(
+                tx, key, signing_height, fee=fee)
+            if required <= fee:
+                return fee
+            fee = required
+        return base_fee * self._signed_size_estimate(
+            tx, key, signing_height, fee=fee)
+
+    def ensure_base_fee(self, tx, key=None, signing_height=None):
+        if key is not None and signing_height is not None:
+            required = self._required_base_fee(tx, key, signing_height)
+        else:
+            required = self._base_fee() * tx.size
         if tx.fee < required:
             tx._data.fee = required
 
@@ -361,9 +406,20 @@ class WalletD:
             else:
                 self._wallet.set_slave_ots_index(index, group_index, slave_index, reserved_index)
 
-        self.ensure_base_fee(tx)
+        # A transaction is only valid with nonce = committed nonce + 1. The
+        # wallet daemon builds the raw transaction, so it must fill this in
+        # before computing the signed-size base fee and before signing.
+        try:
+            signer_state = self.get_address_state(key.qaddress)
+            tx._data.nonce = int(signer_state.nonce) + 1
+        except Exception:
+            tx._data.nonce = max(1, int(getattr(tx._data, 'nonce', 0)) + 1)
         signing_height = self._next_block_height()
+        self.ensure_base_fee(tx, key=key, signing_height=signing_height)
         tx.sign(key, height=signing_height)
+        base_fee = self._base_fee()
+        if base_fee > 0 and int(tx.fee) < base_fee * int(tx.size):
+            raise Exception('Transaction fee does not cover its signed size')
         if not tx.validate(True, height=signing_height):
             raise Exception("Invalid Transaction")
 
@@ -592,11 +648,14 @@ class WalletD:
             raise Exception("Cannot sweep an address to itself")
 
         balance = self.get_balance(signer_address)
-        amount = balance - fee
-        if amount <= 0:
-            raise Exception("Balance (%s) is not enough to cover the fee (%s)" % (balance, fee))
-
         key = self._wallet.get_key_by_index(index, self._passphrase)
+        try:
+            signer_state = self.get_address_state(signer_address)
+            nonce = int(signer_state.nonce) + 1
+        except Exception:
+            signer_state = None
+            nonce = max(1, int(getattr(key, 'nonce', 0)) + 1)
+        signing_height = self._next_block_height()
 
         # Reconcile with on-chain OTS usage rather than trusting the (possibly
         # stale, e.g. restored-wallet) local index: pick the lowest reserved key
@@ -604,18 +663,44 @@ class WalletD:
         # may be ahead after a previous attempt). Never sign with an already-used
         # key - that would leak the private key.
         if not is_slhdsa_key(key):
-            address_state = self.get_address_state(signer_address)
+            if signer_state is None:
+                raise Exception('Cannot read the address state for the OTS sweep index')
             sweep_index = AddressState.find_unused_reserved_ots_index(
-                address_state.ots_bitfield, key.number_signatures, key.ots_index)
+                signer_state.ots_bitfield, key.number_signatures, key.ots_index)
             if sweep_index is None:
                 raise Exception("No unused reserved OTS key left for a sweep; address %s is exhausted" % signer_address)
             key.set_ots_index(sweep_index)
 
+        # Size the fee from a valid transfer and iterate until the sweep amount
+        # matches the fee, so the signed transfer covers its own size and the
+        # whole balance leaves the account.
+        effective_fee = int(fee)
+        amount = balance - effective_fee
+        tx = None
+        for _ in range(8):
+            if amount <= 0:
+                raise Exception("Balance (%s) is not enough to cover the fee (%s)"
+                                % (balance, effective_fee))
+            tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],
+                                            amounts=[amount],
+                                            message_data=None,
+                                            fee=effective_fee,
+                                            public_key=key.pk)
+            tx._data.nonce = nonce
+            required = self._required_base_fee(tx, key, signing_height)
+            if required <= effective_fee:
+                break
+            effective_fee = required
+            amount = balance - effective_fee
+        if tx is None or amount <= 0:
+            raise Exception("Balance (%s) is not enough to cover the fee (%s)"
+                            % (balance, effective_fee))
         tx = TransferTransaction.create(addrs_to=[self.qaddress_to_address(target_address)],
                                         amounts=[amount],
                                         message_data=None,
-                                        fee=fee,
+                                        fee=effective_fee,
                                         public_key=key.pk)
+        tx._data.nonce = nonce
 
         self.sign_and_push_transaction(tx, key, index)
 
@@ -881,19 +966,40 @@ class WalletD:
         self._wallet.save()
         logger.info("Wallet Encrypted")
 
+    def _clear_key_cache(self):
+        clear = getattr(getattr(self._wallet, 'get_key_by_index', None),
+                        'cache_clear', None)
+        if callable(clear):
+            try:
+                clear()
+            except Exception:
+                pass
+
     def lock_wallet(self):
         if not self._wallet.is_encrypted():
             raise Exception('You cannot lock an unencrypted Wallet')
 
         self._passphrase = None
+        self._clear_key_cache()
         logger.info("Wallet Locked")
 
     def unlock_wallet(self, passphrase: str):
         if not self._wallet.is_encrypted():
             raise Exception('You cannot unlock an unencrypted Wallet')
 
+        # Verify before caching: a failed unlock must leave the daemon locked.
+        try:
+            self._wallet.decrypt(passphrase, first_address_only=True)
+        except WalletDecryptionError:
+            self._passphrase = None
+            self._clear_key_cache()
+            raise ValueError('Invalid Passphrase')
+        except Exception:
+            self._passphrase = None
+            self._clear_key_cache()
+            raise ValueError('Invalid Passphrase')
         self._passphrase = passphrase
-        self._wallet.decrypt(passphrase, first_address_only=True)  # Check if Password Correct
+        self._clear_key_cache()
         self._wallet.encrypt_item(0, passphrase)  # Re-Encrypt first address item
         logger.info("Wallet Unlocked")
 
@@ -907,13 +1013,17 @@ class WalletD:
         if old_passphrase == new_passphrase:
             raise Exception('Old Passphrase and New Passphrase cannot be same')
 
-        self._passphrase = old_passphrase
-
         if not self._wallet:
             self.unlock_wallet(old_passphrase)
         try:
             self._wallet.decrypt(old_passphrase)
         except WalletDecryptionError:
+            self._passphrase = None
+            self._clear_key_cache()
+            raise ValueError('Invalid Old Passphrase')
+        except Exception:
+            self._passphrase = None
+            self._clear_key_cache()
             raise ValueError('Invalid Old Passphrase')
 
         self._wallet.encrypt(new_passphrase)

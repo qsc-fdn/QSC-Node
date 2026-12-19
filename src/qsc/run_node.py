@@ -12,8 +12,9 @@ when there is none, so names never collide.
 
 Roles
   validator  bonded proposer: signs blocks and finality votes, mines. The
-             address needs ``pos.REGISTRATION_BOND`` of spendable balance
-             before ``--register`` moves it into staked balance.
+             address needs ``pos.registration_bond_at(next height)`` of
+             spendable balance before ``--register`` moves it into staked
+             balance: 1,000 QSC below height 4,800 and 100,000 QSC from it.
   attester   free key: signs finality votes only. No bond, no balance, no
              block. An ordinary user joins with no QSC of its own.
   follower   no key at all: follows the chain and serves the public API.
@@ -26,10 +27,10 @@ An attester joins the mainnet with one command, and needs no coin:
 
     qsc-run-node --role attester --register
 
-A validator needs the 1000 QSC registration bond:
+A validator needs the registration bond (100,000 QSC from height 4,800):
 
     qsc-run-node --role validator --no-start
-    (send 1,000 QSC to the printed address)
+    (send the bond shown by the command to the printed address)
     qsc-run-node --role validator --register --force
 
 Running the command again without ``--name`` reuses the role home already
@@ -79,7 +80,8 @@ SEED_TRUSTED = (
 # because the hash pins it.
 DEFAULT_CHECKPOINTS = (
     {'height': 2315,
-     'hash': '48f5749fc8d6bee926f9334cf2366b4ca00495bec2e043cebbdef2929b580499'},
+     'hash': '48f5749fc8d6bee926f9334cf2366b4ca00495bec2e043cebbdef2929b580499',
+     'total_coin_supply': 40026167394851507},
 )
 # The directory that holds the package. A child process starts in the node home,
 # so it needs this on PYTHONPATH when the package is not installed.
@@ -328,13 +330,31 @@ def _first_state(targets, address_bytes):
     return None, None
 
 
+def registration_bond_from_targets(targets):
+    """Registration bond for the next block, with a safe fallback.
+
+    Reads the node height so the 1,000 QSC bond below height 4,800 changes to
+    100,000 QSC at the cutover. The fallback is the cutover value.
+    """
+    from qsc.generated import qsc_pb2
+    for host, port in targets:
+        try:
+            height = int(_stub(host, port).GetHeight(
+                qsc_pb2.GetHeightReq(), timeout=5).height)
+            return int(pos.registration_bond_at(height + 1))
+        except Exception:
+            continue
+    return int(pos.MIN_STAKE_100K)
+
+
 def ensure_validator_bond(targets, address_bytes):
     """Return an API target when the key holds the registration bond, or None."""
-    need = int(pos.REGISTRATION_BOND)
     target, state = _first_state(targets, address_bytes)
     if target is None:
+        need = registration_bond_from_targets(targets)
         print('bond     no node API answered; check the network and run again')
         return None
+    need = registration_bond_from_targets([target])
     if int(state.staked_balance) >= need:
         return target
     if int(state.balance) < need:
@@ -469,8 +489,10 @@ def run(args):
                 return 1
         elif role == 'validator':
             suffix = '' if auto_name else ' --name %s' % name
+            targets = ([(args.api_host, args.api_port_target)] if args.api_host else
+                       [(host, SEED_API_PORT) for host in SEED_API_HOSTS])
             print('join     send at least %s to %s, then run:'
-                  % (qsc(pos.REGISTRATION_BOND), address))
+                  % (qsc(registration_bond_from_targets(targets)), address))
             print('         qsc-run-node --role validator%s --register --force' % suffix)
         else:
             suffix = '' if auto_name else ' --name %s' % name
