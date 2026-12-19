@@ -215,8 +215,9 @@ class TestDelegationTransactions(TestCase):
         tx, container, _ = self._delegate(self._key(), self._key(),
                                           block_number=pos.DELEGATION_ACTIVATION_HEIGHT - 1)
         self.assertFalse(tx._validate_extended(container))
-        tx, container, _ = self._delegate(self._key(), self._key(),
-                                          amount=pos.MIN_DELEGATION)
+        tx, container, _ = self._delegate(
+            self._key(), self._key(),
+            amount=pos.min_delegation_at(70_000))
         self.assertTrue(tx._validate_extended(container))
 
     def test_delegate_requires_a_registered_and_active_validator(self):

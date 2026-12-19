@@ -160,6 +160,29 @@ class TestMinerWithRealTransactionPool(TestCase):
 
 
     @patch('qsc.core.Miner.Block.create')
+    @patch('qsc.core.pos.reward_allocation', return_value=(0, 0))
+    @patch('qsc.core.pos.CERTIFICATE_ACTIVATION_HEIGHT', 1_000_000)
+    def test_create_block_proposer_split_uses_child_height(self, m_alloc, m_create, m_logger):
+        from qsc.core import pos
+        self.mock_new_state_container()
+        m_create.return_value = Mock(autospec=Block, name='mock Block', size=205)
+        prev = config.user.pos_enabled
+        self.addCleanup(lambda: setattr(config.user, 'pos_enabled', prev))
+        config.user.pos_enabled = True
+        self.parent_block.pbdata.header.block_number = 4799
+        self.chain_manager._pos_state = Mock()
+        self.chain_manager.get_pending_reward.return_value = 0
+        self.chain_manager.expected_coinbase_rewards.return_value = []
+        proposer_state = Mock()
+        proposer_state.staked_balance = 1_000 * 10 ** 9
+        self.chain_manager.get_optimized_address_state.return_value = proposer_state
+
+        self.miner.create_block(last_block=self.parent_block,
+                                tx_pool=self.txpool, miner_address=self.m_mining_address)
+
+        self.assertEqual(pos.MIN_STAKE_100K, m_alloc.call_args.args[3])
+
+    @patch('qsc.core.Miner.Block.create')
     def test_create_block_returns_none_when_tx_revert_fails(self, m_create, m_logger):
         self.mock_new_state_container()
         self.chain_manager.new_state_container.return_value.revert_update = MagicMock(return_value=False)

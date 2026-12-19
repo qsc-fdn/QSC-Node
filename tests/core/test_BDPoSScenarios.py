@@ -126,7 +126,7 @@ class TestDelegationScenarios(TestCase):
         rules = dict(delegators_lookup=lambda address: delegation.delegators_of(book, address),
                      commission_bps=pos.DELEGATION_COMMISSION_BPS)
         distribution = attester_distribution(validators, 10 * BOND,
-                                             lambda _address: 0, **rules)
+                                             lambda _address: 0, height=0, **rules)
         payees = [address for address, _amount, _payout, _stake in distribution]
         self.assertEqual(sorted([_address('a'), _address('b'), _address('delegator')]),
                          sorted(payees))
@@ -150,38 +150,43 @@ class TestRewardScenarios(TestCase):
 
         validators = [pos.Validator(key_id='a', address=_address('a'), stake=BOND),
                       pos.Validator(key_id='b', address=_address('b'), stake=BOND)]
-        bonded = attester_distribution(validators, bonded_pool, lambda _address: 0)
-        attesters = attester_only_distribution([_address('t1'), _address('t2')], slice_)
+        bonded = attester_distribution(validators, bonded_pool, lambda _address: 0,
+                                       height=0)
+        attesters = attester_only_distribution([_address('t1'), _address('t2')], slice_,
+                                               height=0)
         paid = sum(entry[1] for entry in bonded) + sum(entry[1] for entry in attesters)
         self.assertEqual(block_reward, proposer + paid)
 
     def test_a_bonded_key_is_paid_at_once(self):
         distribution = attester_distribution(
             [pos.Validator(key_id='a', address=_address('a'), stake=BOND)],
-            100, lambda _address: 0)
+            100, lambda _address: 0, height=0)
         self.assertEqual([(_address('a'), 100, 100, 0)], distribution)
 
     def test_an_attester_stakes_when_its_pending_pool_reaches_the_bond(self):
         address = _address('t1')
         amount = BOND // 2
         below = attester_only_distribution([address], amount,
-                                           pending_lookup=lambda _address: amount - 1)
+                                           pending_lookup=lambda _address: amount - 1,
+                                           height=0)
         self.assertEqual([(address, amount, 0, 0)], below)
         reach = attester_only_distribution([address], amount,
-                                           pending_lookup=lambda _address: BOND - amount)
+                                           pending_lookup=lambda _address: BOND - amount,
+                                           height=0)
         self.assertEqual([(address, amount, 0, BOND)], reach)
 
     def test_equal_shares_leave_the_dust_with_the_proposer(self):
         entries = attester_only_distribution(
-            [_address('t1'), _address('t2'), _address('t3')], 100)
+            [_address('t1'), _address('t2'), _address('t3')], 100, height=0)
         self.assertEqual([33, 33, 33], [entry[1] for entry in entries])
         self.assertEqual(1, 100 - sum(entry[1] for entry in entries))
 
     def test_one_address_is_paid_once(self):
         address = _address('t1')
-        entries = attester_only_distribution([address, address], 100)
+        entries = attester_only_distribution([address, address], 100, height=0)
         self.assertEqual(1, len(entries))
-        self.assertEqual([], attester_only_distribution([address], 100, seen=[address]))
+        self.assertEqual([], attester_only_distribution([address], 100,
+                                                        seen=[address], height=0))
 
 
 class TestSlashAndLivenessScenarios(TestCase):

@@ -618,7 +618,7 @@ class TestPoSCheckpointBootstrap(TestCase):
                      'secret_key': keys[int(proposer.key_id[1:])].sk},
                     block_one.headerhash,
                     chainid.signing_chain_id(block_one.block_number))
-                self.assertTrue(chain_manager.add_block(block_one))
+                self.assertTrue(chain_manager.add_block(block_one, check_admission=False))
 
                 snapshot = export_snapshot(state, block_one)
                 # PoS checkpoint needs no difficulty metadata, but the signed
