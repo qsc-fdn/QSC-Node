@@ -341,7 +341,7 @@ class TestValidatorRegistry(TestCase):
         self.assertEqual(10_000 - 10_000 * pos.ATTESTER_ONLY_SHARE_BPS // 10000, bonded)
         self.assertEqual(10_000 * pos.ATTESTER_ONLY_SHARE_BPS // 10000, attester_slice)
         addresses = [bytes([3]) * 32, bytes([1]) * 32, bytes([2]) * 32]
-        shares = pos.attester_only_distribution(addresses, 10)
+        shares = pos.attester_only_distribution(addresses, 10, height=0)
         self.assertEqual([bytes([1]) * 32, bytes([2]) * 32, bytes([3]) * 32],
                          [entry[0] for entry in shares])
         # Equal shares, none spendable yet: the pay accrues in the pending pool.
@@ -349,20 +349,22 @@ class TestValidatorRegistry(TestCase):
         # A duplicate address is paid once, and an address already paid by the
         # bonded split is skipped.
         self.assertEqual(1, len(pos.attester_only_distribution(
-            [bytes([1]) * 32, bytes([1]) * 32], 10)))
+            [bytes([1]) * 32, bytes([1]) * 32], 10, height=0)))
         self.assertEqual([], pos.attester_only_distribution(
-            [bytes([1]) * 32], 10, seen=[bytes([1]) * 32]))
+            [bytes([1]) * 32], 10, seen=[bytes([1]) * 32], height=0))
 
     def test_attester_share_auto_stakes_at_the_bond(self):
         address = bytes([1]) * 32
         # Below the bond the pool keeps growing and nothing is paid or staked.
         below = pos.attester_only_distribution(
-            [address], 10, pending_lookup=lambda _address: pos.MIN_STAKE - 11)
+            [address], 10, pending_lookup=lambda _address: pos.MIN_STAKE - 11,
+            height=0)
         self.assertEqual([(address, 10, 0, 0)], below)
         # The block whose share reaches the bond stakes the whole pool, so the
         # key's stake meets the bond and it becomes a proposer.
         promote = pos.attester_only_distribution(
-            [address], 10, pending_lookup=lambda _address: pos.MIN_STAKE - 10)
+            [address], 10, pending_lookup=lambda _address: pos.MIN_STAKE - 10,
+            height=0)
         self.assertEqual([(address, 10, 0, pos.MIN_STAKE)], promote)
 
     def test_an_attester_joins_the_proposer_set_at_the_bond(self):

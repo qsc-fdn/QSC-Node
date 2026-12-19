@@ -4,11 +4,13 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from qsc.core import config
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.Block import Block
 from qsc.core.State import State
 from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.CoinBase import CoinBase
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.TransactionPool import TransactionPool
 from tests.misc.helper import replacement_getTime, set_qrl_dir, get_alice_key, get_bob_key
@@ -41,6 +43,19 @@ class TestTransactionPool(TestCase):
         self.assertTrue(result)
         self.assertEqual(len(self.txpool.transactions), 1)
         self.assertEqual(self.txpool._transaction_pool_size_in_bytes, tx.size)
+
+    def test_zero_fee_slash_bypasses_positive_relay_minimum(self):
+        previous = config.user.transaction_minimum_fee
+        self.addCleanup(setattr, config.user, 'transaction_minimum_fee', previous)
+        config.user.transaction_minimum_fee = 100
+        slash = SlashTransaction()
+        slash._data.fee = 0
+        slash._data.transaction_hash = b'slash'
+        self.assertTrue(self.txpool.update_pending_tx_pool(slash, '1.1.1.1'))
+        self.assertTrue(self.txpool.add_tx_to_pool(slash, 1, replacement_getTime()))
+        free = make_tx(txhash=b'free', fee=0, size=10)
+        self.assertFalse(self.txpool.update_pending_tx_pool(free, '1.1.1.1'))
+        self.assertFalse(self.txpool.add_tx_to_pool(free, 1, replacement_getTime()))
 
     @patch('qsc.core.TransactionPool.TransactionPool.is_full_transaction_pool', autospec=True)
     def test_add_tx_to_pool_while_full(self, m_is_full_func):

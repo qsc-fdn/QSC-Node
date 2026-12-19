@@ -24,6 +24,7 @@ from qsc.core.p2p.p2pfactory import P2PFactory, p2p_msg_priority
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.qrlnode import QRLNode
 from qsc.core.txs.MessageTransaction import MessageTransaction
+from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
@@ -554,6 +555,21 @@ class TestP2PFactory(TestCase):
         self.assertTrue(result)
         self.assertTrue(self.factory._txn_processor_running)
 
+    @patch('qsc.core.p2p.p2pfactory.config', autospec=True)
+    def test_add_unprocessed_zero_fee_slash_bypasses_relay_minimum(self, m_config, m_reactor, m_logger):
+        m_config.user.transaction_minimum_fee = 100
+        self.factory._chain_manager = Mock(autospec=ChainManager)
+        self.factory._chain_manager.tx_pool.update_pending_tx_pool.return_value = True
+        self.factory._txn_processor_running = True
+        slash = SlashTransaction()
+        slash._data.fee = 0
+        slash._data.transaction_hash = b'slash'
+        self.assertTrue(self.factory.add_unprocessed_txn(slash, '1.1.1.1'))
+        free = Mock(autospec=TransferTransaction)
+        free.fee = 0
+        free.txhash = b'free'
+        self.assertFalse(self.factory.add_unprocessed_txn(free, '1.1.1.1'))
+
     def test_add_unprocessed_txn_txnprocessor_already_running(self, m_reactor, m_logger):
         """
         If the txnprocessor is already running, return True as usual.
@@ -671,8 +687,11 @@ class TestP2PFactoryCompareAndSync(TestCase):
 
         self.factory.compare_and_sync(self.channel_1, self.node_header_hash)
 
-        self.factory._chain_manager.rollback_to_block.assert_called_once_with(
-            self.blocks[0].headerhash)
+        # Header-hash claims alone must not roll back; the rollback waits for
+        # a competing block to pass validation.
+        self.factory._chain_manager.rollback_to_block.assert_not_called()
+        self.assertEqual(bytes(self.blocks[0].headerhash),
+                         bytes(self.factory._pending_fork_rollback))
         self.factory.peer_fetch_block.assert_called_once()
 
     def test_compare_and_sync_nonsense_block_number(self, m_reactor, m_logger):
