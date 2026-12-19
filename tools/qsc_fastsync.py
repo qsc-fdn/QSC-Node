@@ -108,6 +108,7 @@ def main(argv=None):
     parser.add_argument('--manifest-keyring', required=True)
     parser.add_argument('--manifest-threshold', type=int, default=2)
     parser.add_argument('--network-id', default='qsc-mainnet')
+    parser.add_argument('--network-type', choices=('mainnet', 'testnet'), default='mainnet')
     parser.add_argument('--checkpoint-height', type=int, required=True)
     parser.add_argument('--prior-count', type=int, default=100)
     parser.add_argument('--server', default=None)
@@ -115,6 +116,11 @@ def main(argv=None):
     parser.add_argument('--snapshot', default=None)
     parser.add_argument('--prior-blocks-json', default=None)
     args = parser.parse_args(argv)
+    config.user.qsc_dir = os.path.expanduser(args.qscdir)
+    config.create_path(config.user.qsc_dir)
+    config.user.network_type = args.network_type
+    if args.network_type == 'testnet':
+        config.user.genesis_prev_headerhash = b'Final Testnet'
 
     if args.server:
         block, snapshot, record, prior = _fetch(args)
@@ -123,8 +129,6 @@ def main(argv=None):
     else:
         raise SystemExit('provide --server, or --block-json and --snapshot')
 
-    config.user.qsc_dir = os.path.expanduser(args.qscdir)
-    config.create_path(config.user.qsc_dir)
     state = State()
     chain_manager = ChainManager(state)
     chain_manager.bootstrap_from_checkpoint(block, snapshot, record, prior_blocks=prior)

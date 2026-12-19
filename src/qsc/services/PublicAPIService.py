@@ -140,9 +140,10 @@ class PublicAPIService(PublicAPIServicer):
     def GetStakingInfo(self, request: qsc_pb2.GetStakingInfoReq,
                        context) -> qsc_pb2.GetStakingInfoResp:
         info = self.qrlnode.get_staking_info(request.address)
+        height = int(self.qrlnode.block_height) + 1
         return qsc_pb2.GetStakingInfoResp(
             address=bytes(request.address),
-            min_stake=int(pos.MIN_STAKE),
+            min_stake=int(pos.min_stake_at(height)),
             unbonding_blocks=int(config.dev.stake_unbonding_blocks),
             activation_height=int(config.dev.stake_activation_height),
             finalized_height=info['finalized_height'],
@@ -190,6 +191,11 @@ class PublicAPIService(PublicAPIServicer):
     @GrpcExceptionWrapper(qsc_pb2.GetChainStatsResp)
     def GetChainStats(self, request: qsc_pb2.GetChainStatsReq, context) -> qsc_pb2.GetChainStatsResp:
         response = qsc_pb2.GetChainStatsResp()
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return response
         for (path, dirs, files) in os.walk(config.user.data_dir + "/state"):
             for f in files:
                 filename = os.path.join(path, f)
@@ -281,9 +287,13 @@ class PublicAPIService(PublicAPIServicer):
                 answer.error_description = 'signature validation failed for transaction'
                 answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
             else:
-                self.qrlnode.submit_send_tx(tx)
-                answer.error_code = qsc_pb2.PushTransactionResp.SUBMITTED
-                answer.tx_hash = tx.txhash
+                accepted = self.qrlnode.submit_send_tx(tx)
+                if accepted is False:
+                    answer.error_description = 'transaction rejected by the pool'
+                    answer.error_code = qsc_pb2.PushTransactionResp.ERROR
+                else:
+                    answer.error_code = qsc_pb2.PushTransactionResp.SUBMITTED
+                    answer.tx_hash = tx.txhash
 
         except Exception as e:
             # Log the detail server-side; returning a traceback to an anonymous
@@ -421,6 +431,11 @@ class PublicAPIService(PublicAPIServicer):
         logger.debug("[PublicAPI] GetObject")
         answer = qsc_pb2.GetObjectResp()
         answer.found = False
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return answer
 
         # FIXME: We need a unified way to access and validate data.
         query = bytes(request.query)  # query will be as a string, if Q is detected convert, etc.
@@ -497,6 +512,11 @@ class PublicAPIService(PublicAPIServicer):
         """
         height = int(getattr(request, 'height', 0) or 0)
         response = qsc_pb2.GetPolicyResp()
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return response
         if height:
             response.height = height
             record = self.qrlnode.get_policy_at(height)
@@ -508,7 +528,8 @@ class PublicAPIService(PublicAPIServicer):
             response.policy.CopyFrom(record)
         from qsc.core import policy as policy_module, pos
         response.rule_in_force.CopyFrom(
-            policy_module.record_rule(record, int(pos.MIN_STAKE)))
+            policy_module.record_rule(record, int(pos.min_stake_at(response.height)),
+                                      height=int(response.height)))
         return response
 
     def GetLatestData(self, request: qsc_pb2.GetLatestDataReq, context) -> qsc_pb2.GetLatestDataResp:
@@ -686,6 +707,11 @@ class PublicAPIService(PublicAPIServicer):
     def GetAccountProof(self, request: qsc_pb2.GetAccountProofReq, context) -> qsc_pb2.GetAccountProofResp:
         logger.debug("[PublicAPI] GetAccountProof")
         response = qsc_pb2.GetAccountProofResp()
+        if self._block_rate_limited(context):
+            if context is not None:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details('rate limit exceeded')
+            return response
         if not request.address:
             if context is not None:
                 context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
