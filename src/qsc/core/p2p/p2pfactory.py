@@ -25,6 +25,7 @@ from qsc.core.p2p.pq_handshake import identity_fingerprint, load_or_create_ident
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
+from qsc.core.TransactionPool import is_zero_fee_protocol_transaction
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 p2p_msg_priority = {
@@ -89,6 +90,8 @@ class P2PFactory(ServerFactory):
         self._target_node_header_hash = None
         self._block_download = None
         self._fast_sync_in_progress = False
+        self._fast_sync_failed_peers = set()
+        self._pending_fork_rollback = None
 
         self._genesis_processed = False
         self._peer_connections = []
@@ -228,6 +231,22 @@ class P2PFactory(ServerFactory):
                                               bhData=qsc_pb2.BlockHeightData(block_number=0))
             peer.send(msg)
 
+    def randomize_block_fetch(self):
+        """Kick normal sync by asking a random connected peer for its headers."""
+        peers = [peer for peer in self._peer_connections if peer is not None]
+        if not peers:
+            return False
+        random.shuffle(peers)
+        height = int(self._chain_manager.height)
+        for peer in peers:
+            try:
+                peer.send_get_headerhash_list(height)
+            except Exception as exc:
+                logger.debug('Could not request headers from %s: %s', peer.peer, exc)
+                continue
+            return True
+        return False
+
     ###################################################
     ###################################################
     ###################################################
@@ -340,26 +359,9 @@ class P2PFactory(ServerFactory):
             self._qsc_node.peer_manager.ban_channel(source)
             return
 
-        for ready_block in window.ready():
-            if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):
-                logger.warning('Syncing Failed: Block Validation Failed (resetting sync)')
-                self.is_syncing_finished(force_finish=True)
-                source.loseConnection()
-                return
-
-            if self._chain_manager.add_block(ready_block, check_stale=False):
-                self._sync_last_progress = ntp.getTime()
-                finality_manager = getattr(self._qsc_node, 'finality_manager', None)
-                if finality_manager is not None:
-                    finality_manager.note_block(ready_block)
-                    finality_manager.vote_tip(ready_block)
-                if self._chain_manager.last_block.headerhash == ready_block.headerhash:
-                    self.block_processor.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
-            else:
-                logger.warning('Failed to Add Block (resetting sync)')
-                self.is_syncing_finished(force_finish=True)
-                source.loseConnection()
-                return
+        if not self._apply_ready_blocks(source, window.ready()):
+            source.loseConnection()
+            return
 
         try:
             reactor.download_monitor.cancel()
@@ -381,6 +383,76 @@ class P2PFactory(ServerFactory):
 
         self.peer_fetch_block()
 
+    def _apply_ready_blocks(self, source, ready_blocks) -> bool:
+        """Validate and apply contiguous downloaded blocks, rolling back last."""
+        rolled_back_to = None
+        removed_old = []
+        applied_blocks = []
+        for ready_block in ready_blocks:
+            if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):
+                logger.warning('Syncing Failed: Block Validation Failed (resetting sync)')
+                self._restore_after_failed_rollback(rolled_back_to, removed_old)
+                self.is_syncing_finished(force_finish=True)
+                return False
+            pending = self._pending_fork_rollback
+            if (pending is not None
+                    and bytes(ready_block.prev_headerhash) == bytes(pending)
+                    and bytes(self._chain_manager.last_block.headerhash) != bytes(pending)):
+                # A competing block has passed header and economic validation;
+                # only now is it safe to drop our unfinalized blocks.
+                removed, ok = self._chain_manager.rollback_to_block(bytes(pending))
+                if not ok:
+                    logger.warning('Refusing to roll back to fork point for %s', source.peer)
+                    self.is_syncing_finished(force_finish=True)
+                    return False
+                logger.info('Rolled back %d unfinalized block(s) after validating %s',
+                            len(removed), source.peer)
+                rolled_back_to = bytes(pending)
+                removed_old = list(removed or [])
+                self._pending_fork_rollback = None
+            if self._chain_manager.add_block(ready_block, check_stale=False):
+                self._sync_last_progress = ntp.getTime()
+                applied_blocks.append(ready_block)
+                if self._chain_manager.last_block.headerhash == ready_block.headerhash:
+                    self.block_processor.suspend_mining_timestamp = ntp.getTime() + config.dev.sync_delay_mining
+            else:
+                logger.warning('Failed to Add Block (resetting sync)')
+                self._restore_after_failed_rollback(rolled_back_to, removed_old)
+                self.is_syncing_finished(force_finish=True)
+                return False
+        # Finality acts only after the whole ready batch is applied. A later
+        # block in this batch may still fail and force the old chain to be put
+        # back; signing a vote or finalizing the abandoned branch first would
+        # leave finality state that no chain restore can undo.
+        finality_manager = getattr(self._qsc_node, 'finality_manager', None)
+        if finality_manager is not None:
+            for ready_block in applied_blocks:
+                finality_manager.note_block(ready_block)
+                finality_manager.vote_tip(ready_block)
+        return True
+
+    def _restore_after_failed_rollback(self, fork_hash, removed_old) -> None:
+        """Put the removed canonical path back after a failed competing branch."""
+        if not fork_hash or not removed_old:
+            return
+        try:
+            rollback = getattr(self._chain_manager, 'rollback_to_block', None)
+            if callable(rollback):
+                _, rolled_back = rollback(bytes(fork_hash))
+                if not rolled_back:
+                    logger.warning('Could not roll back the competing branch; '
+                                   'old chain restore skipped')
+                    return
+            restore = getattr(self._chain_manager, 'restore_removed_chain', None)
+            if callable(restore):
+                if restore(list(removed_old)):
+                    logger.info('Restored %d block(s) of the old chain after failed sync',
+                                len(removed_old))
+                else:
+                    logger.warning('Could not restore the old chain after failed sync')
+        except Exception as exc:
+            logger.warning('Old chain restore failed: %s', exc)
+
     def is_syncing(self) -> bool:
         return self._syncing_enabled
 
@@ -394,6 +466,7 @@ class P2PFactory(ServerFactory):
             self._target_node_header_hash = None
             self._target_channel = None
             self._syncing_enabled = False
+            self._pending_fork_rollback = None
             return True
 
         return False
@@ -428,7 +501,10 @@ class P2PFactory(ServerFactory):
             else:
                 channel.send_fetch_block(number)
 
-        window.ready()
+        ready_blocks = window.ready()
+        if ready_blocks and not self._apply_ready_blocks(channel, ready_blocks):
+            channel.loseConnection()
+            return
         if window.finished:
             self.is_syncing_finished()
             return
@@ -440,6 +516,37 @@ class P2PFactory(ServerFactory):
         except Exception as e:
             logger.warning("PB: %s", e)
         reactor.download_monitor = reactor.callLater(100, self.peer_fetch_block, retry + 1)
+
+    def fetch_single_block(self, source_peer, block_number, headerhash) -> bool:
+        """Fetch the one block that follows our tip, by its header hash.
+
+        A node exactly one block behind already knows the peer tip hash from
+        the peer's chain-state message. Asking for that block directly closes
+        the gap without waiting for a wider header-hash window.
+        """
+        if self._fast_sync_in_progress:
+            return False
+        if self._syncing_enabled:
+            stalled = (ntp.getTime() - self._sync_last_progress) > config.user.block_download_stall_seconds
+            if not stalled:
+                return False
+            self.is_syncing_finished(force_finish=True)
+        last_block = self.get_last_block()
+        if last_block is None or int(block_number) != int(last_block.block_number) + 1:
+            return False
+        expected_len = (64 if int(block_number) >= int(pos.KECCAK512_ACTIVATION_HEIGHT)
+                        else 32)
+        if len(bytes(headerhash)) != expected_len:
+            return False
+        self._target_channel = source_peer
+        self._target_node_header_hash = qsc_pb2.NodeHeaderHash(
+            block_number=int(block_number), headerhashes=[bytes(headerhash)])
+        self._block_download = BlockDownloadWindow(
+            int(block_number), int(block_number), config.user.block_download_window)
+        self._syncing_enabled = True
+        self._sync_last_progress = ntp.getTime()
+        self.peer_fetch_block()
+        return True
 
     def compare_and_sync(self, source_peer, node_header_hash: qsc_pb2.NodeHeaderHash):
         if self._syncing_enabled:
@@ -471,26 +578,17 @@ class P2PFactory(ServerFactory):
         if fork_found or (last_block.block_number < node_last_block_number):
             if self._maybe_start_fast_sync(source_peer, node_last_block_number):
                 return
-            # The peer chain is longer but it forks below our tip: its first
-            # block sits at a height we already hold, so validation against the
-            # state those blocks built would fail and the download would abort
-            # forever with the fork in place. Drop our unfinalized blocks back
-            # to the fork point first; _rollback refuses to cross the finalized
-            # height, so this can never abandon settled blocks.
+            # Do not roll back on the peer's header-hash claim alone: any
+            # unauthenticated peer could then force the node to drop blocks.
+            # Remember the fork point and roll back only after the first
+            # competing block passes validation in _apply_ready_blocks.
             if fork_block_number <= last_block.block_number \
                     and node_last_block_number > last_block.block_number:
                 parent_block = self._chain_manager.get_block_by_number(fork_block_number - 1)
                 if parent_block is None:
                     logger.warning('No local block at #%d to roll back to', fork_block_number - 1)
                     return
-                removed, ok = self._chain_manager.rollback_to_block(parent_block.headerhash)
-                if not ok:
-                    logger.warning('Refusing to roll back to #%d for %s (finalized height %d)',
-                                   parent_block.block_number, source_peer.peer,
-                                   self._chain_manager.finalized_height())
-                    return
-                logger.info('Rolled back %d unfinalized block(s) to #%d to follow %s',
-                            len(removed), parent_block.block_number, source_peer.peer)
+                self._pending_fork_rollback = bytes(parent_block.headerhash)
             self._target_channel = source_peer
             self._target_node_header_hash = node_header_hash
             self._block_download = BlockDownloadWindow(
@@ -504,6 +602,13 @@ class P2PFactory(ServerFactory):
             return False
         if self._fast_sync_in_progress:
             return True
+        # Do not mix fast sync with an active block download, and do not try
+        # bootstrap on a node that already has chain state (bootstrap requires
+        # an empty state DB and would fail on every chain-state message).
+        if self._syncing_enabled:
+            return False
+        if int(self._chain_manager.height) > 0:
+            return False
         gap = peer_height - self._chain_manager.height
         if gap <= int(getattr(config.user, 'fast_sync_threshold_blocks', 0)):
             return False
@@ -511,6 +616,9 @@ class P2PFactory(ServerFactory):
         if checkpoint is None:
             return False
         height, record = checkpoint
+        peer_key = self._fast_sync_peer_key(source_peer)
+        if (peer_key, int(height)) in self._fast_sync_failed_peers:
+            return False
         if self._chain_manager.get_block_by_number(height) is not None:
             return False
         server = fast_sync.fast_sync_server(source_peer.peer.ip)
@@ -522,27 +630,47 @@ class P2PFactory(ServerFactory):
 
     def _run_fast_sync(self, source_peer, server, height, record):
         try:
-            block, snapshot, prior = fast_sync.fetch_checkpoint(server, height)
+            block, snapshot, prior = fast_sync.fetch_checkpoint(server, height, record=record)
             reactor.callFromThread(self._apply_fast_sync, source_peer,
-                                   block, snapshot, record, prior)
+                                   block, snapshot, record, prior, height)
         except Exception as exc:
             logger.warning('Fast sync from %s failed: %s', server, exc)
-            reactor.callFromThread(self._fast_sync_failed, source_peer)
+            reactor.callFromThread(self._fast_sync_failed, source_peer, height)
 
-    def _apply_fast_sync(self, source_peer, block, snapshot, record, prior):
+    def _apply_fast_sync(self, source_peer, block, snapshot, record, prior, height=None):
         self._fast_sync_in_progress = False
         try:
             fast_sync.apply_checkpoint(self._chain_manager, block, snapshot, record, prior)
             logger.info('Fast sync complete at block #%d', block.block_number)
         except Exception as exc:
             logger.warning('Fast sync apply failed, falling back to full sync: %s', exc)
+            if height is not None:
+                self._fast_sync_failed_peers.add((self._fast_sync_peer_key(source_peer), int(height)))
+            self._fall_back_to_full_sync(source_peer)
             return
         height = self._chain_manager.height
         if height < self._peer_height(source_peer):
             source_peer.send_get_headerhash_list(height)
 
-    def _fast_sync_failed(self, source_peer):
+    def _fall_back_to_full_sync(self, source_peer):
+        try:
+            height = int(self._chain_manager.height)
+            source_peer.send_get_headerhash_list(height)
+        except Exception:
+            pass
+
+    def _fast_sync_peer_key(self, source_peer):
+        peer = getattr(source_peer, 'peer', None)
+        ip = getattr(peer, 'ip', None) if peer is not None else None
+        return str(ip if ip else peer)
+
+    def _fast_sync_failed(self, source_peer, height=None):
         self._fast_sync_in_progress = False
+        if height is not None:
+            self._fast_sync_failed_peers.add((self._fast_sync_peer_key(source_peer), int(height)))
+            while len(self._fast_sync_failed_peers) > 1024:
+                self._fast_sync_failed_peers.pop()
+        self._fall_back_to_full_sync(source_peer)
 
     ###################################################
     ###################################################
@@ -608,7 +736,8 @@ class P2PFactory(ServerFactory):
         self._txn_processor_running = False
 
     def add_unprocessed_txn(self, tx, ip) -> bool:
-        if tx.fee < config.user.transaction_minimum_fee:
+        if (tx.fee < config.user.transaction_minimum_fee
+                and not is_zero_fee_protocol_transaction(tx)):
             logger.info("Dropping Txn %s", bin2hstr(tx.txhash))
             logger.info("Reason: Fee %s is below threshold fee %s", tx.fee, config.user.transaction_minimum_fee)
             return False
@@ -829,6 +958,9 @@ class P2PFactory(ServerFactory):
     def remove_connection(self, conn_protocol):
         if conn_protocol in self._peer_connections:
             self._peer_connections.remove(conn_protocol)
+        if conn_protocol is self._target_channel:
+            logger.warning('Download target disconnected; abandoning block download')
+            self.is_syncing_finished(force_finish=True)
         self.unregister_secure_connection(conn_protocol)
 
         if conn_protocol.peer.full_address in self.peer_blockheight:

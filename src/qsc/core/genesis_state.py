@@ -10,7 +10,7 @@ state) so the committed genesis state root cannot drift from the loader.
 import shutil
 import tempfile
 
-from qsc.core import config
+from qsc.core import chainid, config
 from qsc.core.Indexer import Indexer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.StateContainer import StateContainer
@@ -18,6 +18,45 @@ from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.state_commitment import root_for_container
 from qsc.core.validator_registry import registry_from_records
+
+
+# Genesis blocks created before the genesis-transfer chain-ID rule was fixed.
+# Their premine transfer was signed under the old chain ID and loading them
+# must keep working; all other checks (merkle root and transaction hash) still
+# apply to them.
+LEGACY_GENESIS_HASHES = {
+    bytes.fromhex('d87c255152c7100a42ede40210c61c94574087fe48ec18e3dc7778af7a0977f7'),
+    bytes.fromhex('fac29c27f90e09808dac73531a56f2f3f4dfbc8fba73aeb8587cf361c18dec77'),
+}
+
+
+def validate_genesis_transactions(genesis_block) -> bool:
+    """Check genesis merkle root and premine-transfer signatures."""
+    from qsc.core.txs.Transaction import Transaction
+    from qsc.crypto import slhdsa
+    from qsc.crypto.misc import merkle_tx_hash
+    from qsc.crypto.slhdsa import scheme_from_id, validate_signature
+    try:
+        hashes = [Transaction.from_pbdata(proto).txhash
+                  for proto in genesis_block.transactions]
+        root = merkle_tx_hash(hashes, height=0)
+        if bytes(genesis_block.blockheader.tx_merkle_root) != bytes(root):
+            return False
+        legacy = bytes(genesis_block.headerhash) in LEGACY_GENESIS_HASHES
+        chain_id = chainid.genesis_transfer_chain_id(genesis_block)
+        for proto in list(genesis_block.transactions)[1:]:
+            tx = Transaction.from_pbdata(proto)
+            if bytes(tx.txhash) != bytes(tx.generate_txhash()):
+                return False
+            if legacy:
+                continue
+            scheme = scheme_from_id(tx.signature_scheme) if tx.signature_scheme else None
+            digest = tx.get_signable_hash(chain_id)
+            if not validate_signature(digest, tx.signature, tx.PK, scheme=scheme):
+                return False
+    except Exception:
+        return False
+    return True
 
 
 def apply_genesis_transactions(state, genesis_block):

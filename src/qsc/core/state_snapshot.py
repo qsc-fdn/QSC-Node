@@ -395,15 +395,20 @@ def _state_is_empty(state) -> bool:
 
 def import_snapshot(state, snapshot: dict, batch=None, expected_state_root: bytes = None,
                     expected_header_hash: bytes = None, expected_block_number: int = None,
-                    expected_total_coin_supply: int = None) -> bytes:
-    """Write a verified snapshot into an empty state DB in one batch.
+                    expected_total_coin_supply: int = None, replace: bool = False) -> bytes:
+    """Write a verified snapshot into an empty (or genesis-only) state DB.
 
     Verification runs before any write. The snapshot rows and the state-tree
     nodes are queued in one LevelDB batch; if a caller supplies the batch it
     owns the commit, otherwise this call commits it only after the root check
-    passes. A failure leaves the database unchanged.
+    passes. With ``replace`` a genesis-only state is cleared in the same batch,
+    so an authenticated checkpoint can replace a normally loaded genesis state
+    atomically. A failure leaves the database unchanged.
     """
-    if not _state_is_empty(state):
+    if replace:
+        if int(state.get_mainchain_height()) > 0:
+            raise ValueError('snapshot replace needs a genesis-only state DB')
+    elif not _state_is_empty(state):
         raise ValueError('snapshot import needs an empty state DB')
     root = verify_snapshot(snapshot, expected_state_root=expected_state_root,
                            expected_header_hash=expected_header_hash,
@@ -413,6 +418,13 @@ def import_snapshot(state, snapshot: dict, batch=None, expected_state_root: byte
     own_batch = batch is None
     if own_batch:
         batch = state._db.get_batch()
+    if replace:
+        keep = (b'state_version', b'upgrade_schedule', b'dev_config_current_state_key')
+        keys = [bytes(key) for key, _ in state._db.db]
+        for key in keys:
+            if key in keep or key.startswith(b'dev_config_'):
+                continue
+            state._db.delete(key, batch)
     for entry in snapshot['accounts']:
         for key, value in entry['raw']:
             state._db.put_raw(bytes.fromhex(key), bytes.fromhex(value), batch)
