@@ -83,8 +83,16 @@ def default_prior_count() -> int:
     return int(pos.EPOCH_LENGTH) + int(pos.EPOCH_SEED_DELAY) + 16
 
 
-def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = None):
+def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = None,
+                     record: dict = None):
     """Fetch the checkpoint block, its state snapshot and prior blocks (blocking)."""
+    if record is None:
+        try:
+            record = configured_checkpoint_records().get(int(checkpoint_height))
+        except CheckpointError:
+            record = None
+    if record is None:
+        raise ValueError('checkpoint #%d has no signed record' % int(checkpoint_height))
     if prior_count is None:
         prior_count = default_prior_count()
     stub = qsc_pb2_grpc.PublicAPIStub(grpc_channel(server))

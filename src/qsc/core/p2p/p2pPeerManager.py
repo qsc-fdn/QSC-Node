@@ -209,6 +209,9 @@ class P2PPeerManager(P2PBaseObserver):
         if config.dev.hard_fork_heights == config.dev.testnet_hard_fork_heights:
             return True
 
+        if not str(version or '').strip():
+            return False
+
         if self._p2p_factory is None:
             return True
         if self._p2p_factory.chain_height >= config.dev.hard_fork_heights[0]:
@@ -398,15 +401,29 @@ class P2PPeerManager(P2PBaseObserver):
             local_height = int(source.factory.get_last_block().block_number)
         except Exception:
             return
-        if int(message.chainStateData.block_number) > local_height:
+        peer_height = int(message.chainStateData.block_number)
+        if peer_height > local_height:
+            factory = getattr(source, 'factory', None)
+            # One block behind: the chain state already carries the peer's tip
+            # hash. Fetch that block directly; this does not depend on the
+            # wider header-hash window and cannot stall on a one-block gap.
+            if peer_height == local_height + 1 and factory is not None:
+                fetch_one = getattr(factory, 'fetch_single_block', None)
+                tip_hash = bytes(message.chainStateData.header_hash)
+                if callable(fetch_one) and len(tip_hash) in (32, 64):
+                    try:
+                        if fetch_one(source, peer_height, tip_hash):
+                            return
+                    except Exception as exc:
+                        logger.warning('Could not request block #%d from %s: %s',
+                                       peer_height, source.peer, exc)
             # A node far behind must not start a block-by-block download from
             # its tip: the header window a peer returns is only 2*reorg_limit
             # blocks, so the old trigger in compare_and_sync never saw a gap
             # large enough and a new node replayed the chain from block 1.
             # The chain state carries the peer's real height, so decide here.
-            factory = getattr(source, 'factory', None)
             if factory is not None and factory._maybe_start_fast_sync(
-                    source, int(message.chainStateData.block_number)):
+                    source, peer_height):
                 return
             source.send_get_headerhash_list(local_height)
 
