@@ -361,7 +361,7 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
                 continue
         record = {'key_id': key_id, 'signature': bytes(vote.signature)}
         unstaked = (weights is not None
-                    and int(weights.get(key_id, 0)) < int(pos.MIN_STAKE))
+                    and int(weights.get(key_id, 0)) < int(pos.eligibility_min_stake_at(height)))
         if unstaked:
             # Zero weight: the vote is a signal, and the coinbase pays for it.
             # Only a key drawn for this block is paid, so only it is listed.
@@ -617,7 +617,7 @@ class FinalityManager:
         return self._threshold
 
     @staticmethod
-    def _registry_keyring(chain_manager, height=None) -> dict:
+    def _registry_keyring(chain_manager, height=None, active_height=None) -> dict:
         """Build the signer keyring from the on-chain validator registry."""
         try:
             if height is None:
@@ -630,12 +630,26 @@ class FinalityManager:
             entries = iter(getattr(registry, 'entries', None))
         except TypeError:
             return {}
+        if active_height is None:
+            if height is not None:
+                active_height = int(height) + 1
+            else:
+                try:
+                    active_height = int(chain_manager.height) + 1
+                except Exception:
+                    active_height = None
+        from qsc.core.validator_registry import entry_is_active
         keyring = {}
         for entry in entries:
             if not entry.key_id or not entry.public_key:
                 continue
-            # A slashed key is tombstoned and its votes stop counting.
+            # A slashed key is tombstoned and its votes stop counting. A
+            # voluntary exit removes the key from the height it takes effect.
             if bool(getattr(entry, 'slashed', False)):
+                continue
+            if (active_height is not None and
+                    int(active_height) >= int(pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT) and
+                    not entry_is_active(entry, int(active_height))):
                 continue
             # Registry entries are unique by key_id, but a malformed or legacy
             # registry must not let a later entry shadow an earlier signer.
@@ -672,11 +686,23 @@ class FinalityManager:
             entries = iter(getattr(registry, 'entries', None))
         except TypeError:
             return {}
+        from qsc.core.validator_registry import entry_is_active
+        active_height = None
+        try:
+            parent = self._chain_manager.get_block(bytes(parent_hash))
+            if parent is not None:
+                active_height = int(parent.block_number) + 1
+        except Exception:
+            active_height = None
         keyring = {}
         for entry in entries:
             if not entry.key_id or not entry.public_key:
                 continue
             if bool(getattr(entry, 'slashed', False)):
+                continue
+            if (active_height is not None and
+                    int(active_height) >= int(pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT) and
+                    not entry_is_active(entry, active_height)):
                 continue
             if str(entry.key_id) in keyring:
                 continue
@@ -797,6 +823,8 @@ class FinalityManager:
             self._equivocated.add(vote.key_id)
             for signers in self._votes.values():
                 signers.discard(vote.key_id)
+            if self._pos_state is not None:
+                self._pos_state.remove_attestations(vote.key_id)
             logger.error('Validator %s equivocated at #%d; ignoring its votes',
                          vote.key_id, height)
             # An attester holds no stake, so there is nothing to slash and no
@@ -828,14 +856,16 @@ class FinalityManager:
                 weights = self._stake_weights(height)
                 validator = pos.Validator(vote.key_id, address_from_pk(public_key),
                                           weights.get(vote.key_id, 0))
-                self._pos_state.add_attestation(validator, height, headerhash,
-                                                bytes(vote.signature), public_key,
-                                                algorithm, chain_id, skip_verify=True)
+                if not self._pos_state.add_attestation(validator, height, headerhash,
+                                                       bytes(vote.signature), public_key,
+                                                       algorithm, chain_id, skip_verify=True):
+                    logger.debug('PoS attestation not added for %s at #%d',
+                                 vote.key_id, height)
                 self._pos_state.attempt_justify(
                     {key_id: pos.Validator(key_id, address_from_pk(bytes.fromhex(e['public_key'])),
                                            weights.get(key_id, 0))
                      for key_id, e in keyring.items()
-                     if weights.get(key_id, 0) >= int(pos.MIN_STAKE)},
+                     if weights.get(key_id, 0) >= int(pos.min_stake_at(height))},
                     chain_id)
                 finalized = self._pos_state.finalized
                 if finalized[0] > self._chain_manager.finalized_height():
@@ -1079,19 +1109,34 @@ class FinalityManager:
             self._first_vote.pop(oldest, None)
             self._first_vote_obj.pop(oldest, None)
 
-    def _stake_weights(self, height: int, state_root: bytes = b''):
-        cache_key = (height, bytes(state_root))
+    def _stake_weights(self, height: int, state_root: bytes = b'', parent_hash: bytes = b''):
+        parent_hash = bytes(parent_hash or b'')
+        cache_key = (height, parent_hash or bytes(state_root))
         if cache_key in self._stake_weights_cache:
             return self._stake_weights_cache[cache_key]
         weights = {}
         keyring = self._keyring_at(max(0, int(height) - 1))
         # Delegated stake counts toward the finality threshold exactly as it
         # counts toward the proposer draw; before the delegation activation the
-        # book is empty and the weights are the pre-delegation ones.
+        # book is empty and the weights are the pre-delegation ones. Read the
+        # parent state of the certified block: certificate validation uses the
+        # state before the block, so local finality must use the same snapshot.
         delegated = {}
         delegated_out = {}
+        lookup_height = max(0, int(height) - 1)
+        use_parent = bool(parent_hash)
+        if use_parent:
+            getter = getattr(self._chain_manager, 'get_block', None)
+            try:
+                if not callable(getter) or getter(parent_hash) is None:
+                    use_parent = False
+            except Exception:
+                use_parent = False
         try:
-            book = self._chain_manager.get_delegation_book_at(height)
+            if use_parent:
+                book = self._chain_manager.get_delegation_book_at_hash(parent_hash)
+            else:
+                book = self._chain_manager.get_delegation_book_at(lookup_height)
             delegated = delegation.delegated_totals(book)
             delegated_out = delegation.delegated_out_totals(book)
         except Exception:
@@ -1100,13 +1145,16 @@ class FinalityManager:
         for key_id, entry in keyring.items():
             try:
                 address = address_from_pk(bytes.fromhex(entry.get('public_key', '')))
-                staked = self._chain_manager.get_staked_balance_at(height, address)
+                if use_parent:
+                    staked = self._chain_manager.get_staked_balance_at_hash(parent_hash, address)
+                else:
+                    staked = self._chain_manager.get_staked_balance_at(lookup_height, address)
             except Exception:
                 continue
             own = staked
             if int(height) >= int(pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT):
                 own = max(0, staked - int(delegated_out.get(address, 0)))
-            if own >= int(pos.MIN_STAKE):
+            if own >= int(pos.eligibility_min_stake_at(height)):
                 weights[key_id] = pos.delegated_weight(
                     staked, delegated.get(address, 0), delegated_out.get(address, 0),
                     height)
@@ -1173,7 +1221,7 @@ class FinalityManager:
                 if key[0] < height:
                     del self._votes[key]
             return True
-        weights = self._stake_weights(height, block.blockheader.state_root)
+        weights = self._stake_weights(height, parent_hash=bytes(block.prev_headerhash))
         total_stake = sum(weights.values())
         if total_stake > 0:
             signed_stake = sum(weights.get(signer, 0) for signer in signers)

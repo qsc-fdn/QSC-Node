@@ -17,6 +17,24 @@ from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.TransactionInfo import TransactionInfo
 
 
+def is_zero_fee_protocol_transaction(tx) -> bool:
+    """True for protocol transactions that must carry ``fee == 0``.
+
+    A configured relay minimum fee must not drop consensus evidence or
+    validator lifecycle transactions that the protocol itself requires to be
+    fee-free.
+    """
+    from qsc.core.txs.DeregisterValidatorTransaction import DeregisterValidatorTransaction
+    from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
+    from qsc.core.txs.ReinstateValidatorTransaction import ReinstateValidatorTransaction
+    from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransaction
+    from qsc.core.txs.SlashTransaction import SlashTransaction
+    return isinstance(tx, (SlashTransaction, PenalizeLivenessTransaction,
+                           RegisterValidatorTransaction,
+                           DeregisterValidatorTransaction,
+                           ReinstateValidatorTransaction))
+
+
 class TransactionPool:
     # FIXME: Remove tx pool from all method names
     def __init__(self, broadcast_tx):
@@ -178,7 +196,8 @@ class TransactionPool:
 
     def update_pending_tx_pool(self, tx, ip, ignore_reserve=True) -> bool:
         with self._lock:
-            if int(tx.fee) < int(config.user.transaction_minimum_fee):
+            if (int(tx.fee) < int(config.user.transaction_minimum_fee)
+                    and not is_zero_fee_protocol_transaction(tx)):
                 logger.info('Rejecting tx %s: fee %s below the relay minimum %s',
                             bin2hstr(tx.txhash), tx.fee,
                             config.user.transaction_minimum_fee)
@@ -254,7 +273,8 @@ class TransactionPool:
         fee rate instead of rejecting every newcomer.
         """
         with self._lock:
-            if int(tx_class_obj.fee) < int(config.user.transaction_minimum_fee):
+            if (int(tx_class_obj.fee) < int(config.user.transaction_minimum_fee)
+                    and not is_zero_fee_protocol_transaction(tx_class_obj)):
                 logger.info('Rejecting tx %s: fee %s below the relay minimum %s',
                             bin2hstr(tx_class_obj.txhash), tx_class_obj.fee,
                             config.user.transaction_minimum_fee)

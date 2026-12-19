@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsclegacy_pb2
@@ -66,8 +67,16 @@ class WithdrawStakeTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         address_state = state_container.addresses_state[self.addr_from]
+        self._save_unbonding_height(state_container)
         address_state.update_unbonding_balance(self.amount + self.fee, subtract=True)
         address_state.update_balance(state_container, self.amount)
+        if (int(getattr(state_container, 'block_number', 0) or 0) >=
+                int(pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT) and
+                int(address_state.unbonding_balance) == 0):
+            # From the follow-up height no pending unbonding remains, so the
+            # old maturity height is stale and must not leak into the next
+            # unbonding cycle. Before it the historical state stays.
+            address_state.set_unbonding_height(0)
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
@@ -75,5 +84,8 @@ class WithdrawStakeTransaction(Transaction):
         address_state = state_container.addresses_state[self.addr_from]
         address_state.update_unbonding_balance(self.amount + self.fee)
         address_state.update_balance(state_container, self.amount, subtract=True)
+        previous_height = self._prior_unbonding_height(state_container)
+        if previous_height is not None:
+            address_state.set_unbonding_height(int(previous_height))
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)

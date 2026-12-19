@@ -193,7 +193,8 @@ class PenalizeLivenessTransaction(Transaction):
         address_state = state_container.addresses_state[self.validator]
         staked = int(address_state.staked_balance)
         unbonding = int(address_state.unbonding_balance)
-        burned = pos.liveness_penalty(missed, staked + unbonding)
+        burned = pos.liveness_penalty(missed, staked + unbonding,
+                                      height=state_container.block_number)
         if burned <= 0:
             logger.warning('[PenalizeLivenessTransaction] validator has nothing to burn')
             return False
@@ -246,9 +247,11 @@ class PenalizeLivenessTransaction(Transaction):
         # the key can no longer propose, so its entry must not keep an IP or a
         # registry slot for it. The condition reads the drop, not the level, so a
         # validator that unstaked on its own is not caught by the next charge.
+        floor = int(pos.min_stake_at(state_container.block_number))
+        eviction_floor = floor * (10000 - int(pos.LIVENESS_EVICTION_BUFFER_BPS)) // 10000
         if (int(state_container.block_number) >= int(pos.EVICTION_ACTIVATION_HEIGHT)
-                and staked_before >= int(pos.MIN_STAKE)
-                and int(address_state.staked_balance) < int(pos.MIN_STAKE)):
+                and staked_before >= eviction_floor
+                and int(address_state.staked_balance) < eviction_floor):
             entry = find_by_address(state_container.validator_registry, self.validator)
             if entry is not None and int(getattr(entry, 'deregistered_height', 0)) == 0:
                 entry.deregistered_height = int(state_container.block_number)

@@ -46,6 +46,13 @@ ENTRY_KEY_DOMAIN = b'QSC-TIMELOCK-KEY-V1'
 # snapshot export without the state root depending on the row layout.
 DB_PREFIX = b'timelock_'
 
+# Local undo row for one timelock settlement. A fresh revert container cannot
+# reconstruct how much an earlier transaction in the same block paid into the
+# escrow, so the exact swept amount is kept beside the block until it is
+# reverted. It is not committed and does not affect the state root.
+SETTLED_DB_PREFIX = b'qsc_timelock_settled_'
+SETTLED_BYTES = 16
+
 # Bulk form, used by the snapshot protocol and by tests. The state root commits
 # the per-entry leaves, not this encoding.
 SET_VALUE_VERSION = b'QSC-TIMELOCK-SET-V1'
@@ -91,6 +98,55 @@ def entry_key(lock_id: bytes, height=None) -> bytes:
 
 def entry_db_key(lock_id: bytes) -> bytes:
     return DB_PREFIX + bytes(lock_id)
+
+
+def settled_db_key(txhash: bytes) -> bytes:
+    return SETTLED_DB_PREFIX + bytes(txhash)
+
+
+def put_settled_amount(state, batch, txhash: bytes, amount: int) -> None:
+    """Remember the exact escrow amount swept by one settlement transaction."""
+    database = getattr(state, '_db', None)
+    if database is None:
+        return
+    database.put_raw(settled_db_key(txhash),
+                     int(amount).to_bytes(SETTLED_BYTES, 'big'), batch)
+
+
+def read_settled_amount(state, txhash: bytes):
+    """Swept amount for ``txhash``, or None when no undo row is stored."""
+    database = getattr(state, '_db', None)
+    getter = getattr(database, 'get_optional', None)
+    if not callable(getter):
+        return None
+    try:
+        raw = getter(settled_db_key(txhash))
+    except Exception:
+        return None
+    if not isinstance(raw, (bytes, bytearray, memoryview)) or len(raw) != SETTLED_BYTES:
+        return None
+    return int.from_bytes(bytes(raw), 'big')
+
+
+def remove_settled_amount(state, txhash: bytes, batch=None) -> bool:
+    """Drop the settlement undo row during a revert."""
+    database = getattr(state, '_db', None)
+    getter = getattr(database, 'get_optional', None)
+    deleter = getattr(database, 'delete', None)
+    if not callable(getter) or not callable(deleter):
+        return False
+    key = settled_db_key(txhash)
+    try:
+        raw = getter(key)
+    except Exception:
+        return False
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        return False
+    try:
+        deleter(key, batch)
+    except Exception:
+        return False
+    return True
 
 
 def entry_value(record) -> bytes:

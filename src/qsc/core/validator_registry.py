@@ -81,12 +81,14 @@ def find_by_key_id(pbdata: qsc_pb2.ValidatorRegistry, key_id: str):
     return None
 
 
-def find_by_ip(pbdata: qsc_pb2.ValidatorRegistry, ip: bytes, active_only: bool = True):
+def find_by_ip(pbdata: qsc_pb2.ValidatorRegistry, ip: bytes, active_only: bool = True,
+               height: int = None):
     """Return the entry that claimed ``ip``, or None.
 
     Entries with an empty ``ip`` make no claim. With ``active_only`` (the
-    default) a tombstoned entry, one past a voluntary exit, no longer holds its
-    address: the host is free to run a new key there.
+    default) a slashed entry, or one whose voluntary exit has taken effect,
+    no longer holds its address. When ``height`` is given an exit scheduled in
+    the future still reserves the address until that effective height.
     """
     ip = bytes(ip or b'')
     if not ip:
@@ -94,8 +96,14 @@ def find_by_ip(pbdata: qsc_pb2.ValidatorRegistry, ip: bytes, active_only: bool =
     for entry in getattr(pbdata, 'entries', []) or []:
         if bytes(getattr(entry, 'ip', b'') or b'') != ip:
             continue
-        if active_only and int(getattr(entry, 'deregistered_height', 0) or 0) != 0:
-            continue
+        if active_only:
+            if bool(getattr(entry, 'slashed', False)):
+                # A caught key keeps its IP claim: it can never register again,
+                # and its address must not become free for a new key.
+                return entry
+            exit_height = int(getattr(entry, 'deregistered_height', 0) or 0)
+            if exit_height and (height is None or int(height) >= exit_height):
+                continue
         return entry
     return None
 
@@ -313,7 +321,7 @@ def entry_is_active(entry, height: int) -> bool:
 
 def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
                   min_stake: int = 0, staked_lookup=None, delegated_lookup=None,
-                  delegated_out_lookup=None):
+                  delegated_out_lookup=None, active_height: int = None):
     """Convert a registry into a sorted list of ``pos.Validator`` objects.
 
     ``staked_lookup(height, address)`` may be supplied to reuse a batched or
@@ -331,6 +339,7 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
     from qsc.core import pos
     if staked_lookup is None:
         staked_lookup = chain_manager.get_staked_balance_at
+    rule_height = int(height) if active_height is None else int(active_height)
     validators = []
     for entry in pbdata.entries:
         # A slashed key is tombstoned: it stays in the registry (so it cannot be
@@ -338,7 +347,7 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
         # however much stake the account later accumulates. A voluntary exit is
         # the same idea with a height: the validator keeps proposing until the
         # exit takes effect, then leaves the set for good.
-        if not entry_is_active(entry, height):
+        if not entry_is_active(entry, rule_height):
             continue
         address = bytes(entry.address)
         try:
@@ -346,7 +355,7 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
         except Exception:
             stake = 0
         own = stake
-        if delegated_out_lookup is not None and int(height) >= int(
+        if delegated_out_lookup is not None and rule_height >= int(
                 pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT):
             try:
                 own = max(0, stake - int(delegated_out_lookup(address) or 0))
@@ -361,20 +370,30 @@ def to_validators(pbdata: qsc_pb2.ValidatorRegistry, chain_manager, height: int,
     if min_stake:
         validators = [validator for validator in validators
                       if validator.stake >= int(min_stake)]
-    if delegated_lookup is not None and validators:
+    if validators and (delegated_lookup is not None or
+                       rule_height >= int(pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT)):
         weighted = []
         for validator in validators:
             try:
-                delegated = int(delegated_lookup(validator.address) or 0)
+                delegated = (int(delegated_lookup(validator.address) or 0)
+                             if delegated_lookup is not None else 0)
             except Exception:
                 delegated = 0
-            if delegated > 0:
-                validator = pos.Validator(
-                    key_id=validator.key_id,
-                    address=validator.address,
-                    stake=int(validator.stake) + delegated,
-                    public_key=validator.public_key,
-                    algorithm=validator.algorithm)
-            weighted.append(validator)
+            try:
+                out = (int(delegated_out_lookup(validator.address) or 0)
+                       if delegated_out_lookup is not None
+                       and rule_height >= int(pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT)
+                       else 0)
+            except Exception:
+                out = 0
+            staked = int(validator.stake) + out
+            weight = pos.delegated_weight(staked, delegated, out, rule_height)
+            weighted.append(pos.Validator(
+                key_id=validator.key_id,
+                address=validator.address,
+                stake=int(weight),
+                public_key=validator.public_key,
+                algorithm=validator.algorithm,
+                own_stake=int(validator.stake)))
         validators = weighted
     return sorted(validators, key=lambda validator: validator.address)

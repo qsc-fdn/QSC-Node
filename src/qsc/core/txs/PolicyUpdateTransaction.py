@@ -139,18 +139,22 @@ class PolicyUpdateTransaction(Transaction):
 
         # Two updates naming the same (namespace, key, height) are mutually
         # exclusive; determinism must not depend on which one a proposer picked.
+        # Read the pending set now, but update the container only after every
+        # check has passed, so a rejected transaction leaves it untouched.
         pending = getattr(state_container, 'policy_pending', None)
-        if pending is None:
-            pending = set()
-            state_container.policy_pending = pending
         tokens = [(self.namespace, key, self.effective_height) for key in self.change_keys()]
-        if any(token in pending for token in tokens):
+        if pending is not None and any(token in pending for token in tokens):
             logger.warning('[PolicyUpdateTransaction] duplicate (namespace, key, height) '
                            'in the same block')
             return False
-        pending.update(tokens)
 
-        rule = policy.record_rule(record, int(pos.MIN_STAKE))
+        if int(state_container.block_number) >= int(pos.POLICY_APPROVAL_ACTIVATION_HEIGHT):
+            rule = policy.record_rule(
+                record, int(pos.min_stake_at(state_container.block_number)),
+                height=int(state_container.block_number))
+        else:
+            rule = policy.record_rule(
+                record, int(pos.min_stake_at(self.effective_height)))
 
         # Only an allowlisted account may propose; the weight still comes from
         # validators. An empty allowlist is the bootstrap rule (any payer).
@@ -173,6 +177,11 @@ class PolicyUpdateTransaction(Transaction):
             logger.warning('[PolicyUpdateTransaction] approval weight %s/%s does not exceed '
                            '%s/%s', approved, total, rule.threshold_num, rule.threshold_den)
             return False
+        if pending is None:
+            pending = set()
+            state_container.policy_pending = pending
+        pending.update(tokens)
+        state_container.policy_effective_height = int(self.effective_height)
         return True
 
     # -- apply / revert ----------------------------------------------------

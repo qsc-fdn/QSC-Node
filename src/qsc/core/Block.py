@@ -24,6 +24,24 @@ from qsc.crypto.misc import merkle_tx_hash, certificate_digest
 from qsc.generated import qsc_pb2
 
 
+class _DryRunState:
+    """State stand-in for validation-only transaction apply.
+
+    Applying a transaction is needed to validate the next transaction in the
+    same block. Only the policy undo journal writes through ``state``; during
+    validation it must not touch the live database.
+    """
+
+    def put_policy_undo(self, *args, **kwargs):
+        return None
+
+    def delete_policy_undo(self, *args, **kwargs):
+        return None
+
+    def get_policy_undo(self, *args, **kwargs):
+        return None
+
+
 class Block(object):
     def __init__(self, protobuf_block=None):
         self._data = protobuf_block
@@ -376,6 +394,14 @@ class Block(object):
                 return False
             if not coinbase_txn.validate_all(state_container):
                 return False
+            # Validate user transactions against the state after the coinbase
+            # and each earlier transaction, exactly as block application does.
+            # Validation must be read-only: always use the dry-run state so a
+            # policy undo journal entry is never written to the live database.
+            validation_state = _DryRunState()
+            can_apply = isinstance(getattr(state_container, 'addresses_state', None), dict)
+            if can_apply and not coinbase_txn.apply(validation_state, state_container):
+                return False
 
             free_txs = 0
             if not allows_duplicate_coinbase(self.block_number):
@@ -407,6 +433,10 @@ class Block(object):
                                            'transactions', self.block_number,
                                            chain_manager.free_tx_budget(self.block_number))
                             return False
+                    if can_apply and not tx.apply(validation_state, state_container):
+                        logger.warning('Transaction %s failed to apply during validation',
+                                       bin2hstr(tx.txhash))
+                        return False
 
         except Exception as e:
             logger.warning('Exception %s', e)
@@ -439,6 +469,52 @@ class Block(object):
                                          genesis_timestamp):
             return False
 
+        return True
+
+    def validate_economics(self, chain_manager) -> bool:
+        """Recheck header economics and coinbase split for a direct add_block.
+
+        ``Block.validate`` already runs these checks for the P2P path. This
+        helper lets ``ChainManager.add_block`` enforce the same boundary for
+        every other caller that reaches the apply path directly.
+        """
+        if self.block_number == 0:
+            return True
+        try:
+            parent_block = chain_manager.get_block(self.prev_headerhash)
+            if parent_block is None or len(self.transactions) == 0:
+                return False
+            dev_config = chain_manager.get_config_by_block_number(self.block_number)
+            coinbase_txn = Transaction.from_pbdata(self.transactions[0])
+            if not isinstance(coinbase_txn, CoinBase):
+                return False
+            hashedtransactions = []
+            fee_reward = 0
+            for index, proto_tx in enumerate(self.transactions):
+                tx = Transaction.from_pbdata(proto_tx)
+                hashedtransactions.append(tx.txhash)
+                if index > 0:
+                    if (not allows_duplicate_coinbase(self.block_number) and
+                            proto_tx.WhichOneof('transactionType') == 'coinbase'):
+                        return False
+                    fee_reward += int(tx.fee)
+            coinbase_amount = int(coinbase_txn.amount)
+            if not chain_manager.validate_coinbase_rewards(self, parent_block, fee_reward):
+                logger.warning('Invalid coinbase reward distribution')
+                return False
+            genesis_block = chain_manager.get_block_by_number(0)
+            genesis_timestamp = genesis_block.timestamp if genesis_block is not None else None
+            if not self.blockheader.validate(fee_reward,
+                                             coinbase_amount,
+                                             merkle_tx_hash(hashedtransactions,
+                                                            height=self.block_number),
+                                             dev_config,
+                                             chain_manager.total_coin_supply,
+                                             genesis_timestamp):
+                return False
+        except Exception as exc:
+            logger.warning('Block #%s economics check raised %s', self.block_number, exc)
+            return False
         return True
 
     def _validate_against_parent(self, chain_manager, parent_block,
