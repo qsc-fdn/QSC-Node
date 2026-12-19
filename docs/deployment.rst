@@ -69,7 +69,7 @@ QSC web site:
     # follower: no key, no stake
     qsc-run-node --role follower
 
-    # validator: send 1,000 QSC to the printed address between the two commands
+    # validator: send the printed registration bond to the address between the two commands
     qsc-run-node --role validator --no-start
     qsc-run-node --role validator --register --force
 
@@ -77,7 +77,7 @@ QSC web site:
     qsc-run-node --role attester --register
 
 * **validator** — bonded proposer. Signs blocks and finality votes, and needs
-  ``pos.REGISTRATION_BOND`` of balance on the printed address before
+  ``pos.registration_bond_at(next height)`` of balance on the printed address before
   ``--register`` moves it into staked balance and registers the key.
 * **attester** — free key. Signs finality votes only; no bond, no balance. The
   50 QSC stake check ran only from block 1,460 to block 2,419; from block 2,420
@@ -122,7 +122,6 @@ for the full parity list). The node config sets:
     pos_enabled: true
     pos_activation_height: 0
     pos_block_interval: 60
-    pos_min_stake: 1000000000000         # 1,000 QSC (display only)
     pos_attester_fraction: 2000          # 20%
     pos_validators: [ ... ]              # the on-chain registry (a-d, plus any registered)
     finality_keyring_file: /data/finality_keyring.json
@@ -140,7 +139,8 @@ keyring file is set, the signing key's ``key_id`` must be present in it.
 Proposer selection and zero-stake validators
 --------------------------------------------
 
-Proposers are chosen **by stake** and validators below ``MIN_STAKE`` (1,000 QSC)
+Proposers are chosen **by stake** and validators below ``pos.min_stake_at(height)``
+(1,000 QSC below height 4,800, 100,000 QSC from it)
 are not eligible (``qsc.core.pos.proposer_for``). Registration moves the bond into
 the registrant's staked balance, so a freshly registered validator starts eligible
 to propose. A validator whose stake a liveness charge burns below the bond leaves

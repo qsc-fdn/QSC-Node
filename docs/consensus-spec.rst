@@ -135,6 +135,11 @@ Finality
 
 * A certificate is a set of signatures over
   ``QSC-FINALITY-VOTE-V1 || chain_id || height || headerhash``.
+* A validator signs at most one vote per height. Two distinct signed votes at
+  one height are equivocation and are slashable without reading local block
+  storage. Votes for different blocks at different heights are not an offence;
+  the lock is per height, and fork choice uses committed certificates. This is
+  the accepted residual T-06 in ``docs/audit-report.rst``.
 * The quorum is two thirds of the bonded stake at the parent's committed
   state root. Above ``pos.CERTIFICATE_COMMITTEE_THRESHOLD`` the signer set is a
   deterministic sample of ``pos.CERTIFICATE_COMMITTEE_SIZE`` drawn with the
@@ -184,7 +189,7 @@ Constant                                  First height
 ``DELEGATION_TRIM_ACTIVATION_HEIGHT``     1,460
 ``SIGNATURE_BUDGET_ACTIVATION_HEIGHT``    1,460
 ``SLASH_REPORTER_ACTIVATION_HEIGHT``      1,460
-``DELEGATED_WEIGHT_ACTIVATION_HEIGHT``    1,460
+``DELEGATED_WEIGHT_ACTIVATION_HEIGHT``    4,800
 ``ATTESTER_REWARD_ACTIVATION_HEIGHT``     1,460
 ``LIVENESS_REPORTER_ACTIVATION_HEIGHT``   1,460
 ``ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``  2,420

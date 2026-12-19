@@ -6,7 +6,8 @@ Bonded staking and slashing
 Phase 2 adds bonded finality on top of the keyring vote path. The defaults are
 conservative and configurable:
 
-* minimum finality stake: **1,000 QSC** (``config.dev.finality_min_stake``)
+* minimum finality stake: ``pos.min_stake_at(height)`` (**1,000 QSC** below
+  height 4,800, **100,000 QSC** from height 4,800)
 * unbonding: **14 days** at the 60-second target (``stake_unbonding_blocks``,
   default 20,160 blocks)
 * equivocation slashing: **100%** of bonded and unbonding stake

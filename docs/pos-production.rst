@@ -252,17 +252,19 @@ no older state root or coinbase has to stay compatible.
   counts once: the principal a validator gives away already backs the validator
   that received it. Entry into the set stays an own-bond rule: ``MIN_STAKE`` is
   checked against the corrected own stake, so nobody joins on other people's
-  money. From ``pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT`` the corrected rule
-  applies; below it the older weight is kept so committed blocks keep their
-  proposer.
+  money. From ``pos.DELEGATED_WEIGHT_ACTIVATION_HEIGHT`` (height 4,800) the
+  corrected rule and the incoming-weight cap apply; below it the older weight
+  is kept so committed blocks keep their proposer.
 * **Size.** A delegation must be at least ``pos.MIN_DELEGATION`` (10 QSC) from
   ``pos.MIN_DELEGATION_ACTIVATION_HEIGHT``: the book holds 1,024 entries for the
   whole chain, and each entry can become a coinbase entry, so filling it must
   cost real coin.
-* **Rewards.** A validator's attester share is split into
-  ``pos.DELEGATION_COMMISSION_BPS`` (10%) commission and the rest paid pro rata
-  to its delegators as additional coinbase entries. Rounding dust stays with the
-  validator, so the split is a closed sum. The commission is a protocol constant
+* **Rewards.** From ``pos.MIN_STAKE_100K_ACTIVATION_HEIGHT`` (height 4,800)
+  only the share earned by delegated weight is passed on: the validator keeps
+  its own-stake share plus ``pos.DELEGATION_COMMISSION_BPS`` (10%) commission
+  on the delegated part, and the rest is paid pro rata to its delegators as
+  additional coinbase entries. Older blocks keep the historical split.
+  Rounding dust stays with the validator, so the split is a closed sum. The commission is a protocol constant
   rather than a per-validator setting: a validator that could choose it could
   change it after the block was built, and every node must compute the same
   coinbase.
