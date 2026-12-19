@@ -151,12 +151,18 @@ class TestCheckpointSecurity(TestCase):
                                                   prior_blocks=[genesis])
         GenesisBlock.instance = None
 
-    def test_bootstrap_needs_an_empty_state_and_metadata(self):
+    def test_bootstrap_accepts_genesis_only_and_rejects_nonempty_state(self):
         genesis, block, snapshot, record = self._build()
         with set_qrl_dir('no_data'):
             fresh = State()
             manager = ChainManager(fresh)
             self.assertTrue(manager.load(genesis))
+            # A normally started fresh node holds only the genesis state; an
+            # authenticated checkpoint replaces it atomically.
+            self.assertTrue(manager.bootstrap_from_checkpoint(
+                block, snapshot, record, prior_blocks=[genesis]))
+            self.assertEqual(1, manager.height)
+            # A chain that has real blocks cannot be replaced by fast sync.
             with self.assertRaises(ValueError):
                 manager.bootstrap_from_checkpoint(block, snapshot, record,
                                                   prior_blocks=[genesis])

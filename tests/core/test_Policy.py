@@ -307,6 +307,19 @@ class UpdateValidationTests(unittest.TestCase):
         self.assertTrue(first.validate_all(self.container))
         self.assertFalse(second.validate_all(self.container))
 
+    def test_failed_validation_does_not_mutate_the_container(self):
+        tx = make_transaction(self.payer, self.keys[:1])
+        self.assertFalse(tx.validate_all(self.container))
+        self.assertFalse(hasattr(self.container, 'policy_pending'))
+        self.assertFalse(hasattr(self.container, 'policy_effective_height'))
+
+    def test_successful_validation_records_pending_and_height(self):
+        tx = make_transaction(self.payer, self.keys)
+        self.assertTrue(tx.validate_all(self.container))
+        self.assertEqual({(NS_SCHEMES, 'ml_dsa_44', EFFECTIVE)},
+                         self.container.policy_pending)
+        self.assertEqual(EFFECTIVE, self.container.policy_effective_height)
+
     def test_height_already_in_the_record_is_rejected(self):
         record = qsc_pb2.PolicyRecord(scheduled=[entry(EFFECTIVE)])
         container = make_container(self.keys, [100, 100, 100], record=record)
@@ -360,12 +373,17 @@ class ProposerAllowlistTests(unittest.TestCase):
         tx = make_transaction(self.foundation, self.keys,
                               changes=[('rule', rule.SerializeToString(deterministic=True))],
                               namespace=policy.NS_APPROVAL)
+        activation = pos.POLICY_APPROVAL_ACTIVATION_HEIGHT
+        container.block_number = activation
         self.assertTrue(tx.apply(FakeState(), container))
-        self.assertEqual([bytes(p) for p in container.policy_record.approval.proposers],
-                         [address_from_pk(self.keys[1].pk)])
-        # The proposal was judged by the old rule; from now on the new
-        # allowlist applies to whoever proposes next.
-        new_rule = policy.record_rule(container.policy_record, 0)
+        # The proposal was judged by the old rule and the new rule must not
+        # take effect before its effective height.
+        before = policy.record_rule(container.policy_record, 0, height=activation)
+        self.assertTrue(policy.is_proposer_authorised(before, self.foundation_address))
+        self.assertFalse(policy.is_proposer_authorised(
+            before, address_from_pk(self.keys[1].pk)))
+        # From the effective height on, the new allowlist applies.
+        new_rule = policy.record_rule(container.policy_record, 0, height=EFFECTIVE)
         self.assertTrue(policy.is_proposer_authorised(
             new_rule, address_from_pk(self.keys[1].pk)))
         self.assertFalse(policy.is_proposer_authorised(new_rule, self.foundation_address))

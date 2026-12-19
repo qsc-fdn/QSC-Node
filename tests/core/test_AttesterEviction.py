@@ -133,11 +133,43 @@ class TestBondEviction(TestCase):
         self.assertEqual(0, entry.deregistered_height)
 
     def test_a_voluntary_unstake_is_not_an_eviction(self):
+        """A validator already below the eviction floor is not re-evicted."""
         height = pos.EVICTION_ACTIVATION_HEIGHT
-        tx, container, entry = self._charge(height, pos.MIN_STAKE // 2,
+        eviction_floor = pos.min_stake_at(height) // 2
+        staked = eviction_floor - pos.LIVENESS_PENALTY_PER_MISS
+        tx, container, entry = self._charge(height, staked,
                                             pos.LIVENESS_PENALTY_PER_MISS)
         self.assertTrue(self._apply(tx, container))
         self.assertEqual(0, entry.deregistered_height)
+
+    def test_gradual_burn_at_the_new_floor_evicts_below_half(self):
+        height = pos.MIN_STAKE_100K_ACTIVATION_HEIGHT
+        floor = pos.min_stake_at(height)
+        cost = pos.liveness_penalty(1, floor, height=height)
+        self.assertEqual(floor // 10, cost)
+        key = slhdsa.KeyPair.generate('ml_dsa_44')
+        registry = registry_from_records([{'key_id': 'v0',
+                                           'algorithm': 'ml_dsa_44',
+                                           'public_key': key.pk.hex()}])
+        account = _Account(floor)
+        container = Mock()
+        container.block_number = height
+        container.validator_registry = registry
+        container.addresses_state = {key.address: account}
+        container.paginated_tx_hash = Mock()
+        container.total_supply_delta = 0
+        entry = registry.entries[0]
+        for _ in range(5):
+            tx = PenalizeLivenessTransaction.create(key.pk, key.address, 1,
+                                                   cost, 0, 0, 0)
+            self.assertTrue(self._apply(tx, container))
+        self.assertEqual(floor // 2, account.staked_balance)
+        self.assertEqual(0, entry.deregistered_height)
+        tx = PenalizeLivenessTransaction.create(key.pk, key.address, 1,
+                                               cost, 0, 0, 0)
+        self.assertTrue(self._apply(tx, container))
+        self.assertLess(account.staked_balance, floor // 2)
+        self.assertEqual(height, entry.deregistered_height)
 
     def test_revert_clears_the_eviction(self):
         height = pos.EVICTION_ACTIVATION_HEIGHT

@@ -34,7 +34,8 @@ def make_node_chain_state():
     node_chain_state = qsc_pb2.NodeChainState(block_number=0,
                                               header_hash=b'',
                                               cumulative_difficulty=b'0' * 32,
-                                              timestamp=int(time.time()))
+                                              timestamp=int(time.time()),
+                                              version=config.dev.version)
     return node_chain_state
 
 

@@ -59,8 +59,10 @@ class TestPenalizeLivenessTransaction(TestCase):
         container.total_supply_delta = 0
         return key, container, address_state
 
-    def _tx(self, reporter, offender, missed, staked, unbonding=0, previous=0):
-        burned = pos.liveness_penalty(missed, staked + unbonding)
+    def _tx(self, reporter, offender, missed, staked, unbonding=0, previous=0,
+            block_number=90_000):
+        burned = pos.liveness_penalty(missed, staked + unbonding,
+                                      height=block_number)
         return PenalizeLivenessTransaction.create(
             reporter.pk, offender, missed,
             min(staked, burned), burned - min(staked, burned), previous, 0)
@@ -134,19 +136,21 @@ class TestPenalizeLivenessTransaction(TestCase):
         allowed = 90_000 - 1 - int(pos.LIVENESS_PENALTY_INTERVAL_BLOCKS)
         key, container, _ = self._container(missed=2, staked=10 ** 15,
                                             previous=allowed)
-        tx = self._tx(reporter, key.address, 2, 10 ** 15, previous=allowed)
+        tx = self._tx(reporter, key.address, 2, 10 ** 15, previous=allowed,
+                      block_number=90_000)
         self.assertTrue(tx._validate_extended(container))
 
     def test_charge_spills_into_a_pending_unbonding_balance(self):
         reporter = slhdsa.KeyPair.generate('ml_dsa_44')
         missed = 40
-        cost = pos.liveness_penalty(missed, 10 ** 18)
+        cost = pos.liveness_penalty(missed, 10 ** 18, height=90_000)
         # Hold a quarter of what is owed, so the rest has to spill into
         # unbonding rather than being capped by the staked balance.
         staked = cost // 4
         key, container, _ = self._container(missed=missed, staked=staked,
                                             unbonding=10 ** 15)
-        tx = self._tx(reporter, key.address, missed, staked, unbonding=10 ** 15)
+        tx = self._tx(reporter, key.address, missed, staked, unbonding=10 ** 15,
+                      block_number=90_000)
         self.assertEqual(staked, tx.burned_staked)
         self.assertEqual(cost - staked, tx.burned_unbonding)
         self.assertTrue(tx._validate_extended(container))
