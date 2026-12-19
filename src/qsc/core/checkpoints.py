@@ -196,3 +196,15 @@ def validate_block_body(block) -> None:
     if merkle_tx_hash(hashes, height=block.block_number) != bytes(block.blockheader.tx_merkle_root):
         raise CheckpointError('block #%d merkle root does not match its transactions'
                               % block.block_number)
+    # The header commits the certificate digest. A body certificate must match
+    # it, and at heights that require a certificate the body cannot be empty
+    # while the digest is present (or the other way around).
+    from qsc.core import pos
+    certificate, problem = block.finality_certificate()
+    if problem:
+        raise CheckpointError(problem)
+    if int(block.block_number) >= int(pos.CERTIFICATE_ACTIVATION_HEIGHT):
+        digest = bytes(block.blockheader.certificate_digest or b'')
+        if bool(digest) != bool(certificate):
+            raise CheckpointError('block #%d certificate body and digest disagree'
+                                  % block.block_number)

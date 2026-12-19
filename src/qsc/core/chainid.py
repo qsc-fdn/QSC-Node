@@ -90,6 +90,17 @@ def derived_chain_id() -> bytes:
     return _chain_id(genesis_header_hash())
 
 
+def genesis_transfer_chain_id(genesis_block) -> bytes:
+    """Chain ID for a genesis premine transfer.
+
+    The normal chain ID commits the genesis header hash, which commits the
+    transfer signature, so a genesis transfer can never be signed after that
+    hash exists. The genesis state root does not depend on transaction
+    signatures, so it is used as the genesis-only binding.
+    """
+    return _chain_id(bytes(genesis_block.blockheader.state_root))
+
+
 def legacy_chain_id() -> bytes:
     return _chain_id(legacy_genesis_header_hash())
 

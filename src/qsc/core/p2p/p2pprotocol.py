@@ -54,6 +54,7 @@ class P2PProtocol(Protocol):
         self._pq_pending = False
         self._pq_secure = False
         self._pq_deferred = []
+        self._pq_deferred_bytes = 0
         self._pq_encrypted_buffer = b''
         self._pq_timer = None
 
@@ -183,6 +184,17 @@ class P2PProtocol(Protocol):
                     break
                 continue
             if self._pq_pending:
+                # Bound the pre-authentication queue by both count and bytes:
+                # an unauthenticated peer must not be able to grow memory.
+                size = msg.ByteSize()
+                self._pq_deferred_bytes += size
+                max_count = max(32, int(getattr(config.dev, 'trust_min_msgcount', 10)) * 4)
+                max_bytes = int(getattr(config.dev, 'max_bytes_out', 1024 * 1024))
+                if (len(self._pq_deferred) >= max_count
+                        or self._pq_deferred_bytes > max_bytes):
+                    logger.warning('Deferred PQ message limit hit by %s', self.peer)
+                    self.peer_manager.ban_channel(self)
+                    return
                 self._pq_deferred.append(msg)
                 continue
 
@@ -326,10 +338,12 @@ class P2PProtocol(Protocol):
                                          self._pq_handshake._receive_key,
                                          self._pq_handshake.is_client)
             self._pq_deferred.clear()
+            self._pq_deferred_bytes = 0
             logger.info('PQ P2P handshake complete with %s (Falcon-1024/ML-KEM-1024)', self.peer)
         else:
             deferred = self._pq_deferred
             self._pq_deferred = []
+            self._pq_deferred_bytes = 0
             for message in deferred:
                 self._observable.notify(message)
         self.send_peer_list()
