@@ -35,11 +35,23 @@ def _load_json(path):
 def _write_json(path, value, force=False, mode=None):
     if os.path.exists(path) and not force:
         raise SystemExit('refusing to overwrite %s (use --force)' % path)
-    with open(path, 'w') as f:
-        json.dump(value, f, indent=2, sort_keys=True)
-        f.write('\n')
-    if mode is not None:
-        os.chmod(path, mode)
+    import stat
+    tmp = path + '.tmp'
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(tmp, flags, mode if mode is not None else 0o666)
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(value, f, indent=2, sort_keys=True)
+            f.write('\n')
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def _default_key_id(path):

@@ -60,7 +60,8 @@ def validate_api_security(cfg, allow_insecure: bool = None):
         if not _is_loopback(host) and not (cert and key):
             violations.append('public API is enabled without TLS on non-loopback host %s' % host)
     wallet_host = getattr(cfg, 'wallet_api_host', '')
-    if wallet_host and not _is_loopback(wallet_host):
+    # An empty bind host means wildcard (:port), not loopback.
+    if wallet_host == '' or not _is_loopback(wallet_host):
         cert, key = _tls_paths(cfg, 'wallet')
         if not (cert and key):
             violations.append('wallet API is enabled on non-loopback host %s '
@@ -68,6 +69,10 @@ def validate_api_security(cfg, allow_insecure: bool = None):
         elif not _token(cfg, 'wallet'):
             violations.append('wallet API is enabled on non-loopback host %s '
                               'without an auth token' % wallet_host)
+    proxy_host = getattr(cfg, 'grpc_proxy_host', '127.0.0.1')
+    if proxy_host == '' or not _is_loopback(proxy_host):
+        violations.append('gRPC proxy is bound to non-loopback host %s '
+                          'without TLS or authentication' % (proxy_host or '*'))
     return violations
 
 

@@ -397,6 +397,7 @@ class WalletAPIService(WalletAPIServicer):
 
     @GrpcExceptionWrapper(qscwallet_pb2.OTSResp)
     def GetOTS(self, request: qscwallet_pb2.OTSReq, context) -> qscwallet_pb2.OTSResp:
+        resp = qscwallet_pb2.OTSResp()
         try:
             ots_bitfield_by_page, next_unused_ots_index, unused_ots_index_found = self._walletd.get_ots(request.address)
             resp = qscwallet_pb2.OTSResp(ots_bitfield_by_page=ots_bitfield_by_page,

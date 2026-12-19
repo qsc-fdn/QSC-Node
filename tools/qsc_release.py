@@ -68,7 +68,10 @@ def _cmd_verify(args):
     print('signers:      ', ', '.join(sorted(result['signers'])))
     print('release hash: ', result['release_hash'])
     for name, artifact in sorted(result['artifacts'].items()):
-        print('artifact:     ', name, artifact['size'], artifact['sha256'])
+        digest_label = 'sha256' if 'sha256' in artifact else (
+            'keccak512' if 'keccak512' in artifact else 'digest')
+        print('artifact:     ', name, artifact['size'],
+              artifact.get('sha256', artifact.get('keccak512', '')))
     print('OK')
 
 
@@ -78,8 +81,10 @@ def _cmd_check_artifact(args):
                                       min_sequence=args.last_sequence)
     if args.name not in verify_result['artifacts']:
         raise SystemExit('artifact %r is not listed in the release metadata' % args.name)
-    actual = rv.verify_artifact(args.file, verify_result['artifacts'][args.name])
-    print('%s: size and sha256 verified (%s)' % (args.file, actual))
+    entry = verify_result['artifacts'][args.name]
+    actual = rv.verify_artifact(args.file, entry)
+    label = 'sha256' if 'sha256' in entry else ('keccak512' if 'keccak512' in entry else 'digest')
+    print('%s: size and %s verified (%s)' % (args.file, label, actual))
 
 
 def main(argv=None):

@@ -78,7 +78,9 @@ class ManifestManager:
     def refresh(self, apply=True):
         cached = self._load_cache()
         cached_sequence = self.last_sequence()
-        cached_payload = cached['manifest'].get('payload') if cached else None
+        cached_payload = None
+        if cached and isinstance(cached.get('manifest'), dict):
+            cached_payload = cached['manifest'].get('payload')
 
         try:
             envelope = json.loads(self._fetch())
@@ -138,7 +140,7 @@ class ManifestManager:
                 cached = json.load(f)
         except (OSError, ValueError):
             return None
-        if not isinstance(cached, dict) or 'manifest' not in cached:
+        if not isinstance(cached, dict) or not isinstance(cached.get('manifest'), dict):
             return None
         return cached
 

@@ -12,7 +12,7 @@ from qsc.core.security import validate_api_security, warn_if_mixed_p2p
 
 def check_file_permissions(qsc_dir):
     issues = []
-    for name in ('genesis_keys.json', 'p2p_identity.json', 'wallet.json'):
+    for name in ('genesis_keys.json', 'p2p_identity.json', 'wallet.json', 'walletd.json'):
         path = os.path.join(qsc_dir, name)
         if not os.path.isfile(path) or os.name == 'nt':
             continue

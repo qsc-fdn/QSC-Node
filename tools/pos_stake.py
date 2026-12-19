@@ -57,6 +57,7 @@ def main():
                         help='chain id used for signing')
     args = parser.parse_args()
 
+    config.user.network_type = args.network
     if args.network == 'testnet':
         config.user.genesis_prev_headerhash = b'Final Testnet'
 
@@ -69,7 +70,8 @@ def main():
                   'withdraw': WithdrawStakeTransaction}
     tx = tx_classes[args.action].create(key.pk, amount, fee)
     tx._data.nonce = _nonce(stub, key) + 1
-    tx.sign(key)
+    next_height = int(stub.GetHeight(qsc_pb2.GetHeightReq(), timeout=5).height) + 1
+    tx.sign(key, height=next_height)
 
     print('%s: amount=%d shor, fee=%d, nonce=%d, txhash=%s' %
           (args.action, amount, fee, tx._data.nonce, tx.txhash.hex()))

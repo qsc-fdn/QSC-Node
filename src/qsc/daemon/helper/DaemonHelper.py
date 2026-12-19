@@ -246,7 +246,19 @@ class Wallet:
             except Exception as e:
                 logger.warning(e)
                 return False
+            return True
 
+        # An encrypted wallet cannot be decrypted without its password, but its
+        # payloads must still be well formed. Previously any encrypted payload
+        # was accepted, so a corrupted file could be saved over a good one.
+        try:
+            for item in self._address_items:
+                if not (AESHelper.is_encrypted_payload(item.hexseed)
+                        and AESHelper.is_encrypted_payload(item.mnemonic)):
+                    return False
+        except Exception as e:
+            logger.warning(e)
+            return False
         return True
 
     def _read_wallet_ver0(self, filename) -> None:
@@ -288,6 +300,8 @@ class Wallet:
             return self._save_wallet_locked(filename)
 
     def _save_wallet_locked(self, filename):
+        if not self.verify_wallet():
+            raise WalletException("Could not be saved. Invalid wallet.")
         address_items_asdict = [a._asdict() for a in self._address_items]
         for a in address_items_asdict:
             a["address"] = a.pop("qaddress")  # for backwards compatibility with webwallet

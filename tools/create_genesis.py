@@ -32,12 +32,13 @@ import simplejson
 import yaml
 from google.protobuf.json_format import MessageToJson
 
-from qsc.core import config
+from qsc.core import chainid, config
 from qsc.core.Block import Block
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.genesis_allocation import (GenesisAllocationError, load_founders,
                                          load_treasury_key)
-from qsc.core.genesis_state import compute_genesis_state_root
+from qsc.core.genesis_state import (compute_genesis_state_root,
+                                    validate_genesis_transactions)
 from qsc.core.misc.helper import parse_qaddress
 from qsc.crypto import slhdsa
 
@@ -103,6 +104,7 @@ def _dump_keys(treasury, founders, path, treasury_imported=False, founders_impor
             'emission_qrl': str(int(config.dev.coin_remaining_at_genesis)),
         },
     }
+    path = os.path.abspath(os.path.expanduser(path))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp_path = path + '.tmp'
     with open(tmp_path, 'w') as f:
@@ -294,8 +296,10 @@ def main():
 
     if args.keys_path is None:
         args.keys_path = DEFAULT_KEYS_PATH if args.network == 'mainnet' else DEFAULT_TESTNET_KEYS_PATH
+    args.keys_path = os.path.abspath(os.path.expanduser(args.keys_path))
 
-    if os.path.exists(args.keys_path) and not args.force and not args.dry_run:
+    if (os.path.exists(args.keys_path) or os.path.exists(args.keys_path + '.d')) \
+            and not args.force and not args.dry_run:
         raise SystemExit('Refusing to overwrite existing keys: %s (use --force)' % args.keys_path)
 
     if args.network == 'testnet':
@@ -343,20 +347,31 @@ def main():
                                              message_data=None,
                                              fee=0,
                                              public_key=treasury.pk)
-    transfer_tx.sign(treasury)
-    if not transfer_tx.validate(True):
-        raise SystemExit('the genesis transfer failed validation')
-
-    block = _build_block(config.user.genesis_prev_headerhash,
-                         config.user.genesis_timestamp,
-                         [transfer_tx],
-                         treasury.address)
-    _set_max_supply_account(block, int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
-    _add_staked_accounts(block, _load_stake_file(args.stake_file))
-    # The committed genesis state root includes the seeded validator registry, so
-    # the genesis tool must seed the same ``pos_validators`` the nodes will use.
+    stake_entries = _load_stake_file(args.stake_file)
+    # The committed genesis state root includes the seeded validator registry,
+    # so the genesis tool must seed the same ``pos_validators`` the nodes use.
     config.user.pos_validators = _load_validators_file(args.validators_file)
+
+    def _assemble(tx):
+        candidate = _build_block(config.user.genesis_prev_headerhash,
+                                 config.user.genesis_timestamp,
+                                 [tx], treasury.address)
+        _set_max_supply_account(candidate,
+                                int(config.dev.max_coin_supply * config.dev.shor_per_quanta))
+        _add_staked_accounts(candidate, stake_entries)
+        return candidate
+
+    # The genesis signature binds the state root (not the genesis header hash,
+    # which would depend on the signature), so compute the root first, sign,
+    # and then rebuild the block with the signed transfer.
+    block = _assemble(transfer_tx)
     block.set_state_root(config.dev, compute_genesis_state_root(block))
+    transfer_tx.sign(treasury, height=0,
+                     chain_id=chainid.genesis_transfer_chain_id(block))
+    block = _assemble(transfer_tx)
+    block.set_state_root(config.dev, compute_genesis_state_root(block))
+    if not validate_genesis_transactions(block):
+        raise SystemExit('the genesis transfer failed validation')
 
     header_hash = block.headerhash
     print('scheme:      ', slhdsa.CRITICAL_SCHEME)

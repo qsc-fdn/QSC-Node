@@ -22,7 +22,8 @@ Rules the tool enforces because getting them wrong costs a validator:
   missed slot is a liveness miss, so ``wait`` reports safe only at a *finalized*
   height at or past the exit, not as soon as the transaction is mined.
 * ``register`` refuses unless the new address can pay the registration bond
-  (10,000 QSC, credited to that address as bonded stake), its ``key_id`` is
+  (height-gated: 1,000 QSC below height 4,800, 100,000 QSC from it; credited
+  to that address as bonded stake), its ``key_id`` is
   unused, and ``--node-ready`` says the new node will start immediately: a
   registered validator that does not run is charged for the slots it misses.
 * One rotation at a time. A deregistered entry keeps its bonded stake in the
@@ -34,7 +35,7 @@ Typical session (dry run everywhere first)::
     python tools/qsc_keyrotate.py status  --key ~/.qsc-mainnet-validators/pos-a.json
     python tools/qsc_keyrotate.py newkey  --out ~/.qsc-mainnet-validators/pos-a-2.json \
                                           --key-id validator-a-2 --execute
-    # fund the printed address with at least 10,000 QSC from another wallet
+    # fund the printed address with the registration bond newkey prints
     python tools/qsc_keyrotate.py exit    --key ~/.qsc-mainnet-validators/pos-a.json --execute
     python tools/qsc_keyrotate.py wait    --key ~/.qsc-mainnet-validators/pos-a.json
     # stop validator-a at the printed height, put the new key and keyring in place
@@ -43,7 +44,7 @@ Typical session (dry run everywhere first)::
     python tools/qsc_keyrotate.py keyring  --keyring ~/.qsc-mainnet-validators/finality_keyring.json \
                                            --new-key ~/.qsc-mainnet-validators/pos-a-2.json \
                                            --old-key ~/.qsc-mainnet-validators/pos-a.json --execute
-    # after the unbonding period, unstake and withdraw the old 10,000 QSC bond
+    # after the unbonding period, unstake and withdraw the old registration bond
 
 The old key remains the key of its own account (it can still unstake, withdraw
 and sign); it simply stops proposing and stops counting as a finality signer
@@ -268,7 +269,7 @@ def cmd_status(args):
                                                    info.finalized_height))
     old_entry = find_by_address(registry(rpc, info), key.address)
     report_old(rpc, info, old_entry, key, key_id)
-    bond = int(pos.REGISTRATION_BOND)
+    bond = int(pos.registration_bond_at(int(info.block_height) + 1))
     new_present = False
     if args.new_key:
         new = read_key_file(args.new_key)
@@ -314,7 +315,12 @@ def cmd_newkey(args):
     print('generated %s key in %s' % (args.scheme, path))
     print('  key_id  %s' % key_id)
     print('  address %s' % key.qaddress)
-    print('fund that address with at least %s before register' % qsc(pos.REGISTRATION_BOND))
+    try:
+        info = node_info(stub(args))
+        bond = int(pos.registration_bond_at(int(info.block_height) + 1))
+    except Exception:
+        bond = int(pos.MIN_STAKE_100K)
+    print('fund that address with at least %s before register' % qsc(bond))
     print('this key was generated on this host; generating it offline and copying the '
           'file in keeps the secret off the validator machine')
     return 0
@@ -424,7 +430,7 @@ def cmd_register(args):
         problems.append('address %s is already registered' % short(key.address))
     if find_by_key_id(registry_now, key_id) is not None:
         problems.append('key_id %s is already used by another validator' % key_id)
-    bond = int(pos.REGISTRATION_BOND)
+    bond = int(pos.registration_bond_at(int(info.block_height) + 1))
     state = address_state(rpc, key.address)
     if state.balance < bond:
         problems.append('spendable %s is below the %s registration bond' % (
@@ -588,6 +594,7 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
+    config.user.network_type = args.network
     if args.network == 'testnet':
         config.user.genesis_prev_headerhash = b'Final Testnet'
     return args.func(args)
