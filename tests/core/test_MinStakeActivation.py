@@ -306,6 +306,7 @@ class TestRealStakeTopUp(TestCase):
         entry.address = self.validator.address
         entry.balance = 99_000 * SHOR
         entry.staked_balance = 1_000 * SHOR
+        max_supply.balance -= entry.balance + entry.staked_balance
         block.set_state_root(config.dev, compute_genesis_state_root(block))
         return block
 

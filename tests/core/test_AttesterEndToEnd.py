@@ -89,6 +89,7 @@ class TestAttesterEndToEnd(TestCase):
         entry.address = parse_qaddress(self.pos_validators[0]['address'])
         entry.balance = pos.MIN_STAKE + SHOR
         entry.staked_balance = pos.MIN_STAKE
+        max_supply.balance -= entry.balance + entry.staked_balance
         block.set_state_root(config.dev, compute_genesis_state_root(block))
         return block
 

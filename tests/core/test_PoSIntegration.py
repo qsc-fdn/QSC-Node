@@ -124,6 +124,7 @@ class TestPoSIntegration(TestCase):
             entry.address = parse_qaddress(validator['address'])
             entry.balance = pos.MIN_STAKE + SHOR
             entry.staked_balance = pos.MIN_STAKE
+            max_supply.balance -= entry.balance + entry.staked_balance
         block.set_state_root(config.dev, compute_genesis_state_root(block))
         return block
 
@@ -603,6 +604,7 @@ class TestPoSCheckpointBootstrap(TestCase):
                     entry.address = parse_qaddress(validator['address'])
                     entry.balance = pos.MIN_STAKE + SHOR
                     entry.staked_balance = pos.MIN_STAKE
+                    max_supply.balance -= entry.balance + entry.staked_balance
                 genesis.set_state_root(config.dev, compute_genesis_state_root(genesis))
                 self.assertTrue(chain_manager.load(genesis))
 
