@@ -44,7 +44,7 @@ REGISTRY_VALUE_VERSION = b'QSC-VALIDATOR-REGISTRY-V1'
 # the chain. The cap covers bonded validators and free attesters together, so
 # it sits above ``pos.MAX_FREE_ATTESTERS`` (1,000) plus the 1,024 validator
 # slots the bond was sized for.
-MAX_VALIDATORS = 2048
+MAX_VALIDATORS = 1400  # 1,000 free attester slots + 400 bonded validator slots
 
 
 def registry_value(pbdata: qsc_pb2.ValidatorRegistry) -> bytes:
