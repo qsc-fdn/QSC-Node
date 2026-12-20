@@ -87,14 +87,15 @@ A transaction is valid only if all of these hold (``qsc.core.txs``):
 Staking and the registry
 ------------------------
 
-* A validator posts ``pos.REGISTRATION_BOND`` (which is ``MIN_STAKE``). A
+* A validator posts ``pos.REGISTRATION_BOND`` (which is ``pos.min_stake_at(height)``:
+  1,000 QSC below 4,800, 100,000 QSC from 4,800). A
   free attester registers with no bond and carries zero consensus weight.
   Between ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` and
   ``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT`` it must hold
   ``pos.ATTESTER_MIN_STAKE`` of its own; from the second height it needs no
   stake again (``pos.attester_stake_required``).
 * A bonded key is eligible to propose while its staked balance is at least
-  ``pos.MIN_STAKE``.
+  ``pos.min_stake_at(height)``.
 * Consensus weight is ``own stake - stake delegated out + stake delegated in``
   (``pos.delegated_weight``). Each coin counts once, and the bond filter uses
   the own stake. The rule applies from
@@ -112,8 +113,9 @@ Staking and the registry
   (``pos.slash_reporter_reward``).
 * From ``pos.EVICTION_ACTIVATION_HEIGHT`` a free attester that misses more
   than ``pos.ATTESTER_EVICTION_MISS_BPS`` of its drawn slots in a window is
-  deregistered, and a validator whose liveness charges take its stake below
-  ``MIN_STAKE`` is deregistered. A voluntary unstake is not an eviction.
+  deregistered, and a validator whose liveness charges take its stake below the
+  50% eviction buffer (``pos.LIVENESS_EVICTION_BUFFER_BPS``) is deregistered. A
+  voluntary unstake is not an eviction.
 
 Proposer selection
 ------------------

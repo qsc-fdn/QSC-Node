@@ -13,20 +13,23 @@ Attesters: the two-role model (design draft)
    genesis. See "Implementation status" at the end for what is done and what is
    not.
 
-   Note on the live chain: from block 1,460 to block 2,419 a free attester had
-   to hold 50 QSC of its own stake. From block 2,420
-   (``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``) that rule ends, so an
-   ordinary user with no QSC can register and be drawn again.
+   Note on the live chain: the proposer bond is ``pos.min_stake_at(height)``:
+   1,000 QSC below height 4,800 and 100,000 QSC from height 4,800. The registry
+   holds 1,400 entries: 1,000 free attester slots and 400 bonded validator
+   slots. From block 1,460 to block 2,419 a free attester had to hold 50 QSC of
+   its own stake; from block 2,420 (``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``)
+   that rule ends, so an ordinary user can register and be drawn again.
 
-Today one gate, ``pos.MIN_STAKE`` (1,000 QSC), controls both roles: a validator
-can propose a block and sign finality votes only if it holds that stake. A new
-address cannot get 1,000 QSC at the start of the chain, so it cannot join the
+One gate, ``pos.min_stake_at(height)``, controls both roles: a validator can
+propose a block and sign finality votes only if it holds that stake. A new
+address cannot get the bond at the start of the chain, so it cannot join the
 finality set at all. The chain then has no way to grow its attester base.
 
 This draft splits the two roles:
 
-* **Proposer**: must hold at least ``pos.MIN_STAKE``. It proposes blocks and
-  signs finality votes with full stake weight.
+* **Proposer**: must hold at least ``pos.min_stake_at(height)`` (100,000 QSC
+  from height 4,800). It proposes blocks and signs finality votes with full
+  stake weight.
 * **Attester**: needs no stake. It registers an attester key and signs finality
   votes with zero weight. Its vote is a signal, not a quorum vote.
 
@@ -41,8 +44,8 @@ Roles
    :header-rows: 1
 
    * - Action
-     - Proposer (stake >= 1,000 QSC)
-     - Attester (stake < 1,000 QSC)
+     - Proposer (stake >= min_stake_at(height))
+     - Attester (stake < min_stake_at(height))
    * - Register a key
      - yes, with the registration bond
      - yes, no stake from block 2,420 (50 QSC of its own stake from 1,460 to
@@ -192,15 +195,16 @@ Promotion and demotion
 ----------------------
 
 The proposer set is still ``validator_registry.to_validators(..., min_stake=
-pos.MIN_STAKE)``. Membership follows the stake, not the flag:
+pos.min_stake_at(height))``. Membership follows the stake, not the flag.
+Below height 4,800 the bond is 1,000 QSC; from height 4,800 it is 100,000 QSC:
 
-* An attester that reaches 1,000 QSC joins the proposer set at the next height.
+* An attester that reaches the bond joins the proposer set at the next height.
   It needs no new transaction and no registry change. Its pay is not
   spendable, so the stake comes from the pending pool: the coinbase stakes the
   whole pool on the block where it reaches the bond. It leaves the attester
   pay list because its stake is now at or above the minimum, and it holds no
   free attester slot any more.
-* A proposer that unstakes below 1,000 QSC leaves the proposer set and becomes
+* A proposer that unstakes below the bond leaves the proposer set and becomes
   eligible for the attester share, with no new registration. It paid a bond
   before, so it does not consume a free slot, and its pay is credited to the
   pending pool until the bond is met again.
@@ -239,12 +243,14 @@ key, and the entry stays as a tombstone, so the key itself cannot rejoin. Only a
 free attester is counted; a bonded validator is charged through
 ``PenalizeLiveness`` instead.
 
-The same fork covers a bonded validator. A liveness charge burns 10% of the bond
-per miss. When a charge takes the stake from at least ``pos.MIN_STAKE`` to below
-it, the key has no bond left and leaves the proposer set. From block 1,200 that
-same block also sets ``deregistered_height`` and the key is deregistered: it is
-out of the registry for good and its IP is free. A voluntary unstake is not an
-eviction. It keeps the entry and may restake.
+The same fork covers a bonded validator. A liveness charge burns 10% of the
+height-aware bond per miss (100 QSC below height 4,800, 10,000 QSC from height
+4,800). When a charge takes the stake below the 50% eviction buffer
+(``pos.LIVENESS_EVICTION_BUFFER_BPS`` = 5000; 500 QSC below 4,800 and 50,000 QSC
+from 4,800), the key leaves the proposer set. From block 1,200 that same block
+also sets ``deregistered_height`` and the key is deregistered: it is out of the
+registry for good and its IP is free. A voluntary unstake is not an eviction.
+It keeps the entry and may restake.
 
 Three things follow from this rule:
 
@@ -330,29 +336,21 @@ attester pool:
 * ``attester_slice = attester_pool * pos.ATTESTER_ONLY_SHARE_BPS // 10000``
   (25% of the pool, 5% of the reward), split **equally** over the distinct
   eligible attesters in this block's certificate.
-* If the certificate has no eligible attester, ``attester_slice = 0`` and the
-  whole pool goes to the bonded set. The proposer never keeps the slice on its
-  own.
+* Before ``pos.PARAMETER_FIX_ACTIVATION_HEIGHT`` (6,000) the historical rule
+  stays: with no eligible attester the 5% slice becomes proposer credit. From
+  height 6,000, if the certificate has no eligible attester,
+  ``attester_slice = 0`` and the whole pool goes to the bonded set; the
+  proposer does not keep the slice on its own.
 * Division dust (fewer than one unit per signer) goes to the proposer credit.
 
 Equal shares are the only fair split without stake. The epoch draw is what
 bounds the sybil gain: an operator that registers many keys gains no more than
 the 64 seats one epoch hands out, and each seat pays 1/64 of a 5% slice.
 
-The attester share follows the same two-mode rule as every other reward, so it
-does not arrive as spendable coin. The coinbase entry is
-``(address, amount, payout=0, stake=0)`` and the ``amount`` goes into the
-attester's ``pending_reward`` pool. The address may hold zero and need not exist
-in state: the credit creates it, as a coinbase already does for a fresh reward
-address.
-
-When ``pending + this block's share`` reaches ``pos.MIN_STAKE``, the coinbase
-stakes that whole pool in one block. The entry then reads
-``(address, amount, payout=0, stake=pending+amount)``. Two state changes follow
-from that block, and both are automatic:
-
-* The key's stake now meets the bond, so ``validators_from_registry`` puts it in
-  the proposer set. It proposes a block when the draw selects it.
+From ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT`` (1,460) the attester share is
+paid to the spendable balance (``payout = share, stake = 0``); it no longer
+auto-stakes into the pending pool. Below height 1,460 it accrued in
+``pending_reward`` and auto-staked at the bond.
 * ``eligible_attesters`` stops listing the key, so the certificate no longer
   pays it an attester slice. From then on the key earns by stake, like any
   bonded validator, and its bonded share is paid to its spendable balance.
@@ -399,7 +397,7 @@ Sizing, with a 10.2 QSC block reward and 60-second blocks:
 An attester earns this while it signs. From block 1,460 its share is paid to
 its spendable balance, so a reward alone never stakes the key into the
 proposer set: the key must stake on purpose. Below that height the share
-accrued in the pending pool and auto-staked at 1,000 QSC. The slice size is a
+accrued in the pending pool and auto-staked at the then-current bond. The slice size is a
 design parameter: raise ``ATTESTER_ONLY_SHARE_BPS`` to bootstrap faster, at the
 cost of the bonded pool.
 
@@ -455,9 +453,9 @@ are not local settings:
    * - Name
      - Value
      - Meaning
-   * - ``MIN_STAKE``
-     - 1,000 QSC
-     - unchanged; the proposer gate
+   * - ``min_stake_at(height)``
+     - 1,000 QSC below 4,800; 100,000 QSC from 4,800
+     - the proposer gate
    * - ``MAX_FREE_ATTESTERS``
      - 1,000
      - bond-free registry entries
@@ -579,10 +577,12 @@ Open questions
 * **Eviction is judged per window.** A key is removed when a window closes, not
   at the first missed block after the limit, because a sliding window would need
   a history of every height. The price is a delay of up to one window.
-* **Certificate size.** 64 attester signatures add about 154 kB per block with
-  ML-DSA-44 and about 500 kB with SLH-DSA. The block limit is 16 MB, so this
-  fits, but it is a cost on every block. Lower
-  ``ATTESTER_COMMITTEE_SIZE`` to 32 if the size matters more than the draw.
+* **Certificate size.** 64 attester signatures add 158,094 B per block with
+  ML-DSA-44 and 1,937,404 B with SLH-DSA. Combined with 100 ML-DSA-44 signers
+  the certificate is 398,754 B; with 100 SLH-DSA signers and 64 SLH-DSA
+  attesters it is 4,888,090 B. From ``pos.PARAMETER_FIX_ACTIVATION_HEIGHT``
+  (6,000) a certificate above ``pos.MAX_CERTIFICATE_BYTES`` (1 MiB) is
+  rejected, so use ML-DSA-44 for committee keys.
 * **Slice size.** 25% of the attester pool is a starting point, not a measured
   optimum. It trades boot speed for the bonded reward.
 * **No slash.** An attester that signs nothing loses the pay it did not earn and
@@ -613,7 +613,7 @@ The two models differ in where power sits:
      - Anyone that holds the bond, no election
    * - How a newcomer joins
      - Wins votes from holders
-     - Posts the 1,000 QSC registration bond, while slots remain
+     - Posts the registration bond (100,000 QSC from height 4,800), while slots remain
    * - What a vote is worth
      - 1 token = 1 vote, it elects and removes
      - Zero. An attester vote is a signal

@@ -260,8 +260,9 @@ rules. Delegated stake counts once: weight is own stake minus stake delegated
 out plus stake delegated in (R-01). Fork choice scores a branch from the
 certificates committed in its blocks, not from local votes (R-02). The epoch
 seed walk follows the parent branch to the anchor (R-03). A free attester needs
-``pos.ATTESTER_MIN_STAKE`` (50 QSC) and its reward is paid out instead of
-auto-staked (R-04). From block 2,420
+``pos.ATTESTER_MIN_STAKE`` (50 QSC) and its reward is paid out to the spendable
+balance instead of auto-staked (R-04); from ``pos.ATTESTER_REWARD_ACTIVATION_HEIGHT``
+(1,460) it stays spendable. From block 2,420
 (``pos.ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT``) that stake check ends, so an
 ordinary user with no QSC can register and be drawn again. A liveness penalty
 pays a named reporter a capped share of the charge (R-05). A slash charges two

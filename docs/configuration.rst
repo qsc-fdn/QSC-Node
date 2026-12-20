@@ -163,8 +163,11 @@ Finality certificates follow the same split. From
 2) a block header commits only the certificate digest and the certificate
 bytes live in the block body, so a node can drop old certificates without
 touching a header hash, a transaction or a state root. Each certificate is
-roughly 2.4 kB per signer, so a 100-signer committee costs about 160 kB per
-block: at a 60-second block target that is ~0.9 TB over ten years if kept,
+roughly 2,420 B per ML-DSA-44 signer, so a 100-signer committee costs about
+243 kB per block (398,754 B with 64 ML-DSA-44 attesters): at a 60-second block
+target that is ~1.28 TB over ten years for the committee alone if kept. From
+``pos.PARAMETER_FIX_ACTIVATION_HEIGHT`` a certificate above
+``pos.MAX_CERTIFICATE_BYTES`` (1 MiB) is rejected.
 versus ~30 GB for the rest of the chain.
 
 ``certificate_retention_blocks`` (default ``0``) selects the cutoff. ``0`` means
@@ -235,8 +238,8 @@ state from ``pos_validators``::
 
 The registry reads each validator's staked balance at the parent block's
 committed state root and selects a proposer, weighted by stake, using
-``qsc.core.pos``. Only validators bonded with at least ``MIN_STAKE`` are
-eligible. The module also provides attestation signing/verification, 2/3
+``qsc.core.pos``. Only validators bonded with at least
+``pos.min_stake_at(height)`` are eligible. The module also provides attestation signing/verification, 2/3
 justification and finalization, and LMD-GHOST fork choice.
 
 Attester rewards are a fixed protocol share (``ATTESTER_FRACTION_BPS``, 20% by

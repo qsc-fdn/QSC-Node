@@ -34,8 +34,10 @@ Tier 1
    state, and a reorg of 32 blocks keeps every tree root correct.
 
 2. **Fee market + sustainable security budget** (EIP-1559-lite). *Done:* per-byte
-   base fee in the header, adjusted by parent fullness, paid to miners; no burn
-   or tail emission. Signature-check cost is charged through the same field.
+   base fee in the header, adjusted by parent fullness, paid to miners; no burn.
+   The 100M cap applies to main emission only; a 2% annual tail emission starts
+   at block 1 (see tokenomics.rst). Signature-check cost is charged through the
+   same field.
    **Done when:** the base fee stays inside the configured band for 10,000
    blocks with mixed load, and the fee for one transaction is the same on all
    nodes.
@@ -50,8 +52,9 @@ Tier 1
 4. **Finality gadget** (Decred PoW+PoS, Casper FFG, Tendermint). *In progress:*
    signed-checkpoint finality (``finalized_height``, reorg rejection, API) and
    phase-1 keyring attestation votes (2/3 quorum, persisted finality
-   certificate, ``--finality-key``) plus bonded staking (1,000 QSC minimum,
-   14-day unbonding, 2/3 stake-weighted quorum), stake delegation to validators
+   certificate, ``--finality-key``) plus bonded staking (1,000 QSC below height
+   4,800, 100,000 QSC from height 4,800, 14-day unbonding, 2/3 stake-weighted
+   quorum), stake delegation to validators
    and 100% equivocation slashing. *Left:* governance of the parameters, and
    validator operations (add, exit, key change).
    **Done when:** a node that joins late finalizes without a full sync, and a

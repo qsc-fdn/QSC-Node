@@ -111,8 +111,9 @@ produce. ``PenalizeLivenessTransaction`` carries no evidence: every header
 records who signed and in which round, so any node recomputes the missed count
 from the parent chain and rejects a charge whose numbers differ.
 
-* ``pos.LIVENESS_PENALTY_PER_MISS`` is 10% of ``MIN_STAKE`` (100 QSC) per missed
-  height, capped at what the account holds. Ten misses exhaust a whole bond.
+* ``pos.liveness_penalty`` charges 10% of the height-aware floor: 100 QSC per
+  missed height below height 4,800 and 10,000 QSC from height 4,800, capped at
+  what the account holds. Ten misses exhaust a whole bond.
 * The charge comes from the validator's own stake first, then its unbonding
   balance. Delegated principal is untouched.
 * A validator is charged at most once per
@@ -120,9 +121,11 @@ from the parent chain and rejects a charge whose numbers differ.
   heights cannot be burned twice.
 * The transaction must carry ``fee == 0`` and counts against the two-zero-fee
   transaction budget for a block.
-* From block 1,200, a charge that burns the bond below ``MIN_STAKE`` also
-  deregisters the key at that block: it leaves the registry for good, frees its
-  IP and needs a new key to return. A voluntary unstake is not an eviction. See
+* From block 1,200, a charge that takes the bond below the 50% eviction buffer
+  (``pos.LIVENESS_EVICTION_BUFFER_BPS`` = 5000) also deregisters the key at that
+  block: it leaves the registry for good, frees its IP and needs a new key to
+  return. Below height 4,800 the buffer is 500 QSC; from height 4,800 it is
+  50,000 QSC. A voluntary unstake is not an eviction. See
   ``docs/attesters.rst``, *Eviction: a key that stops signing*.
 
 API
