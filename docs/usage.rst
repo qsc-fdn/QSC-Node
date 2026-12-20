@@ -42,7 +42,8 @@ Follower::
 
     qsc-run-node --role follower
 
-Validator (the 1,000 QSC bond must be spendable on the printed address first)::
+Validator (the bond must be spendable on the printed address first: 1,000 QSC
+below height 4,800, 100,000 QSC from height 4,800)::
 
     qsc-run-node --role validator --no-start
     qsc-run-node --role validator --register --force
@@ -78,9 +79,11 @@ Start a mining node::
     qsc-node --mining --miningAddress Q<your-address>
 
 ``--miningAddress`` is the coinbase reward address and may be separate from the
-staked proposer. If it holds less than the 1,000 QSC bond, its proposer share
-accumulates in ``pending_reward`` and auto-stakes when it reaches the bond
-(Mode 2). The proposer key itself must still be staked.
+staked proposer. If it holds less than the height-aware bond
+(``pos.min_stake_at(height)``: 1,000 QSC below height 4,800, 100,000 QSC from
+height 4,800), its proposer share accumulates in ``pending_reward`` and
+auto-stakes when it reaches the bond (Mode 2). The proposer key itself must
+still be staked.
 
 Start a non-mining node::
 

@@ -42,6 +42,13 @@ Genesis allocation
   coinbases draw down block by block.
 * Total spendable at genesis: **40,000,000 QSC**; tracked supply:
   **40,000,000 QSC**.
+* Legacy allocation gap: the packaged mainnet genesis also pre-stakes 3,000 QSC
+  (three validators at 1,000 QSC) and testnet pre-stakes 50,000 QSC. These coins
+  were not debited from the zero account, so balances plus stakes total
+  100,003,000 QSC on mainnet and 100,050,000 QSC on testnet while tracked supply
+  starts at 40,000,000 QSC. The live chain cannot be rewritten; the genesis tool
+  and loader now fund new genesis stakes from the max-supply account and reject
+  allocations above ``max_coin_supply``.
 
 Emission schedule
 -----------------
@@ -105,8 +112,9 @@ Proposer selection
 
 The proposer for a block is chosen **by stake weight** among the bonded
 validators registered at the parent block's committed state. Only validators
-with at least ``MIN_STAKE`` (1,000 QSC) are eligible, so consensus power costs a
-bond even though no fee is charged for the key. Selection is deterministic: the seed combines an epoch anchor hash, the height
+with at least ``pos.min_stake_at(height)`` (1,000 QSC below height 4,800,
+100,000 QSC from height 4,800) are eligible, so consensus power costs a bond even
+though no fee is charged for the key. Selection is deterministic: the seed combines an epoch anchor hash, the height
 and the ordered validator set, so every node computes the same proposer. The
 anchor is a block hash at least ``EPOCH_SEED_DELAY`` (8) blocks below the height
 and is shared by every height of a 288-block epoch. The parent hash is not part
@@ -163,9 +171,11 @@ blocks; only the reward destination may be below the bond.
 Staking economics
 ~~~~~~~~~~~~~~~~~
 
-* ``MIN_STAKE`` - protocol bond required to propose and to count toward the
-  finality quorum (1,000 QSC); also the Mode-1 threshold and the registration
-  bond, so one bond buys one registry slot.
+* ``pos.min_stake_at(height)`` - protocol bond required to propose and to count
+  toward the finality quorum (1,000 QSC below height 4,800, 100,000 QSC from
+  height 4,800); also the Mode-1 threshold and the registration bond, so one
+  bond buys one registry slot. The registry holds 1,400 entries: 1,000 free
+  attester slots and 400 bonded validator slots.
 * Finality weight is read from bonded stake, including the stake delegated to a
   validator; unbonded keys have no weight.
 * Finality quorum is **two thirds of total stake** in the voted block's state.
@@ -216,7 +226,11 @@ participation.
 Tail emission
 ~~~~~~~~~~~~~
 
-QSC has a perpetual **tail emission** of **2% per year**
+QSC has a perpetual **tail emission** of **2% per year** from block 1 (it is
+not delayed until the main pool ends). Compounded on tracked supply, the tail
+adds about 45.9M QSC in year 1, the total passes the 100M main cap in year 14,
+and the annual tail overtakes main emission in year 13. This is the actual
+monetary policy; ``fee-market.rst`` and ``roadmap.rst`` state the same rule.
 (``tail_emission_rate = 200`` basis points). Each block pays
 ``total_coin_supply * 2% / blocks_per_year`` in addition to the main-emission
 decay reward. It is active from block 1, not only after the main pool is

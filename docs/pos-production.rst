@@ -57,7 +57,9 @@ consensus and economic parameters:
 
 * ``pos_enabled`` (``true``; a local mining switch, not a validity rule)
 * ``pos_block_interval`` (60 s)
-* protocol ``MIN_STAKE`` (1,000 QSC) for proposal and finality weight
+* protocol ``pos.min_stake_at(height)`` (1,000 QSC below height 4,800,
+  100,000 QSC from height 4,800) for proposal and finality weight, and
+  ``pos.min_delegation_at(height)`` (10 QSC / 1,000 QSC)
 * protocol ``ATTESTER_FRACTION_BPS`` (2000 bp / 20%)
 * ``stake_activation_height`` (0) and ``stake_unbonding_blocks`` (20,160)
 * ``pos.DELEGATION_COMMISSION_BPS`` (1000 bp / 10%) and the delegation book cap
@@ -110,19 +112,22 @@ To bootstrap a Mode-1 validator set from block 0, genesis accounts can carry a
 
     genesisBalance:
       - address: <validator-address>
-        balance: 10000000000000
-        stakedBalance: 10000000000000
+        balance: 100000000000000
+        stakedBalance: 100000000000000
 
 ``tools/create_genesis.py --stake-file stake.json`` accepts a JSON list of
 ``{"qaddress": "...", "balance": ..., "staked_balance": ...}`` and regenerates
-the genesis with those accounts pre-staked.
+the genesis with those accounts pre-staked. Enter at least 100,000 QSC if the
+new chain will reach height 4,800; the stake is debited from the max-supply
+account and an allocation above ``max_coin_supply`` is rejected.
 
 Proposal rounds
 ---------------
 
 Every height has a round-0 proposer. If that proposer has not produced a block
-one interval after the parent, the right to propose moves to the round-1 signer,
-then round 2, and so on. The round is a header field (``BlockHeader.round``)
+within the interval after the parent plus ``pos.ROUND_BOUNDARY_GRACE_SECONDS``
+(2 s) for propagation, the right to propose moves to the round-1 signer, then
+round 2, and so on. The round is a header field (``BlockHeader.round``)
 committed in the header hash, so two proposals at one height cannot share an
 identity by differing only in their round.
 
@@ -142,9 +147,8 @@ Liveness accounting
 -------------------
 
 A validator **misses** a height when it held the round-0 proposal for that
-height and the block was signed in a later round (see `Proposal rounds`_).
-``pos.missed_proposals()`` counts those heights over the last
-``pos.LIVENESS_WINDOW_BLOCKS`` (288) blocks.
+height and the block was signed in a later round. ``pos.missed_proposals()``
+counts those heights over the last ``pos.LIVENESS_WINDOW_BLOCKS`` (288) blocks.
 
 The count is **derived from headers, not committed state**. The header records
 who signed and which round, and the round-0 proposer is recomputable from the
@@ -168,9 +172,10 @@ parent chain is rejected. The count is checked against the window ending at the
 block's own parent, so a side branch is judged against itself rather than
 against whatever is canonical.
 
-* **Price.** ``pos.LIVENESS_PENALTY_PER_MISS`` is 10% of ``MIN_STAKE`` (100 QSC)
-  per missed height, capped at what the account holds. Ten misses exhaust a whole
-  bond, which removes the validator from the set: being offline for ten of your
+* **Price.** ``pos.liveness_penalty`` charges 10% of the height-aware bond per
+  missed height (100 QSC below height 4,800, 10,000 QSC from height 4,800),
+  capped at what the account holds. Ten misses exhaust a whole bond, which
+  removes the validator from the set: being offline for ten of your
   slots is not something a reward-earning validator should survive. The number
   is sized against the reward a miss withholds — at 1% a missed slot cost about
   one block of proposer reward, which is cheaper than turning up.
@@ -195,7 +200,8 @@ height would burn stake its peers still hold and diverge at the next state
 root.
 
 From block 1,200 (``pos.EVICTION_ACTIVATION_HEIGHT``) a charge that takes the
-bond from ``MIN_STAKE`` to below it also sets ``deregistered_height``. The key
+bond below the 50% eviction buffer (``pos.LIVENESS_EVICTION_BUFFER_BPS``) also
+sets ``deregistered_height``. The key
 leaves the registry for good instead of sitting below the bond and restaking
 later, and its IP is free. Only a charge does that: a voluntary unstake keeps
 the entry. See ``docs/attesters.rst``.

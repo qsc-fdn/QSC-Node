@@ -4,8 +4,12 @@ Fee market
 ==========
 
 QSC uses an EIP-1559-lite, **per-byte base fee** committed in the block header.
-All transaction fees go to the miner; there is no burn and no tail emission, so
-the 100M QSC cap is preserved.
+All transaction fees go to the miner/proposer; there is no burn. The 100M QSC
+cap applies to the main emission pool only: a 2% annual tail emission on tracked
+supply starts at block 1 and is additive and unbounded (see
+tokenomics.rst, Tail emission). From ``pos.PARAMETER_FIX_ACTIVATION_HEIGHT``
+the base fee has a nonzero floor (``pos.BASE_FEE_MIN``), so the first half of
+the minimum block size is no longer free space.
 
 Base fee
 --------

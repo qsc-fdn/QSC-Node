@@ -3,12 +3,17 @@
 Security audit report
 =====================
 
-Draft. 19 December 2026. Updated after remediation, a seventh review pass, an
+Draft. 20 December 2026. Updated after remediation, a seventh review pass, an
 eighth review of the uncommitted E-01 and split-prevention changes, a ninth
 review of the follow-up fixes, a tenth review of the revised working tree, an
 eleventh full code and architecture sweep, a twelfth verification pass over
 the uncommitted follow-up fixes, a thirteenth verification pass over the
-D-01 to D-12 follow-up fixes, and the follow-up fixes for D-13 and D-14.
+D-01 to D-12 follow-up fixes, the follow-up fixes for D-13 and D-14, a
+fourteenth review of PoS block production timing, a fifteenth verification
+pass over the D-15 timing follow-up, and a sixteenth verification pass over the
+D-16 to D-18 timing follow-up, a seventeenth review of PQ signature size
+limits, the follow-up fix for D-19, and an eighteenth review of blockchain
+parameters.
 
 **Scope:** ``d465c94``, the remediation work that followed the first draft,
 ``fc8d425`` with the Keccak-512 migration, state-tree pre-build, checkpoint
@@ -17,8 +22,12 @@ uncommitted E-01 minimum-stake, split-prevention, RPC, tool and P2P edits and
 their follow-up fixes in the working tree, the eleventh-pass full sweep of
 validation, P2P sync, finality, governance, wallet, API and tooling code, and
 the twelfth-pass review of the changes that claim to fix C-01 to C-32, the
-thirteenth-pass review of the changes that claim to fix D-01 to D-12, and the
-D-13 and D-14 follow-up fixes.
+thirteenth-pass review of the changes that claim to fix D-01 to D-12, the
+D-13 and D-14 follow-up fixes, the fourteenth-pass review of PoS proposer
+timing, round selection and live block cadence, the fifteenth-pass review of
+the D-15 timing follow-up, the sixteenth-pass review of the D-16 to D-18
+timing follow-up, the seventeenth-pass review of PQ signature size limits, the
+D-19 follow-up fix, and the eighteenth-pass review of blockchain parameters.
 **Method:** manual review of the consensus and state code, block and transaction
 validation, staking and finality, the mempool, checkpoints, fast sync and state
 snapshots, the gRPC services, the wallet daemon, the crypto bindings, the
@@ -157,6 +166,70 @@ that leaves finality votes/finalization from the abandoned blocks in place
 exact swept timelock amount for fresh-container reverts, defers finality until
 every ready block has been applied, and checks the rollback result before
 restoring the old chain. D-01 to D-14 are now Fixed.
+
+A fourteenth pass reviewed PoS block production timing after the live network
+showed a mean block time around 150 seconds against the 60-second target. It
+found one open high-severity issue (D-15): blocks are timestamped when the
+candidate is created but broadcast only after ``pos_block_interval``, so peers
+receive each parent already one interval old; ``Miner._current_round`` then
+starts at round 1 instead of round 0, all recent blocks are round 1 or 2, and
+fallback rounds wait on a staggered 60-second monitor poll. The review also
+recorded the stale ``validator-a`` mining configuration on ``node-a`` as an
+operational note. The follow-up fixes D-15: a candidate now carries its
+broadcast-slot timestamp, fallback wakes on the next round boundary, a new tip
+clears stale candidates, and a normal on-time round-1 fallback is not counted
+as a missed round-0 slot. A fifteenth pass verified that follow-up and found
+three follow-up issues (D-16 to D-18): a round-0/round-1 boundary race, a
+liveness grace that suppressed real misses and depended on a locally configured
+interval, and a 20 Hz monitor busy-loop when the parent was older than the
+capped round horizon. The follow-up fixes all three: round 1 waits a protocol
+grace after the round-0 slot, every later-round block counts as a missed round-0
+slot without reading local config, and the capped boundary schedules one
+interval ahead. A sixteenth pass verified the D-16 to D-18 follow-up: round 1
+now waits the protocol propagation grace, liveness counts every later-round
+block without reading local block-interval config, and the capped round horizon
+schedules one interval ahead instead of busy-looping. The focused timing,
+miner and PoS tests pass and no new defect was found in the timing path.
+D-15 to D-18 are Fixed. A seventeenth pass reviewed the PQ signature sizes and
+transaction size limits after the signature size was reported larger than
+expected. The actual signatures match their FIPS sizes (ML-DSA-44/65/87:
+2,420/3,309/4,627 B; SLH-DSA-SHA2-256s: 29,792 B), but it found D-19: the
+per-type transaction size allowance uses the SLH-DSA maximum for every
+stateless key, so ML-DSA transactions are allowed about 25-27 KB more than
+their scheme-specific limits. D-19 is Fixed in the follow-up: ``_max_size_limit``
+now uses the public key's own scheme signature size and public-key growth,
+and no historical transaction on the live chain relied on the wider ML-DSA
+allowance. No live node was changed by the review.
+
+An eighteenth pass reviewed the protocol constants, genesis allocation,
+economic parameters, certificate and attester sizing, fee-market and
+block-size settings, and node configuration parameters against the code and
+documentation. It found six medium and three low open issues (D-20 to D-28):
+unfunded genesis stake allocations and a supply-counter mismatch (D-20); a
+100,000 QSC bond that cannot fill the designed 1,024 bonded slots and a
+fresh-chain cliff (D-21); PQ certificate sizing and retention parameters that
+are miscalculated for SLH-DSA keys (D-22); a committee threshold that drops
+and evicts free attesters above 100 bonded validators (D-23); missing attester
+signatures paying the attester slice to the proposer instead of the bonded set
+(D-24); a 2% annual tail emission from block 1 that contradicts the fee-market
+and roadmap docs and dominates main emission (D-25); a permanent 4 MiB
+zero-fee block tier (D-26); ignored or inconsistent configuration parameters
+(D-27); and operator documentation still describing pre-4,800 parameters and
+incorrect certificate sizes (D-28). No live node was changed. A follow-up in the
+working tree fixes D-20 and D-22 to D-28: new genesis stakes are funded from the
+max-supply account and over-cap allocations are rejected; the registry cap is
+1,400 (1,000 free attester slots plus 400 bonded slots); a certificate above
+1 MiB is rejected from the parameter activation height; drawn attesters are kept
+in certificates above the committee threshold; the no-attester 5% slice goes to
+the bonded set from the parameter activation height; the 2% tail emission is
+confirmed and the docs now match it; the base fee has a nonzero floor from the
+same height; ignored parameters, timestamp tolerance and block-time comments are
+fixed; and the operator docs use the height-aware parameters and measured
+certificate sizes. D-21 is partial: the capacity is reconciled to 400 bonded
+slots, but the height-4,800 floor is still a hardcoded live-chain migration
+constant for fresh builds. The new consensus rules share
+``pos.PARAMETER_FIX_ACTIVATION_HEIGHT`` = 6,000; the live chain was at 5,834
+when the height was set.
 
 **Note:** the remediation commits through ``25c257a`` are on ``main``: the
 second-pass fixes start at 1,460 (``pos.py``, ``ChainManager.py``,
@@ -3010,6 +3083,701 @@ Follow-up fixes for D-13 and D-14
   when the rollback is refused. A two-block batch test asserts the old tip is
   restored and the finality manager receives no calls.
 
+Fourteenth review - PoS block production timing
+------------------------------------------------
+
+This pass investigated why the live chain was producing blocks about 112 to
+150 seconds apart while ``config.user.pos_block_interval`` and
+``block_timing_in_seconds`` are both 60. It reviewed ``BlockHeader.create``,
+``Miner.prepare_next_unmined_block_template``, ``Miner._current_round``,
+``BlockProcessor.monitor_miner``, the liveness/missed-proposal accounting and a
+read-only view of the live node at height 5,699.
+
+========  ==========  ========  ================================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ================================================================
+D-15      High        Fixed     Round 0 is skipped and 60 s blocks stretch to ~150 s
+========  ==========  ========  ================================================================
+
+D-15 - Round 0 is skipped and 60 s blocks stretch to ~150 s
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``BlockHeader.create`` sets a new block's timestamp to
+``int(ntp.getTime())`` when the block is assembled (``BlockHeader.py:140-156``).
+``Miner.prepare_next_unmined_block_template`` then schedules
+``_submit_pos_block`` a full ``pos_block_interval`` later
+(``Miner.py:220-234``), so the block is broadcast with a timestamp already
+about 60 seconds old. Live node-a receive logs confirm this: each block
+arrives 60-63 seconds after its own header timestamp.
+
+When a peer receives a parent, ``Miner._current_round`` computes:
+
+```text
+overdue = ntp.getTime() - (parent_block.timestamp + interval)
+if overdue < 0: return 0
+return min(MAX_PROPOSAL_ROUND, overdue // interval + 1)
+```
+
+Because ``parent.timestamp + interval`` is already at or behind the local
+clock at receipt, ``overdue`` is normally ``>= 0`` and the function starts at
+round 1 (or later), not round 0. Over the last 300 mainchain blocks at height
+5,699, the observed round distribution was 208 round-1 blocks, 93 round-2
+blocks and **zero round-0 blocks**. Header timestamp deltas averaged 112.5 s
+overall: round-1 blocks averaged 96.1 s and round-2 blocks averaged 149.0 s,
+with a minimum of 65 s and a maximum of 180 s.
+
+Fallback rounds additionally wait on ``BlockProcessor.monitor_miner``, which
+rechecks ``_mine_next`` only once per ``pos_block_interval`` on an independent
+per-node phase (``node.py:186-190``). A missed immediate proposal therefore
+waits 0-60 s for that node's next poll before the next round is selected. A
+stale ``_pos_scheduled`` candidate can also make a node ignore the immediate
+post-receipt attempt until its old submit timer fires, adding another polling
+window. The observed round-2 gaps (~149 s) match this 60 s hold plus staggered
+poll delay.
+
+There is a second consequence in liveness accounting: ``pos.missed_proposals``
+counts every block whose header round is greater than zero as a missed slot
+for the validator that ``proposer_for(..., round 0)`` selected
+(``pos.py:786-800``). Since every recent block is round 1 or 2, every height is
+being recorded as a missed round-0 proposal even when the round-0 validator is
+online and healthy. ``PenalizeLivenessTransaction`` can then charge or evict
+validators using those false misses.
+
+**Operational note:** the active registry shows ``validator-a`` with
+``deregistered_height = 936`` (inactive), while ``node-a`` still has
+``mining_enabled: true`` and ``pos_proposer_id: validator-a``. It logs
+``Mining Block #...`` every interval but cannot be selected; those logs are
+misleading and should not be used to diagnose block production. The four
+active validators are ``validator-b``, ``validator-e``, ``validator-f`` and
+``validator-tencent``.
+
+**Impact:** the chain runs at roughly 1.9-2.5 times the intended block
+interval, reducing transaction throughput and reward cadence; round 0 is
+effectively dead; every block is exposed to fallback polling delay; and the
+liveness accounting treats normal round-1/2 production as missed round-0
+proposals, creating a false penalty/eviction vector against online validators.
+The issue is a timing/state-machine defect, not a consensus state-root split,
+but it affects liveness and validator economics on the live network.
+
+**Suggested fix:** align the header timestamp with the actual broadcast/slot
+time rather than candidate-creation time. Either create and sign the block at
+the slot and broadcast it immediately, or set the timestamp to the scheduled
+slot before signing and broadcast at that slot; then round 0 remains available
+for its full window and ``_current_round`` selects it normally. Replace or
+align the 60 s ``monitor_miner`` poll with a timer scheduled to the exact next
+slot/round boundary (or a short tick aligned to that boundary), and clear stale
+``_pos_scheduled`` candidates when a competing block arrives. Add regression
+tests that a block received at its nominal slot selects round 0, that fallback
+wakes at the round boundary rather than on a staggered poll, and that a normal
+round-1 fallback does not count as a round-0 liveness miss. Before relying on
+the live network, correct or disable the stale ``validator-a`` mining
+configuration on ``node-a``.
+
+**Follow-up:** ``BlockHeader.create`` and ``Block.create`` accept the scheduled
+slot timestamp, and ``Miner.prepare_next_unmined_block_template`` sets it before
+hashing and signing. A round-0 candidate is broadcast at its slot; a fallback
+candidate is created and broadcast when its round starts. ``BlockProcessor``
+schedules its miner tick at the next round boundary rather than on a fixed
+60-second phase, and a new canonical block clears any stale scheduled candidate.
+``pos.missed_proposals`` ignores a round-1 block produced within the nominal
+round-0 slot (plus ``LIVENESS_MISS_GRACE_SECONDS``), so normal boundary fallback
+is not a missed-proposal charge. Regression tests are in
+``tests/core/test_AuditPass13.py`` plus the updated liveness tests in
+``tests/core/test_PoSIntegration.py``.
+
+Fifteenth review - verification of the D-15 timing follow-up
+-------------------------------------------------------------
+
+This pass reviewed the D-15 follow-up diff in ``BlockHeader.py``, ``Block.py``,
+``Miner.py``, ``node.py``, ``pos.py``, ``docs/pos-production.rst`` and the new
+``tests/core/test_AuditPass13.py``. The focused timing, miner and PoS
+integration tests pass (23 passed). The main fix is present: candidates now
+carry the broadcast-slot timestamp, round 0 receives its slot, fallback
+monitor ticks are boundary-scheduled, and new tips clear stale candidates.
+The pass found the following three open issues in the follow-up.
+
+========  ==========  ========  ================================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ================================================================
+D-16      High        Fixed     Round-0 and round-1 candidates race at the same slot boundary
+D-17      High        Fixed     Liveness grace hides real misses and reads local config in penalty validation
+D-18      Medium      Fixed     Monitor busy-loops after the capped round horizon
+========  ==========  ========  ================================================================
+
+D-16 - Round-0 and round-1 candidates race at the same slot boundary
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** with the new timing, the round-0 proposer builds a candidate
+whose timestamp is ``parent.timestamp + interval`` and schedules
+``_submit_pos_block`` for that exact slot (``Miner._proposal_slot`` and
+``prepare_next_unmined_block_template``). At the same instant, every other
+node's monitor tick calls ``_current_round(parent, now)``; when
+``now == parent.timestamp + interval``, ``overdue`` is 0 and
+``_current_round`` returns **1** (``overdue // interval + 1``). A selected
+round-1 proposer then gets ``_proposal_slot(...) = now`` and schedules its
+submission with delay 0. Thus an online round-0 proposer and an online round-1
+proposer can both create and broadcast valid blocks for the same height at the
+same slot boundary. Nothing in ``_current_round`` gives the round-0 broadcast
+a grace or propagation window; the only grace added is in
+``pos.missed_proposals``, after the race.
+
+**Impact:** normal operation can repeatedly produce two competing headers at
+the slot boundary (round 0 and round 1), splitting vote gossip/finality
+collection and occasionally selecting the round-1 block. That leaves the
+round-0 proposer looking unreliable while its block may simply have been
+racing the boundary; it also makes block cadence and fork-choice noisy instead
+of deterministic.
+
+**Suggested fix:** delay the round-1 window past the round-0 broadcast slot by
+a propagation grace (for example select round 1 only after
+``slot + ROUND_BOUNDARY_GRACE``), and use the same grace in
+``next_round_boundary``/the monitor scheduler. Keep the normal round-0 block
+timestamp at the slot while ensuring round 1 cannot preempt it at the same
+second. Add a boundary test where both proposers are online and assert only
+the round-0 candidate is eligible at the exact slot.
+
+D-17 - Liveness grace hides real misses and reads local config in penalty validation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``pos.missed_proposals`` now treats any block with
+``round > 0`` and ``block.timestamp <= parent.timestamp + interval + grace``
+as a normal round-1 boundary fallback and does **not** count it as a missed
+round-0 slot (``pos.py`` ``missed_proposals``; ``LIVENESS_MISS_GRACE_SECONDS``).
+But a round-1 block is produced at the nominal slot exactly when the round-0
+proposer failed to produce it. With the new timing, an offline round-0
+validator and a healthy round-1 backup produce a round-1 block at
+``parent.timestamp + interval``; ``missed_proposals`` then reports zero misses.
+A validator can stay offline indefinitely while round-1 backups keep the chain
+at 60 s and never accrue a liveness charge.
+
+The same function obtains ``interval`` from
+``user_config.user.pos_block_interval``, a local node setting, not from a
+protocol constant or committed config. ``PenalizeLivenessTransaction``'s
+validation compares the transaction's claimed ``missed`` count with this
+local lookup. Two nodes configured with different ``pos_block_interval``
+values can therefore disagree on whether a liveness-penalty transaction is
+valid (and on the state root), and historical replay of a penalty transaction
+now depends on the current local config.
+
+**Impact:** the liveness penalty can be bypassed by leaving the round-0
+proposer offline whenever a backup round-1 proposer is online, and a local
+config mismatch can split validation of liveness-penalty blocks. The change
+also alters liveness accounting for historical round-1 blocks in the window
+without an activation gate.
+
+**Suggested fix:** count a round-1 block as a missed round-0 slot unless the
+round-0 proposer's block actually arrived late within a protocol-defined
+grace; do not treat every nominal-slot round-1 fallback as normal. Use a
+protocol constant/committed timing value for the interval and gate any
+accounting change at an activation height. Add tests for an offline round-0
+proposer followed by an on-time round-1 fallback (must count as a miss), and
+for two nodes with different local ``pos_block_interval`` values producing the
+same penalty validation result.
+
+D-18 - Monitor busy-loops after the capped round horizon
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``Miner.next_round_boundary`` computes
+``round_number = _current_round(parent, now)`` (capped at
+``pos.MAX_PROPOSAL_ROUND = 64``), then
+``boundary = parent.timestamp + interval * (round_number + 1)``. If the parent
+is older than that capped horizon, it adds only one interval once; the
+resulting boundary can still be in the past. For
+``parent.timestamp = 1000``, ``interval = 60`` and ``now = 7000``,
+``_current_round`` returns 64, ``next_round_boundary`` returns 4960 and
+``seconds_to_next_boundary`` clamps to the minimum 0.05 s.
+``BlockProcessor._schedule_miner_tick`` then schedules ``monitor_miner`` every
+50 ms, and each tick calls ``_mine_next`` and logs ``Mining Block`` even when
+the selected proposer is not local.
+
+**Impact:** if the chain stalls for more than about 65 minutes (the capped
+round horizon), every synced PoS node enters a 20 Hz miner/monitor loop,
+consuming CPU and flooding logs. That slows recovery and can obscure the real
+stall; with a local key selected at the capped round it can also repeatedly
+attempt candidate creation.
+
+**Suggested fix:** when the round cap is reached, make
+``next_round_boundary`` return ``max(now + interval, ...)`` (or loop until
+strictly greater than ``now``) rather than a past timestamp, and avoid logging
+``Mining Block`` when the local validator was not selected. Add a unit test
+with a parent older than ``MAX_PROPOSAL_ROUND * interval`` asserting the
+scheduled delay is one interval, not 0.05 s.
+
+**Follow-up (D-16 to D-18):** ``pos.ROUND_BOUNDARY_GRACE_SECONDS`` keeps round
+0 eligible for a short propagation window after its broadcast slot, and
+``Miner._current_round`` and ``next_round_boundary`` use the same grace.
+``pos.missed_proposals`` counts any later-round block again; it no longer
+ignores on-time round-1 fallback or reads the local block interval. At the
+capped round horizon, ``next_round_boundary`` returns ``now + interval`` so the
+monitor does not busy-loop, and the miner logs ``Mining Block`` only when the
+local validator is selected. Tests are in ``tests/core/test_AuditPass13.py``.
+
+Sixteenth review - verification of the D-16 to D-18 follow-up
+--------------------------------------------------------------
+
+This pass reviewed the D-16 to D-18 follow-up in ``Miner.py``, ``node.py``,
+``pos.py``, ``BlockHeader.py``, ``docs/pos-production.rst`` and
+``tests/core/test_AuditPass13.py``. The focused timing, miner and PoS
+integration tests pass (25 passed). The review confirmed the fixes:
+
+* ``pos.ROUND_BOUNDARY_GRACE_SECONDS`` (2 s) is applied consistently in
+  ``Miner._current_round`` and ``Miner.next_round_boundary``. For a parent at
+  timestamp 1000 and a 60 s interval, round 0 owns the slot through 1061,
+  round 1 starts at 1062, and the monitor boundary is 1062; after round 1 the
+  next boundary is 1122. Round 0 is no longer preempted at its exact broadcast
+  slot.
+* ``pos.missed_proposals`` again counts every later-round block as a missed
+  round-0 slot and no longer reads local ``pos_block_interval`` config, so
+  penalty validation is deterministic across nodes and an offline round-0
+  proposer cannot escape liveness accounting via an on-time round-1 backup.
+* At the capped round horizon, ``next_round_boundary`` returns
+  ``now + interval``; the reproduced case (parent timestamp 1000, now 7000)
+  returns 7060 with a 60 s delay rather than the old 0.05 s busy-loop. The
+  miner logs ``Mining Block`` only when the local validator was selected.
+* A new canonical tip clears stale scheduled candidates, and the active
+  ``prepare_next_unmined_block_template`` result is used for the mining log.
+
+No new issue was found in this follow-up. The remaining deployment conditions
+are unchanged: deploy one build with these timing fixes to every node, verify
+the 60-second cadence on a live node, and disable the stale ``validator-a``
+mining configuration on ``node-a`` (``validator-a`` has been deregistered
+since height 936).
+
+Seventeenth review - PQ signature and transaction size limits
+--------------------------------------------------------------
+
+This pass reviewed ``qsc.crypto.slhdsa``, ``Transaction._max_size_limit``,
+the per-type transaction size limits, wallet fee estimation and a live block
+from node-a. It was prompted by a report that the signature size was larger
+than expected.
+
+========  ==========  ========  ================================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ================================================================
+D-19      Medium      Fixed     Transaction size allowance uses the SLH-DSA maximum for ML-DSA keys
+========  ==========  ========  ================================================================
+
+D-19 - Transaction size allowance uses the SLH-DSA maximum for ML-DSA keys
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the actual signature byte lengths are correct: ML-DSA-44 is
+2,420 B, ML-DSA-65 is 3,309 B, ML-DSA-87 is 4,627 B and
+SLH-DSA-SHA2-256s is 29,792 B. Live block 5,699 confirmed a 2,420 B header
+proposer signature, a 12,291 B certificate body (five 2,420 B signatures plus
+framing), and a signed ML-DSA-44 transfer of 3,851 B (2,420 B signature +
+1,312 B public key + envelope fields).
+
+However, ``Transaction._max_size_limit`` widens every stateless key by the
+global ``SLHDSA_SIGNATURE_SIZE`` constant (29,792 B):
+
+```python
+if is_slhdsa_pk(pk):
+    return base_limit - self.LEGACY_MAX_SIGNATURE_SIZE + SLHDSA_SIGNATURE_SIZE
+```
+
+``is_slhdsa_pk`` is true for all supported stateless schemes, including
+ML-DSA. With a base transfer limit of 8,497 B, the current and expected limits
+are:
+
+==========  ==============  ==========  =================  ==========
+Scheme      Signature (B)   Current     Scheme-specific    Excess (B)
+ml_dsa_44   2,420           35,149      7,777              27,372
+ml_dsa_65   3,309           35,149      8,666              26,483
+ml_dsa_87   4,627           35,149      9,984              25,165
+slh_dsa     29,792          35,149      35,149             0
+==========  ==============  ==========  =================  ==========
+
+**Impact:** ``validate_size`` accepts ML-DSA transactions about 25-27 KB
+larger than the per-type limits were designed to allow. Actual signatures and
+fee calculation still use the real signed byte size, so this is not a
+signature-verification failure; it relaxes the consensus transaction-size
+boundary and makes the documented per-type caps much looser for ML-DSA users.
+
+**Suggested fix:** resolve the public key scheme with
+``scheme_from_public_key(pk)`` and use ``SCHEMES[scheme].SIGNATURE_SIZE`` in
+``_max_size_limit`` (falling back to the legacy descriptor branch only for
+legacy keys). Because this changes transaction validation, gate it at an
+activation height or verify that no historical transaction relies on the
+larger allowance before applying it unconditionally. Add tests pinning the
+per-scheme maximum for each transaction type and update
+``docs/scheme-adoption.rst`` if it still describes the global maximum as the
+allowance.
+
+**Follow-up:** ``Transaction._max_size_limit`` now resolves the public key
+scheme with ``scheme_from_public_key`` and uses
+``SCHEMES[scheme].SIGNATURE_SIZE`` plus the public-key growth above the
+67-byte legacy descriptor. The key growth is needed because the base limits
+were sized for the 3,140-byte legacy signature and the 67-byte legacy
+public key; the signature-only change rejected valid ML-DSA-44 message
+(3,796 B) and multisig vote (3,815 B) transactions. The legacy descriptor
+branch is unchanged. Resulting transfer limits are 9,022 B (ML-DSA-44),
+10,551 B (ML-DSA-65), 12,509 B (ML-DSA-87) and 35,149 B (SLH-DSA). A scan of
+blocks 0 through 5,736 in a copy of the node-a state found 8 SLH-DSA
+transactions and 26 ML-DSA-44 transactions, with no transaction above the new
+per-scheme limit, so the fix is applied without a new activation height.
+Regression tests are in ``tests/core/txs/test_TxSizeLimits.py`` and cover all
+22 transaction types for all four schemes, the ``validate_size`` boundary, the
+legacy and unknown-key branches, and signed ML-DSA message and vote
+transactions. ``docs/scheme-adoption.rst`` now describes the per-scheme
+signature size and public-key growth.
+
+Eighteenth review - blockchain parameters
+-----------------------------------------
+
+This pass reviewed the consensus constants in ``qsc.core.pos``, the genesis
+allocation and emission schedule, the validator/attester/certificate sizing,
+the fee-market and block-size controller, and the node configuration parameters
+against the code and the documentation. It is a read-only review plus direct
+calculations; no live node was changed.
+
+========  ==========  ========  ================================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ================================================================
+D-20      Medium      Fixed     Genesis stake allocations are unfunded and excluded from tracked supply
+D-21      Medium      Partial   100,000 QSC bond cannot fill 1,024 bonded slots and hardcodes a fresh-chain cliff
+D-22      Medium      Fixed     PQ certificate and attester sizing is unbounded and miscalculated for SLH-DSA
+D-23      Medium      Fixed     Committee threshold drops and evicts free attesters above 100 bonded validators
+D-24      Medium      Fixed     Missing attester signatures pay the 5% attester slice to the proposer
+D-25      Medium      Fixed     2% tail emission from block 1 dominates main emission and contradicts docs
+D-26      Low         Fixed     Base fee leaves 4 MiB per block free forever
+D-27      Low         Fixed     Several configured parameters are ignored or internally inconsistent
+D-28      Low         Fixed     Operator documentation still describes pre-4,800 parameters and wrong certificate sizes
+========  ==========  ========  ================================================================
+
+D-20 - Genesis stake allocations are unfunded and excluded from tracked supply
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** mainnet ``src/qsc/core/genesis.pb`` has the zero account at
+100,000,000 QSC, three genesis validators with 1,000 QSC each in
+``staked_balance``, a 40,000,000 QSC genesis coinbase to the treasury and a
+30,000,000 QSC treasury transfer to ten founders. The coinbase debits the zero
+account by ``supplied_coins`` (40M), leaving 60M in the zero account. After
+genesis the sum of balances and staked balances is:
+
+* mainnet: 60M reserve + 10M treasury + 30M founders + 3,000 staked =
+  100,003,000 QSC, which is 3,000 QSC above ``max_coin_supply`` (100M);
+* testnet: 60M reserve + 40M treasury + 5 x 10,000 QSC staked = 100,050,000
+  QSC, 50,000 QSC above the 100M cap.
+
+Yet ``ChainManager.load`` seeds ``total_coin_supply`` from
+``config.dev.supplied_coins`` (40M), not from the sum of balances and stakes.
+``genesis_state.apply_genesis_transactions`` writes every
+``genesis_balance`` entry without checking that its balances and stakes are
+funded from the max-supply account or from the 40M allocation, and
+``tools/create_genesis.py --stake-file`` accepts arbitrary balance/staked
+values and adds them to the genesis block with no accounting check.
+
+**Impact:** the genesis staked coins are withdrawable after unbonding, but they
+never entered ``total_coin_supply``; slashing them subtracts from a counter
+they were never added to, so the tracked supply can drift below the 40M genesis
+coinbase while spendable coins still exist. Snapshots and checkpoints carry the
+wrong ``total_coin_supply``, and the documented 100M main-emission cap is
+already exceeded in the genesis state. The zero-account 60M reserve is
+documented, but the extra 3,000/50,000 QSC of staked genesis coins are not
+funded anywhere.
+
+**Suggested fix:** fund genesis stakes from the zero/max-supply account or from
+the genesis premine, include all genesis balances and stakes in the tracked
+supply (or track the reserve explicitly), and make genesis construction/load
+reject any allocation whose balances plus stakes exceed
+``max_coin_supply * shor_per_quanta`` or disagree with ``supplied_coins``. The
+live genesis cannot be rewritten without a new chain; document the existing
+allocation and migrate/correct the supply accounting explicitly if the current
+chain is to keep its tracker exact.
+
+D-21 - 100,000 QSC bond cannot fill 1,024 bonded slots and hardcodes a fresh-chain cliff
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``pos.MIN_STAKE_100K = 100_000 QSC`` applies from
+``MIN_STAKE_100K_ACTIVATION_HEIGHT = 4800`` (also the registration bond).
+``validator_registry.MAX_VALIDATORS`` is 2,048, described as 1,000 free
+attester slots plus 1,024 bonded validator slots. The top comment in ``pos.py``
+still justifies the bond as "at 1,000 QSC the 1,024 bonded slots lock 1.024M QSC
+-- 2.56% of the 40M genesis supply -- rather than the 10.24M (25.6%) a 10,000
+bond demands". At the actual post-4,800 floor those 1,024 slots require
+102,400,000 QSC, more than the 100M main cap and more than the 40M genesis
+supply; at most 400 validators can be bonded even if every genesis coin is
+staked (and only ~1,000 from the entire 100M main-supply cap), so
+``MAX_VALIDATORS`` can never be reached with a full attester tier.
+
+The height 4,800 is a live-chain migration constant hardcoded in the protocol.
+A fresh genesis built from this code raises the bond 100x after 4,800 blocks
+(about 3.3 days at the 60 s target), and the ``--stake-file`` example in
+``docs/pos-production.rst`` pre-stakes 10,000 QSC, which is below the floor
+after that height. Several docs (``tokenomics.rst``, ``attesters.rst``,
+``usage.rst``, ``consensus-spec.rst``) still state the proposer bond is 1,000
+QSC.
+
+**Impact:** the validator capacity and economic security target are
+inconsistent: the registry and comments are sized for 1,024 bonded slots that
+the bond makes impossible. New networks inherit a surprise 100x bond cliff and
+operators following the docs can underfund a validator.
+
+**Suggested fix:** choose the bonded-set capacity and bond together and make
+``MAX_VALIDATORS``, the comments and the docs agree (for example, 100,000 QSC
+with a documented 400-slot bonded capacity, or a lower bond/supply change).
+Make the floor a genesis/chain parameter rather than a hardcoded height for new
+chains, or remove the 4,800 migration cliff from a fresh-genesis build, and
+update the pre-stake examples and all bond references.
+
+D-22 - PQ certificate and attester sizing is unbounded and miscalculated for SLH-DSA
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** from the certificate activation height a block carries the
+certificate for its parent. Below ``CERTIFICATE_COMMITTEE_THRESHOLD = 100`` all
+bonded validators sign; above it the sample is ``CERTIFICATE_COMMITTEE_SIZE =
+100``. In addition ``ATTESTER_COMMITTEE_SIZE = 64`` and
+``MAX_ATTESTER_SIGNERS = 64`` can put up to 64 free-attester signatures in the
+same certificate. All four stateless schemes plus ed25519 are accepted for
+registry keys, and the docs tell operators they may use ML-DSA-44 or SLH-DSA.
+
+Measured with ``finality.certificate_bytes``:
+
+==================================================  ==============
+Certificate                                         Wire size (B)
+100 ML-DSA-44 signers                               243,180
+64 ML-DSA-44 attesters                              158,094
+100 ML-DSA-44 signers + 64 ML-DSA-44 attesters      398,754
+100 ML-DSA-87 signers                               463,880
+100 SLH-DSA signers                                 2,980,580
+64 SLH-DSA attesters                                1,937,404
+100 SLH-DSA signers + 64 SLH-DSA attesters          4,888,090
+==================================================  ==============
+
+At 60 s blocks the last case is 4.9 MB per block (~7.0 GB/day) and fills about
+61% of the 8 MiB minimum block-size limit before any transaction is included.
+``certificate_retention_blocks`` defaults to 0, which keeps every certificate
+when no signed checkpoint is configured; the config comment says "0 keeps every
+certificate", while ``docs/configuration.rst`` says 0 follows the lowest
+signed checkpoint (the implementation does the latter only when a checkpoint
+exists).
+
+The docs also understate the size: ``docs/attesters.rst`` says 64 attester
+signatures add about 154 kB with ML-DSA-44 and about 500 kB with SLH-DSA (the
+measured SLH-DSA figure is 1,937 kB), and ``docs/configuration.rst`` /
+``docs/finality.rst`` say a 100-signer committee costs about 160 kB per block
+(measured 243 kB for ML-DSA-44). At 60 s blocks the 100-signer committee alone
+is about 1.28 TB over ten years (not 0.9 TB), before the 64 attesters.
+
+**Impact:** a network using SLH-DSA registry keys can put megabyte certificates
+in every block, consuming most of the minimum block size, inflating bandwidth
+and storage by one to two orders of magnitude, and making the stated L-05
+validation and storage budgets wrong. The default retention behavior can retain
+all of these bytes unless signed checkpoints are deployed.
+
+**Suggested fix:** bound the certificate by bytes or by scheme (for example
+restrict validator/attester signing schemes to ML-DSA-44 or a size-capped
+subset), or reduce ``CERTIFICATE_COMMITTEE_SIZE`` / ``ATTESTER_COMMITTEE_SIZE``;
+make retention default explicit and prune on checkpoints. Recalculate the
+documented worst-case sizes and storage figures and add a benchmark/test that
+pins the maximum certificate size for every supported scheme.
+
+D-23 - Committee threshold drops and evicts free attesters above 100 bonded validators
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``finality.committee_applies`` turns on committee sampling when
+the bonded set exceeds ``CERTIFICATE_COMMITTEE_THRESHOLD = 100``. In
+``build_certificate`` the eligibility filter is:
+
+```python
+eligible = committee if committee is not None else keyring
+...
+if committee is not None and key_id not in eligible:
+    continue
+```
+
+This check runs before the unstaked/attester split, so above the threshold an
+attester vote is discarded even when the attester is in the epoch draw. A
+direct call with one bonded key and one drawn attester produced a certificate
+with the bonded signer only and no ``attesters`` list when ``committee`` was
+supplied, while the same inputs with ``committee=None`` produced the attester
+entry.
+
+``ChainManager.attester_committee`` still draws 64 free attesters for every
+height, and ``ChainManager.count_attester_liveness`` still expects every drawn
+free attester in the block's certificate. Above the threshold the certificate
+has no attesters, so every drawn key is counted as a miss on every block of its
+drawn epoch; at the next eviction-window rollover a key with at least 10 slots
+and 90% misses is given ``deregistered_height`` (a permanent tombstone). The
+docs note under "Not done" that attester votes are dropped above the threshold,
+but the consensus consequence is stronger: the tier is silently switched off
+and the active keys that happen to be drawn are evicted.
+
+**Impact:** as soon as the bonded validator set grows past 100, the free
+attester tier stops earning and its drawn members are deregistered rather than
+retaining their keys. This conflicts with the 1,000-attester design and with
+the 2,048 registry cap.
+
+**Suggested fix:** give attesters their own independent sample or include
+drawn attesters in the certificate outside the bonded committee filter, or
+disable the attester draw/liveness accounting cleanly above the threshold with
+a defined activation rule. Do not tombstone attesters because a committee
+certificate cannot carry them.
+
+D-24 - Missing attester signatures pay the 5% attester slice to the proposer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``ChainManager.expected_coinbase_rewards`` splits the block
+reward with ``pos.attester_only_split(pool)`` into ``bonded_pool`` (15% of the
+block reward) and ``attester_slice`` (5%). It computes the bonded distribution
+from ``bonded_pool``, then if ``attester_slice > 0`` appends
+``attester_only_distribution(attesters, attester_slice)``. When the certificate
+has no attesters (no attester registered, all offline, or the D-23 committee
+case), the appended list is empty and only 15% is paid through coinbase
+rewards. ``validate_coinbase_rewards`` computes
+``proposer_credit = reward_total + fee_reward - sum(expected)``, so the
+remaining 5% becomes proposer credit.
+
+A direct calculation with a 10,000-unit pool gave bonded rewards of 7,500 and
+a proposer residual of 2,500 with no attester; with one attester the total
+reward entries were 10,000 and the residual was 0.
+
+This contradicts ``docs/attesters.rst``: "If the certificate has no eligible
+attester, ``attester_slice = 0`` and the whole pool goes to the bonded set.
+The proposer never keeps the slice on its own." The docstring of
+``pos.attester_only_split`` also says a chain with no attester signature pays
+exactly what it paid before.
+
+**Impact:** every block without attester signatures pays the proposer an extra
+5% at the expense of the bonded validator set, including early blocks before
+attesters register and any outage of the free tier. It changes the documented
+reward split and gives the proposer an incentive to omit attesters.
+
+**Suggested fix:** when no attester is eligible/listed, pay the full 20% pool
+to ``attester_distribution`` (as the documentation specifies), or explicitly
+choose and document the actual rule. This is a consensus coinbase change and
+needs an activation height and tests for empty and populated attester lists.
+
+D-25 - 2% tail emission from block 1 dominates main emission and contradicts docs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``DevConfig.create`` sets ``tail_emission_rate=200`` (2% per
+year) and ``BlockHeader.block_reward_calc`` adds
+``tail_emission_reward(total_coin_supply)`` to the main emission on every
+block from block 1, not only after the 60M main pool is exhausted.
+``docs/tokenomics.rst`` describes this as a "small perpetual tail emission"
+and does disclose that it compounds and is unbounded; ``docs/fee-market.rst``
+says "there is no burn and no tail emission, so the 100M QSC cap is preserved"
+and ``docs/roadmap.rst`` item 2 also says "no burn or tail emission".
+
+Using the configured 60 s emission schedule and exact main-reward formula, 2%
+compounded on tracked supply from block 1 reaches about 45.9M QSC after year 1,
+passes the 100M main cap during year 14, and is about 4.65B QSC after 200
+years. The annual tail reward overtakes the annual main emission in year 13
+(about 1.9M QSC/year versus 1.8M QSC/year) and then grows compounded, so the
+tail is not a small late substitute for the main pool.
+
+**Impact:** the effective monetary policy is 2% perpetual compounding plus the
+60M decaying pool, not a 100M cap with a small tail subsidy. The contradiction
+between ``tokenomics.rst`` and ``fee-market.rst``/``roadmap.rst`` makes it
+unclear which policy is intended; changing the rate or start height later is a
+hard fork because ``reward_block`` is committed in every header.
+
+**Suggested fix:** confirm the intended monetary policy. If a 2% tail from
+block 1 is intended, state the resulting supply trajectory prominently and
+correct the fee-market/roadmap text and the "small tail" description. If the
+tail was meant only after the main pool or at a lower rate, change the genesis
+parameter before a new chain and schedule any live-chain change as a hard fork.
+
+D-26 - Base fee leaves 4 MiB per block free forever
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``DevConfig.create`` sets the block-size controller minimum to
+8 MiB, and ``next_base_fee`` uses ``target = block_size_limit // 2``. The base
+fee starts at 0 and stays 0 whenever the parent block is at or below target;
+normal transactions with ``fee == 0`` satisfy ``fee >= base_fee * tx.size``
+when ``base_fee == 0``, so the miner's zero-fee/protocol budget does not limit
+them. A block can therefore carry up to 4 MiB of ordinary zero-fee
+transactions every 60 seconds while the base fee stays 0, about 5.8 GiB per
+day (6.0 GB), indefinitely.
+
+**Impact:** the fee market provides no price signal for the first half of the
+minimum block size. An attacker with many funded addresses can fill that space
+for free, growing chain storage and peer bandwidth by several GiB per day
+without paying fees or buying priority. The minimum block floor also prevents
+the controller from shrinking the free allowance below 4 MiB.
+
+**Suggested fix:** set a nonzero minimum base fee (or a concrete floor/target
+that is much smaller than the min block size), or lower
+``block_min_size_limit_in_bytes`` and the target fraction. If ordinary
+zero-fee transactions should also be capped, apply a free-transaction budget to
+them rather than only to protocol-zero-fee types. Any change is consensus and
+needs a fork height.
+
+D-27 - Several configured parameters are ignored or internally inconsistent
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** several parameters look consensus-relevant but are hardcoded or
+dead:
+
+* ``Block.get_block_size_limit`` loops over a hardcoded ``range(0, 10)``
+  instead of reading ``dev_config.number_of_blocks_to_analyze`` (the
+  ``DevConfig`` field exists and its accessor is unused).
+* ``UserConfig.stake_unbonding_blocks`` is accepted and validated from
+  ``config.yml`` (``NON_NEGATIVE_FIELDS``), but consensus uses
+  ``DevConfig.stake_unbonding_blocks`` (20,160) and the API reports
+  ``config.dev``; changing the YAML setting has no effect.
+* ``proposal_config_activation_delay=10`` is set in ``DevConfig.create`` with a
+  comment that it "should not be less than reorg_limit" (300), and the legacy
+  proposal transaction types are not in ``TYPENAME_MAP``.
+* Future-timestamp checks use two constants: ``BlockHeader.validate`` accepts
+  up to ``block_lead_timestamp`` (30 s) into the future, while
+  ``Block.is_future_block``/``pre_block_logic`` defer any block more than
+  ``block_max_drift`` (15 s) ahead. A block timestamped 20 s ahead passes header
+  validation but is held in the future-block queue.
+* ``LIVE_WINDOW_BLOCKS`` comments that blocks are "~5s apart" and the window is
+  "about 24 minutes"; the deployed target is 60 s, making it 4.8 hours.
+
+**Impact:** operators cannot rely on the documented-looking YAML parameters,
+and a regenerated genesis with a different analyze window would diverge from
+the hardcoded median calculation. The timestamp mismatch delays otherwise valid
+future blocks and the stale liveness comment hides the real 4.8-hour window.
+
+**Suggested fix:** read ``number_of_blocks_to_analyze`` (or remove the field),
+remove/ignore explicitly the dead YAML fields as with other deprecated
+settings, fix or remove the legacy proposal delay, make the future-timestamp
+tolerance one consensus-defined value (and align node deferral with it), and
+correct the block-time comments.
+
+D-28 - Operator documentation still describes pre-4,800 parameters and wrong certificate sizes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** after the height-4,800 cutover, several live docs still publish
+the legacy values:
+
+* ``docs/tokenomics.rst`` and ``docs/attesters.rst`` state ``MIN_STAKE`` is
+  1,000 QSC and use it for Mode 1/2, promotion and reward tables;
+  ``docs/usage.rst`` says the validator bond is 1,000 QSC; ``docs/production.rst``
+  and ``docs/consensus-spec.rst`` describe 50 QSC / generic ``MIN_STAKE``
+  without the 100,000 QSC floor.
+* ``docs/staking.rst`` says the liveness penalty is 10% of ``MIN_STAKE`` (100
+  QSC) and eviction occurs below ``MIN_STAKE``; the code charges 10% of the
+  100,000 QSC floor (10,000 QSC) from height 4,800 and evicts below the 50%
+  buffer (``LIVENESS_EVICTION_BUFFER_BPS=5000``), not below
+  ``MIN_STAKE``. ``docs/attesters.rst`` has the same stale eviction wording.
+* ``docs/pos-production.rst`` lists the parity table with ``MIN_STAKE`` 1,000
+  QSC and ``pos.MIN_DELEGATION`` 10 QSC; the code uses 100,000 QSC and
+  1,000 QSC after height 4,800.
+* ``docs/attesters.rst`` reward-split section says the attester share goes to
+  ``pending_reward`` and auto-stakes at 1,000 QSC, while the code has paid it
+  to spendable balance since ``ATTESTER_REWARD_ACTIVATION_HEIGHT`` (1,460) and
+  never auto-stakes it.
+* ``docs/fee-market.rst`` and ``docs/roadmap.rst`` deny tail emission as noted
+  in D-25, and the certificate size figures in ``docs/attesters.rst``,
+  ``docs/configuration.rst`` and ``docs/finality.rst`` are understated as
+  noted in D-22.
+
+**Impact:** operators following the docs can register with a 1,000 QSC bond
+and fail validation, expect a 100 QSC liveness charge when the real charge is
+10,000 QSC, under-delegate, or mis-size certificate storage and bandwidth.
+
+**Suggested fix:** update the documentation set from the height-aware
+accessors (`min_stake_at`, `liveness_penalty`, `min_delegation_at`,
+`attester_stake_required`, `certificate_size`), state the 4,800 cutover in the
+consensus spec and staking/tokenomics pages, correct the tail-emission and
+certificate-size statements, and add a docs consistency test that checks the
+quoted constants against the code.
+
 What is strong
 --------------
 
@@ -3045,7 +3813,14 @@ bugs (C-10, C-11). The twelfth review adds the remaining rollback, withdraw
 revert, fast-sync bootstrap, 4,800 reward boundary and policy-replay issues
 (D-01 to D-12), and the thirteenth review adds the timelock-sweep revert
 (D-13) and failed-branch finality side-effect (D-14) regressions; the follow-up
-fixes both. Read all three sections together.
+fixes both. The fourteenth review adds the round-0 skip and liveness-accounting
+timing defect D-15; the fifteenth review adds the boundary race (D-16),
+liveness-grace/config issue (D-17) and monitor busy-loop (D-18), all fixed in
+the follow-up. The seventeenth review adds the ML-DSA transaction-size
+allowance issue D-19; the eighteenth review adds parameter issues D-20 to
+D-28, including genesis supply accounting, the 100,000 QSC capacity mismatch,
+certificate sizing, attester committee behavior, missing-attester rewards,
+tail emission and fee-market defaults. Read all sections together.
 
 1. **Fast sync from a malicious peer (F-01).** A node that starts or catches up
    through checkpoint fast sync accepted a peer-supplied block header whose
@@ -3118,8 +3893,10 @@ Verification
 ------------
 
 * The audit-fix test set (``tests/core``, ``tests/services``, ``tests/tools``,
-  ``tests/daemon`` and ``tests/test_network_manifest.py``): 1285 passed and
-  7 subtests passed in 90.45s on the rerun after the D-13 and D-14 follow-up
+  ``tests/daemon`` and ``tests/test_network_manifest.py``): 1292 passed and
+  7 subtests passed in 96.34s on the rerun after the D-16 to D-18 follow-up
+  fixes. The same set passed 1290 tests in 95.09s after the first D-15
+  follow-up, and 1285 tests in 90.45s after the D-13 and D-14 follow-up
   fixes. The same set passed 1281 tests in 90.98s on the thirteenth-pass rerun
   after the D-01 to D-12 follow-up fixes (the developer reported 92.43s). The
   same set passed 1266 tests in 86.73s on the twelfth-pass rerun after the
@@ -3197,6 +3974,62 @@ Verification
   failed two-block competing batch that leaves no finality calls, and a refused
   rollback that skips old-chain restore. The full suite passes 1285 tests with
   7 subtests. No live node was changed.
+* The fourteenth-pass review inspected live node-a read-only through its
+  public gRPC API at height 5,699: over the last 300 blocks, 208 were round 1,
+  93 were round 2 and none were round 0; header timestamp gaps averaged 112.5 s
+  overall (round 1: 96.1 s, round 2: 149.0 s, range 65-180 s). Receive logs
+  were 60-63 s after each block's header timestamp, matching the 60 s
+  post-creation broadcast delay. No live node or network configuration was
+  changed. The report's 1285-test result remains from the developer's rerun
+  after the D-13/D-14 follow-up.
+* The fifteenth-pass review read the D-15 timing follow-up and ran the focused
+  timing, miner and PoS integration tests: 23 passed. It reproduced the capped
+  round-boundary calculation (``parent.timestamp=1000``, ``now=7000`` gives
+  ``next_round_boundary=4960`` and a 0.05 s monitor delay) and confirmed the
+  round-1 selection at the exact round-0 broadcast slot. No live node was
+  changed. The report's 1290-test result remains from the developer's full
+  run after the D-15 follow-up.
+* The sixteenth-pass review read the D-16 to D-18 timing follow-up and ran the
+  focused timing, miner and PoS integration tests: 25 passed in 2.12s. Direct
+  calculations confirmed round 0 through timestamp 1061 and round 1 at 1062
+  for a parent at 1000 with a 60 s interval, a 60 s capped-round boundary at
+  now=7000, and identical liveness counts for local block intervals 5 and 600.
+  No live node was changed; the report's 1290-test full result remains the
+  developer's run after the D-16 to D-18 follow-up.
+* The seventeenth-pass review verified the PQ signature sizes and live block
+  5,699 read-only: signatures were 2,420/3,309/4,627 B for ML-DSA-44/65/87 and
+  29,792 B for SLH-DSA-SHA2-256s; live header and certificate entries were
+  2,420 B each. Direct transaction checks showed current transfer limits of
+  35,149 B for all stateless schemes rather than the scheme-specific 7,777
+  (ML-DSA-44), 8,666 (ML-DSA-65), 9,984 (ML-DSA-87) and 35,149 (SLH-DSA)
+  limits. No live node was changed.
+* The eighteenth-pass review verified parameter values directly read-only:
+  mainnet genesis balances plus staked balances total 100,003,000 QSC against
+  a 100M cap, testnet totals 100,050,000 QSC against the same cap, while the
+  tracked supply starts at 40M; measured certificate wire sizes were 243,180 B
+  for 100 ML-DSA-44 signers, 158,094 B for 64 ML-DSA-44 attesters, 398,754 B
+  for the combined ML-DSA-44 case, and 4,888,090 B for 100 SLH-DSA signers plus
+  64 SLH-DSA attesters; a direct ``build_certificate`` call confirmed that a
+  non-``None`` committee drops a drawn attester; a direct reward split gave
+  7,500 bonded rewards and 2,500 proposer residual from a 10,000 pool with no
+  attester; and the 2% tail model reached about 45.9M QSC after year 1, passed
+  100M during year 14, overtook main emission in year 13, and reached about
+  4.65B after 200 years. No live node was
+  changed.
+* The D-19 follow-up verified the live-chain size history from a copy of the
+  node-a state: 8 SLH-DSA and 26 ML-DSA-44 transactions across blocks 0 to
+  5,736, none over the new per-scheme limit. After the follow-up, the
+  audit-fix test set passed 1297 tests and 7 subtests in 99.09s. The focused
+  rerun of the message, multisig vote, P2P and API tests passed 72 tests and
+  4 subtests in 15.38s. No live node was changed.
+* The D-20 to D-28 follow-up adds ``tests/core/test_AuditPass18.py`` (10 tests)
+  and passes 10 tests in 0.19s. It covers over-cap and staked genesis
+  allocation rejection, the legacy mainnet exemption, the 400-slot validator
+  capacity, a drawn attester surviving the committee filter, the 1 MiB
+  certificate cap, the no-attester reward split before and after height 6,000,
+  the base-fee floor, the aligned future-timestamp tolerance and the ignored
+  unbonding YAML field. The full audit-fix set then passed 1,307 tests and 7
+  subtests in 96.32s. No live node was changed.
 * The follow-up fixes are uncommitted working-tree changes. The tests cover the
   strict single-vote lock, both arrival orders, justified-height conflict,
   known-block equivocation and PoSState purge, real post-4,800
@@ -3259,3 +4092,40 @@ Next steps
     blocks and policy replay on a non-live node before relying on them on the
     live chain. Regression coverage for D-13 and D-14 is now in
     ``tests/core/test_AuditPass12.py``.
+11. Deploy one build with the verified D-15 to D-18 timing fixes before
+    treating the 60-second block target or liveness penalties as reliable on
+    the live network. Round 0 now has a protocol propagation grace before
+    round 1 is eligible, later-round blocks count as missed round-0 slots, and
+    the capped monitor horizon waits one interval instead of busy-looping.
+    Confirm on a live node that blocks use round 0 and arrive about 60 s apart,
+    and disable or remove the stale ``validator-a`` mining configuration on
+    ``node-a``.
+12. D-19 is fixed in the working tree: ``Transaction._max_size_limit`` uses
+    the per-scheme signature size, and a chain scan found no historical
+    transaction above the narrower limit, so no activation height is needed.
+    Regression tests are in ``tests/core/txs/test_TxSizeLimits.py``. Deploy one
+    build with the fix before relying on the narrowed limits. Keep the actual
+    FIPS signature sizes unchanged; they are correct.
+13. D-20 is fixed in the working tree for new genesis builds: stakes are
+    debited from the max-supply account, allocations over ``max_coin_supply``
+    are rejected, and non-legacy genesis supply tracks the full allocation. The
+    packaged mainnet/testnet genesis keeps its documented 3,000/50,000 QSC
+    legacy gap; it cannot be rewritten without a new chain.
+14. D-21 is partial: ``MAX_VALIDATORS`` is now 1,400 (1,000 free attester
+    slots plus 400 bonded slots) and the docs use the height-aware bond. The
+    height-4,800 floor is still a hardcoded live-chain migration constant; make
+    it a genesis parameter before a fresh network is launched.
+15. D-22, D-23 and D-24 are fixed in the working tree. The certificate cap
+    (1 MiB), the no-attester reward split and the base-fee floor activate at
+    ``pos.PARAMETER_FIX_ACTIVATION_HEIGHT`` = 6,000. Deploy one build to every
+    node before height 6,000; the live chain was at 5,834. The drawn-attester
+    certificate fix applies immediately because the live set is below 100
+    bonded validators.
+16. D-25 and D-26 are resolved: the 2% tail emission from block 1 is confirmed
+    as the policy and the docs are corrected; the base fee has a nonzero floor
+    (``pos.BASE_FEE_MIN`` = 1 shor per byte) from height 6,000.
+17. D-27 and D-28 are fixed in the working tree: the block-size window reads
+    ``number_of_blocks_to_analyze``, the unbonding YAML field is ignored, the
+    legacy proposal delay matches the reorg limit, future-block deferral uses
+    ``block_lead_timestamp``, the liveness comment is corrected, and the docs
+    use height-aware parameters and measured certificate sizes.

@@ -76,10 +76,12 @@ Step by step:
    carries the tag, so a public-key length that collides with an existing
    scheme (``PK_SIZE_TO_SCHEME``) is survivable here — it would not be on a
    chain with untagged history.
-#. **Price the size.** ``MAX_SIGNATURE_SIZE`` feeds
-   ``Transaction._max_size_limit`` and the block size limit. A scheme with
-   megabyte signatures is not "just another entry": it changes per-transaction
-   and per-block capacity and therefore the fee market.
+#. **Price the size.** ``SCHEMES[scheme].SIGNATURE_SIZE`` and any public-key
+   growth above the legacy 67-byte descriptor feed
+   ``Transaction._max_size_limit``; the largest signature, ``MAX_SIGNATURE_SIZE``,
+   bounds the block-level allowance. A scheme with megabyte signatures is not
+   "just another entry": it changes per-transaction and per-block capacity and
+   therefore the fee market.
 #. **Add it to ``SUPPORTED_ALGORITHMS``.** That tuple is the one list of what a
    node will verify; ``pos``, ``finality``, registration, slash evidence, the
    manifest and the wallet all read it, so a new scheme is one edit instead of
