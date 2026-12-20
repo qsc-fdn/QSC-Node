@@ -160,15 +160,35 @@ def _set_max_supply_account(block, total_shor):
 
 
 def _add_staked_accounts(block, stake_entries):
-    """Add genesis accounts that are funded and pre-staked (two-mode PoS)."""
+    """Add genesis accounts that are funded and pre-staked (two-mode PoS).
+
+    Their balances and stakes are debited from the max-supply account, so the
+    total allocation stays equal to max_coin_supply.
+    """
+    extra = 0
     for entry in (stake_entries or []):
         address = entry.get('address') or entry.get('qaddress')
         if isinstance(address, str):
             address = parse_qaddress(address)
+        balance = int(entry.get('balance', 0))
+        staked = int(entry.get('staked_balance', 0))
+        if balance < 0 or staked < 0:
+            raise SystemExit('genesis stake entries must not be negative')
+        extra += balance + staked
         g = block._data.genesis_balance.add()
         g.address = bytes(address)
-        g.balance = int(entry.get('balance', 0))
-        g.staked_balance = int(entry.get('staked_balance', 0))
+        g.balance = balance
+        g.staked_balance = staked
+    if extra:
+        zero = block._data.genesis_balance[0]
+        if bytes(zero.address) != b'\x00' * 32 or int(zero.balance) < extra:
+            raise SystemExit('genesis stakes exceed the max-supply account')
+        zero.balance = int(zero.balance) - extra
+    total = sum(int(e.balance) + int(e.staked_balance)
+                for e in block._data.genesis_balance)
+    cap = int(config.dev.max_coin_supply * config.dev.shor_per_quanta)
+    if total > cap:
+        raise SystemExit('genesis allocation exceeds max_coin_supply')
 
 
 def _load_stake_file(path):

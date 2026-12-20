@@ -53,6 +53,7 @@ class BlockProcessor(ConsensusMechanism):
         self.last_bk_time = 0
         self.last_pb_time = 0
         self.suspend_mining_timestamp = 0
+        self.miner_timer = None
 
         self.future_blocks = OrderedDict()  # Keeps the list of future blocks, which has to be processed later
 
@@ -183,9 +184,27 @@ class BlockProcessor(ConsensusMechanism):
     ##############################################
     ##############################################
 
-    def monitor_miner(self):
+    def _schedule_miner_tick(self):
+        if self.miner_timer is not None:
+            try:
+                self.miner_timer.cancel()
+            except Exception:
+                pass
+            self.miner_timer = None
         interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
-        reactor.callLater(interval, self.monitor_miner)
+        delay = float(interval)
+        if getattr(config.user, 'pos_enabled', False):
+            last_block = getattr(self.chain_manager, 'last_block', None)
+            if last_block is not None and hasattr(self.miner, 'seconds_to_next_boundary'):
+                try:
+                    delay = float(self.miner.seconds_to_next_boundary(last_block))
+                except Exception:
+                    delay = float(interval)
+        self.miner_timer = reactor.callLater(max(0.05, delay), self.monitor_miner)
+
+    def monitor_miner(self):
+        self.miner_timer = None
+        self._schedule_miner_tick()
         if config.user.mining_enabled and self.sync_state.state == ESyncState.synced:
             self._mine_next(self.chain_manager.last_block)
 
@@ -231,6 +250,9 @@ class BlockProcessor(ConsensusMechanism):
                     if self.sync_state.state == ESyncState.synced:
                         finality_manager.vote_tip(block)
 
+            if result and hasattr(self.miner, 'clear_pending_candidate'):
+                self.miner.clear_pending_candidate()
+                self._schedule_miner_tick()
             logger.debug('trigger_miner %s', self.chain_manager.trigger_miner)
             if self.chain_manager.trigger_miner or getattr(config.user, 'pos_enabled', False):
                 logger.debug('try last block')
@@ -266,9 +288,11 @@ class BlockProcessor(ConsensusMechanism):
             parent_metadata = self.chain_manager.get_block_metadata(parent_block.headerhash)
             logger.debug('try prepare_next_unmined_block_template')
             dev_config = self.chain_manager.get_config_by_block_number(parent_block.block_number + 1)
-            self.miner.prepare_next_unmined_block_template(mining_address=self.mining_address,
-                                                           tx_pool=self.chain_manager.tx_pool,
-                                                           parent_block=parent_block,
-                                                           parent_difficulty=parent_metadata.block_difficulty,
-                                                           dev_config=dev_config)
-            logger.info('Mining Block #%s', parent_block.block_number + 1)
+            selected = self.miner.prepare_next_unmined_block_template(
+                mining_address=self.mining_address,
+                tx_pool=self.chain_manager.tx_pool,
+                parent_block=parent_block,
+                parent_difficulty=parent_metadata.block_difficulty,
+                dev_config=dev_config)
+            if selected:
+                logger.info('Mining Block #%s', parent_block.block_number + 1)

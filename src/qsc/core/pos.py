@@ -19,12 +19,11 @@ from qsc.core.misc.helper import parse_qaddress
 # two nodes with different values would disagree about block validity.
 #
 # One bond buys one registry slot: REGISTRATION_BOND is this value, so entry and
-# eligibility are the same number and cannot drift apart. At 1,000 QSC the 1,024
-# bonded slots (MAX_VALIDATORS is 2,048, which also holds the free attester
-# tier) lock 1.024M QSC -- 2.56% of the 40M genesis supply -- rather than the
-# 10.24M (25.6%) a 10,000 bond demands, which is what kept the set from ever
-# filling on a small network. It is a consensus constant and is therefore
-# frozen at genesis.
+# eligibility are the same number and cannot drift apart. From height 4,800 the
+# bond is 100,000 QSC. The registry cap is 1,400 entries: 1,000 free attester
+# slots and 400 bonded validator slots. 400 bonds need 40M QSC, the full genesis
+# premine; 1,024 bonds would need 102.4M QSC, more than the 100M main cap.
+# It is a consensus constant and is therefore frozen at genesis.
 #
 # A schedule that decayed the number with height was considered and rejected:
 # the bond is what gates entry (a fresh registrant's staked balance starts at
@@ -67,8 +66,8 @@ SIGNED_ACTIVATION_HEIGHT = 0
 # Liveness rule for finality: a bonded validator that produced no block in this
 # many heights is treated as offline and its stake no longer counts toward the
 # finality threshold, so the validators that are actually running can still
-# finalize when part of the set is down. Blocks are ~5s apart, so the window is
-# about 24 minutes.
+# finalize when part of the set is down. At the 60 s target a 288-block window
+# is about 4.8 hours.
 LIVE_WINDOW_BLOCKS = 288
 # Protocol constant, not a local setting: nodes that disagree about when the
 # rule starts would compute different thresholds for the same certificate.
@@ -105,6 +104,10 @@ LIVE_SET_ACTIVATION_HEIGHT = 0
 # needed a single unlucky height to halt the chain. At this chain's 60s interval
 # the horizon is a full hour of silence.
 MAX_PROPOSAL_ROUND = 64
+# Round 1 waits this long after the round-0 broadcast slot, so an on-time
+# round-0 block can propagate before a backup proposer starts. This is a
+# protocol constant, not a local setting.
+ROUND_BOUNDARY_GRACE_SECONDS = 2
 
 # Validator exit. A registered validator signs a deregistration transaction and
 # leaves the proposer and finality sets ``EXIT_DELAY_BLOCKS`` later. The delay is
@@ -301,6 +304,20 @@ ATTESTER_ONLY_ACTIVATION_HEIGHT = 0
 # the cap and the one-IP rule are what bound it. The cap is a registration
 # limit only: the chain does not pay every entry, it pays the drawn committee.
 MAX_FREE_ATTESTERS = 1000
+
+# Parameter fixes from the eighteenth audit pass. They share one activation
+# height so the fleet switches rules once. The live chain was at block 5,834
+# when this height was set. Every node must run the new build before 6,000.
+PARAMETER_FIX_ACTIVATION_HEIGHT = 6000
+# Below the main-supply cap the first half of the minimum block size is free
+# space. From the parameter activation the base fee has a nonzero floor.
+BASE_FEE_MIN = 1  # shor per byte
+# Largest certificate accepted from the parameter activation (bytes).
+MAX_CERTIFICATE_BYTES = 1024 * 1024
+# Consensus finality keys are limited to schemes whose combined 100-signer and
+# 64-attester certificate fits the byte cap (ML-DSA-44/65/87 and ed25519).
+CERTIFICATE_SIGNING_SCHEMES = frozenset(('ml_dsa_44', 'ml_dsa_65', 'ml_dsa_87',
+                                          'ed25519'))
 
 # Attesters drawn to sign and earn in one epoch. The tier holds far more keys
 # than an epoch pays, so each epoch draws this many from the active entries and
@@ -1395,8 +1412,8 @@ def attester_only_split(pool: int) -> tuple:
     """Divide the attester pool into its bonded and its unstaked part.
 
     Returns ``(bonded_pool, attester_slice)``. The bonded part keeps the
-    existing stake-weighted split, so a chain with no attester signature pays
-    exactly what it paid before.
+    existing stake-weighted split. Callers pay the full pool to the bonded set
+    when no attester signed from ``PARAMETER_FIX_ACTIVATION_HEIGHT``.
     """
     pool = max(0, int(pool))
     attester_slice = pool * int(ATTESTER_ONLY_SHARE_BPS) // 10000

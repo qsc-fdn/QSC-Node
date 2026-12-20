@@ -143,7 +143,8 @@ class Block(object):
                coinbase_rewards=None,
                proposer_payout=None,
                proposer_stake=None,
-               total_coin_supply: Optional[int] = None):
+               total_coin_supply: Optional[int] = None,
+               timestamp: Optional[int] = None):
         """Assemble a new block.
 
         Prepend the coinbase (block reward + summed transaction fees) to the given
@@ -185,7 +186,8 @@ class Block(object):
                                              seed_hash=seed_hash,
                                              state_root=state_root,
                                              base_fee=base_fee,
-                                             total_coin_supply=total_coin_supply)
+                                             total_coin_supply=total_coin_supply,
+                                             timestamp=timestamp)
 
         block.blockheader = tmp_blockheader
 
@@ -578,7 +580,9 @@ class Block(object):
                                          genesis_timestamp)
 
     def is_future_block(self, dev_config: DevConfig) -> bool:
-        if self.timestamp > ntp.getTime() + dev_config.block_max_drift:
+        # Use the same tolerance as BlockHeader.validate, so a block that is
+        # valid to add is not also held in the future-block queue.
+        if self.timestamp > ntp.getTime() + dev_config.block_lead_timestamp:
             return True
 
         return False
@@ -614,7 +618,8 @@ class Block(object):
         """
         block_size_list = []
         number = block.block_number - 1
-        for _ in range(0, 10):
+        window = int(getattr(dev_config, 'number_of_blocks_to_analyze', 10) or 10)
+        for _ in range(0, window):
             if number < 0:
                 break
             mapping = Block.get_block_number_mapping(state, number)
