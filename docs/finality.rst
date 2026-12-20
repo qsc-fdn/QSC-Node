@@ -138,12 +138,12 @@ is normally paired with deregistration.
 Where the certificate is stored
 -------------------------------
 A certificate is one signature per signer, so it grows with the signer count:
-about 10 kB at a six-validator keyring and about 160 kB at a full 100-signer
-committee. A header commits the certificate for its parent by hashing
+about 10 kB at a six-validator keyring and about 243 kB at a full 100-signer
+ML-DSA-44 committee (398,754 B with 64 ML-DSA-44 attesters). A header commits the certificate for its parent by hashing
 ``H('QSC-POS-CERT-V1' || certificate)`` into the header hash, where ``H`` is
 SHA-256 before block 3,100 and legacy Keccak-512 (64 bytes) from block 3,100;
 carrying the
-bytes themselves would mean 160 kB of signatures in every header a node stores
+bytes themselves would mean 243 kB of signatures in every header a node stores
 forever, which is why the header has no field for them.
 
 Certificates and the digest split start at the same height
@@ -201,7 +201,8 @@ Bonded phase 2
 --------------
 ``StakeTransaction``/``UnstakeTransaction``/``WithdrawStakeTransaction`` and
 100% equivocation ``SlashTransaction`` add bonded stake, a 14-day unbonding
-period and a 1,000 QSC minimum. When eligible bonded stake exists, the finality
+period and a height-aware minimum (1,000 QSC below height 4,800, 100,000 QSC
+from height 4,800). When eligible bonded stake exists, the finality
 quorum is two thirds of that stake; otherwise the phase-1 keyring count quorum
 is used. See :ref:`staking`.
 

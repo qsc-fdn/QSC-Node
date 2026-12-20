@@ -161,8 +161,9 @@ rules:
 * A free attester that misses 90% of its drawn slots in a window is deregistered
   when the window closes. The counters start at 1,200, so the first attester
   judgement is at height 10,080.
-* A liveness charge that burns a validator's bond below ``MIN_STAKE`` deregisters
-  the key at that block.
+* A liveness charge that takes a validator's bond below the 50% eviction
+  buffer (``pos.LIVENESS_EVICTION_BUFFER_BPS``) deregisters the key at that
+  block.
 
 Every node must run a binary with this rule before block 1,200. An older binary
 writes a different registry leaf and a different state root from that block, so
