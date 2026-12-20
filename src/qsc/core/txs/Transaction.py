@@ -8,10 +8,10 @@ from math import log, floor
 from google.protobuf.json_format import MessageToJson, Parse
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.crypto.misc import address_from_pk
-from qsc.crypto.slhdsa import (is_slhdsa_pk, resolve_scheme, scheme_active,
-                               scheme_from_id, scheme_from_public_key, scheme_id,
-                               validate_signature as slhdsa_validate_signature,
-                               SIGNATURE_SIZE as SLHDSA_SIGNATURE_SIZE)
+from qsc.crypto.slhdsa import (SCHEMES, is_slhdsa_pk, resolve_scheme,
+                               scheme_active, scheme_from_id,
+                               scheme_from_public_key, scheme_id,
+                               validate_signature as slhdsa_validate_signature)
 
 from qsc.core import chainid, config, key_rotation
 from qsc.core.State import State
@@ -122,14 +122,20 @@ class Transaction(object, metaclass=ABCMeta):
 
     # Largest legacy signature the per-type limits were sized for (height 30).
     LEGACY_MAX_SIGNATURE_SIZE = 3140
+    # Legacy public key descriptor size the per-type limits were sized for.
+    LEGACY_MAX_PUBLIC_KEY_SIZE = 67
     # Headroom over the legacy 20/2 signature (4,966 bytes).
     LEGACY_MT_MAX_SIGNATURE_SIZE = 8192
 
     def _max_size_limit(self, base_limit: int) -> int:
         """Per-type size limit, widened for the larger modern signature schemes."""
         pk = self.PK
-        if is_slhdsa_pk(pk):
-            return base_limit - self.LEGACY_MAX_SIGNATURE_SIZE + SLHDSA_SIGNATURE_SIZE
+        scheme = scheme_from_public_key(pk)
+        if scheme is not None:
+            module = SCHEMES[scheme]
+            pk_growth = max(0, len(pk) - self.LEGACY_MAX_PUBLIC_KEY_SIZE)
+            return (base_limit - self.LEGACY_MAX_SIGNATURE_SIZE
+                    + module.SIGNATURE_SIZE + pk_growth)
         if pk and len(pk) == 67 and (pk[0] >> 4) == 1:  # legacy descriptor
             return base_limit - self.LEGACY_MAX_SIGNATURE_SIZE + self.LEGACY_MT_MAX_SIGNATURE_SIZE
         return base_limit

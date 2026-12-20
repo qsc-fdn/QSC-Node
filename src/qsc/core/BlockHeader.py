@@ -145,13 +145,18 @@ class BlockHeader(object):
                seed_hash: bytes,
                state_root: bytes = None,
                base_fee: int = 0,
-               total_coin_supply: int = None):
+               total_coin_supply: int = None,
+               timestamp: int = None):
         bh = BlockHeader()
         bh._data.version = BlockHeader.version_at_height(blocknumber)
         bh._data.block_number = blocknumber
 
         if bh._data.block_number != 0:
-            if getattr(user_config, 'deterministic_block_timestamp', False):
+            if timestamp is not None:
+                bh._data.timestamp_seconds = int(timestamp)
+                if bh._data.timestamp_seconds <= prev_timestamp:
+                    bh._data.timestamp_seconds = prev_timestamp + 1
+            elif getattr(user_config, 'deterministic_block_timestamp', False):
                 bh._data.timestamp_seconds = prev_timestamp + 1
             else:
                 bh._data.timestamp_seconds = int(ntp.getTime())

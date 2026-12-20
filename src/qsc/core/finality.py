@@ -273,6 +273,8 @@ def decode_certificate(raw: bytes):
         return None
     if not message.signers or len(message.signers) > MAX_CERTIFICATE_SIGNERS:
         return None
+    if len(raw) > int(pos.MAX_CERTIFICATE_BYTES):
+        return None
     if len(message.attesters) > pos.MAX_ATTESTER_SIGNERS:
         return None
     signers = []
@@ -345,11 +347,18 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
         entry = (keyring or {}).get(key_id)
         if not isinstance(entry, dict) or entry.get('algorithm') != vote.algorithm:
             continue
-        # A vote from outside the committee is a valid vote that does not belong
-        # in this certificate: including it would grow the block for nothing.
-        if committee is not None and key_id not in eligible:
-            continue
         if key_id in signers or key_id in attesters:
+            continue
+        unstaked = (weights is not None
+                    and int(weights.get(key_id, 0)) < int(pos.eligibility_min_stake_at(height)))
+        # Drawn free attesters are sampled by attester_committee, not by the
+        # bonded committee. Above CERTIFICATE_COMMITTEE_THRESHOLD they must
+        # still be listed and paid; only non-committee bonded signers are left
+        # out to keep the certificate bounded.
+        if unstaked:
+            if attester_set is not None and key_id not in attester_set:
+                continue
+        elif committee is not None and key_id not in eligible:
             continue
         if verify:
             try:
@@ -360,13 +369,9 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
                                          bytes(vote.signature)):
                 continue
         record = {'key_id': key_id, 'signature': bytes(vote.signature)}
-        unstaked = (weights is not None
-                    and int(weights.get(key_id, 0)) < int(pos.eligibility_min_stake_at(height)))
         if unstaked:
             # Zero weight: the vote is a signal, and the coinbase pays for it.
             # Only a key drawn for this block is paid, so only it is listed.
-            if attester_set is not None and key_id not in attester_set:
-                continue
             if len(attesters) < int(pos.MAX_ATTESTER_SIGNERS):
                 attesters[key_id] = record
             continue
@@ -380,6 +385,9 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
             'signers': [signers[key_id] for key_id in sorted(signers)]}
     if attesters:
         cert['attesters'] = [attesters[key_id] for key_id in sorted(attesters)]
+    if (height >= int(pos.PARAMETER_FIX_ACTIVATION_HEIGHT) and
+            certificate_size(cert) > int(pos.MAX_CERTIFICATE_BYTES)):
+        raise FinalityError('certificate exceeds size cap')
     return cert
 
 
@@ -456,6 +464,10 @@ def verify_certificate(cert: dict, keyring: dict, stake_weights: dict = None,
             return True
         if live_total > 0 and signed_stake * 3 > total_stake:
             return signed_live >= live_need
+        return False
+
+    if (height >= int(pos.PARAMETER_FIX_ACTIVATION_HEIGHT) and
+            certificate_size(cert) > int(pos.MAX_CERTIFICATE_BYTES)):
         return False
 
     attesters = cert.get('attesters') or []

@@ -91,7 +91,8 @@ def _config_model(defaults):
 # Keys accepted from older releases but no longer used. They are dropped while
 # loading so existing config.yml files keep working; delete the line when
 # upgrading. Block production is Proof-of-Stake and needs no hashing threads.
-LEGACY_IGNORED_FIELDS = {'mining_thread_count', 'pos_min_stake'}
+LEGACY_IGNORED_FIELDS = {'mining_thread_count', 'pos_min_stake',
+                        'stake_unbonding_blocks'}
 
 
 def validate_config_values(data, defaults):
@@ -301,11 +302,11 @@ class UserConfig(object):
         self.state_root_retention_blocks = 1000
         self.state_prune_interval_blocks = 500  # 0 disables periodic pruning
         self.prune_state_history_on_load = True
-        # How many recent blocks keep their finality certificate bytes. 0 keeps
-        # every certificate (a node that must re-validate history from genesis
-        # needs them), which at a 100-signer committee is ~160 kB per block.
-        # Setting it to the state retention window turns those bytes into
-        # ordinary pruned data: headers, hashes and transactions stay intact.
+        # How many recent blocks keep their finality certificate bytes. 0 follows
+        # the lowest signed checkpoint when one exists; with no checkpoint it
+        # keeps every certificate. A 100-signer ML-DSA-44 committee is ~243 kB
+        # per block. Setting a nonzero window turns older bytes into ordinary
+        # pruned data: headers, hashes and transactions stay intact.
         self.certificate_retention_blocks = 0
 
         # ======================================
@@ -522,7 +523,8 @@ class DevConfig(object):
         ################################################################
 
         self.block_lead_timestamp = 30
-        self.block_max_drift = 15
+        # One future-timestamp tolerance: deferral uses block_lead_timestamp.
+        self.block_max_drift = self.block_lead_timestamp
         self.max_future_blocks_length = 64
         self.max_margin_block_number = 32
         self.min_margin_block_number = 7
@@ -841,13 +843,14 @@ class DevConfig(object):
 
         foundation_multi_sig = qsc_pb2.DevConfig.Transaction.FoundationMultiSig(threshold_percentage=10)
 
-        # proposal_config_activation_delay should not be less than reorg_limit
+        # Legacy proposal transactions are not in TYPENAME_MAP; keep the field
+        # at the reorg limit so it matches the documented rule.
         proposal = qsc_pb2.DevConfig.Transaction.Proposal(threshold_per=51,
                                                           default_options=["YES", "NO", "ABSTAIN"],
                                                           description_max_length=400,
                                                           options_max_number=100,
                                                           option_max_text_length=30,
-                                                          proposal_config_activation_delay=10)
+                                                          proposal_config_activation_delay=300)
 
         transaction = qsc_pb2.DevConfig.Transaction(multi_output_limit=100,
                                                     message=message,

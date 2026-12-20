@@ -30,6 +30,36 @@ LEGACY_GENESIS_HASHES = {
 }
 
 
+def genesis_allocation_total(genesis_block) -> int:
+    """Sum of balances and staked balances in the genesis allocation."""
+    return sum(int(entry.balance) + int(entry.staked_balance)
+               for entry in genesis_block.pbdata.genesis_balance)
+
+
+def is_legacy_genesis(genesis_block) -> bool:
+    """True for an existing genesis whose allocation cannot be rewritten."""
+    return bytes(genesis_block.headerhash) in LEGACY_GENESIS_HASHES
+
+
+def validate_genesis_allocation(genesis_block, dev_config=None) -> bool:
+    """Reject a new genesis allocation above the main-supply cap.
+
+    The packaged mainnet and testnet genesis blocks predate this check and are
+    exempt: their extra staked coins (3,000 mainnet, 50,000 testnet) are
+    documented in docs/tokenomics.rst and cannot be changed without a new
+    chain. New genesis construction must fund every balance and stake from the
+    max-supply account.
+    """
+    if is_legacy_genesis(genesis_block):
+        return True
+    cfg = dev_config or config.dev
+    try:
+        cap = int(cfg.max_coin_supply * cfg.shor_per_quanta)
+    except Exception:
+        return False
+    return genesis_allocation_total(genesis_block) <= cap
+
+
 def validate_genesis_transactions(genesis_block) -> bool:
     """Check genesis merkle root and premine-transfer signatures."""
     from qsc.core.txs.Transaction import Transaction
@@ -60,6 +90,8 @@ def validate_genesis_transactions(genesis_block) -> bool:
 
 
 def apply_genesis_transactions(state, genesis_block):
+    if not validate_genesis_allocation(genesis_block):
+        return None
     coinbase_tx = Transaction.from_pbdata(genesis_block.transactions[0])
     if not isinstance(coinbase_tx, CoinBase):
         return None

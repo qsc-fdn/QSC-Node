@@ -36,7 +36,8 @@ from qsc.core.checkpoints import (CheckpointError, certificate_verification_floo
                                   configured_checkpoints, verify_block)
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.GenesisBlock import GenesisBlock
-from qsc.core.genesis_state import (apply_genesis_transactions,
+from qsc.core.genesis_state import (genesis_allocation_total, is_legacy_genesis,
+                                    apply_genesis_transactions,
                                     validate_genesis_transactions)
 from qsc.core.state_commitment import (account_value_overlay, address_key, build_overlay_index,
                                         build_persistent_tree,
@@ -1130,13 +1131,22 @@ class ChainManager:
         parent_size = int(parent_block.size)
         if parent_size > target:
             delta = max(1, parent_fee * (parent_size - target) // target // 8)
-            return min(int(config.dev.base_fee_max), parent_fee + delta)
-        if parent_size < target:
+            next_fee = min(int(config.dev.base_fee_max), parent_fee + delta)
+        elif parent_size < target:
             if parent_fee == 0:
-                return 0
-            delta = max(1, parent_fee * (target - parent_size) // target // 8)
-            return max(0, parent_fee - delta)
-        return parent_fee
+                next_fee = 0
+            else:
+                delta = max(1, parent_fee * (target - parent_size) // target // 8)
+                next_fee = max(0, parent_fee - delta)
+        else:
+            next_fee = parent_fee
+        try:
+            child_height = int(parent_block.block_number) + 1
+        except (AttributeError, TypeError, ValueError):
+            child_height = 0
+        if child_height >= int(pos.PARAMETER_FIX_ACTIVATION_HEIGHT):
+            next_fee = max(int(pos.BASE_FEE_MIN), next_fee)
+        return next_fee
 
     def get_block_size_limit(self, block: Block, dev_config: DevConfig):
         with self.lock:
@@ -1712,6 +1722,13 @@ class ChainManager:
         pending_lookup = (lambda address:
                           self.get_pending_reward_at_hash(parent_hash, address))
         book = self.get_delegation_book_at_hash(parent_hash)
+        attesters = (self.attester_addresses(parent_block, certificate)
+                     if attester_slice > 0 else [])
+        if (attester_slice > 0 and not attesters and
+                child_height >= int(pos.PARAMETER_FIX_ACTIVATION_HEIGHT)):
+            # With no eligible attester signature the whole pool belongs to
+            # the bonded set; the proposer does not keep the 5% slice.
+            bonded_pool, attester_slice = pool, 0
         expected = pos.attester_distribution(
             validators, bonded_pool, pending_lookup, min_stake,
             delegators_lookup=(lambda address: delegation.delegators_of(book, address)),
@@ -1719,7 +1736,6 @@ class ChainManager:
             height=child_height)
         if attester_slice <= 0:
             return expected
-        attesters = self.attester_addresses(parent_block, certificate)
         return expected + pos.attester_only_distribution(
             attesters, attester_slice, seen=[entry[0] for entry in expected],
             pending_lookup=pending_lookup, min_stake=min_stake,
@@ -1964,7 +1980,14 @@ class ChainManager:
             if state_container is None:
                 return False
 
-            expected_supply = int(config.dev.supplied_coins)
+            if is_legacy_genesis(genesis_block):
+                # The live genesis predates strict supply accounting: its
+                # tracked supply starts at supplied_coins (see docs/tokenomics.rst).
+                expected_supply = int(config.dev.supplied_coins)
+            else:
+                # A new genesis funds every balance and stake from the max-supply
+                # account, so the whole allocation is tracked from block 0.
+                expected_supply = genesis_allocation_total(genesis_block)
             root = root_for_container(self._state._db, state_container)
             if bytes(genesis_block.blockheader.state_root) != root:
                 raise Exception('Genesis state root mismatch: header %s, computed %s' %

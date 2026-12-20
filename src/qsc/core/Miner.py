@@ -33,6 +33,8 @@ class Miner:
         self._mining_address = bytes(mining_address) if mining_address else None
 
         self._pos_scheduled = False
+        self._pos_timer = None
+        self._pos_submit_at = None
         # Supplied by the node: builds the quorum certificate for a parent block
         # from the finality votes it has seen. A miner with no provider cannot
         # propose once certificates are required, and says so rather than
@@ -125,7 +127,10 @@ class Miner:
                                 parent_block.headerhash,
                                 round_number)
 
-    def _current_round(self, parent_block) -> int:
+    def _interval(self) -> int:
+        return max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+
+    def _current_round(self, parent_block, now=None) -> int:
         """Round the next height has reached, from the parent's timestamp only.
 
         Deterministic in the clock a miner needs anyway (the parent's timestamp
@@ -136,8 +141,12 @@ class Miner:
         height = parent_block.block_number + 1
         if height < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
             return 0
-        interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
-        overdue = ntp.getTime() - (parent_block.timestamp + interval)
+        interval = self._interval()
+        if now is None:
+            now = ntp.getTime()
+        base = (int(parent_block.timestamp) + interval +
+                int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
+        overdue = now - base
         if overdue < 0:
             return 0
         if pos.is_state_tree_upgrade_height(height):
@@ -149,6 +158,51 @@ class Miner:
                 return 0
             overdue -= grace
         return min(pos.MAX_PROPOSAL_ROUND, int(overdue // interval) + 1)
+
+    def next_round_boundary(self, parent_block, now=None):
+        """Unix time of the next proposal-round boundary for this parent."""
+        if now is None:
+            now = ntp.getTime()
+        interval = self._interval()
+        if int(parent_block.block_number) + 1 < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+            return int(now) + interval
+        round_number = self._current_round(parent_block, now)
+        base = (int(parent_block.timestamp) + interval +
+                int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
+        if pos.is_state_tree_upgrade_height(int(parent_block.block_number) + 1):
+            base += interval * max(1, int(getattr(
+                pos, 'UPGRADE_HEIGHT_ROUND_GRACE_INTERVALS', 1)))
+        boundary = base + interval * max(0, int(round_number))
+        if boundary <= int(now):
+            boundary = int(now) + interval
+        return boundary
+
+    def seconds_to_next_boundary(self, parent_block, now=None):
+        if now is None:
+            now = ntp.getTime()
+        return max(0.05, float(self.next_round_boundary(parent_block, now) - now))
+
+    def clear_pending_candidate(self):
+        """Drop a scheduled candidate after a different block becomes the tip."""
+        with self.lock:
+            self._cancel_pending_locked()
+
+    def _cancel_pending_locked(self):
+        if self._pos_timer is not None:
+            try:
+                self._pos_timer.cancel()
+            except Exception:
+                pass
+        self._pos_timer = None
+        self._pos_submit_at = None
+        self._pos_scheduled = False
+        self._mining_block = None
+
+    def _proposal_slot(self, parent_block, round_number, now):
+        """Broadcast slot for the chosen round, and the header timestamp."""
+        if int(round_number) > 0:
+            return int(now)
+        return max(int(parent_block.timestamp) + self._interval(), int(now))
 
     def _pos_mode(self, block_number=None):
         # ``pos_enabled`` only says whether this node tries to produce blocks;
@@ -162,8 +216,11 @@ class Miner:
 
     def _submit_pos_block(self, block):
         with self.lock:
+            self._pos_timer = None
+            self._pos_submit_at = None
             self._pos_scheduled = False
             if block is None or self._chain_manager.last_block.headerhash != block.prev_headerhash:
+                self._mining_block = None
                 return
             self._pre_block_logic(block)
 
@@ -174,26 +231,29 @@ class Miner:
                                             parent_difficulty,
                                             dev_config: DevConfig):
         if self._pos_mode(parent_block.block_number + 1):
+            now = ntp.getTime()
             if self._pos_scheduled:
-                # If the reactor was delayed past the block's due time, submit
-                # the already-scheduled block now rather than waiting for the
-                # (also delayed) callLater callback.
-                interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
-                if self._mining_block is not None and \
-                        ntp.getTime() >= self._mining_block.timestamp + interval:
-                    self._submit_pos_block(self._mining_block)
-                return
+                candidate = self._mining_block
+                if candidate is None or bytes(candidate.prev_headerhash) != bytes(parent_block.headerhash):
+                    self._cancel_pending_locked()
+                else:
+                    # If the reactor was delayed past the block's due time, submit
+                    # the already-scheduled block now rather than waiting for the
+                    # (also delayed) callLater callback.
+                    if self._pos_submit_at is not None and now >= self._pos_submit_at:
+                        self._submit_pos_block(candidate)
+                    return True
             # Fall forward through the rounds while the height stays empty: the
             # scheduled proposer may be offline, and that must not stop the
             # chain.
-            round_number = self._current_round(parent_block)
+            round_number = self._current_round(parent_block, now)
             selected = self._select_pos_proposer(parent_block, round_number)
             local_id = getattr(config.user, 'pos_proposer_id', '')
             # Only the validator the registry selects may propose. A local
             # bootstrap fallback would let two nodes with different configs
             # accept different blocks at the same height.
             if selected is None:
-                return
+                return False
             is_proposer = bool(local_id and selected.key_id == local_id)
             if is_proposer:
                 proposer_address = selected.address
@@ -203,16 +263,18 @@ class Miner:
                 # it reaches MIN_STAKE. Proposal itself still requires the
                 # staked validator above.
                 reward_address = mining_address or self._mining_address or proposer_address
+                slot = self._proposal_slot(parent_block, round_number, now)
                 with self.lock:
                     self._mining_block = self.create_block(last_block=parent_block,
                                                            tx_pool=tx_pool,
                                                            miner_address=reward_address,
-                                                           proposal_round=round_number)
+                                                           proposal_round=round_number,
+                                                           timestamp=slot)
                     if self._mining_block is None:
                         # create_block already logged why (no certificate for the
                         # parent, invalid reward address, ...). Returning keeps
                         # the miner waiting instead of failing on a None block.
-                        return
+                        return False
                     if parent_block.block_number + 1 >= pos.SIGNED_ACTIVATION_HEIGHT:
                         if self._pos_key is None:
                             raise ValueError('PoS signed block requires pos_proposer_key')
@@ -225,16 +287,20 @@ class Miner:
                             self._pos_key['public_key']
                         self._mining_block.pbdata.header.proposer_signature = signature
                     self._pos_scheduled = True
-                    reactor.callLater(max(1, int(getattr(config.user, 'pos_block_interval', 5))),
-                                      self._submit_pos_block, self._mining_block)
-                return
-            return
+                    self._pos_submit_at = slot
+                    delay = max(0.0, float(slot) - ntp.getTime())
+                    self._pos_timer = reactor.callLater(delay,
+                                                        self._submit_pos_block, self._mining_block)
+                return True
+            return False
+        return False
 
     def create_block(self,
                      last_block,
                      tx_pool: TransactionPool,
                      miner_address,
-                     proposal_round: int = 0) -> Optional[Block]:
+                     proposal_round: int = 0,
+                     timestamp: int = None) -> Optional[Block]:
         dev_config = self._chain_manager.get_config_by_block_number(block_number=last_block.block_number + 1)
         base_fee = self._chain_manager.next_base_fee(last_block)
 
@@ -371,7 +437,8 @@ class Miner:
                              coinbase_rewards=coinbase_rewards,
                              proposer_payout=proposer_payout,
                              proposer_stake=proposer_stake,
-                             total_coin_supply=total_coin_supply)
+                             total_coin_supply=total_coin_supply,
+                             timestamp=timestamp)
 
         if certificate is not None:
             # Certificates only exist from CERTIFICATE_ACTIVATION_HEIGHT, which is
