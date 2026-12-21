@@ -19,7 +19,7 @@ from collections import OrderedDict
 
 from google.protobuf.message import DecodeError
 
-from qsc.core import chainid, delegation, config
+from qsc.core import chainid, delegation
 from qsc.core.misc import logger, ntp
 from qsc.crypto import slhdsa
 from qsc.core import pos
@@ -916,6 +916,7 @@ class FinalityManager:
             self._equivocated.add(vote.key_id)
             for signers in self._votes.values():
                 signers.discard(vote.key_id)
+            self._clear_prevotes_for(vote.key_id)
             if self._pos_state is not None:
                 self._pos_state.remove_attestations(vote.key_id)
             logger.error('Validator %s equivocated at #%d; ignoring its votes',
@@ -980,7 +981,7 @@ class FinalityManager:
             parent = self._chain_manager.get_block(bytes(block.prev_headerhash))
             if parent is None:
                 return 0
-            interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+            interval = max(1, int(pos.VOTE_ROUND_INTERVAL_SECONDS))
             base = (int(parent.timestamp) + interval +
                     int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
             now = int(ntp.getTime())
@@ -989,6 +990,20 @@ class FinalityManager:
             return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
         except Exception:
             return 0
+
+    def _clear_prevotes_for(self, key_id: str):
+        """Drop prevote records from a validator that equivocated on precommit."""
+        key_id = str(key_id)
+        for slot, keys in list(self._prevotes.items()):
+            keys.discard(key_id)
+            if not keys:
+                self._prevotes.pop(slot, None)
+        for key in list(self._prevote_first):
+            if str(key[2]) == key_id:
+                self._prevote_first.pop(key, None)
+        for key in list(self._prevote_objs):
+            if str(key[2]) == key_id:
+                self._prevote_objs.pop(key, None)
 
     def _prevote_signers(self, height: int, headerhash: bytes,
                          round_number: int = None, min_round: int = -1):
@@ -1001,6 +1016,7 @@ class FinalityManager:
             if int(vote_round) <= int(min_round):
                 continue
             signers.update(keys)
+        signers.difference_update(self._equivocated)
         return signers
 
     def _prevote_max_round(self, height: int, headerhash: bytes) -> int:

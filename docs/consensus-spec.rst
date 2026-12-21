@@ -145,8 +145,8 @@ Finality
   are equivocation and are slashable without reading local block storage.
   Certificates are built from precommits; fork choice uses committed
   certificates. The prevote/precommit rule is gated by
-  ``pos.VOTE_ROUNDS_ACTIVATION_HEIGHT`` (``0`` before launch; below it the old
-  single precommit vote applies).
+  ``pos.VOTE_ROUNDS_ACTIVATION_HEIGHT`` (``7150`` for the current live chain;
+  below it the old single precommit vote applies).
 * The quorum is two thirds of the bonded stake at the parent's committed
   state root. Above ``pos.CERTIFICATE_COMMITTEE_THRESHOLD`` the signer set is a
   deterministic sample of ``pos.CERTIFICATE_COMMITTEE_SIZE`` drawn with the

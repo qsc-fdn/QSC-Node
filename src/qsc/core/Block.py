@@ -509,6 +509,19 @@ class Block(object):
                         return False
                     fee_reward += int(tx.fee)
             coinbase_amount = int(coinbase_txn.amount)
+            parent_supply = None
+            getter = getattr(chain_manager, 'total_coin_supply_at_hash', None)
+            if callable(getter):
+                try:
+                    parent_supply = getter(bytes(parent_block.headerhash))
+                except Exception as exc:
+                    logger.warning('Could not determine coin supply at parent #%s: %s',
+                                   parent_block.block_number, exc)
+                    parent_supply = None
+            if parent_supply is None:
+                logger.warning('Cannot check block reward for #%s: parent coin supply unknown',
+                               self.block_number)
+                return False
             if not chain_manager.validate_coinbase_rewards(self, parent_block, fee_reward):
                 logger.warning('Invalid coinbase reward distribution')
                 return False
@@ -519,7 +532,7 @@ class Block(object):
                                              merkle_tx_hash(hashedtransactions,
                                                             height=self.block_number),
                                              dev_config,
-                                             chain_manager.total_coin_supply,
+                                             parent_supply,
                                              genesis_timestamp):
                 return False
         except Exception as exc:

@@ -277,6 +277,21 @@ class TestStrictVoteLock(TestCase):
             self.chain.get_last_vote.assert_not_called()
             self.chain._committed_votes.assert_called_once()
 
+    def test_fork_choice_equal_height_fallback_prefers_higher_hash(self):
+        a = self._child(self.block_one, 2, 1)
+        b = self._child(self.block_one, 2, 2)
+        low, high = (a, b) if bytes(a.headerhash) < bytes(b.headerhash) else (b, a)
+        self.assertTrue(self.chain.add_block(low, check_admission=False))
+        self.chain._pos_state = pos.PoSState()
+        validators = [pos.Validator('v0', b'\x05' * 64, 1000)]
+        self._use_fake(high)
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=validators):
+            self.chain._committed_votes = Mock(return_value={})
+            self.assertTrue(self.chain._pos_branch_should_win(high))
+            self.assertFalse(self.chain._branch_preferred_by_height(low))
+
     def test_fork_choice_min_stake_uses_ancestor_height(self):
         self.chain._pos_state = pos.PoSState()
         side = SimpleNamespace(block_number=4800,
