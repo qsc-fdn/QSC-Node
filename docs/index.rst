@@ -52,6 +52,7 @@ Contents
    Tokenomics <tokenomics>
    Fee market <fee-market>
    Finality <finality>
+   Vote-split recovery <vote-split-fix>
    Consensus specification <consensus-spec>
    Security audit report <audit-report>
    Wire format <wire-format>

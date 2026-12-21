@@ -60,10 +60,12 @@ Attestation votes (phase 1)
   malformed vote messages add peer misbehavior points.
 * Votes for heights more than 100 ahead of the local tip are ignored, and votes
   at/below the current finalized height are dropped.
-* A validator that signs two different hashes at the same height is treated as
-  equivocating: its votes are excluded from that point on. A node only signs a
-  new height, so an ordinary same-height reorg does not cause it to sign two
-  conflicting hashes.
+* Finality uses a prevote and a precommit. A validator may prevote another
+  block at the same height in a later round, so a 2-2 split can recover. It
+  precommits only after seeing two thirds of the stake prevote that block, and
+  then locks on it. A higher-round two-thirds prevote quorum unlocks it. Two
+  different precommits at the same height are still equivocation and are
+  slashable; prevotes are not slash evidence.
 * Fork recovery refuses to roll back through a finalized height, so a reorg
   cannot undo an attested checkpoint or quorum vote.
 

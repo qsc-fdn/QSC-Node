@@ -19,14 +19,17 @@ from collections import OrderedDict
 
 from google.protobuf.message import DecodeError
 
-from qsc.core import chainid, delegation
-from qsc.core.misc import logger
+from qsc.core import chainid, delegation, config
+from qsc.core.misc import logger, ntp
 from qsc.crypto import slhdsa
 from qsc.core import pos
 from qsc.crypto.misc import address_from_pk, hash_for_height, keccak512
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 DOMAIN = b'QSC-FINALITY-VOTE-V1'
+PREVOTE_DOMAIN = b'QSC-FINALITY-PREVOTE-V1'
+PRECOMMIT_PHASE = 0
+PREVOTE_PHASE = 1
 FINALITY_VOTE_WINDOW = 100
 MAX_PENDING_VOTES = 8192
 MAX_SEEN_VOTES = 8192
@@ -44,6 +47,17 @@ def vote_message(chain_id: bytes, height: int, headerhash: bytes) -> bytes:
 def vote_bytes(height: int, headerhash: bytes) -> bytes:
     """Bytes a vote for ``height`` signs with the chain ID active there."""
     return vote_message(chainid.signing_chain_id(height), height, headerhash)
+
+
+def prevote_message(chain_id: bytes, height: int, round_number: int,
+                    headerhash: bytes) -> bytes:
+    return (PREVOTE_DOMAIN + bytes(chain_id) + struct.pack('>Q', int(height)) +
+            struct.pack('>Q', int(round_number)) + bytes(headerhash))
+
+
+def prevote_bytes(height: int, round_number: int, headerhash: bytes) -> bytes:
+    return prevote_message(chainid.signing_chain_id(height), height,
+                           round_number, headerhash)
 
 
 def quorum_threshold(keyring: dict) -> int:
@@ -154,7 +168,8 @@ def _verify_one(algorithm: str, public_key: bytes, message: bytes, signature: by
 
 def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
                           headerhash: bytes, signature: bytes,
-                          policy_record=None) -> bool:
+                          policy_record=None, phase: int = PRECOMMIT_PHASE,
+                          round_number: int = 0) -> bool:
     """Verify a vote signature against every chain ID valid at ``height``.
 
     Only the derived ID is accepted once the chain-ID fork height is reached;
@@ -167,16 +182,26 @@ def verify_vote_signature(public_key: bytes, algorithm: str, height: int,
         return False
     if policy.is_scheme_disabled(policy_record, algorithm, height):
         return False
+    if int(phase) == PREVOTE_PHASE:
+        message_for = lambda chain_id: prevote_message(
+            chain_id, height, int(round_number), headerhash)
+    elif int(phase) == PRECOMMIT_PHASE:
+        message_for = lambda chain_id: vote_message(chain_id, height, headerhash)
+    else:
+        return False
     for chain_id in chainid.verification_chain_ids(height):
         if _verify_one(algorithm, bytes(public_key),
-                       vote_message(chain_id, height, headerhash),
-                       bytes(signature)):
+                       message_for(chain_id), bytes(signature)):
             return True
     return False
 
 
 def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict, policy_record=None) -> bool:
     expected_len = 64 if int(vote.height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT) else 32
+    phase = int(getattr(vote, 'phase', PRECOMMIT_PHASE) or 0)
+    round_number = int(getattr(vote, 'round', 0) or 0)
+    if phase not in (PRECOMMIT_PHASE, PREVOTE_PHASE):
+        return False
     if len(bytes(vote.headerhash)) != expected_len or not vote.signature:
         return False
     entry = (keyring or {}).get(vote.key_id)
@@ -190,24 +215,45 @@ def verify_vote(vote: qsclegacy_pb2.FinalityVote, keyring: dict, policy_record=N
         return False
     return verify_vote_signature(public_key, vote.algorithm, vote.height,
                                  vote.headerhash, vote.signature,
-                                 policy_record=policy_record)
+                                 policy_record=policy_record,
+                                 phase=phase, round_number=round_number)
 
 
-def make_vote(key_id: str, algorithm: str, secret_key: bytes, height: int, headerhash: bytes):
-    message = vote_bytes(height, headerhash)
+def _sign_bytes(algorithm: str, secret_key: bytes, message: bytes) -> bytes:
     if algorithm == 'ed25519':
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        signature = Ed25519PrivateKey.from_private_bytes(bytes(secret_key)).sign(message)
-    elif algorithm in slhdsa.SCHEMES:
-        signature = bytes(slhdsa.SCHEMES[algorithm].sign(bytes(secret_key), message))
-    else:
-        raise FinalityError('unsupported algorithm: %s' % algorithm)
+        return Ed25519PrivateKey.from_private_bytes(bytes(secret_key)).sign(message)
+    if algorithm in slhdsa.SCHEMES:
+        return bytes(slhdsa.SCHEMES[algorithm].sign(bytes(secret_key), message))
+    raise FinalityError('unsupported algorithm: %s' % algorithm)
+
+
+def make_vote(key_id: str, algorithm: str, secret_key: bytes, height: int,
+              headerhash: bytes, round_number: int = 0):
+    message = vote_bytes(height, headerhash)
+    signature = _sign_bytes(algorithm, secret_key, message)
     return qsclegacy_pb2.FinalityVote(height=int(height),
                                       headerhash=bytes(headerhash),
                                       key_id=key_id,
                                       algorithm=algorithm,
                                       signature=bytes(signature),
-                                      timestamp=int(time.time()))
+                                      timestamp=int(time.time()),
+                                      phase=PRECOMMIT_PHASE,
+                                      round=int(round_number))
+
+
+def make_prevote(key_id: str, algorithm: str, secret_key: bytes, height: int,
+                 headerhash: bytes, round_number: int):
+    message = prevote_bytes(height, round_number, headerhash)
+    signature = _sign_bytes(algorithm, secret_key, message)
+    return qsclegacy_pb2.FinalityVote(height=int(height),
+                                      headerhash=bytes(headerhash),
+                                      key_id=key_id,
+                                      algorithm=algorithm,
+                                      signature=bytes(signature),
+                                      timestamp=int(time.time()),
+                                      phase=PREVOTE_PHASE,
+                                      round=int(round_number))
 
 
 CERTIFICATE_DOMAIN = b'QSC-FINALITY-CERT-V1'
@@ -339,6 +385,8 @@ def build_certificate(height: int, headerhash: bytes, votes, keyring: dict,
     signers = {}
     attesters = {}
     for vote in votes:
+        if int(getattr(vote, 'phase', PRECOMMIT_PHASE) or 0) != PRECOMMIT_PHASE:
+            continue
         if int(getattr(vote, 'height', -1)) != height:
             continue
         if bytes(getattr(vote, 'headerhash', b'')) != headerhash:
@@ -608,6 +656,13 @@ class FinalityManager:
         self._live_weights_cache = OrderedDict()
         self._first_vote = {}
         self._first_vote_obj = {}
+        # Prevotes are free to move at one height: they do not finalize and are
+        # not slashable evidence. A precommit (the old final vote) still locks.
+        self._prevotes = OrderedDict()
+        self._prevote_first = {}
+        self._prevote_objs = OrderedDict()
+        self._last_prevote = None
+        self._lock = None
         self._seen_votes = OrderedDict()
         self._equivocated = set(getattr(chain_manager, 'get_equivocated_keys', lambda: set())())
         self._on_equivocation = None
@@ -738,6 +793,7 @@ class FinalityManager:
         self._last_voted = None
         self._last_voted_height = 0
         self._voted_this_run = False
+        self._lock = None
         getter = getattr(self._chain_manager, 'get_last_vote', None)
         if not callable(getter):
             return
@@ -756,6 +812,14 @@ class FinalityManager:
         if height > 0 and len(headerhash) == expected_len:
             self._last_voted = (height, headerhash)
             self._last_voted_height = height
+            round_number = 0
+            round_getter = getattr(self._chain_manager, 'get_last_vote_round', None)
+            if callable(round_getter):
+                try:
+                    round_number = int(round_getter())
+                except Exception:
+                    round_number = 0
+            self._lock = (height, headerhash, round_number)
 
     def set_broadcast(self, func):
         self._broadcast = func
@@ -793,9 +857,14 @@ class FinalityManager:
         if not keyring:
             return False
         headerhash = bytes(vote.headerhash)
+        phase = int(getattr(vote, 'phase', PRECOMMIT_PHASE) or 0)
+        round_number = int(getattr(vote, 'round', 0) or 0)
+        if phase not in (PRECOMMIT_PHASE, PREVOTE_PHASE) or round_number < 0:
+            return False
+        identity_round = round_number if phase == PREVOTE_PHASE else 0
         identity_digest = hash_for_height(
-            struct.pack('>Q', height) + vote.key_id.encode() +
-            headerhash + bytes(vote.signature), height)
+            struct.pack('>Q', height) + struct.pack('>II', phase, identity_round) +
+            vote.key_id.encode() + headerhash + bytes(vote.signature), height)
         identity = (height, identity_digest)
         if identity in self._seen_votes:
             return False
@@ -830,6 +899,8 @@ class FinalityManager:
             logger.warning('Ignoring invalid finality vote from %s', vote.key_id)
             return False
         self._prune_vote_history()
+        if phase == PREVOTE_PHASE:
+            return self._on_prevote(vote, height, headerhash, keyring, round_number)
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
         if first != headerhash:
             self._equivocated.add(vote.key_id)
@@ -891,6 +962,148 @@ class FinalityManager:
             self._votes[vote_key] = set()
         self._votes[vote_key].add(vote.key_id)
         self._try_finalize(height, headerhash)
+        return True
+
+    def _vote_round(self, block) -> int:
+        """Shared voting round for a height, from its parent's timestamp."""
+        try:
+            parent = self._chain_manager.get_block(bytes(block.prev_headerhash))
+            if parent is None:
+                return 0
+            interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+            base = (int(parent.timestamp) + interval +
+                    int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
+            now = int(ntp.getTime())
+            if now < base:
+                return 0
+            return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
+        except Exception:
+            return 0
+
+    def _prevote_signers(self, height: int, headerhash: bytes,
+                         round_number: int = None, min_round: int = -1):
+        signers = set()
+        for (vote_height, vote_round, vote_hash), keys in self._prevotes.items():
+            if int(vote_height) != int(height) or bytes(vote_hash) != bytes(headerhash):
+                continue
+            if round_number is not None and int(vote_round) != int(round_number):
+                continue
+            if int(vote_round) <= int(min_round):
+                continue
+            signers.update(keys)
+        return signers
+
+    def _prevote_max_round(self, height: int, headerhash: bytes) -> int:
+        rounds = [int(vote_round) for (vote_height, vote_round, vote_hash), keys
+                  in self._prevotes.items()
+                  if int(vote_height) == int(height) and
+                  bytes(vote_hash) == bytes(headerhash) and keys]
+        return max(rounds) if rounds else 0
+
+    def _quorum_met(self, height: int, headerhash: bytes, signers) -> bool:
+        block = self._chain_manager.get_block_by_number(height)
+        if block is None or bytes(block.headerhash) != bytes(headerhash):
+            return False
+        signers = set(signers or ())
+        keyring = (self._registry_keyring_for_parent(block.prev_headerhash)
+                   or self._keyring_at(max(0, int(height) - 1)))
+        committee = self._committee_for(block, height, headerhash)
+        if committee is not None:
+            return committee_signed(committee, signers) >= committee_threshold(committee)
+        weights = self._stake_weights(height, parent_hash=bytes(block.prev_headerhash))
+        total_stake = sum(weights.values())
+        if total_stake > 0:
+            signed_stake = sum(weights.get(signer, 0) for signer in signers)
+            if signed_stake >= (2 * total_stake + 2) // 3:
+                return True
+            live_weights = self._live_weights(height, weights,
+                                              bytes(block.prev_headerhash))
+            if live_weights is None:
+                return False
+            live_stake = sum(live_weights.values())
+            signed_live = sum(live_weights.get(signer, 0) for signer in signers)
+            if signed_live < (2 * live_stake + 2) // 3:
+                return False
+            return signed_stake * 3 > total_stake
+        if self._uses_registry_keyring:
+            return False
+        return len(signers) >= quorum_threshold(keyring)
+
+    def _on_prevote(self, vote, height: int, headerhash: bytes, keyring: dict,
+                    round_number: int) -> bool:
+        if height <= int(self._chain_manager.finalized_height()):
+            return False
+        first = self._prevote_first.setdefault((height, round_number, vote.key_id),
+                                               headerhash)
+        if first != headerhash:
+            return False
+        key = (height, round_number, vote.key_id)
+        if key not in self._prevote_objs:
+            while len(self._prevote_objs) >= MAX_PENDING_VOTES:
+                self._prevote_objs.popitem(last=False)
+            self._prevote_objs[key] = vote
+        slot = (height, round_number, headerhash)
+        if slot not in self._prevotes:
+            while len(self._prevotes) >= MAX_PENDING_VOTES:
+                self._prevotes.popitem(last=False)
+            self._prevotes[slot] = set()
+        self._prevotes[slot].add(vote.key_id)
+        self._maybe_precommit(height, headerhash, round_number)
+        return True
+
+    def _maybe_precommit(self, height: int, headerhash: bytes,
+                         round_number: int) -> bool:
+        if self._key is None:
+            return False
+        if height <= int(self._chain_manager.finalized_height()):
+            return False
+        if self._last_voted_height == height:
+            if self._last_voted is not None and bytes(self._last_voted[1]) == headerhash:
+                return False
+            return False
+        if self._last_voted is not None and height < self._last_voted_height:
+            return False
+        local_id = str(self._key.get('key_id', ''))
+        if local_id not in self._prevote_signers(height, headerhash):
+            return False
+        signers = self._prevote_signers(height, headerhash)
+        if not self._quorum_met(height, headerhash, signers):
+            return False
+        max_round = self._prevote_max_round(height, headerhash)
+        if self._lock is not None and int(self._lock[0]) == height:
+            locked_hash = bytes(self._lock[1])
+            if locked_hash == headerhash:
+                return False
+            lock_round = int(self._lock[2])
+            if max_round <= lock_round:
+                return False
+            fresh = self._prevote_signers(height, headerhash, min_round=lock_round)
+            if not self._quorum_met(height, headerhash, fresh):
+                return False
+            logger.info('Unlocking vote at #%d round %d for %s',
+                        height, lock_round, headerhash.hex())
+        try:
+            block = self._chain_manager.get_block(headerhash)
+            if block is None:
+                block = self._chain_manager.get_block_by_number(height)
+        except Exception:
+            block = None
+        if block is None or bytes(block.headerhash) != headerhash:
+            return False
+        if not self._in_attester_draw(block):
+            return False
+        self._lock = (height, headerhash, max_round)
+        vote = make_vote(self._key['key_id'], self._key['algorithm'],
+                         self._key['secret_key'], height, headerhash,
+                         round_number=max_round)
+        self._last_voted = (height, headerhash)
+        self._last_voted_height = height
+        self._voted_this_run = True
+        self._last_vote_message = vote
+        self._remember_last_vote(height, headerhash, max_round)
+        self.on_vote(vote)
+        if self._broadcast is not None:
+            self._broadcast(vote)
         return True
 
     def certificate(self, height: int = None, headerhash: bytes = None) -> dict:
@@ -985,32 +1198,65 @@ class FinalityManager:
                           bytes(self._last_voted[1]) == headerhash)
             if not same_block:
                 logger.warning('Refusing to vote for a different block at #%d: '
-                               'already voted %s', height,
+                               'already committed %s', height,
                                bytes(self._last_voted[1]).hex()
                                if self._last_voted is not None else 'unknown')
                 return None
             if self._voted_this_run:
                 return None
+            if not self._in_attester_draw(block):
+                return None
+            # A restart may re-send the same precommit; it never signs another
+            # block at this height.
+            vote = make_vote(self._key['key_id'], self._key['algorithm'],
+                             self._key['secret_key'], height, headerhash)
+            self._voted_this_run = True
+            self._last_vote_message = vote
+            self.on_vote(vote)
+            if self._broadcast is not None:
+                self._broadcast(vote)
+            return vote
         if not self._in_attester_draw(block):
             return None
-        vote = make_vote(self._key['key_id'], self._key['algorithm'],
-                         self._key['secret_key'], height, headerhash)
-        self._last_voted = (height, headerhash)
-        self._last_voted_height = height
-        self._voted_this_run = True
-        self._last_vote_message = vote
-        self._remember_last_vote(height, headerhash)
+        if self._lock is not None and int(self._lock[0]) == height:
+            locked_hash = bytes(self._lock[1])
+            if locked_hash != headerhash:
+                return None
+        round_number = self._vote_round(block)
+        if self._last_prevote is not None:
+            last_height, last_round, last_hash = self._last_prevote
+            if height == last_height:
+                if round_number < last_round:
+                    return None
+                if round_number == last_round and bytes(last_hash) != headerhash:
+                    return None
+        if self._lock is not None and int(self._lock[0]) == height:
+            lock_round = int(self._lock[2])
+            if round_number <= lock_round:
+                return None
+            fresh = self._prevote_signers(height, headerhash, min_round=lock_round)
+            if not self._quorum_met(height, headerhash, fresh):
+                return None
+            self._lock = None
+        vote = make_prevote(self._key['key_id'], self._key['algorithm'],
+                            self._key['secret_key'], height, headerhash,
+                            round_number)
+        self._last_prevote = (height, round_number, headerhash)
         self.on_vote(vote)
         if self._broadcast is not None:
             self._broadcast(vote)
         return vote
 
-    def _remember_last_vote(self, height: int, headerhash: bytes):
+    def _remember_last_vote(self, height: int, headerhash: bytes,
+                            round_number: int = 0):
         recorder = getattr(self._chain_manager, 'record_last_vote', None)
         if not callable(recorder):
             return
         try:
-            recorder(int(height), bytes(headerhash))
+            try:
+                recorder(int(height), bytes(headerhash), int(round_number))
+            except TypeError:
+                recorder(int(height), bytes(headerhash))
         except Exception as exc:
             logger.warning('Could not persist last finality vote: %s', exc)
 
@@ -1045,7 +1291,8 @@ class FinalityManager:
         self._last_voted = (height, headerhash)
         self._last_voted_height = height
         self._voted_this_run = True
-        self._remember_last_vote(height, headerhash)
+        self._lock = (height, headerhash, 0)
+        self._remember_last_vote(height, headerhash, 0)
         # Peers rebroadcast the vote they last signed when a connection opens.
         # A node restored from disk has just re-signed its tip, so it must be
         # able to answer the same way or a restart leaves every peer one vote
@@ -1075,6 +1322,8 @@ class FinalityManager:
 
         def add(vote):
             key = (int(getattr(vote, 'height', 0)),
+                   int(getattr(vote, 'phase', PRECOMMIT_PHASE) or 0),
+                   int(getattr(vote, 'round', 0) or 0),
                    str(getattr(vote, 'key_id', '')),
                    bytes(getattr(vote, 'headerhash', b'')))
             if key in seen:
@@ -1084,6 +1333,10 @@ class FinalityManager:
 
         if isinstance(self._last_vote_message, qsclegacy_pb2.FinalityVote):
             add(self._last_vote_message)
+        for vote in reversed(list(self._prevote_objs.values())):
+            if len(votes) >= int(limit):
+                break
+            add(vote)
         try:
             finalized = int(self._chain_manager.finalized_height())
         except Exception:
@@ -1111,6 +1364,19 @@ class FinalityManager:
         for key in list(self._votes):
             if key[0] < cutoff:
                 self._votes.pop(key, None)
+        for key in list(self._prevotes):
+            if key[0] < cutoff:
+                self._prevotes.pop(key, None)
+        for key in list(self._prevote_first):
+            if key[0] < cutoff:
+                self._prevote_first.pop(key, None)
+        for key in list(self._prevote_objs):
+            if key[0] < cutoff:
+                self._prevote_objs.pop(key, None)
+        while len(self._prevotes) > MAX_PENDING_VOTES:
+            self._prevotes.popitem(last=False)
+        while len(self._prevote_objs) > MAX_PENDING_VOTES:
+            self._prevote_objs.popitem(last=False)
         for key in list(self._seen_votes):
             if key[0] < cutoff:
                 self._seen_votes.pop(key, None)

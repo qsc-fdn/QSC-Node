@@ -147,6 +147,9 @@ message FinalityVote {
     string algorithm = 4;
     bytes signature = 5;
     uint64 timestamp = 6;
+    // 0 is a precommit (the existing final vote). 1 is a prevote.
+    uint32 phase = 7;
+    uint32 round = 8;
 }
 
 message SYNCData

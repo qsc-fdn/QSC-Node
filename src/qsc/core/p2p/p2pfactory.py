@@ -532,7 +532,11 @@ class P2PFactory(ServerFactory):
                 return False
             self.is_syncing_finished(force_finish=True)
         last_block = self.get_last_block()
-        if last_block is None or int(block_number) != int(last_block.block_number) + 1:
+        if last_block is None:
+            return False
+        same_height = (int(block_number) == int(last_block.block_number) and
+                       bytes(headerhash) != bytes(last_block.headerhash))
+        if not same_height and int(block_number) != int(last_block.block_number) + 1:
             return False
         expected_len = (64 if int(block_number) >= int(pos.KECCAK512_ACTIVATION_HEIGHT)
                         else 32)
