@@ -487,6 +487,14 @@ class Block(object):
             if parent_block is None or len(self.transactions) == 0:
                 return False
             dev_config = chain_manager.get_config_by_block_number(self.block_number)
+            tip = getattr(chain_manager, 'last_block', None)
+            if (tip is not None and
+                    bytes(self.prev_headerhash) != bytes(tip.headerhash)):
+                # A competing block at the tip height is checked against its
+                # parent's committed state, not the live tip that already
+                # includes the other block at this height.
+                return self._validate_against_parent(chain_manager, parent_block,
+                                                      dev_config)
             coinbase_txn = Transaction.from_pbdata(self.transactions[0])
             if not isinstance(coinbase_txn, CoinBase):
                 return False

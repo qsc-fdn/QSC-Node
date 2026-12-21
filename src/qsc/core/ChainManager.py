@@ -118,6 +118,7 @@ class ChainManager:
         # cannot sign a different block at the same height (equivocation).
         self._last_vote_height = 0
         self._last_vote_hash = None
+        self._last_vote_round = 0
         # Lets chainid resolve the local tip for transaction signing/validation.
         chainid.set_height_getter(lambda: self.height)
 
@@ -2698,6 +2699,7 @@ class ChainManager:
             if self._last_vote_height > 0 and self._last_vote_hash is not None:
                 payload['last_vote_height'] = int(self._last_vote_height)
                 payload['last_vote_hash'] = bytes(self._last_vote_hash).hex()
+                payload['last_vote_round'] = int(self._last_vote_round)
             atomic_write(path, json.dumps(payload, sort_keys=True).encode('utf-8'))
         except OSError as exc:
             logger.warning('Could not persist finality state: %s', exc)
@@ -2727,7 +2729,7 @@ class ChainManager:
             if changed:
                 self._persist_finality()
 
-    def record_last_vote(self, height: int, headerhash: bytes):
+    def record_last_vote(self, height: int, headerhash: bytes, round_number: int = 0):
         """Persist the highest (height, block) this node has signed a vote for."""
         height = int(height)
         headerhash = bytes(headerhash)
@@ -2740,6 +2742,7 @@ class ChainManager:
             if height == self._last_vote_height:
                 if self._last_vote_hash is None:
                     self._last_vote_hash = headerhash
+                    self._last_vote_round = int(round_number)
                 elif bytes(self._last_vote_hash) == headerhash:
                     return
                 else:
@@ -2747,12 +2750,16 @@ class ChainManager:
             else:
                 self._last_vote_height = height
                 self._last_vote_hash = headerhash
+                self._last_vote_round = int(round_number)
             self._persist_finality()
 
     def get_last_vote(self):
         if self._last_vote_height > 0 and self._last_vote_hash is not None:
             return (int(self._last_vote_height), bytes(self._last_vote_hash))
         return None
+
+    def get_last_vote_round(self):
+        return int(self._last_vote_round)
 
     def record_slash_evidence(self, first_vote, second_vote):
         with self.lock:
@@ -2795,6 +2802,7 @@ class ChainManager:
                 if len(last_hash) == expected_len:
                     self._last_vote_height = last_height
                     self._last_vote_hash = last_hash
+                    self._last_vote_round = int(data.get('last_vote_round', 0) or 0)
             height = int(data.get('height', 0))
             hash_hex = data.get('hash', '')
             headerhash = bytes.fromhex(hash_hex) if hash_hex else None

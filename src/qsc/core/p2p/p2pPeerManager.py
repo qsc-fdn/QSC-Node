@@ -402,8 +402,29 @@ class P2PPeerManager(P2PBaseObserver):
         except Exception:
             return
         peer_height = int(message.chainStateData.block_number)
+        factory = getattr(source, 'factory', None)
+        if peer_height == local_height and factory is not None:
+            # Two valid blocks can exist at the same height after a short split.
+            # The fork rule picks the higher hash when nothing at that height
+            # is committed, so the lower side asks for the higher block. This
+            # lets all validators move to the same block and vote on it.
+            try:
+                local_hash = bytes(factory.get_last_block().headerhash)
+                tip_hash = bytes(message.chainStateData.header_hash)
+            except Exception:
+                local_hash, tip_hash = b'', b''
+            if (tip_hash and tip_hash != local_hash and tip_hash > local_hash
+                    and len(tip_hash) in (32, 64)
+                    and not factory.is_block_present(tip_hash)):
+                fetch_one = getattr(factory, 'fetch_single_block', None)
+                if callable(fetch_one):
+                    try:
+                        if fetch_one(source, peer_height, tip_hash):
+                            return
+                    except Exception as exc:
+                        logger.warning('Could not request competing block #%d from %s: %s',
+                                       peer_height, source.peer, exc)
         if peer_height > local_height:
-            factory = getattr(source, 'factory', None)
             # One block behind: the chain state already carries the peer's tip
             # hash. Fetch that block directly; this does not depend on the
             # wider header-hash window and cannot stall on a one-block gap.
