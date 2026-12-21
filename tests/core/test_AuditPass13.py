@@ -25,6 +25,7 @@ class TestPoSTiming(TestCase):
     def _miner(self):
         miner = Miner.__new__(Miner)
         miner._pos_scheduled = False
+        miner._pos_round = None
         miner._pos_timer = None
         miner._pos_submit_at = None
         miner._mining_block = None
@@ -39,16 +40,16 @@ class TestPoSTiming(TestCase):
 
     def test_round_one_waits_for_propagation_grace(self):
         miner = self._miner()
-        # At the exact round-0 broadcast slot, round 0 still owns the height.
+        # Round 0 keeps the height through the propagation grace after the slot.
         self.assertEqual(0, miner._current_round(self.parent, now=1060))
-        self.assertEqual(0, miner._current_round(self.parent, now=1061))
-        self.assertEqual(1, miner._current_round(self.parent, now=1062))
+        self.assertEqual(0, miner._current_round(self.parent, now=1069))
+        self.assertEqual(1, miner._current_round(self.parent, now=1070))
 
     def test_fallback_boundary_is_aligned_to_slot(self):
         miner = self._miner()
-        self.assertEqual(1062, miner.next_round_boundary(self.parent, now=1005))
-        self.assertEqual(1122, miner.next_round_boundary(self.parent, now=1063))
-        self.assertEqual(61.0, miner.seconds_to_next_boundary(self.parent, now=1001))
+        self.assertEqual(1070, miner.next_round_boundary(self.parent, now=1005))
+        self.assertEqual(1130, miner.next_round_boundary(self.parent, now=1071))
+        self.assertEqual(69.0, miner.seconds_to_next_boundary(self.parent, now=1001))
 
     def test_capped_round_horizon_schedules_one_interval_not_busy_loop(self):
         miner = self._miner()

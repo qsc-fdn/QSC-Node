@@ -107,14 +107,17 @@ MAX_PROPOSAL_ROUND = 64
 # Round 1 waits this long after the round-0 broadcast slot, so an on-time
 # round-0 block can propagate before a backup proposer starts. This is a
 # protocol constant, not a local setting.
-ROUND_BOUNDARY_GRACE_SECONDS = 2
+ROUND_BOUNDARY_GRACE_SECONDS = 10
 
 # Finality prevote/precommit rounds. Below this height validators send the old
 # single precommit vote; from this height they send a prevote first and then one
-# precommit after a two-thirds prevote quorum. Zero because QSC is pre-launch:
-# there is no older binary on the network to keep in step. A live network must
-# set a future height and upgrade every validator before that height.
-VOTE_ROUNDS_ACTIVATION_HEIGHT = 0
+# precommit after a two-thirds prevote quorum. The live chain was at block
+# 7,079 when this was set, so every node must run the new build before height
+# 7,150.
+VOTE_ROUNDS_ACTIVATION_HEIGHT = 7150
+# Voting round length is a protocol constant, not a local setting, so every
+# node computes the same round for a height. Nodes need synchronized clocks.
+VOTE_ROUND_INTERVAL_SECONDS = 60
 
 # Validator exit. A registered validator signs a deregistration transaction and
 # leaves the proposer and finality sets ``EXIT_DELAY_BLOCKS`` later. The delay is
