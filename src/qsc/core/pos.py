@@ -109,6 +109,13 @@ MAX_PROPOSAL_ROUND = 64
 # protocol constant, not a local setting.
 ROUND_BOUNDARY_GRACE_SECONDS = 2
 
+# Finality prevote/precommit rounds. Below this height validators send the old
+# single precommit vote; from this height they send a prevote first and then one
+# precommit after a two-thirds prevote quorum. Zero because QSC is pre-launch:
+# there is no older binary on the network to keep in step. A live network must
+# set a future height and upgrade every validator before that height.
+VOTE_ROUNDS_ACTIVATION_HEIGHT = 0
+
 # Validator exit. A registered validator signs a deregistration transaction and
 # leaves the proposer and finality sets ``EXIT_DELAY_BLOCKS`` later. The delay is
 # a protocol constant rather than a transaction field: the sender must not be

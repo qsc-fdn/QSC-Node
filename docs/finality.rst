@@ -65,7 +65,8 @@ Attestation votes (phase 1)
   precommits only after seeing two thirds of the stake prevote that block, and
   then locks on it. A higher-round two-thirds prevote quorum unlocks it. Two
   different precommits at the same height are still equivocation and are
-  slashable; prevotes are not slash evidence.
+  slashable; prevotes are not slash evidence. The rule starts at
+  ``pos.VOTE_ROUNDS_ACTIVATION_HEIGHT``, which is ``0`` before launch.
 * Fork recovery refuses to roll back through a finalized height, so a reorg
   cannot undo an attested checkpoint or quorum vote.
 

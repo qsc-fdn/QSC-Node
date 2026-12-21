@@ -106,3 +106,63 @@ class TestVoteRounds(TestCase):
                 self.manager.on_vote(precommit)
             self.assertEqual(self.block_b.headerhash,
                              self.chain.finalized[1])
+
+    def test_vote_rounds_are_inactive_below_activation_height(self):
+        with patch.object(finality.pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 5), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            vote = self.manager.vote_tip(self.block_a)
+            self.assertIsNotNone(vote)
+            self.assertEqual(finality.PRECOMMIT_PHASE, int(vote.phase))
+            self.assertEqual(0, int(vote.round))
+            self.assertEqual(self.block_a.headerhash,
+                             self.manager._last_voted[1])
+            self.assertIsNone(self.manager.vote_tip(self.block_b))
+            self.assertFalse(self._prevote(1, self.block_a, 1))
+            self.assertEqual(self.block_a.headerhash,
+                             self.chain.get_last_vote()[1])
+
+    def test_locked_validator_unlocks_with_higher_round_prevote_quorum(self):
+        # Both blocks exist at height 1, so count signers directly.
+        self.manager._quorum_met = (
+            lambda height, headerhash, signers: len(set(signers)) >= 3)
+        now = [2000]
+        broadcasts = []
+        self.manager.set_broadcast(broadcasts.append)
+        with patch.object(finality.ntp, 'getTime', side_effect=lambda: now[0]), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            # v0 sees three prevotes for A, locks on A and precommits A.
+            self.assertIsNotNone(self.manager.vote_tip(self.block_a))
+            vote_round = self.manager._last_prevote[1]
+            self.assertTrue(self._prevote(1, self.block_a, vote_round))
+            self.assertTrue(self._prevote(2, self.block_a, vote_round))
+            self.assertEqual(self.block_a.headerhash, self.manager._lock[1])
+            self.assertEqual(self.block_a.headerhash,
+                             self.chain.get_last_vote()[1])
+            precommits = [v for v in broadcasts if v.phase == finality.PRECOMMIT_PHASE]
+            self.assertEqual(1, len(precommits))
+
+            # Three peers prevote B in a higher round. v0 must not send a
+            # second precommit at this height.
+            now[0] += 60
+            next_round = self.manager._vote_round(self.block_b)
+            self.assertGreater(next_round, vote_round)
+            for index in (1, 2, 3):
+                self.assertTrue(self._prevote(index, self.block_b, next_round))
+            precommits = [v for v in broadcasts if v.phase == finality.PRECOMMIT_PHASE]
+            self.assertEqual(1, len(precommits))
+            self.assertEqual(self.block_a.headerhash,
+                             self.manager._last_voted[1])
+
+            # v0 unlocks and sends a prevote for B, not a second precommit.
+            vote = self.manager.vote_tip(self.block_b)
+            self.assertIsNotNone(vote)
+            self.assertEqual(finality.PREVOTE_PHASE, vote.phase)
+            self.assertEqual(self.block_b.headerhash, bytes(vote.headerhash))
+            self.assertEqual(next_round, vote.round)
+            self.assertIsNone(self.manager._lock)
+            self.assertEqual(self.block_a.headerhash,
+                             self.manager._last_voted[1])
+            self.assertEqual(self.block_a.headerhash,
+                             self.chain.get_last_vote()[1])
+            self.assertEqual(self.block_b.headerhash,
+                             bytes(self.manager._last_prevote[2]))

@@ -41,9 +41,10 @@ Finality now uses a prevote step and a precommit step.
 * A validator sends one precommit per height, and only after it sees prevotes
   for that block from two thirds of the stake.
 * A precommit locks the validator on that block.
-* A locked validator does not prevote a different block at that height. It can
-  unlock only if it sees a two-thirds prevote quorum for the other block in a
-  higher round.
+* A locked validator does not vote for a different block while its lock is
+  active. It unlocks only if it sees a two-thirds prevote quorum for the other
+  block in a higher round. It then sends a prevote for that block, not a second
+  precommit.
 * Two different precommits at one height are still equivocation and are
   slashable. Two different prevotes in different rounds are not an offence.
 
@@ -84,9 +85,14 @@ Same-height sync and side-branch check
 Compatibility
 -------------
 
+The new vote rounds are gated by ``pos.VOTE_ROUNDS_ACTIVATION_HEIGHT``. It is
+``0`` because QSC is pre-launch. Below that height validators use the old single
+precommit vote, and prevotes are rejected.
+
 This is a consensus change. Old nodes do not read ``phase`` and ``round``.
 They also cannot verify prevote signatures. Do not run old and new nodes
-together on one network. Upgrade all validators at the same time.
+together on one network across the activation height. A live network must set a
+future height and upgrade all validators before that height.
 
 Test methods
 ============
@@ -157,11 +163,14 @@ Results
 Known limits
 ------------
 
-* The unlock path ("unlocking vote at ..." log line) was not triggered in any
-  devnet scenario. No scenario makes all validators lock on a losing block.
-  The unit test covers only the no-lock recovery path.
+* The unlock path has a unit test: a locked validator sends no second precommit
+  at the same height, then unlocks on a higher-round prevote quorum. No devnet
+  scenario makes all validators lock on a losing block.
 * No test runs old and new nodes together. The change needs an all-at-once
   upgrade.
-* Tests that use ``ChainManager.load`` fail on the Windows checkout before the
-  fix too, with ``Genesis state root mismatch``. The cause is not in this
-  change.
+* Tests that use ``ChainManager.load`` need the session fixture in
+  ``tests/conftest.py``. It runs only under ``pytest``. Under ``unittest`` the
+  tests fail with ``Genesis state root mismatch``.
+* On Windows, tests that keep a LevelDB state open can fail in ``set_qrl_dir``
+  cleanup with ``PermissionError``. This is a test cleanup issue, not a result
+  of this change.
