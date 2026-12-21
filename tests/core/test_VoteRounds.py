@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from qsc.core import finality
+from qsc.core import config, finality, pos
 from qsc.core.finality import FinalityManager, make_prevote, make_vote
 from qsc.network_manifest import generate_signing_key
 
@@ -70,6 +70,10 @@ class TestVoteRounds(TestCase):
         self.secrets = [secret for _, secret in self.keys]
         key = {'key_id': 'v0', 'algorithm': 'ed25519',
                'secret_key': self.secrets[0]}
+        self._original_activation = pos.VOTE_ROUNDS_ACTIVATION_HEIGHT
+        activation = patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 0)
+        activation.start()
+        self.addCleanup(activation.stop)
         self.manager = FinalityManager(self.chain, self.keyring, key)
         self.manager._stake_weights = Mock(
             return_value={'v%d' % i: 1000 for i in range(4)})
@@ -166,3 +170,42 @@ class TestVoteRounds(TestCase):
                              self.chain.get_last_vote()[1])
             self.assertEqual(self.block_b.headerhash,
                              bytes(self.manager._last_prevote[2]))
+
+
+    def test_vote_rounds_are_gated_at_activation_height(self):
+        self.assertEqual(7150, self._original_activation)
+        with patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT',
+                          self._original_activation):
+            self.assertFalse(finality.vote_rounds_active(
+                self._original_activation - 1))
+            self.assertTrue(finality.vote_rounds_active(
+                self._original_activation))
+
+    def test_vote_round_uses_protocol_interval_not_local_config(self):
+        old_interval = config.user.pos_block_interval
+        self.addCleanup(setattr, config.user, 'pos_block_interval', old_interval)
+        base = (self.parent.timestamp + pos.VOTE_ROUND_INTERVAL_SECONDS +
+                pos.ROUND_BOUNDARY_GRACE_SECONDS)
+        now = base + pos.VOTE_ROUND_INTERVAL_SECONDS
+        rounds = []
+        with patch.object(finality.ntp, 'getTime', return_value=now):
+            for interval in (5, 600):
+                config.user.pos_block_interval = interval
+                rounds.append(self.manager._vote_round(self.block_a))
+        self.assertEqual([2, 2], rounds)
+
+    def test_precommit_equivocation_clears_prevotes_for_key(self):
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self._prevote(1, self.block_a, 0))
+            self.assertIn('v1', self.manager._prevote_signers(
+                1, self.block_a.headerhash, 0))
+            self.manager.on_vote(make_vote(
+                'v1', 'ed25519', self.secrets[1], 1, self.block_a.headerhash))
+            self.assertFalse(self.manager.on_vote(make_vote(
+                'v1', 'ed25519', self.secrets[1], 1, self.block_b.headerhash)))
+        self.assertNotIn('v1', self.manager._prevote_signers(
+            1, self.block_a.headerhash))
+        self.assertNotIn('v1', self.manager._prevote_signers(
+            1, self.block_b.headerhash))
+        self.assertFalse([key for key in self.manager._prevote_objs
+                          if key[2] == 'v1'])

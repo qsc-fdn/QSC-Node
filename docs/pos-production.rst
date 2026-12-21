@@ -126,7 +126,7 @@ Proposal rounds
 
 Every height has a round-0 proposer. If that proposer has not produced a block
 within the interval after the parent plus ``pos.ROUND_BOUNDARY_GRACE_SECONDS``
-(2 s) for propagation, the right to propose moves to the round-1 signer, then
+(10 s) for propagation, the right to propose moves to the round-1 signer, then
 round 2, and so on. The round is a header field (``BlockHeader.round``)
 committed in the header hash, so two proposals at one height cannot share an
 identity by differing only in their round.

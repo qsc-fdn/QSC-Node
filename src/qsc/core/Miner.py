@@ -33,6 +33,7 @@ class Miner:
         self._mining_address = bytes(mining_address) if mining_address else None
 
         self._pos_scheduled = False
+        self._pos_round = None
         self._pos_timer = None
         self._pos_submit_at = None
         # Supplied by the node: builds the quorum certificate for a parent block
@@ -196,6 +197,7 @@ class Miner:
         self._pos_timer = None
         self._pos_submit_at = None
         self._pos_scheduled = False
+        self._pos_round = None
         self._mining_block = None
 
     def _proposal_slot(self, parent_block, round_number, now):
@@ -219,9 +221,21 @@ class Miner:
             self._pos_timer = None
             self._pos_submit_at = None
             self._pos_scheduled = False
+            self._pos_round = None
             if block is None or self._chain_manager.last_block.headerhash != block.prev_headerhash:
                 self._mining_block = None
                 return
+            # A delayed timer must not publish a block for a round that the
+            # height has already left. Two proposals in one height is how the
+            # vote split that stopped the chain happened.
+            try:
+                parent = self._chain_manager.get_block(block.prev_headerhash)
+                block_round = pos.proposal_round(block.blockheader)
+                if parent is not None and self._current_round(parent, ntp.getTime()) > block_round:
+                    self._mining_block = None
+                    return
+            except Exception:
+                pass
             self._pre_block_logic(block)
 
     def prepare_next_unmined_block_template(self,
@@ -234,7 +248,12 @@ class Miner:
             now = ntp.getTime()
             if self._pos_scheduled:
                 candidate = self._mining_block
+                current_round = self._current_round(parent_block, now)
                 if candidate is None or bytes(candidate.prev_headerhash) != bytes(parent_block.headerhash):
+                    self._cancel_pending_locked()
+                elif self._pos_round is not None and current_round > self._pos_round:
+                    # The slot this candidate was built for has passed; a later
+                    # round now owns the height, so do not publish a stale block.
                     self._cancel_pending_locked()
                 else:
                     # If the reactor was delayed past the block's due time, submit
@@ -287,6 +306,7 @@ class Miner:
                             self._pos_key['public_key']
                         self._mining_block.pbdata.header.proposer_signature = signature
                     self._pos_scheduled = True
+                    self._pos_round = int(round_number)
                     self._pos_submit_at = slot
                     delay = max(0.0, float(slot) - ntp.getTime())
                     self._pos_timer = reactor.callLater(delay,

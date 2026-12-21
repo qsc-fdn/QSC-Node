@@ -307,6 +307,11 @@ def run_node(argv):
         return st
 
     os.stat = devnet_stat
+    from qsc.core import pos
+    # The devnet is a fresh 6-second chain. Use vote rounds from genesis and
+    # match the devnet block interval instead of the production fork height.
+    pos.VOTE_ROUNDS_ACTIVATION_HEIGHT = 0
+    pos.VOTE_ROUND_INTERVAL_SECONDS = 6
     from qsc.core.GenesisBlock import GenesisBlock
     import qsc.main as node
     GenesisBlock.allow_custom_genesis(True)

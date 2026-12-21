@@ -1852,6 +1852,17 @@ class ChainManager:
                     latest[key_id] = (height, voted_hash)
         return latest
 
+    def _branch_preferred_by_height(self, block) -> bool:
+        """Higher height wins; at equal height the higher header hash wins."""
+        height = int(block.block_number)
+        tip_height = int(self.height)
+        if height != tip_height:
+            return height > tip_height
+        tip = getattr(self, '_last_block', None)
+        if tip is None:
+            return True
+        return bytes(block.headerhash) > bytes(tip.headerhash)
+
     def _pos_branch_should_win(self, block) -> bool:
         if self._pos_state is None or self._last_block is None:
             return block.block_number > self.height
@@ -1898,7 +1909,7 @@ class ChainManager:
             parent_hash=ancestor_hash)
 
         if not validators:
-            return block.block_number > self.height
+            return self._branch_preferred_by_height(block)
 
         combined = dict(blocks)
         combined.update(side)
@@ -1908,17 +1919,17 @@ class ChainManager:
             try:
                 head = self._pos_state.head(validators, combined)
             except Exception:
-                return block.block_number > self.height
+                return self._branch_preferred_by_height(block)
             return head in side
         # Score the branches from the certificates committed in the blocks, so
         # every node derives the same head from the same chain.
         votes = self._committed_votes(combined)
         if not votes:
-            return block.block_number > self.height
+            return self._branch_preferred_by_height(block)
         try:
             head = pos.ghost_head(validators, combined, votes)
         except Exception:
-            return block.block_number > self.height
+            return self._branch_preferred_by_height(block)
         return head in side
 
     def set_broadcast_tx(self, broadcast_tx):

@@ -52,8 +52,10 @@ This lets a 2-2 split recover. No side reaches a prevote quorum in round 0, so
 no validator locks. In the next round, each validator can prevote again for
 the block that the fork rule selected.
 
-The round number comes from the parent block timestamp, the block interval, and
-the round grace period. All nodes compute the same round for a height.
+The round number comes from the parent block timestamp, the protocol voting
+interval (`pos.VOTE_ROUND_INTERVAL_SECONDS`), and the round grace period. All
+nodes compute the same round for a height when their clocks are synchronized.
+The interval is a protocol constant, not a local node setting.
 
 Wire format
 -----------
@@ -86,8 +88,9 @@ Compatibility
 -------------
 
 The new vote rounds are gated by ``pos.VOTE_ROUNDS_ACTIVATION_HEIGHT``. It is
-``0`` because QSC is pre-launch. Below that height validators use the old single
-precommit vote, and prevotes are rejected.
+``7150`` for the current live chain. Below that height validators use the old
+single precommit vote, and prevotes are rejected. Every node must run the new
+build before height 7,150.
 
 This is a consensus change. Old nodes do not read ``phase`` and ``round``.
 They also cannot verify prevote signatures. Do not run old and new nodes
