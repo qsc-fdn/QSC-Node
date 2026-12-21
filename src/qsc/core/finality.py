@@ -60,6 +60,14 @@ def prevote_bytes(height: int, round_number: int, headerhash: bytes) -> bytes:
                            round_number, headerhash)
 
 
+def vote_rounds_active(height) -> bool:
+    """Whether finality uses prevote/precommit rounds at ``height``."""
+    try:
+        return int(height) >= int(pos.VOTE_ROUNDS_ACTIVATION_HEIGHT)
+    except (TypeError, ValueError):
+        return True
+
+
 def quorum_threshold(keyring: dict) -> int:
     count = len(keyring or {})
     if count == 0:
@@ -900,6 +908,8 @@ class FinalityManager:
             return False
         self._prune_vote_history()
         if phase == PREVOTE_PHASE:
+            if not vote_rounds_active(height):
+                return False
             return self._on_prevote(vote, height, headerhash, keyring, round_number)
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
         if first != headerhash:
@@ -1053,15 +1063,14 @@ class FinalityManager:
 
     def _maybe_precommit(self, height: int, headerhash: bytes,
                          round_number: int) -> bool:
-        if self._key is None:
+        if self._key is None or not vote_rounds_active(height):
             return False
         if height <= int(self._chain_manager.finalized_height()):
             return False
-        if self._last_voted_height == height:
-            if self._last_voted is not None and bytes(self._last_voted[1]) == headerhash:
-                return False
-            return False
-        if self._last_voted is not None and height < self._last_voted_height:
+        # One precommit per height. A locked validator already precommitted at
+        # this height, so it cannot precommit another block without equivocating.
+        # It may unlock and send a new prevote through ``vote_tip`` instead.
+        if self._last_voted_height >= height:
             return False
         local_id = str(self._key.get('key_id', ''))
         if local_id not in self._prevote_signers(height, headerhash):
@@ -1070,18 +1079,6 @@ class FinalityManager:
         if not self._quorum_met(height, headerhash, signers):
             return False
         max_round = self._prevote_max_round(height, headerhash)
-        if self._lock is not None and int(self._lock[0]) == height:
-            locked_hash = bytes(self._lock[1])
-            if locked_hash == headerhash:
-                return False
-            lock_round = int(self._lock[2])
-            if max_round <= lock_round:
-                return False
-            fresh = self._prevote_signers(height, headerhash, min_round=lock_round)
-            if not self._quorum_met(height, headerhash, fresh):
-                return False
-            logger.info('Unlocking vote at #%d round %d for %s',
-                        height, lock_round, headerhash.hex())
         try:
             block = self._chain_manager.get_block(headerhash)
             if block is None:
@@ -1185,9 +1182,49 @@ class FinalityManager:
             return True
         return key_id in drawn
 
-    def vote_tip(self, block):
-        if self._key is None or block is None:
-            return None
+    def _send_prevote(self, height: int, headerhash: bytes, round_number: int):
+        if self._last_prevote is not None:
+            last_height, last_round, last_hash = self._last_prevote
+            if height == last_height:
+                if round_number < last_round:
+                    return None
+                if round_number == last_round and bytes(last_hash) != headerhash:
+                    return None
+        vote = make_prevote(self._key['key_id'], self._key['algorithm'],
+                            self._key['secret_key'], height, headerhash,
+                            round_number)
+        self._last_prevote = (height, round_number, headerhash)
+        self._last_vote_message = vote
+        self.on_vote(vote)
+        if self._broadcast is not None:
+            self._broadcast(vote)
+        return vote
+
+    def _unlock_for_prevote(self, height: int, headerhash: bytes,
+                            round_number: int) -> bool:
+        """Unlock a lock at ``height`` after a higher-round prevote quorum.
+
+        A locked validator already sent its one precommit at this height, so it
+        can only send a prevote for the new block. It never signs a second
+        precommit at the same height.
+        """
+        if self._lock is None or int(self._lock[0]) != height:
+            return False
+        if bytes(self._lock[1]) == headerhash:
+            return False
+        lock_round = int(self._lock[2])
+        if round_number <= lock_round:
+            return False
+        fresh = self._prevote_signers(height, headerhash, min_round=lock_round)
+        if not self._quorum_met(height, headerhash, fresh):
+            return False
+        logger.info('Unlocking vote at #%d round %d for %s',
+                    height, lock_round, headerhash.hex())
+        self._lock = None
+        return True
+
+    def _legacy_vote_tip(self, block):
+        """Old single-vote path, used below ``VOTE_ROUNDS_ACTIVATION_HEIGHT``."""
         height = int(block.block_number)
         headerhash = bytes(block.headerhash)
         if height < self._last_voted_height:
@@ -1198,10 +1235,50 @@ class FinalityManager:
                           bytes(self._last_voted[1]) == headerhash)
             if not same_block:
                 logger.warning('Refusing to vote for a different block at #%d: '
-                               'already committed %s', height,
+                               'already voted %s', height,
                                bytes(self._last_voted[1]).hex()
                                if self._last_voted is not None else 'unknown')
                 return None
+            if self._voted_this_run:
+                return None
+        if not self._in_attester_draw(block):
+            return None
+        vote = make_vote(self._key['key_id'], self._key['algorithm'],
+                         self._key['secret_key'], height, headerhash)
+        self._last_voted = (height, headerhash)
+        self._last_voted_height = height
+        self._voted_this_run = True
+        self._last_vote_message = vote
+        self._remember_last_vote(height, headerhash)
+        self.on_vote(vote)
+        if self._broadcast is not None:
+            self._broadcast(vote)
+        return vote
+
+    def vote_tip(self, block):
+        if self._key is None or block is None:
+            return None
+        height = int(block.block_number)
+        if not vote_rounds_active(height):
+            return self._legacy_vote_tip(block)
+        headerhash = bytes(block.headerhash)
+        if height < self._last_voted_height:
+            return None
+        if height == self._last_voted_height:
+            same_block = (self._last_voted is not None and
+                          int(self._last_voted[0]) == height and
+                          bytes(self._last_voted[1]) == headerhash)
+            if not same_block:
+                if not self._in_attester_draw(block):
+                    return None
+                round_number = self._vote_round(block)
+                if not self._unlock_for_prevote(height, headerhash, round_number):
+                    logger.warning('Refusing to vote for a different block at #%d: '
+                                   'already committed %s', height,
+                                   bytes(self._last_voted[1]).hex()
+                                   if self._last_voted is not None else 'unknown')
+                    return None
+                return self._send_prevote(height, headerhash, round_number)
             if self._voted_this_run:
                 return None
             if not self._in_attester_draw(block):
@@ -1218,34 +1295,8 @@ class FinalityManager:
             return vote
         if not self._in_attester_draw(block):
             return None
-        if self._lock is not None and int(self._lock[0]) == height:
-            locked_hash = bytes(self._lock[1])
-            if locked_hash != headerhash:
-                return None
         round_number = self._vote_round(block)
-        if self._last_prevote is not None:
-            last_height, last_round, last_hash = self._last_prevote
-            if height == last_height:
-                if round_number < last_round:
-                    return None
-                if round_number == last_round and bytes(last_hash) != headerhash:
-                    return None
-        if self._lock is not None and int(self._lock[0]) == height:
-            lock_round = int(self._lock[2])
-            if round_number <= lock_round:
-                return None
-            fresh = self._prevote_signers(height, headerhash, min_round=lock_round)
-            if not self._quorum_met(height, headerhash, fresh):
-                return None
-            self._lock = None
-        vote = make_prevote(self._key['key_id'], self._key['algorithm'],
-                            self._key['secret_key'], height, headerhash,
-                            round_number)
-        self._last_prevote = (height, round_number, headerhash)
-        self.on_vote(vote)
-        if self._broadcast is not None:
-            self._broadcast(vote)
-        return vote
+        return self._send_prevote(height, headerhash, round_number)
 
     def _remember_last_vote(self, height: int, headerhash: bytes,
                             round_number: int = 0):
