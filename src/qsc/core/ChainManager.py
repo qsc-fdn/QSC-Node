@@ -952,7 +952,10 @@ class ChainManager:
             for page in range(0, max_slave_page + 1):
                 page_data = self.get_slave_transaction_hashes(address, page * config.dev.data_per_page)
                 for slave_txn_hash in page_data:
-                    tx, _ = self.get_tx_metadata(slave_txn_hash)
+                    metadata = self.get_tx_metadata(slave_txn_hash)
+                    if metadata is None:
+                        continue
+                    tx, _ = metadata
                     for slave_pk in tx.slave_pks:
                         slave_meta_data = self.get_slave_pk_access_type(address, slave_pk)
                         slave_pks_access_type[str(slave_pk)] = slave_meta_data.access_type

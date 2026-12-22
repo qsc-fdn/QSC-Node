@@ -246,7 +246,10 @@ class AddressState(object):
             self._data.ots_counter = 0  # defaults to 0 in case, no other ots_key found for ots_counter
             # Expected transaction hash has been removed before unsetting ots key for that same transaction
             for tx_hash in self.transaction_hashes[-1::-1]:
-                tx, _ = chain_manager.get_tx_metadata(tx_hash)
+                metadata = chain_manager.get_tx_metadata(tx_hash)
+                if metadata is None:
+                    continue
+                tx, _ = metadata
                 if tx.ots_key >= config.dev.max_ots_tracking_index:
                     self._data.ots_counter = tx.ots_key
                     break

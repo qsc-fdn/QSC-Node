@@ -798,7 +798,10 @@ class QRLNode:
         for tx_hash in transaction_hashes:
             mini_transaction = qsc_pb2.MiniTransaction()
             mini_transaction.transaction_hash = bin2hstr(tx_hash)
-            tx, _ = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, _ = metadata
             amount = 0
             if tx.addr_from == address:
                 amount -= tx.fee
@@ -840,7 +843,10 @@ class QRLNode:
 
         response = qsc_pb2.GetTransactionsByAddressResp()
         for tx_hash in transaction_hashes:
-            tx, block_number = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, block_number = metadata
             b = self.get_block_from_index(block_number)
             transaction_detail = qsc_pb2.GetTransactionResp(tx=tx.pbdata,
                                                             confirmations=self.block_height - block_number + 1,
@@ -983,7 +989,10 @@ class QRLNode:
                     continue
                 if filter_type in (2, 5, 6) and vote_stats.executed:
                     continue
-            tx, block_number = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, block_number = metadata
 
             current_block_number = self._chain_manager.height
 
@@ -1020,7 +1029,10 @@ class QRLNode:
 
         response = qsc_pb2.GetTransactionsByAddressResp()
         for tx_hash in transaction_hashes:
-            tx, block_number = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, block_number = metadata
             b = self.get_block_from_index(block_number)
             transaction_detail = qsc_pb2.GetTransactionResp(tx=tx.pbdata,
                                                             confirmations=self.block_height - block_number + 1,
@@ -1039,7 +1051,10 @@ class QRLNode:
 
         response = qsc_pb2.GetTokensByAddressResp()
         for tx_hash in token_hashes:
-            tx, _ = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, _ = metadata
             token_balance = self._chain_manager.get_token(address, tx.txhash)
             transaction_detail = qsc_pb2.TokenDetail(token_txhash=tx.txhash,
                                                      name=tx.name,
@@ -1056,7 +1071,10 @@ class QRLNode:
 
         response = qsc_pb2.GetSlavesByAddressResp()
         for tx_hash in slave_hashes:
-            tx, _ = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, _ = metadata
             for index in range(0, len(tx.slave_pks)):
                 transaction_detail = qsc_pb2.SlaveDetail(slave_address=address_from_pk(tx.slave_pks[index]),
                                                          access_type=tx.access_types[index])
@@ -1071,7 +1089,10 @@ class QRLNode:
 
         response = qsc_pb2.GetLatticePKsByAddressResp()
         for tx_hash in lattice_pk_hashes:
-            tx, _ = self._chain_manager.get_tx_metadata(tx_hash)
+            metadata = self._chain_manager.get_tx_metadata(tx_hash)
+            if metadata is None:
+                continue
+            tx, _ = metadata
             transaction_detail = qsc_pb2.LatticePKsDetail(pk1=tx.pk1,
                                                           pk2=tx.pk2,
                                                           pk3=tx.pk3,
