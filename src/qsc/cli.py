@@ -33,6 +33,8 @@ from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.crypto.misc import address_from_pk
 from qsc.crypto.slhdsa import (is_slhdsa_key, scheme_from_public_key, SCHEMES as SLHDSA_SCHEMES,
                                SECRET_KEY_SIZE as SLHDSA_SECRET_KEY_SIZE, KeyPair as SLHDSAKey)
+from qsc.crypto import bip39
+from qsc.crypto.bip39_derivation import derive_keypair
 from qsc.generated import qsc_pb2_grpc, qsc_pb2
 
 ENV_qsc_WALLET_DIR = 'ENV_qsc_WALLET_DIR'
@@ -401,17 +403,59 @@ def wallet_gen(ctx, height, hash_function, encrypt):
 @click.option('--height', type=int, default=0, prompt=False)
 @click.option('--hash_function', type=click.Choice(SIGNATURE_SCHEME_CHOICES), default=_daily_signature_scheme(),
               help='Signature scheme. Critical: slh_dsa_sha2_256s. Daily: ml_dsa_44.')
+@click.option('--from-phrase', is_flag=True, default=False,
+              help='Import an existing 24-word phrase from a hidden prompt.')
+@click.option('--new-phrase', is_flag=True, default=False,
+              help='Create a new random 24-word phrase for this address.')
+@click.option('--index', type=int, default=0, help='Key index for a phrase-backed address [0].')
 @click.pass_context
-def wallet_add(ctx, height, hash_function):
+def wallet_add(ctx, height, hash_function, from_phrase, new_phrase, index):
     """
     Adds an address or generates a new wallet (working directory)
     """
+    if from_phrase and new_phrase:
+        click.echo('Use only one of --from-phrase and --new-phrase')
+        return
     secret = None
     wallet = Wallet(wallet_path=ctx.obj.wallet_path)
     wallet_was_encrypted = wallet.encrypted
     if wallet.encrypted:
         secret = click.prompt('The wallet is encrypted. Enter password', hide_input=True)
         wallet.decrypt(secret)
+
+    phrase = None
+    passphrase = ''
+    if from_phrase:
+        phrase = click.prompt('Please enter your 24-word phrase', hide_input=True)
+        passphrase = click.prompt('Enter BIP39 passphrase (leave empty for none)', hide_input=True, default='')
+    elif new_phrase:
+        phrase = bip39.generate_mnemonic()
+
+    if phrase is not None:
+        try:
+            scheme = Wallet._resolve_scheme(hash_function)
+            key = derive_keypair(phrase, scheme, index, passphrase)
+        except ValueError as e:
+            click.echo('Invalid phrase or options: %s' % e)
+            return
+
+        if not wallet_was_encrypted:
+            if not click.confirm('A phrase-backed address requires an encrypted wallet. Encrypt the wallet now?'):
+                click.echo('The address was not saved. The phrase was kept in memory only.')
+                return
+            secret = click.prompt('Enter password to encrypt wallet with', hide_input=True, confirmation_prompt=True)
+
+        if new_phrase:
+            click.echo('New recovery phrase (write it down and keep it offline):')
+            click.echo(phrase)
+            click.echo('Store the phrase with the scheme (%s), index (%d), passphrase (if used), and address.'
+                       % (scheme, index))
+
+        wallet.append_key(key)
+        _print_addresses(ctx, wallet.address_items, config.user.wallet_dir)
+        wallet.encrypt(secret)
+        wallet.save()
+        return
 
     wallet.add_new_address(height, hash_function)
 
@@ -427,19 +471,63 @@ def wallet_add(ctx, height, hash_function):
 @click.option('--seed-type', type=click.Choice(['hexseed', 'mnemonic']), default='hexseed')
 @click.option('--public_key', default=None,
               help='Public key (hex). Required to recover an ML-DSA key, whose public key is not derivable from the secret key.')
+@click.option('--hash_function', type=click.Choice(list(SLHDSA_SCHEMES)), default='ml_dsa_44',
+              help='Signature scheme for mnemonic recovery [ml_dsa_44].')
+@click.option('--index', type=int, default=0, help='Key index for mnemonic recovery [0].')
 @click.pass_context
-def wallet_recover(ctx, seed_type, public_key):
+def wallet_recover(ctx, seed_type, public_key, hash_function, index):
     """
-    Recovers a wallet from an SLH-DSA hexseed, or an ML-DSA hexseed together
-    with its public key.
+    Recovers a wallet from an SLH-DSA or ML-DSA hexseed, or from a BIP39
+    24-word phrase with --seed-type mnemonic.
     """
+    if seed_type == 'mnemonic':
+        phrase = click.prompt('Please enter your 24-word phrase', hide_input=True)
+        passphrase = click.prompt('Enter BIP39 passphrase (leave empty for none)', hide_input=True, default='')
+        try:
+            recovered_stateless = derive_keypair(phrase, hash_function, index, passphrase)
+        except ValueError as e:
+            click.echo('Invalid phrase or options: %s' % e)
+            return
+
+        wallet = Wallet(wallet_path=ctx.obj.wallet_path)
+        click.echo('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_stateless.address),))
+        for addr in wallet.address_items:
+            if recovered_stateless.qaddress == addr.qaddress:
+                click.echo('Wallet Address is already in the wallet list')
+                return
+
+        if not click.confirm('Do you want to save the recovered wallet?'):
+            return
+        if not wallet.encrypted:
+            click.echo('A phrase-backed address requires an encrypted wallet.')
+            if not click.confirm('Encrypt the wallet now?'):
+                click.echo('The address was not saved. The phrase was kept in memory only.')
+                return
+            password = click.prompt('Enter password to encrypt wallet with', hide_input=True, confirmation_prompt=True)
+            wallet.append_key(recovered_stateless)
+            wallet.encrypt(password)
+        else:
+            password = click.prompt('The wallet is encrypted. Enter password', hide_input=True)
+            try:
+                wallet.decrypt(password)
+            except WalletDecryptionError as e:
+                click.echo(str(e))
+                return
+            wallet.append_key(recovered_stateless)
+            wallet.encrypt(password)
+        try:
+            wallet.save()
+        except Exception as e:
+            click.echo(str(e))
+            return
+        click.echo('Done')
+        _print_addresses(ctx, wallet.address_items, config.user.wallet_dir)
+        return
+
     seed = click.prompt('Please enter your %s' % (seed_type,))
     seed = seed.lower().strip()
 
     recovered_stateless = None
-    if seed_type == 'mnemonic':
-        print('Mnemonic recovery is no longer supported; use a hexseed.')
-        return
     if len(seed) == 2 * SLHDSA_SECRET_KEY_SIZE:
         try:
             recovered_stateless = SLHDSAKey.from_secret_key(bytes.fromhex(seed), 'slh_dsa_sha2_256s')
