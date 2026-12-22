@@ -85,8 +85,13 @@ def set_qrl_dir(data_name):
         config.user.qsc_dir = dst_dir
         yield dst_dir
     finally:
-        close_open_dbs_under(dst_dir)
-        shutil.rmtree(dst_dir)
+        try:
+            shutil.rmtree(dst_dir)
+        except OSError:
+            # Some tests keep a State open after this context. On Windows the
+            # open handle blocks removal, so close the database and retry.
+            close_open_dbs_under(dst_dir)
+            shutil.rmtree(dst_dir)
         config.user.qsc_dir = prev_val
         GenesisBlock.allow_custom_genesis(prev_custom_genesis)
 

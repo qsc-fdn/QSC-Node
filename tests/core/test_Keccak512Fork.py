@@ -7,6 +7,7 @@ import tempfile
 import os
 
 from qsc.crypto.AESHelper import AESHelper, MAGIC, MAGIC_V2
+from qsc.crypto import misc as crypto_misc
 from qsc.crypto.misc import (certificate_digest, hash_for_height, keccak512,
                              merkle_tx_hash, sha256)
 from qsc.core.state_tree import address_key
@@ -211,7 +212,9 @@ class TestChainManagerForkBoundary(TestCase):
         from tests.misc.helper import set_qrl_dir
 
         old_height = pos.KECCAK512_ACTIVATION_HEIGHT
+        old_crypto_height = crypto_misc.KECCAK512_ACTIVATION_HEIGHT
         pos.KECCAK512_ACTIVATION_HEIGHT = 2
+        crypto_misc.KECCAK512_ACTIVATION_HEIGHT = 2
         GenesisBlock.instance = None
         try:
             with set_qrl_dir('no_data'):
@@ -258,4 +261,5 @@ class TestChainManagerForkBoundary(TestCase):
                 self.assertEqual(3, manager.height)
         finally:
             pos.KECCAK512_ACTIVATION_HEIGHT = old_height
+            crypto_misc.KECCAK512_ACTIVATION_HEIGHT = old_crypto_height
             GenesisBlock.instance = None

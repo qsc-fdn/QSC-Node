@@ -10,7 +10,8 @@ layer used by block production (``Miner``) and block validation
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-from qsc.crypto.misc import sha256, hash_for_height
+from qsc.crypto.misc import (sha256, hash_for_height,
+                             KECCAK512_ACTIVATION_HEIGHT)
 from qsc.crypto import slhdsa
 from qsc.core.misc.helper import parse_qaddress
 
@@ -515,7 +516,7 @@ ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT = 2420
 # Consensus hash migration: at and after this height block headers,
 # transactions, Merkle/state trees, PoS draws and certificates use legacy
 # Keccak-512 (64-byte digests). Older blocks keep SHA-256.
-KECCAK512_ACTIVATION_HEIGHT = 3200
+# The value is defined in qsc.crypto.misc and re-exported here.
 
 # State-tree pre-build. A state-tree hash change replaces every leaf key and
 # every node hash, so the new tree cannot be derived from the old one step by
