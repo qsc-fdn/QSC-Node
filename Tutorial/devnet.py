@@ -141,9 +141,10 @@ def _build_genesis(validator, bond_shor, chain_name=CHAIN_NAME):
     # The 32-byte zero account holds the max supply; the genesis coinbase
     # debits it and pays the treasury (here: the validator, the faucet).
     block._data.ClearField('genesis_balance')
+    # The max-supply account funds both the staked bond and the treasury.
     max_supply = block._data.genesis_balance.add()
     max_supply.address = b'\x00' * 32
-    max_supply.balance = int(config.dev.max_coin_supply * config.dev.shor_per_quanta)
+    max_supply.balance = int(config.dev.max_coin_supply * config.dev.shor_per_quanta) - int(bond_shor)
 
     staked = block._data.genesis_balance.add()
     staked.address = bytes(validator.address)
