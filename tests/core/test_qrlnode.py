@@ -211,6 +211,55 @@ class TestQRLNode(TestCase):
 
         self.assertEqual(balance, 100)
 
+    @patch('qsc.core.qrlnode.QRLNode.block_height', new_callable=PropertyMock, return_value=3)
+    @patch('qsc.core.qrlnode.QRLNode.get_block_from_index')
+    @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
+    @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
+    @patch('qsc.core.TransactionMetadata.TransactionMetadata.get_tx_metadata')
+    def test_get_transactions_by_address_skips_missing_metadata(self,
+                                                               mock_get_tx_metadata,
+                                                               mock_get_optimized_address_state,
+                                                               mock_get_paginated_data,
+                                                               mock_get_block_from_index,
+                                                               mock_block_height):
+        """
+        A transaction hash with no metadata record must not crash the address
+        history request. The node must skip that hash and return the valid ones.
+        """
+        get_tx_metadata = GetTXMetadata()
+        key = get_alice_key()
+        addr_state = OptimizedAddressState.get_default(key.address)
+        addr_state.pbdata.transaction_hash_count = 2
+        mock_get_optimized_address_state.return_value = addr_state
+
+        tx = TransferTransaction.create(addrs_to=[key.address],
+                                        amounts=[10],
+                                        message_data=None,
+                                        fee=1,
+                                        public_key=key.pk)
+        tx.sign(key)
+        get_tx_metadata.register_tx_metadata(tx, 1)
+        mock_get_tx_metadata.side_effect = get_tx_metadata.get_tx_metadata
+
+        block = Mock(autospec=Block, headerhash=b'blockhash', timestamp=123)
+        mock_get_block_from_index.return_value = block
+
+        def page(hashes):
+            return lambda address, item_index: hashes if item_index == 0 else []
+
+        # Only the missing record.
+        mock_get_paginated_data.side_effect = page([b'missing-tx-hash'])
+        response = self.qrlnode.get_transactions_by_address(key.address, 10, 1)
+        self.assertEqual(len(response.transactions_detail), 0)
+
+        # One missing record and one valid transaction.
+        mock_get_paginated_data.side_effect = page([b'missing-tx-hash', tx.txhash])
+        response = self.qrlnode.get_transactions_by_address(key.address, 10, 1)
+        self.assertEqual(len(response.transactions_detail), 1)
+        self.assertEqual(response.transactions_detail[0].block_number, 1)
+        self.assertEqual(response.transactions_detail[0].confirmations, 3)
+        self.assertEqual(response.transactions_detail[0].block_header_hash, b'blockhash')
+
 
     @patch('qsc.core.PaginatedData.PaginatedData.get_paginated_data')
     @patch('qsc.core.OptimizedAddressState.OptimizedAddressState.get_optimized_address_state')
