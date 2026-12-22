@@ -16,6 +16,7 @@ from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
 from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, \
     SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES
+from qsc.crypto.bip39_derivation import derive_keypair
 
 AddressItem = namedtuple('AddressItem',
                          'qaddress pk hexseed mnemonic height hashFunction signatureType index encrypted')
@@ -133,7 +134,8 @@ class Wallet:
             scheme = item.hashFunction
             sk = bytes.fromhex(item.hexseed)
             pk = bytes(hstr2bin(item.pk)) if item.pk else sk[64:]
-            tmp_key = SLHDSAKey.from_keys(pk, sk, scheme)
+            tmp_key = SLHDSAKey.from_keys(pk, sk, scheme, mnemonic=item.mnemonic)
+            tmp_key.ots_index = item.index
             if item.qaddress.lower() != tmp_key.qaddress.lower():
                 raise Exception("Address does not match.")
             if item.hexseed != tmp_key.hexseed:
@@ -359,6 +361,11 @@ class Wallet:
             raise WalletEncryptionError("Not all addresses are encrypted! Please ensure everything is "
                                         "decrypted/encrypted before saving it.")
 
+        for item in self._address_items:
+            if item.mnemonic and _is_slhdsa_item(item) and not item.encrypted:
+                raise WalletEncryptionError(
+                    "A phrase-backed address requires an encrypted wallet. Encrypt the wallet before saving.")
+
         self.save_wallet(self.wallet_path)
 
     def load(self):
@@ -372,22 +379,37 @@ class Wallet:
         tmp_item = self._get_address_item_from_key(key)
         self._address_items.append(tmp_item)
 
-    def add_new_address(self, height, hash_function=None, force=False):
-        if not force:
-            if self.encrypted or self.encrypted_partially:
-                raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
-
+    @staticmethod
+    def _resolve_scheme(hash_function=None):
         if not hash_function or hash_function == 'daily':
             hash_function = config.user.daily_signature_scheme
         elif hash_function == 'critical':
             hash_function = config.user.critical_signature_scheme
-        if hash_function in SLHDSA_SCHEMES:
-            tmp_key = SLHDSAKey.generate(hash_function)
-        else:
+        if hash_function not in SLHDSA_SCHEMES:
             raise ValueError("Unsupported signature scheme: %s" % hash_function)
+        return hash_function
+
+    def add_new_address(self, height, hash_function=None, force=False,
+                        mnemonic=None, index=0, passphrase=''):
+        if not force:
+            if self.encrypted or self.encrypted_partially:
+                raise WalletEncryptionError("Please decrypt all addresses in this wallet before adding a new address!")
+
+        hash_function = self._resolve_scheme(hash_function)
+        if mnemonic is not None:
+            tmp_key = derive_keypair(mnemonic, hash_function, index, passphrase)
+        else:
+            if index != 0:
+                raise ValueError("An index is only valid for a phrase-backed address")
+            tmp_key = SLHDSAKey.generate(hash_function)
 
         self.append_key(tmp_key)
         return tmp_key
+
+    def add_address_from_mnemonic(self, mnemonic, hash_function=None, index=0,
+                                  passphrase='', force=False):
+        return self.add_new_address(0, hash_function, force=force, mnemonic=mnemonic,
+                                    index=index, passphrase=passphrase)
 
     def remove(self, addr) -> bool:
         for item in self._address_items:

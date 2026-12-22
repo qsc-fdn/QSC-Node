@@ -112,8 +112,8 @@ Common commands:
 
 * ``wallet-gen`` — generate a new wallet
 * ``wallet-ls`` — list wallet addresses
-* ``wallet-add`` — add an address from a seed
-* ``wallet-recover`` — recover a wallet from a mnemonic
+* ``wallet-add`` — add an address with a random key, or from a 24-word phrase
+* ``wallet-recover`` — recover an address from a hexseed or a 24-word phrase
 * ``wallet-encrypt`` / ``wallet-decrypt`` — encrypt/decrypt the wallet
 * ``tx-transfer`` — send a transfer transaction (the wallet daemon raises the
   fee to cover the per-byte base fee; offline signing must pass ``--fee``)
@@ -153,7 +153,55 @@ derived from its secret key)::
     qsc-cli wallet_recover --seed-type hexseed --public_key <pk-hex>
 
 ``wallet_secret`` also prints the public key for stateless addresses, which is
-what makes an ML-DSA backup recoverable.
+what makes an ML-DSA backup recoverable. It prints the 24-word phrase when the
+address has one.
+
+BIP39 24-word phrases
+~~~~~~~~~~~~~~~~~~~~~
+
+``wallet_add --new-phrase`` makes a new random 24-word BIP39 English phrase and
+one address from it. ``wallet_add --from-phrase`` imports an existing phrase.
+Use ``--hash_function`` and ``--index`` to pick the scheme and key index. The
+phrase is read only from a hidden prompt. Do not pass it as an option, an
+environment variable, or a file, because it would enter shell history or
+process lists.
+
+``wallet_recover --seed-type mnemonic`` recovers an address from a 24-word
+phrase. The defaults are ``ml_dsa_44`` and index 0::
+
+    qsc-cli wallet_recover --seed-type mnemonic
+    qsc-cli wallet_recover --seed-type mnemonic --hash_function slh_dsa_sha2_256s --index 2
+
+A phrase-backed address needs an encrypted wallet. The wallet refuses to save a
+phrase in plain text. If the wallet is not encrypted, the command asks first
+and saves nothing if you say no. A phrase can make many addresses, one for each
+scheme and index. Store the phrase, the scheme names, the index list, the
+passphrase (if used), and the addresses offline. A lost phrase or a forgotten
+passphrase cannot be recovered. Keep random key generation as the default, and
+choose ``ml_dsa_87`` or ``slh_dsa_sha2_256s`` for high-value addresses.
+
+A QSC phrase works only in a QSC wallet with this exact rule. It does not match
+Bitcoin or another BIP39 wallet. The rule is:
+
+1. Make the 64-byte BIP39 seed from the normalized 24-word phrase and the
+   optional normalized passphrase: PBKDF2-HMAC-SHA512, 2048 rounds,
+   salt = ``mnemonic`` + passphrase.
+2. Make the 48-byte QSC wallet seed: take the first 48 bytes of SHAKE256 of
+   ``QSC-BIP39-SEED-V1`` + the 4-byte big-endian index + the 64-byte BIP39
+   seed. The index range is 0 to 4294967295.
+3. Make the scheme seed from the fixed tag, the one-byte scheme id, and the
+   QSC wallet seed. Scheme ids are 2 for ``slh_dsa_sha2_256s``, 3 for
+   ``ml_dsa_44``, 4 for ``ml_dsa_65``, and 5 for ``ml_dsa_87``.
+
+   * ML-DSA: SHA-256 of ``QSC-BIP39-ML-DSA-V1`` + scheme id + wallet seed,
+     32 bytes, used as the FIPS 204 key generation seed.
+   * SLH-DSA: the first 96 bytes of SHAKE256 of ``QSC-BIP39-SLH-DSA-V1`` +
+     scheme id + wallet seed, used as SK.seed || SK.prf || PK.seed.
+
+4. Make the key pair from that scheme seed with FIPS 204 or FIPS 205 key
+   generation. Addresses and signing do not change.
+
+Do not change these tags, sizes, or scheme ids. A new rule needs a new tag.
 
 Local multi-node testnet
 ------------------------

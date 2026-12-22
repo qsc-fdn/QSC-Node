@@ -18,7 +18,11 @@ no two registered schemes share a key length, which is why the explicit id
 exists: a new scheme with a colliding length must not be able to change how an
 already-signed transaction is checked.
 """
+import ctypes
+
 from pqcrypto.sign import ml_dsa_44, ml_dsa_65, ml_dsa_87
+
+from qsc.crypto import mldsa_keygen
 
 try:
     from pqcrypto.sign import slh_dsa_sha2_256s
@@ -153,6 +157,45 @@ def generate_keypair(scheme=SCHEME_NAME):
     return _keygen(SCHEMES[scheme])
 
 
+_SLH_SEED_KEYPAIR = None
+
+
+def _slh_seed_keypair_function():
+    """Load the PQClean seeded keygen symbol from the bundled library."""
+    global _SLH_SEED_KEYPAIR
+    if _SLH_SEED_KEYPAIR is not None:
+        return _SLH_SEED_KEYPAIR
+    symbol = 'PQCLEAN_SPHINCSSHA2256SSIMPLE_CLEAN_crypto_sign_seed_keypair'
+    try:
+        from pqcrypto._sign import sphincs_sha2_256s_simple as native_module
+        library = ctypes.CDLL(native_module.__file__)
+        function = getattr(library, symbol)
+    except (AttributeError, OSError) as exc:
+        raise RuntimeError("SLH-DSA seeded key generation symbol is missing: %s" % exc)
+    function.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    function.restype = ctypes.c_int
+    _SLH_SEED_KEYPAIR = function
+    return function
+
+
+def keygen_from_seed(seed: bytes, scheme=SCHEME_NAME):
+    """Return ``(public_key, secret_key)`` from a fixed scheme seed."""
+    if scheme in mldsa_keygen.PARAMS:
+        return mldsa_keygen.keygen_from_seed(bytes(seed), scheme)
+    if scheme != SCHEME_NAME:
+        raise ValueError("Unsupported signature scheme: %s" % scheme)
+    seed = bytes(seed)
+    if len(seed) != 96:
+        raise ValueError("SLH-DSA key generation seed must be 96 bytes")
+    function = _slh_seed_keypair_function()
+    pk_buf = ctypes.create_string_buffer(PUBLIC_KEY_SIZE)
+    sk_buf = ctypes.create_string_buffer(SECRET_KEY_SIZE)
+    seed_buf = ctypes.create_string_buffer(seed, len(seed))
+    if function(pk_buf, sk_buf, seed_buf) != 0:
+        raise RuntimeError("SLH-DSA seeded key generation failed")
+    return pk_buf.raw[:PUBLIC_KEY_SIZE], sk_buf.raw[:SECRET_KEY_SIZE]
+
+
 def sign(secret_key: bytes, message: bytes, scheme=SCHEME_NAME) -> bytes:
     return bytes(SCHEMES[scheme].sign(bytes(secret_key), bytes(message)))
 
@@ -200,7 +243,8 @@ class KeyPair:
     public key alongside the secret key.
     """
 
-    def __init__(self, public_key: bytes, secret_key: bytes, scheme: str = SCHEME_NAME):
+    def __init__(self, public_key: bytes, secret_key: bytes, scheme: str = SCHEME_NAME,
+                 mnemonic: str = ''):
         if scheme not in SCHEMES:
             raise ValueError("Unsupported signature scheme: %s" % scheme)
         self.scheme = scheme
@@ -209,7 +253,7 @@ class KeyPair:
         self.address = _address_from_pk(self.pk)
         self.qaddress = _address_to_string(self.address)
         self.hexseed = self.sk.hex()
-        self.mnemonic = ''            # not mnemonic-encodable; use hexseed
+        self.mnemonic = mnemonic
         self.extended_seed = self.sk
         self.seed = self.sk
         self.height = 0
@@ -225,8 +269,16 @@ class KeyPair:
         return cls(public_key, secret_key, scheme)
 
     @classmethod
-    def from_keys(cls, public_key: bytes, secret_key: bytes, scheme: str = SCHEME_NAME):
-        return cls(public_key, secret_key, scheme)
+    def from_seed(cls, seed: bytes, scheme: str = SCHEME_NAME, mnemonic: str = ''):
+        if scheme not in SCHEMES:
+            raise ValueError("Unsupported signature scheme: %s" % scheme)
+        public_key, secret_key = keygen_from_seed(seed, scheme)
+        return cls(public_key, secret_key, scheme, mnemonic=mnemonic)
+
+    @classmethod
+    def from_keys(cls, public_key: bytes, secret_key: bytes, scheme: str = SCHEME_NAME,
+                  mnemonic: str = ''):
+        return cls(public_key, secret_key, scheme, mnemonic=mnemonic)
 
     @classmethod
     def from_secret_key(cls, secret_key: bytes, scheme: str = SCHEME_NAME):
