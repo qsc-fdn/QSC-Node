@@ -248,6 +248,7 @@ def node_state(api_port):
     info = stub.GetNodeState(qsc_pb2.GetNodeStateReq(), timeout=2).info
     return {'height': int(info.block_height),
             'finalized': int(info.finalized_height),
+            'hash': bytes(info.block_last_hash).hex(),
             'connections': int(info.num_connections),
             'state': qsc_pb2.NodeInfo.State.Name(info.state)}
 
@@ -310,14 +311,58 @@ def run_node(argv):
     from qsc.core import pos
     # The devnet is a fresh 6-second chain. Use vote rounds from genesis and
     # match the devnet block interval instead of the production fork height.
-    pos.VOTE_ROUNDS_ACTIVATION_HEIGHT = 0
+    # Set QSC_DEVNET_LEGACY_VOTES=1 to keep the old single-vote rule.
+    if os.environ.get('QSC_DEVNET_LEGACY_VOTES') != '1':
+        pos.VOTE_ROUNDS_ACTIVATION_HEIGHT = 0
     pos.VOTE_ROUND_INTERVAL_SECONDS = 6
+    fault = os.environ.get('QSC_DEVNET_FAULT_LOCK', '')
+    if fault:
+        install_lock_fault(fault)
     from qsc.core.GenesisBlock import GenesisBlock
     import qsc.main as node
     GenesisBlock.allow_custom_genesis(True)
     sys.argv = [sys.argv[0], '--qscdir', directory, '--network-type', 'mainnet',
                 '--mining', '--miningAddress', 'Q' + argv.address, '--loglevel', 'INFO']
     return 0 if node.main() is not False else 1
+
+
+def install_lock_fault(spec):
+    """Test-only fault: lock this node on one block at a given height.
+
+    The node signs a real precommit for the target block, broadcasts it, and
+    starts locked on it. This makes the state that needs a losing-block lock:
+    the rest of the network moves to the other block at that height.
+    """
+    try:
+        height_text, hash_text = spec.split(':', 1)
+        height = int(height_text)
+        target = bytes.fromhex(hash_text)
+    except ValueError:
+        return
+    from qsc.core.finality import FinalityManager, make_vote
+    original = FinalityManager.vote_tip
+    state = {'armed': True}
+
+    def vote_tip(self, block):
+        if (state['armed'] and self._key is not None and block is not None
+                and int(block.block_number) >= height
+                and height > self._last_voted_height):
+            state['armed'] = False
+            vote = make_vote(self._key['key_id'], self._key['algorithm'],
+                             self._key['secret_key'], height, target)
+            self._lock = (height, target, 0)
+            self._last_voted = (height, target)
+            self._last_voted_height = height
+            self._last_voted_round = 0
+            self._voted_this_run = True
+            self._last_vote_message = vote
+            self._remember_last_vote(height, target, 0)
+            self.on_vote(vote)
+            if self._broadcast is not None:
+                self._broadcast(vote)
+        return original(self, block)
+
+    FinalityManager.vote_tip = vote_tip
 
 
 def read_log(path):
@@ -517,11 +562,15 @@ class Harness:
     def timeout(self, base=120):
         return max(base, 25 * self.count)
 
-    def start_node(self, i, mode='wb'):
+    def start_node(self, i, mode='wb', extra_env=None):
         handle = open(self.log_paths[i], mode)
         cmd = [sys.executable, os.path.abspath(__file__), 'node',
                '--dir', self.node_dirs[i], '--address', self.info['keys'][i].address.hex()]
-        proc = subprocess.Popen(cmd, cwd=self.repo, env=self.env,
+        env = dict(self.env)
+        env.pop('QSC_DEVNET_FAULT_LOCK', None)
+        if extra_env:
+            env.update(extra_env)
+        proc = subprocess.Popen(cmd, cwd=self.repo, env=env,
                                 stdout=handle, stderr=subprocess.STDOUT)
         handle.close()
         self.procs[i] = proc
@@ -711,6 +760,41 @@ def scenario_balanced_restart(h):
     return conflict and h.wait_converged(max(split, heal_max) + 1)
 
 
+def scenario_split_4_1(h):
+    """Leave four nodes on one block and one on the other, then heal."""
+    h.start_cluster()
+    split = h.split_height
+    a, b = balanced_groups(h.count)
+    h.set_partition(a, b)
+    conflict = wait_split(h, split, a, b)
+    hashes = h.block_hashes_at(split)
+    a_hash = next((k for k, nodes in hashes.items()
+                   if set(nodes) & set(a)), '')
+    b_hash = next((k for k, nodes in hashes.items()
+                   if set(nodes) & set(b)), '')
+    if not a_hash or not b_hash or a_hash == b_hash:
+        return False
+    if a_hash < b_hash:
+        isolate = a[0]
+    else:
+        isolate = b[0]
+    others = [i for i in range(h.count) if i != isolate]
+    higher = max(a_hash, b_hash)
+    lower = min(a_hash, b_hash)
+    h.set_partition([isolate], others)
+    h.wait_for(lambda s: all(s[i].get('height', 0) >= split
+                             and s[i].get('hash') == higher for i in others),
+               h.timeout(120), 'four nodes did not converge on the higher block')
+    time.sleep(1.5)
+    states = h.states()
+    four_same = all(states[i].get('hash') == higher for i in others)
+    one_other = states[isolate].get('hash') == lower
+    print('[%s] 4-1 shape at #%d: isolate=%d four_same=%s one_other=%s states=%s'
+          % (h.name, split, isolate, four_same, one_other, states), flush=True)
+    h.enable_all()
+    return conflict and four_same and one_other and h.wait_converged(split + 1)
+
+
 def scenario_balanced_twice(h):
     h.start_cluster()
     split = h.split_height
@@ -824,15 +908,71 @@ def scenario_short_partition_any(h):
     return h.wait_converged(max(split, heal_max) + 1)
 
 
+def run_lock_losing(h, locked_count):
+    """Lock ``locked_count`` nodes on the block that loses fork choice."""
+    h.start_cluster()
+    split = h.split_height
+    a, b = balanced_groups(h.count)
+    h.set_partition(a, b)
+    conflict = wait_split(h, split, a, b)
+    if not conflict:
+        return False
+    hashes = h.block_hashes_at(split)
+
+    def side_hash(group):
+        for block_hash, nodes in hashes.items():
+            if set(nodes) & set(group):
+                return block_hash
+        return ''
+
+    a_hash, b_hash = side_hash(a), side_hash(b)
+    if not a_hash or not b_hash or a_hash == b_hash:
+        return False
+    if a_hash < b_hash:
+        losing_hash, losing_side = a_hash, a
+    else:
+        losing_hash, losing_side = b_hash, b
+    victims = list(losing_side)[:locked_count]
+    if len(victims) < locked_count:
+        return False
+    print('[%s] locking nodes %s on losing #%d %s'
+          % (h.name, victims, split, losing_hash[:12]), flush=True)
+    for idx in victims:
+        h.stop_node(idx)
+    time.sleep(0.5)
+    for idx in victims:
+        h.start_node(idx, 'ab', extra_env={
+            'QSC_DEVNET_FAULT_LOCK': '%d:%s' % (split, losing_hash)})
+    h.wait_for(lambda s: all(isinstance(s[i].get('height'), int)
+                             and s[i]['height'] >= split for i in victims),
+               90, 'faulted nodes did not come up')
+    time.sleep(2.0)
+    h.enable_all()
+    return h.wait_converged(split + 1)
+
+
+def scenario_lock_losing(h):
+    """Lock more than one third of stake on the block that loses fork choice."""
+    return run_lock_losing(h, h.count // 3 + 1)
+
+
+def scenario_lock_losing_one(h):
+    """Lock one node, less than one third, on the block that loses fork choice."""
+    return run_lock_losing(h, 1)
+
+
 SCENARIOS = [('balanced', scenario_balanced),
              ('balanced_restart', scenario_balanced_restart),
              ('balanced_long', scenario_balanced_long),
              ('balanced_twice', scenario_balanced_twice),
+             ('split_4_1', scenario_split_4_1),
              ('minority', scenario_minority),
              ('minority_restart', scenario_minority_restart),
              ('restart_voter', scenario_restart_voter_any),
              ('quorum_loss', scenario_quorum_loss),
-             ('short_partition', scenario_short_partition_any)]
+             ('short_partition', scenario_short_partition_any),
+             ('lock_losing', scenario_lock_losing),
+             ('lock_losing_one', scenario_lock_losing_one)]
 
 
 def main():

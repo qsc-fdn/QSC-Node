@@ -597,7 +597,7 @@ def load_finality_key(path: str, keyring: dict, require_member: bool = True) -> 
     its votes count. An unregistered key still signs, and every peer drops its
     votes.
     """
-    if os.stat(path).st_mode & 0o077:
+    if os.name != 'nt' and os.stat(path).st_mode & 0o077:
         raise FinalityError('finality key file must not be readable by group/others')
     with open(path) as key_file:
         data = json.load(key_file)
@@ -684,6 +684,7 @@ class FinalityManager:
         self._last_voted = None
         self._last_vote_message = None
         self._last_voted_height = 0
+        self._last_voted_round = 0
         self._voted_this_run = False
         self._load_last_vote()
 
@@ -800,6 +801,7 @@ class FinalityManager:
         """Reload the last signed vote so a restart cannot equivocate."""
         self._last_voted = None
         self._last_voted_height = 0
+        self._last_voted_round = 0
         self._voted_this_run = False
         self._lock = None
         getter = getattr(self._chain_manager, 'get_last_vote', None)
@@ -827,6 +829,7 @@ class FinalityManager:
                     round_number = int(round_getter())
                 except Exception:
                     round_number = 0
+            self._last_voted_round = round_number
             self._lock = (height, headerhash, round_number)
 
     def set_broadcast(self, func):
@@ -1016,8 +1019,19 @@ class FinalityManager:
             if int(vote_round) <= int(min_round):
                 continue
             signers.update(keys)
+        # A precommit is stronger than a prevote. Counting it as a round-0
+        # prevote lets a node that runs the old single-vote rule join a new
+        # node's prevote quorum, so a mixed fleet does not stall at upgrade.
+        if (round_number is None or int(round_number) == 0) and int(min_round) < 0:
+            signers.update(self._votes.get((int(height), bytes(headerhash)), ()))
         signers.difference_update(self._equivocated)
         return signers
+
+    def _max_prevote_round_at(self, height: int) -> int:
+        rounds = [int(vote_round) for (vote_height, vote_round, _), keys
+                  in self._prevotes.items()
+                  if int(vote_height) == int(height) and keys]
+        return max(rounds) if rounds else 0
 
     def _prevote_max_round(self, height: int, headerhash: bytes) -> int:
         rounds = [int(vote_round) for (vote_height, vote_round, vote_hash), keys
@@ -1074,6 +1088,7 @@ class FinalityManager:
                 self._prevotes.popitem(last=False)
             self._prevotes[slot] = set()
         self._prevotes[slot].add(vote.key_id)
+        self._unlock_for_prevote(height, headerhash, round_number)
         self._maybe_precommit(height, headerhash, round_number)
         return True
 
@@ -1111,6 +1126,7 @@ class FinalityManager:
                          round_number=max_round)
         self._last_voted = (height, headerhash)
         self._last_voted_height = height
+        self._last_voted_round = max_round
         self._voted_this_run = True
         self._last_vote_message = vote
         self._remember_last_vote(height, headerhash, max_round)
@@ -1204,7 +1220,9 @@ class FinalityManager:
             if height == last_height:
                 if round_number < last_round:
                     return None
-                if round_number == last_round and bytes(last_hash) != headerhash:
+                if round_number == last_round:
+                    if bytes(last_hash) != headerhash:
+                        return None
                     return None
         vote = make_prevote(self._key['key_id'], self._key['algorithm'],
                             self._key['secret_key'], height, headerhash,
@@ -1239,6 +1257,72 @@ class FinalityManager:
         self._lock = None
         return True
 
+    def _preferred_precommit_hash(self, height: int):
+        """Block at ``height`` with the most valid precommits seen locally.
+
+        Under the one-precommit-per-height safety rule, a node that precommitted
+        block A can never precommit a sibling B. So when precommits exist at an
+        unfinalized height, the block with the most precommit support is the
+        only block the chain can still finish. Keep the current tip when there
+        is no precommit, or when the support is equal.
+        """
+        best = None
+        best_key = None
+        for (vote_height, vote_hash), signers in list(self._votes.items()):
+            if int(vote_height) != int(height):
+                continue
+            active = [key_id for key_id in signers if key_id not in self._equivocated]
+            if not active:
+                continue
+            support = 0
+            try:
+                weights = self._stake_weights(int(height))
+                support = sum(int(weights.get(key_id, 0)) for key_id in active)
+            except Exception:
+                support = 0
+            if support <= 0:
+                support = len(active)
+            rank = (support, len(active), bytes(vote_hash))
+            if best_key is None or rank > best_key:
+                best, best_key = bytes(vote_hash), rank
+        return best
+
+    def precommit_support(self, height: int, headerhash: bytes) -> int:
+        """Stake, or signer count when unstaked, that precommitted this block."""
+        signers = self._votes.get((int(height), bytes(headerhash))) or ()
+        active = [key_id for key_id in signers if key_id not in self._equivocated]
+        if not active:
+            return 0
+        support = 0
+        try:
+            weights = self._stake_weights(int(height))
+            support = sum(int(weights.get(key_id, 0)) for key_id in active)
+        except Exception:
+            support = 0
+        return support if support > 0 else len(active)
+
+    def unfinalized_locked_block(self):
+        """Block this node is locked on at an unfinalized height, or None.
+
+        A sibling that lost fork choice still has the locked precommits. Give
+        the block to peers again so they can move to it: only that block can
+        still reach a precommit quorum.
+        """
+        if self._lock is None:
+            return None
+        height = int(self._lock[0])
+        if not vote_rounds_active(height):
+            return None
+        if height <= int(self._chain_manager.finalized_height()):
+            return None
+        getter = getattr(self._chain_manager, 'get_block', None)
+        if not callable(getter):
+            return None
+        try:
+            return getter(bytes(self._lock[1]))
+        except Exception:
+            return None
+
     def _legacy_vote_tip(self, block):
         """Old single-vote path, used below ``VOTE_ROUNDS_ACTIVATION_HEIGHT``."""
         height = int(block.block_number)
@@ -1263,6 +1347,7 @@ class FinalityManager:
                          self._key['secret_key'], height, headerhash)
         self._last_voted = (height, headerhash)
         self._last_voted_height = height
+        self._last_voted_round = 0
         self._voted_this_run = True
         self._last_vote_message = vote
         self._remember_last_vote(height, headerhash)
@@ -1278,6 +1363,25 @@ class FinalityManager:
         if not vote_rounds_active(height):
             return self._legacy_vote_tip(block)
         headerhash = bytes(block.headerhash)
+        if height >= self._last_voted_height:
+            preferred = self._preferred_precommit_hash(height)
+            if preferred is not None and preferred != headerhash:
+                recheck = getattr(self._chain_manager, 'reconsider_side_block', None)
+                if callable(recheck):
+                    try:
+                        recheck(preferred)
+                    except Exception as exc:
+                        logger.warning('Could not reconsider block #%d: %s', height, exc)
+                tip = None
+                getter = getattr(self._chain_manager, 'get_block_by_number', None)
+                if callable(getter):
+                    try:
+                        tip = getter(height)
+                    except Exception:
+                        tip = None
+                if tip is not None and bytes(tip.headerhash) == preferred:
+                    block = tip
+                    headerhash = preferred
         if height < self._last_voted_height:
             return None
         if height == self._last_voted_height:
@@ -1287,13 +1391,34 @@ class FinalityManager:
             if not same_block:
                 if not self._in_attester_draw(block):
                     return None
+                # This validator already used its one precommit at this height
+                # on another block. It must not precommit another block at this
+                # height. While locked, it prevotes the locked block. A higher-
+                # round prevote quorum for another block clears the lock in
+                # _unlock_for_prevote; only then can it prevote that block.
+                if self._lock is not None and int(self._lock[0]) == height:
+                    locked_hash = bytes(self._lock[1])
+                    if locked_hash != headerhash:
+                        round_number = self._vote_round(block)
+                        if (self._last_prevote is not None
+                                and self._last_prevote[0] == height):
+                            _, last_round, last_hash = self._last_prevote
+                            round_number = max(round_number, int(last_round))
+                            if (bytes(last_hash) != locked_hash
+                                    and int(last_round) >= round_number):
+                                round_number = int(last_round) + 1
+                        return self._send_prevote(height, locked_hash, round_number)
                 round_number = self._vote_round(block)
-                if not self._unlock_for_prevote(height, headerhash, round_number):
-                    logger.warning('Refusing to vote for a different block at #%d: '
-                                   'already committed %s', height,
-                                   bytes(self._last_voted[1]).hex()
-                                   if self._last_voted is not None else 'unknown')
-                    return None
+                if self._last_prevote is not None and self._last_prevote[0] == height:
+                    _, last_round, last_hash = self._last_prevote
+                    if bytes(last_hash) == headerhash:
+                        round_number = max(round_number, int(last_round))
+                    else:
+                        round_number = max(round_number, int(last_round) + 1)
+                else:
+                    round_number = max(round_number,
+                                       self._last_voted_round + 1,
+                                       self._max_prevote_round_at(height) + 1)
                 return self._send_prevote(height, headerhash, round_number)
             if self._voted_this_run:
                 return None
@@ -1312,6 +1437,10 @@ class FinalityManager:
         if not self._in_attester_draw(block):
             return None
         round_number = self._vote_round(block)
+        if self._last_prevote is not None and self._last_prevote[0] == height:
+            _, last_round, last_hash = self._last_prevote
+            if bytes(last_hash) != headerhash:
+                round_number = max(round_number, int(last_round) + 1)
         return self._send_prevote(height, headerhash, round_number)
 
     def _remember_last_vote(self, height: int, headerhash: bytes,
@@ -1357,6 +1486,7 @@ class FinalityManager:
         self._votes.setdefault((height, headerhash), set()).add(key_id)
         self._last_voted = (height, headerhash)
         self._last_voted_height = height
+        self._last_voted_round = 0
         self._voted_this_run = True
         self._lock = (height, headerhash, 0)
         self._remember_last_vote(height, headerhash, 0)

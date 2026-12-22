@@ -41,16 +41,26 @@ Finality now uses a prevote step and a precommit step.
 * A validator sends one precommit per height, and only after it sees prevotes
   for that block from two thirds of the stake.
 * A precommit locks the validator on that block.
-* A locked validator does not vote for a different block while its lock is
-  active. It unlocks only if it sees a two-thirds prevote quorum for the other
-  block in a higher round. It then sends a prevote for that block, not a second
-  precommit.
+* A locked validator does not precommit a different block at the same height.
+  It prevotes the locked block. It unlocks when it sees a two-thirds prevote
+  quorum for another block in a higher round. After it unlocks it can prevote
+  that block, but it never sends a second precommit.
+* When precommits exist at an unfinalized height, the chain follows the block
+  with the most precommit support. A sibling with more precommit support wins
+  fork choice. Its block and precommit are sent to peers again while locked.
+  This makes the chain finish the only block that can still reach a precommit
+  quorum.
 * Two different precommits at one height are still equivocation and are
   slashable. Two different prevotes in different rounds are not an offence.
 
 This lets a 2-2 split recover. No side reaches a prevote quorum in round 0, so
 no validator locks. In the next round, each validator can prevote again for
 the block that the fork rule selected.
+
+It also lets a network recover when more than one third of the stake is locked
+on the block that lost fork choice. Those validators cannot precommit the other
+block. The other validators move to the locked block, which then gets the
+prevote quorum and the precommits it needs to finalize.
 
 The round number comes from the parent block timestamp, the protocol voting
 interval (`pos.VOTE_ROUND_INTERVAL_SECONDS`), and the round grace period. All
@@ -134,16 +144,26 @@ Scenarios:
 * ``balanced_long``: the same, but hold the split for 25 seconds.
 * ``balanced_restart``: the balanced split, and restart one node on each side.
 * ``balanced_twice``: two balanced splits in a row.
+* ``split_4_1``: hold four nodes on one block and one node on the other at the
+  same height, then heal all links.
 * ``minority``: isolate the largest minority group that keeps the majority at
   quorum.
 * ``minority_restart``: the minority split, and restart the isolated nodes.
 * ``restart_voter``: stop one node for 5 seconds, then restart it.
 * ``quorum_loss``: stop enough nodes to remove the quorum for 8 seconds.
 * ``short_partition``: cut the network until one side makes a block, then heal.
+* ``lock_losing``: lock more than one third of the stake on the block that
+  loses fork choice, then heal.
+* ``lock_losing_one``: lock one node on the block that loses fork choice, then
+  heal.
 
 The balanced split cuts the nodes into ``count // 2`` against the rest. The
 minority split cuts one node for 4 and 5 nodes, and two nodes for 6 and 7
 nodes.
+
+The lock scenarios use the test-only ``QSC_DEVNET_FAULT_LOCK`` hook. The node
+wraps ``vote_tip`` and signs a precommit for the target block, so the locked
+state is the same as after a real lock.
 
 Run one scenario on one node count::
 
@@ -158,22 +178,32 @@ Run all scenarios on several node counts::
 Results
 -------
 
-* 4 nodes: all 9 scenarios passed. A final recheck of ``balanced`` passed.
-* 5, 6 and 7 nodes: all 27 runs passed (9 scenarios each).
+* 4 nodes: all 12 scenarios passed, including ``lock_losing`` and
+  ``lock_losing_one``.
+* 5 nodes: all 12 scenarios passed, including ``split_4_1`` and both lock
+  scenarios.
+* 6 and 7 nodes: all scenarios passed before the two lock scenarios were added.
 * Every run had different blocks at the split height, and all nodes finalized
   the same hash past the split.
+* In ``lock_losing``, the chain did not finalize the higher-hash block. The
+  nodes moved back to the locked block and finalized it with 4/5 then 5/5
+  votes.
 
 Known limits
 ------------
 
-* The unlock path has a unit test: a locked validator sends no second precommit
-  at the same height, then unlocks on a higher-round prevote quorum. No devnet
-  scenario makes all validators lock on a losing block.
+* The ``lock_losing`` and ``lock_losing_one`` devnet scenarios inject a
+  precommit lock on the losing block through a test-only fault hook. They test
+  recovery after the lock exists, not how the lock was made. The lock rule stops
+  a second block from collecting a prevote quorum while more than one third of
+  the stake is locked on the first, so the state where two blocks both hold
+  blocking precommit sets cannot form from the vote rules alone. No devnet
+  scenario uses a crash or message loss inside one round to try to make it.
 * No test runs old and new nodes together. The change needs an all-at-once
   upgrade.
 * Tests that use ``ChainManager.load`` need the session fixture in
   ``tests/conftest.py``. It runs only under ``pytest``. Under ``unittest`` the
   tests fail with ``Genesis state root mismatch``.
-* On Windows, tests that keep a LevelDB state open can fail in ``set_qrl_dir``
-  cleanup with ``PermissionError``. This is a test cleanup issue, not a result
-  of this change.
+* The test helper closes open LevelDB handles before it deletes a temporary
+  folder. This works on Windows, Linux and macOS. Key-file checks use POSIX mode
+  bits only on non-Windows systems, because Windows does not use POSIX modes.

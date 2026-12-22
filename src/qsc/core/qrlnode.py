@@ -194,6 +194,17 @@ class QRLNode:
                 self.finality_manager.vote_tip(last_block)
             except Exception as exc:
                 logger.warning('Could not broadcast finality vote: %s', exc)
+            if self._p2pfactory is not None:
+                try:
+                    locked_block = self.finality_manager.unfinalized_locked_block()
+                    if locked_block is not None:
+                        key = (int(locked_block.block_number),
+                               int(self.finality_manager._vote_round(locked_block)))
+                        if key != getattr(self, '_locked_block_round', None):
+                            self._locked_block_round = key
+                            self._p2pfactory.broadcast_block(locked_block)
+                except Exception as exc:
+                    logger.warning('Could not rebroadcast locked block: %s', exc)
         self._resubmit_persisted_slash()
 
         if self._p2pfactory is not None:
@@ -239,6 +250,9 @@ class QRLNode:
         self.finality_manager.set_broadcast(self.broadcast_finality_vote)
         self.finality_manager.set_on_equivocation(self._submit_slash_evidence)
         self._chain_manager.set_pos_state(self.finality_manager.pos_state)
+        setter = getattr(self._chain_manager, 'set_precommit_support', None)
+        if callable(setter):
+            setter(self.finality_manager.precommit_support)
         self._wire_certificate_provider()
 
     def broadcast_finality_vote(self, vote):
