@@ -23,6 +23,10 @@ ADDRESS_SIZE_SHA512 = ADDRESS_DESCRIPTOR_SIZE + ADDRESS_HASH_SIZE_SHA512 + ADDRE
 CERTIFICATE_DIGEST_DOMAIN = b'QSC-POS-CERT-V1'
 
 
+# Height at which consensus data switches from SHA-256 to legacy Keccak-512.
+# Kept in the crypto layer so hash rules do not import core code.
+KECCAK512_ACTIVATION_HEIGHT = 3200
+
 # Legacy Keccak-512 hash used for consensus data at and after the migration
 # fork. Pre-fork data keeps SHA-256 through the height helpers below.
 def keccak512(message: bytes) -> bytes:
@@ -36,10 +40,8 @@ def hash_for_height(data: bytes, height) -> bytes:
     ``None`` means pre-fork (SHA-256), so historical calls keep their old
     values unless they pass a height at or above the fork.
     """
-    if height is not None:
-        from qsc.core import pos
-        if int(height) >= int(pos.KECCAK512_ACTIVATION_HEIGHT):
-            return keccak512(data)
+    if height is not None and int(height) >= KECCAK512_ACTIVATION_HEIGHT:
+        return keccak512(data)
     return sha256(data)
 
 
