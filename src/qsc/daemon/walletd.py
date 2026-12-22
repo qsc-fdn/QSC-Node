@@ -31,7 +31,7 @@ from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES
+from qsc.crypto.slhdsa import is_slhdsa_key, SCHEMES as SLHDSA_SCHEMES, KeyPair as SLHDSAKey
 
 CONNECTION_TIMEOUT = 30
 config.create_path(config.user.wallet_dir)
@@ -271,10 +271,33 @@ class WalletD:
         logger.info("Added New Address With Slaves")
         return self._wallet.address_items[-1].qaddress
 
-    def add_address_from_seed(self, seed=None) -> str:
+    def add_address_from_seed(self, seed=None, hash_function=None, index=0,
+                              passphrase='') -> str:
         self.authenticate()
 
-        raise ValueError("Seed-based address import is no longer supported")
+        if not self._wallet.is_encrypted() or not self._passphrase:
+            raise ValueError("Wallet must be encrypted to store a phrase-backed address")
+        if seed is None or not str(seed).strip():
+            raise ValueError("Seed is required")
+        seed = str(seed).strip()
+        if len(seed.split()) > 1:
+            self._wallet.add_new_address(0, hash_function, True, mnemonic=seed,
+                                         index=index, passphrase=passphrase)
+        else:
+            lowered = seed.lower()
+            try:
+                raw = bytes.fromhex(lowered)
+            except ValueError:
+                raise ValueError("Seed must be a 24-word phrase or a hexseed")
+            if len(raw) == 128:
+                key = SLHDSAKey.from_secret_key(raw, 'slh_dsa_sha2_256s')
+            else:
+                raise ValueError("Hexseed import supports SLH-DSA 128-byte keys only")
+            self._wallet.append_key(key)
+        self._encrypt_last_item()
+        self._wallet.save()
+        logger.info("Added Address From Seed")
+        return self._wallet.address_items[-1].qaddress
 
     def list_address(self) -> list:
         self.authenticate()
