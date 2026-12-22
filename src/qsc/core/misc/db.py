@@ -3,13 +3,28 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
 # leveldb code for maintaining account state data
-import plyvel
 import os
+import weakref
+
+import plyvel
 
 from qsc.core import config
 from qsc.core.misc import logger
 
 __author__ = 'pete'
+
+
+_OPEN_DBS = weakref.WeakSet()
+
+
+def close_open_dbs_under(path):
+    """Close every open database whose directory is inside ``path``."""
+    root = os.path.abspath(path)
+    prefix = root + os.sep
+    for handle in list(_OPEN_DBS):
+        db_dir = os.path.abspath(getattr(handle, 'db_dir', root))
+        if db_dir == root or db_dir.startswith(prefix):
+            handle.close()
 
 
 class DB:
@@ -31,9 +46,14 @@ class DB:
         except Exception:
             self.db = plyvel.DB(self.db_dir, create_if_missing=True, **options)
             self.db.put(b'state_version', str(config.dev.state_version).encode())
+        _OPEN_DBS.add(self)
 
     def close(self):
-        self.db.close()
+        handle = getattr(self, 'db', None)
+        if handle is not None:
+            self.db = None
+            handle.close()
+        _OPEN_DBS.discard(self)
 
     def open(self, db_dir=None):
         if db_dir:
@@ -45,6 +65,7 @@ class DB:
                             write_buffer_size=getattr(config.user, 'db_write_buffer_size',
                                                       32 * 1024 * 1024),
                             compression='snappy')
+        _OPEN_DBS.add(self)
 
     def RangeIter(self, key_obj_start, key_obj_end):
         if not isinstance(key_obj_start, bytes):
