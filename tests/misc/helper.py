@@ -15,6 +15,7 @@ from qsc.crypto.qrllib_compat import bin2hstr, hstr2bin
 from qsc.core.uint256 import string_to_uint256
 
 from qsc.core import config
+from qsc.core.misc.db import close_open_dbs_under
 from qsc.core.Block import Block
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.ChainManager import ChainManager
@@ -84,6 +85,7 @@ def set_qrl_dir(data_name):
         config.user.qsc_dir = dst_dir
         yield dst_dir
     finally:
+        close_open_dbs_under(dst_dir)
         shutil.rmtree(dst_dir)
         config.user.qsc_dir = prev_val
         GenesisBlock.allow_custom_genesis(prev_custom_genesis)
@@ -109,6 +111,7 @@ def setup_qsc_dir_without_ctx(data_name):
 
 def cleanup_qsc_dir(dst_dir, prev_val):
     """Cleanup QRL directory created by setup_qsc_dir"""
+    close_open_dbs_under(dst_dir)
     shutil.rmtree(dst_dir)
     config.user.qsc_dir = prev_val
     GenesisBlock.allow_custom_genesis(False)
@@ -161,6 +164,7 @@ def clean_genesis():
         config.user = config.UserConfig(True)
         yield
     finally:
+        close_open_dbs_under(dst_dir)
         shutil.rmtree(dst_dir)
         GenesisBlock.instance = None
         config.user.qsc_dir = prev_val

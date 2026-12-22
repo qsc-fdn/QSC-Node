@@ -1137,7 +1137,7 @@ def _verify_signature(algorithm: str, public_key: bytes, message: bytes,
 def load_signing_key(path: str) -> dict:
     import json
     import os
-    if os.stat(path).st_mode & 0o077:
+    if os.name != 'nt' and os.stat(path).st_mode & 0o077:
         raise ValueError('proposer key file must not be group/other readable')
     with open(path) as key_file:
         data = json.load(key_file)
