@@ -172,6 +172,80 @@ class TestVoteRounds(TestCase):
                              bytes(self.manager._last_prevote[2]))
 
 
+    def test_locked_validator_prevotes_locked_block_until_unlock_quorum(self):
+        self.manager._quorum_met = (
+            lambda height, headerhash, signers: len(set(signers)) >= 3)
+        now = [2000]
+        broadcasts = []
+        self.manager.set_broadcast(broadcasts.append)
+        with patch.object(finality.ntp, 'getTime', side_effect=lambda: now[0]), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertIsNotNone(self.manager.vote_tip(self.block_a))
+            vote_round = self.manager._last_prevote[1]
+            self.assertTrue(self._prevote(1, self.block_a, vote_round))
+            self.assertTrue(self._prevote(2, self.block_a, vote_round))
+            self.assertEqual(self.block_a.headerhash, self.manager._lock[1])
+
+            # No peer has prevoted B yet. The locked validator prevotes the
+            # locked block A in the next round, not B. A locked validator must
+            # not help a sibling it can never precommit reach a quorum.
+            now[0] += 60
+            vote = self.manager.vote_tip(self.block_b)
+            self.assertIsNotNone(vote)
+            self.assertEqual(finality.PREVOTE_PHASE, vote.phase)
+            self.assertEqual(self.block_a.headerhash, bytes(vote.headerhash))
+            self.assertGreater(int(vote.round), vote_round)
+            self.assertEqual(self.block_a.headerhash, self.manager._lock[1])
+            self.assertEqual(self.block_a.headerhash,
+                             self.chain.get_last_vote()[1])
+
+            # Once peers add a higher-round quorum for B, the lock clears. The
+            # validator can prevote B, but never sends a second precommit.
+            for index in (1, 2, 3):
+                self.assertTrue(self._prevote(index, self.block_b, int(vote.round)))
+            self.assertIsNone(self.manager._lock)
+            later = self.manager.vote_tip(self.block_b)
+            self.assertIsNotNone(later)
+            self.assertEqual(finality.PREVOTE_PHASE, later.phase)
+            self.assertEqual(self.block_b.headerhash, bytes(later.headerhash))
+            precommits = [v for v in broadcasts
+                          if v.phase == finality.PRECOMMIT_PHASE]
+            self.assertEqual(1, len(precommits))
+            self.assertEqual(self.block_a.headerhash,
+                             self.chain.get_last_vote()[1])
+
+    def test_precommit_support_picks_the_precommitted_sibling(self):
+        self.manager._stake_weights = Mock(
+            return_value={'v0': 1000, 'v1': 1000, 'v2': 1000, 'v3': 1000})
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self.manager.on_vote(make_vote(
+                'v1', 'ed25519', self.secrets[1], 1, self.block_a.headerhash)))
+            self.assertTrue(self.manager.on_vote(make_vote(
+                'v2', 'ed25519', self.secrets[2], 1, self.block_b.headerhash)))
+        self.assertEqual(1000, self.manager.precommit_support(
+            1, self.block_a.headerhash))
+        self.assertEqual(1000, self.manager.precommit_support(
+            1, self.block_b.headerhash))
+        self.assertTrue(self.manager.on_vote(make_vote(
+            'v3', 'ed25519', self.secrets[3], 1, self.block_a.headerhash)))
+        self.assertEqual(2000, self.manager.precommit_support(
+            1, self.block_a.headerhash))
+        self.assertEqual(self.block_a.headerhash,
+                         self.manager._preferred_precommit_hash(1))
+
+    def test_old_precommit_counts_as_round_zero_prevote(self):
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self.manager.on_vote(make_vote(
+                'v1', 'ed25519', self.secrets[1], 1, self.block_a.headerhash)))
+        signers = self.manager._prevote_signers(1, self.block_a.headerhash)
+        self.assertIn('v1', signers)
+        self.assertIn('v1', self.manager._prevote_signers(
+            1, self.block_a.headerhash, round_number=0))
+        self.assertNotIn('v1', self.manager._prevote_signers(
+            1, self.block_a.headerhash, round_number=1))
+        self.assertNotIn('v1', self.manager._prevote_signers(
+            1, self.block_a.headerhash, min_round=0))
+
     def test_vote_rounds_are_gated_at_activation_height(self):
         self.assertEqual(7150, self._original_activation)
         with patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT',

@@ -111,6 +111,7 @@ class ChainManager:
         self._finality_height = 0
         self._certificates_pruned_to = 0
         self._pos_state = None
+        self._precommit_support = None
         self._finality_hash = None
         self._equivocated_keys = set()
         self._slash_evidence = []
@@ -1153,6 +1154,33 @@ class ChainManager:
         with self.lock:
             return Block.get_block_size_limit(self._state, block, dev_config)
 
+    def reconsider_side_block(self, headerhash: bytes) -> bool:
+        """Switch to a stored sibling block when fork choice now prefers it.
+
+        The block was checked when it first arrived, so only the fork-choice
+        preference can change. A later precommit can make a sibling the only
+        block the chain can still finalize. Never crosses the finalized height.
+        """
+        headerhash = bytes(headerhash)
+        with self.lock:
+            last = self._last_block
+            if last is None or headerhash == bytes(last.headerhash):
+                return False
+            block = self.get_block(headerhash)
+            if block is None:
+                return False
+            if int(block.block_number) != int(last.block_number):
+                return False
+            if bytes(block.prev_headerhash) != bytes(last.prev_headerhash):
+                return False
+            if int(block.block_number) <= int(self.finalized_height()):
+                return False
+            if not self._pos_branch_should_win(block):
+                return False
+            fork_state = qscstateinfo_pb2.ForkState(initiator_headerhash=headerhash)
+            self._state.put_fork_state(fork_state)
+            return self._fork_recovery(block, fork_state)
+
     def rollback_to_block(self, headerhash: bytes):
         """Drop unfinalized blocks down to the given hash, for fork recovery.
 
@@ -1794,6 +1822,11 @@ class ChainManager:
         with self.lock:
             self._pos_state = pos_state
 
+    def set_precommit_support(self, func):
+        """Set the callback that reports local precommit stake per block."""
+        with self.lock:
+            self._precommit_support = func
+
     def _committed_votes(self, blocks) -> dict:
         """Latest vote per key, taken from the certificates in ``blocks``.
 
@@ -1910,6 +1943,26 @@ class ChainManager:
 
         if not validators:
             return self._branch_preferred_by_height(block)
+
+        from qsc.core import finality
+        if (self._last_block is not None
+                and int(block.block_number) == int(self._last_block.block_number)
+                and bytes(block.prev_headerhash) == bytes(self._last_block.prev_headerhash)
+                and finality.vote_rounds_active(block.block_number)
+                and callable(self._precommit_support)):
+            # A sibling at the current unfinalized height with local precommit
+            # votes beats the block with fewer. Only one block can still reach
+            # a precommit quorum under the one-precommit rule, so following the
+            # precommits is the way to finish the height.
+            try:
+                side_support = int(self._precommit_support(
+                    int(block.block_number), bytes(block.headerhash)) or 0)
+                tip_support = int(self._precommit_support(
+                    int(block.block_number), bytes(self._last_block.headerhash)) or 0)
+            except Exception:
+                side_support = tip_support = 0
+            if side_support != tip_support:
+                return side_support > tip_support
 
         combined = dict(blocks)
         combined.update(side)
