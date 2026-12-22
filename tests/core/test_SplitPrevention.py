@@ -292,6 +292,45 @@ class TestStrictVoteLock(TestCase):
             self.assertTrue(self.chain._pos_branch_should_win(high))
             self.assertFalse(self.chain._branch_preferred_by_height(low))
 
+    def test_fork_choice_prefers_sibling_with_precommit_support(self):
+        low, high = self._sibling_pair()
+        self.chain.set_precommit_support(
+            lambda height, headerhash: 2000 if headerhash == low.headerhash else 0)
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=[pos.Validator('v0', b'\x05' * 64, 1000)]):
+            self.assertTrue(self.chain._pos_branch_should_win(low))
+            self.chain.set_precommit_support(
+                lambda height, headerhash: 0)
+            self.assertFalse(self.chain._pos_branch_should_win(low))
+        self.assertEqual(high.headerhash, self.chain.last_block.headerhash)
+
+    def test_reconsider_side_block_switches_to_precommitted_sibling(self):
+        low, high = self._sibling_pair()
+        self.assertEqual(high.headerhash, self.chain.last_block.headerhash)
+        self.chain.set_precommit_support(
+            lambda height, headerhash: 2000 if headerhash == low.headerhash else 0)
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=[pos.Validator('v0', b'\x05' * 64, 1000)]):
+            self.assertTrue(self.chain.reconsider_side_block(low.headerhash))
+        self.assertEqual(low.headerhash, self.chain.last_block.headerhash)
+        self.assertEqual(2, self.chain.height)
+
+    def _sibling_pair(self):
+        a = self._child(self.block_one, 2, 1)
+        b = self._child(self.block_one, 2, 2)
+        low, high = (a, b) if bytes(a.headerhash) < bytes(b.headerhash) else (b, a)
+        self.chain._pos_state = pos.PoSState()
+        with patch.object(config.user, 'pos_enabled', True):
+            self.assertTrue(self.chain.add_block(high, check_admission=False))
+        from qsc.core.Block import Block
+        Block.put_block(self.chain._state, low, None)
+        self.assertEqual(high.headerhash, self.chain.last_block.headerhash)
+        return low, high
+
     def test_fork_choice_min_stake_uses_ancestor_height(self):
         self.chain._pos_state = pos.PoSState()
         side = SimpleNamespace(block_number=4800,
