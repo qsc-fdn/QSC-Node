@@ -11,15 +11,16 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.generated import qsc_pb2
-from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qsc_dir
 
 logger.initialize_default()
 
 
 class TestTokenTransactionStateChanges(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qrl_dir_ctx = set_qsc_dir('no_data')
+        self._qrl_dir_ctx.__enter__()
+        self.state = State()
 
         self.alice = get_alice_key()
         self.bob = get_bob_key()
@@ -43,6 +44,9 @@ class TestTokenTransactionStateChanges(TestCase):
 
         self.unused_chain_manager_mock = Mock(autospec=ChainManager, name='unused ChainManager')
 
+    def tearDown(self):
+        self.state._db.close()
+        self._qrl_dir_ctx.__exit__(None, None, None)
 
     def test_apply_state_changes_owner_not_in_address_state(self):
         """

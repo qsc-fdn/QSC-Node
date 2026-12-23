@@ -17,7 +17,7 @@ from qsc.core.misc.logger import RedactionFilter
 from qsc.core.txs.PenalizeLivenessTransaction import PenalizeLivenessTransaction
 from qsc.core.security import validate_api_security
 from qsc.generated import qsc_pb2
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 def _cfg(**kwargs):
@@ -169,7 +169,7 @@ class TestAdmissionByDefault(TestCase):
     def test_unsigned_block_is_refused_by_default(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain_manager = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
@@ -668,7 +668,7 @@ class TestOneProofPerAccount(TestCase):
         from qsc.core.OptimizedAddressState import OptimizedAddressState
         from qsc.core.state_tree import ContentAddressedStateTree, address_key
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             address = b'\x33' * 64
             account = OptimizedAddressState.get_default(address)
@@ -702,7 +702,7 @@ class TestOneProofPerAccount(TestCase):
     def test_a_commit_keeps_the_node_cache_inside_its_bound(self):
         from qsc.core.state_tree import ContentAddressedStateTree
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             tree = ContentAddressedStateTree(state._db, root=None)
             tree.CACHE_LIMIT = 32
@@ -794,7 +794,7 @@ class TestOverlayIndex(TestCase):
         from qsc.core.PaginatedBitfield import PaginatedBitfield
         from qsc.core.PaginatedData import PaginatedData
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             first = b'\x55' * 64
             second = b'\x66' * 64
@@ -872,7 +872,7 @@ class TestOptionalReads(TestCase):
     """P-06: an absent key is normal flow, not an exception."""
 
     def test_a_missing_key_returns_none(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             self.assertIsNone(state._db.get_optional(b'no-such-key'))
             state._db.put_raw(b'present', b'value')
@@ -881,7 +881,7 @@ class TestOptionalReads(TestCase):
     def test_a_tree_read_of_an_absent_node_does_not_raise(self):
         from qsc.core.state_tree import ContentAddressedStateTree, address_key
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             tree = ContentAddressedStateTree(state._db)
             proof = tree.prove(address_key(b'\x77' * 64))
@@ -896,7 +896,7 @@ class TestPolicyInCandidateRoot(TestCase):
 
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -926,7 +926,7 @@ class TestShadowTreeSafety(TestCase):
 
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -957,7 +957,7 @@ class TestShadowTreeSafety(TestCase):
 
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 manager = ChainManager(state)
                 genesis = GenesisBlock()

@@ -12,7 +12,7 @@ from qsc.generated import qsc_pb2
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.MessageTransaction import MessageTransaction
 from qsc.core.misc import logger
-from tests.misc.helper import set_qrl_dir, get_alice_key, get_bob_key
+from tests.misc.helper import set_qsc_dir, get_alice_key, get_bob_key
 
 
 logger.initialize_default()
@@ -31,19 +31,19 @@ class TestWalletD(TestCase):
         super(TestWalletD, self).__init__(*args, **kwargs)
 
     def test_init(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             self.assertIsNotNone(walletd)
 
     def test_add_slhdsa_address(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             qaddress = walletd.add_new_address(height=4, hash_function=slhdsa.SCHEME_NAME)
             self.assertEqual('Q', qaddress[0])
             self.assertEqual(1 + 2 * 64, len(qaddress))
 
     def test_relay_transfer_slhdsa(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             pushed = []
 
@@ -71,7 +71,7 @@ class TestWalletD(TestCase):
             self.assertTrue(tx.validate(True))
 
     def test_qaddress_to_address(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             qaddress = "Q010600968c3408cba5192d75c11cec909e803fc590e82463216b5a04ce8e447f76b4e02c0d3d81"
             address = walletd.qaddress_to_address(qaddress)
@@ -81,7 +81,7 @@ class TestWalletD(TestCase):
         # The oneof case is 'latticePK' (not 'lattice_public_key'), and the
         # source pubkeys live in latticePK.pk1/pk2. The previous branch never
         # matched, so a lattice tx came back with an empty latticePK field.
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             alice_key = get_alice_key()
 
@@ -99,7 +99,7 @@ class TestWalletD(TestCase):
             self.assertEqual(ptx.latticePK.dilithium_pk, bin2hstr(pk2))
 
     def test_authenticate(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             walletd.authenticate()
 
@@ -121,7 +121,7 @@ class TestWalletD(TestCase):
 
 
     def test_validate_address(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
 
             qaddress = 'Q' + 'ab' * 64
@@ -132,7 +132,7 @@ class TestWalletD(TestCase):
 
 
     def test_get_wallet_info(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             version, len_address_items, encrypted = walletd.get_wallet_info()
             self.assertEqual(version, 1)
@@ -140,7 +140,7 @@ class TestWalletD(TestCase):
             self.assertFalse(encrypted)
 
     def test_sign_and_push_transaction(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
                 return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
@@ -197,7 +197,7 @@ class TestWalletD(TestCase):
 
 
     def test_get_mini_transactions_by_address(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
 
             walletd._public_stub.GetMiniTransactionsByAddress = Mock(
@@ -213,7 +213,7 @@ class TestWalletD(TestCase):
 
 
     def test_get_balance(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.GetBalance = Mock(
                 return_value=qsc_pb2.GetBalanceResp(balance=1000))
@@ -222,7 +222,7 @@ class TestWalletD(TestCase):
             self.assertEqual(balance, 1000)
 
     def test_get_total_balance(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
 
             walletd._public_stub.GetTotalBalance = Mock(
@@ -232,7 +232,7 @@ class TestWalletD(TestCase):
             self.assertEqual(balance, 6000)
 
     def test_get_ots(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             ots_bitfield_by_page = qsc_pb2.OTSBitfieldByPage(ots_bitfield=[b'\x00'] * 10,
                                                              page_number=1)
@@ -247,7 +247,7 @@ class TestWalletD(TestCase):
             self.assertEqual(unused_ots_index_found, True)
 
     def test_get_height(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.GetHeight = Mock(
                 return_value=qsc_pb2.GetHeightResp(height=1001))
@@ -256,7 +256,7 @@ class TestWalletD(TestCase):
             self.assertEqual(height, 1001)
 
     def test_get_block(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
 
             block = qsc_pb2.Block()
@@ -271,7 +271,7 @@ class TestWalletD(TestCase):
             self.assertEqual(b.header.block_number, block.header.block_number)
 
     def test_get_block_by_number(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
 
             block = qsc_pb2.Block()
@@ -286,7 +286,7 @@ class TestWalletD(TestCase):
             self.assertEqual(b.header.block_number, block.header.block_number)
 
     def test_get_block_by_number2(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             alice = get_alice_key()
             message = b'\xaf\xaf\xa2\xe4\xfc\xabv\xdb\xe5\xbf\xe9(\x9a\xe5\xf5\xfb' \
@@ -312,7 +312,7 @@ class TestWalletD(TestCase):
             self.assertEqual(b.header.block_number, block.header.block_number)
 
     def test_get_block_by_number3(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             alice = get_alice_key()
 
@@ -340,7 +340,7 @@ class TestWalletD(TestCase):
 
 
     def test_get_node_info(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             block_last_hash_str = 'c23f47a10a8c53cc5ded096369255a32c4a218682a961d0ee7db22c500000000'
 

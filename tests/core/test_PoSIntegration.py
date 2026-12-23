@@ -30,7 +30,7 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk
 from qsc.core.misc.helper import parse_qaddress
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 SHOR = int(config.dev.shor_per_quanta)
 
@@ -40,7 +40,7 @@ class TestPoSIntegration(TestCase):
 
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir = set_qsc_dir('no_data')
         self.qsc_dir.__enter__()
 
         self._save_config()
@@ -578,7 +578,7 @@ class TestPoSCheckpointBootstrap(TestCase):
             keys = None
             validators = None
 
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 keys = [slhdsa.KeyPair.generate('ml_dsa_44')
                         for _ in range(self.NUM_VALIDATORS)]
                 validators = [{'key_id': 'v%d' % i,
@@ -630,7 +630,7 @@ class TestPoSCheckpointBootstrap(TestCase):
                 self.assertIn('validator_registry', snapshot)
 
             GenesisBlock.instance = None
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 self._config(keys, validators)
                 fresh = State()
                 bootstrapped = ChainManager(fresh)

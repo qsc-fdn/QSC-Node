@@ -84,7 +84,7 @@ class TestStateTreeAtFork(TestCase):
     def test_sparse_and_content_addressed_trees_use_64_bytes(self):
         from qsc.core.State import State
         from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
         tree = SparseMerkleTree(height=3200)
         key = address_key(b'account', height=3200)
@@ -93,7 +93,7 @@ class TestStateTreeAtFork(TestCase):
         proof = tree.prove(key)
         self.assertTrue(SparseMerkleTree.verify_proof(proof['key'], proof['value'],
                                                       proof['siblings'], tree.root))
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             cat = ContentAddressedStateTree(state._db, height=3200)
             cat.update(key, b'value')
@@ -209,7 +209,7 @@ class TestChainManagerForkBoundary(TestCase):
         from qsc.core.ChainManager import ChainManager
         from qsc.core.GenesisBlock import GenesisBlock
         from qsc.core.State import State
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
         old_height = pos.KECCAK512_ACTIVATION_HEIGHT
         old_crypto_height = crypto_misc.KECCAK512_ACTIVATION_HEIGHT
@@ -217,7 +217,7 @@ class TestChainManagerForkBoundary(TestCase):
         crypto_misc.KECCAK512_ACTIVATION_HEIGHT = 2
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 manager = ChainManager(state)
                 genesis = GenesisBlock()

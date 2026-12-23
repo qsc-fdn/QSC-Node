@@ -4,14 +4,14 @@ from unittest.mock import patch
 
 from qsc.core.State import State
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
-from tests.misc.helper import get_alice_key, get_slave_key, get_bob_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_slave_key, get_bob_key, set_qsc_dir
 
 
 @patch('qsc.core.txs.Transaction.logger')
 class TestSlaveTransaction(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestSlaveTransaction, self).__init__(*args, **kwargs)
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             self.state = State()
 
     def setUp(self):

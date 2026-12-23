@@ -12,7 +12,7 @@ from qsc.core.p2p.p2pChainManager import P2PChainManager
 from qsc.core.misc import ntp
 from qsc.core.p2p.p2pPeerManager import P2PPeerManager
 from qsc.generated import qsclegacy_pb2
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 class _EmptyPool:
@@ -62,7 +62,7 @@ class TestCompactLimit(TestCase):
 
 class TestPeerScoring(TestCase):
     def test_misbehavior_bans_at_threshold(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             manager = P2PPeerManager()
             channel = Mock()
             channel.peer.ip = '192.0.2.10'
@@ -117,7 +117,7 @@ class TestPeerScoring(TestCase):
 
 
     def test_misbehavior_score_decays(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             manager = P2PPeerManager()
             channel = Mock()
             channel.peer.ip = '192.0.2.11'

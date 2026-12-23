@@ -8,12 +8,12 @@ from qsc.crypto import slhdsa
 from qsc.crypto.address import address_is_well_formed
 from qsc.core.Wallet import Wallet
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import set_qrl_dir, get_bob_key
+from tests.misc.helper import set_qsc_dir, get_bob_key
 
 
 class TestWalletSLHDSA(TestCase):
     def test_create_save_reload_and_sign(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             wallet = Wallet()
             key = wallet.add_new_address(height=4, hash_function=slhdsa.SCHEME_NAME)
 
@@ -46,7 +46,7 @@ class TestWalletSLHDSA(TestCase):
 
 class TestWalletMLDSA(TestCase):
     def test_create_save_reload_and_sign(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             wallet = Wallet()
             key = wallet.add_new_address(height=4, hash_function='ml_dsa_87')
 
@@ -85,7 +85,7 @@ class TestSignatureSchemePolicy(TestCase):
         config.user.critical_signature_scheme = 'slh_dsa_sha2_256s'
 
     def test_daily_default_is_ml_dsa_44(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             config.user.daily_signature_scheme = 'ml_dsa_44'
             wallet = Wallet()
             key = wallet.add_new_address(4)
@@ -96,7 +96,7 @@ class TestSignatureSchemePolicy(TestCase):
                              wallet.address_items[0].signatureType)
 
     def test_daily_and_critical_aliases(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             config.user.daily_signature_scheme = 'ml_dsa_44'
             config.user.critical_signature_scheme = 'ml_dsa_87'
             wallet = Wallet()
@@ -108,7 +108,7 @@ class TestSignatureSchemePolicy(TestCase):
             self.assertEqual('ml_dsa_87', critical.hash_function)
 
     def test_critical_address_is_slh_dsa(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             wallet = Wallet()
             key = wallet.add_new_address(4, slhdsa.CRITICAL_SCHEME)
 

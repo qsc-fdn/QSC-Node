@@ -8,7 +8,7 @@ from qsc.core.misc import logger
 from qsc.core.BlockMetadata import BlockMetadata
 from qsc.core.State import State
 
-from tests.misc.helper import set_qrl_dir, get_alice_key
+from tests.misc.helper import set_qsc_dir, get_alice_key
 
 logger.initialize_default()
 
@@ -18,8 +18,13 @@ slave = get_slave_key()
 
 class TestTokenMetadata(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
 
     def test_put_block_metadata(self):
         block_metadata = BlockMetadata.create()

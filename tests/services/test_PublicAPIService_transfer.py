@@ -17,7 +17,7 @@ from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
-from tests.misc.helper import get_alice_key, get_bob_key, set_default_balance_size, set_qrl_dir, replacement_getTime
+from tests.misc.helper import get_alice_key, get_bob_key, set_default_balance_size, set_qsc_dir, replacement_getTime
 
 logger.initialize_default()
 
@@ -29,7 +29,7 @@ class TestPublicAPI(TestCase):
 
     @set_default_balance_size()
     def test_messageTxn_sign(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             with State() as db_state:
                 p2p_factory = Mock(spec=P2PFactory)
                 p2p_factory.block_processor = Mock(spec=BlockProcessor)
@@ -97,7 +97,7 @@ class TestPublicAPI(TestCase):
 
     @set_default_balance_size()
     def test_transferCoins_get_unsigned(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             with State() as db_state:
                 p2p_factory = Mock(spec=P2PFactory)
                 p2p_factory.block_processor = Mock(spec=BlockProcessor)
@@ -144,7 +144,7 @@ class TestPublicAPI(TestCase):
 
     @set_default_balance_size()
     def test_transferCoins_push_unsigned(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             with State() as db_state:
                 p2p_factory = Mock(spec=P2PFactory)
                 p2p_factory.block_processor = Mock(spec=BlockProcessor)

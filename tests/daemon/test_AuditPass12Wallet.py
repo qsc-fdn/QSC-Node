@@ -10,7 +10,7 @@ from qsc.crypto import slhdsa
 from qsc.daemon.walletd import WalletD
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.generated import qsc_pb2
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 
 class TestWalletFeeAuditPass12(TestCase):
@@ -34,7 +34,7 @@ class TestWalletFeeAuditPass12(TestCase):
         return walletd, pushed
 
     def test_ensure_fee_covers_signed_transaction_size(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             walletd, pushed = self._make_fee_wallet()
             key = slhdsa.KeyPair.generate('ml_dsa_44')
             tx = TransferTransaction.create(
@@ -51,7 +51,7 @@ class TestWalletFeeAuditPass12(TestCase):
         return walletd, pushed
 
     def test_transfer_all_builds_a_valid_sweep_with_positive_base_fee(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             walletd, pushed = self._walletd()
             key = slhdsa.KeyPair.generate('ml_dsa_44')
             walletd._wallet.get_address_item.return_value = (0, Mock())

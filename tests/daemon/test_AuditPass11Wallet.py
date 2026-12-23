@@ -11,12 +11,12 @@ from qsc.daemon.helper.DaemonHelper import WalletDecryptionError
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qsc_pb2
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 
 class TestWalletDaemonAuditPass11(TestCase):
     def test_sign_and_push_sets_the_next_nonce(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             walletd = WalletD()
             pushed = []
 
@@ -38,7 +38,7 @@ class TestWalletDaemonAuditPass11(TestCase):
             self.assertEqual(8, pushed[0].nonce)
 
     def test_failed_unlock_leaves_the_daemon_locked(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             walletd = WalletD()
             walletd._wallet = Mock()
             walletd._wallet.is_encrypted.return_value = True

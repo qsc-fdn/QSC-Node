@@ -10,7 +10,7 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.TokenTransaction import TokenTransaction
 from qsc.generated import qsc_pb2
-from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qrl_dir, \
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qsc_dir, \
     MAINNET_UNKNOWN_HASH_FN_ADDRESS
 
 logger.initialize_default()
@@ -21,7 +21,7 @@ class TestTokenTransaction(TestCase):
 
     def __init__(self, *args, **kwargs):
         super(TestTokenTransaction, self).__init__(*args, **kwargs)
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             self.state = State()
         self.alice = get_alice_key()
         self.bob = get_bob_key()

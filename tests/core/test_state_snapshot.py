@@ -13,14 +13,14 @@ from qsc.core.state_snapshot import (export_snapshot, import_snapshot,
                                      snapshot_page_from_dict, verify_snapshot)
 from qsc.core.state_tree import ContentAddressedStateTree
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 
 class TestStateSnapshot(TestCase):
     def test_export_verify_import_round_trip(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -34,7 +34,7 @@ class TestStateSnapshot(TestCase):
                 self.assertEqual(snapshot['state_root'], verify_snapshot(snapshot).hex())
 
             GenesisBlock.instance = None
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 imported = State()
                 root = import_snapshot(imported, snapshot)
                 self.assertEqual(snapshot['state_root'], root.hex())
@@ -51,7 +51,7 @@ class TestStateSnapshot(TestCase):
     def test_tampered_snapshot_is_rejected(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -124,7 +124,7 @@ class TestSnapshotWithLocksAndDelegations(TestCase):
 
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -153,7 +153,7 @@ class TestSnapshotWithLocksAndDelegations(TestCase):
                 self.assertIsNotNone(snapshot.get('delegation_book'))
 
             GenesisBlock.instance = None
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 imported = State()
                 root = import_snapshot(imported, snapshot)
                 self.assertEqual(snapshot['state_root'], root.hex())

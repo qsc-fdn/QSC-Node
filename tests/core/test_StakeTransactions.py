@@ -16,7 +16,7 @@ from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
 from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.crypto import slhdsa
-from tests.misc.helper import get_alice_key, set_default_balance_size, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_default_balance_size, set_qsc_dir
 
 SHOR = int(config.dev.shor_per_quanta)
 
@@ -24,7 +24,7 @@ SHOR = int(config.dev.shor_per_quanta)
 class TestStakeTransactions(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir = set_qsc_dir('no_data')
         self.qsc_dir.__enter__()
         self.balance = set_default_balance_size(100000 * SHOR)
         self.balance.__enter__()

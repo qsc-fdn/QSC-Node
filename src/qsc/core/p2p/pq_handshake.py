@@ -55,7 +55,9 @@ def load_or_create_identity(path: str) -> dict:
     if not FALCON_AVAILABLE:
         raise PQHandshakeError('Falcon-1024 is not available in this pqcrypto build')
     try:
-        if os.stat(path).st_mode & 0o077:
+        # POSIX permission bits only; Windows reports group/other bits for every
+        # file, so the check would reject a valid identity there.
+        if os.name == 'posix' and os.stat(path).st_mode & 0o077:
             raise PQHandshakeError('P2P identity file must not be readable by group/others')
         with open(path) as identity_file:
             data = json.load(identity_file)

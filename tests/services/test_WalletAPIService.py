@@ -11,7 +11,7 @@ from qsc.core.AddressState import AddressState
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qscwallet_pb2, qsc_pb2
 from qsc.services.WalletAPIService import WalletAPIService
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir, replacement_getTime
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir, replacement_getTime
 
 logger.initialize_default()
 
@@ -30,7 +30,7 @@ class TestWalletAPI(TestCase):
         super(TestWalletAPI, self).__init__(*args, **kwargs)
 
     def test_addNewAddress(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
             resp = service.AddNewAddress(qscwallet_pb2.AddNewAddressReq(), context=None)
@@ -41,7 +41,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_listAddresses(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -52,7 +52,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.addresses[0], address)
 
     def test_removeAddress(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -69,7 +69,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(len(resp.addresses), 0)
 
     def test_isValidAddress(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -83,7 +83,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_getWalletInfo(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -94,7 +94,7 @@ class TestWalletAPI(TestCase):
             self.assertFalse(resp.is_encrypted)
 
     def test_relayTransferTxn(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -129,7 +129,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_relayMessageTxn(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             walletd._public_stub.PushTransaction = Mock(
                 return_value=qsc_pb2.PushTransactionResp(error_code=qsc_pb2.PushTransactionResp.SUBMITTED))
@@ -156,7 +156,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_relayTokenTxn(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -196,7 +196,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_relaySlaveTxn(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -230,7 +230,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_encryptWallet(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -246,7 +246,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 1)
 
     def test_lockWallet(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -275,7 +275,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 1)
 
     def test_unlockWallet(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -310,7 +310,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 1)
 
     def test_changePassphrase(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -348,7 +348,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.code, 0)
 
     def test_getTransactionsByAddress(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -364,7 +364,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.balance, 0)
 
     def test_getPaginatedTransactionsByAddress(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -383,7 +383,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_getBalance(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -396,7 +396,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.balance, "1000")
 
     def test_getTotalBalance(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -409,7 +409,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.balance, "6000")
 
     def test_getOTS(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -427,7 +427,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.next_unused_ots_index, 1)
 
     def test_getHeight(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -440,7 +440,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.height, 1001)
 
     def test_getBlock(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -458,7 +458,7 @@ class TestWalletAPI(TestCase):
             self.assertEqual(resp.block.header.block_number, block.header.block_number)
 
     def test_getBlockByNumber(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 
@@ -477,7 +477,7 @@ class TestWalletAPI(TestCase):
 
 
     def test_getNodeInfo(self):
-        with set_qrl_dir("wallet_ver1"):
+        with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()
             service = WalletAPIService(walletd)
 

@@ -106,3 +106,78 @@ class TestCLIBIP39(TestCase):
                                     input='n\nsecret\nsecret\n')
         self.assertIn('not saved', result.output)
         self.assertFalse(os.path.exists(os.path.join(self.temp_dir, 'wallet.json')))
+
+    def test_wallet_add_rejects_both_phrase_flags(self):
+        result = self.runner.invoke(
+            qrl_cli, ['wallet_add', '--from-phrase', '--new-phrase'])
+        self.assertIn('Use only one of', result.output)
+        self.assertFalse(os.path.exists(os.path.join(self.temp_dir, 'wallet.json')))
+
+    def test_wallet_add_from_phrase_encrypts_new_wallet_with_passphrase(self):
+        result = self.runner.invoke(
+            qrl_cli,
+            ['wallet_add', '--from-phrase', '--hash_function=ml_dsa_44',
+             '--index=2'],
+            input='\n'.join([PHRASE, 'my passphrase', 'y', 'secret',
+                             'secret']) + '\n')
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertNotIn(PHRASE, result.output)
+        wallet_json = self._wallet()
+        self.assertTrue(wallet_json['encrypted'])
+        stored = wallet_json['addresses'][0]
+        self.assertEqual(2, stored['index'])
+        self.assertNotIn(PHRASE, stored['mnemonic'])
+        expected = derive_keypair(PHRASE, 'ml_dsa_44', 2, 'my passphrase')
+        self.assertEqual(expected.qaddress.lower(), stored['address'].lower())
+
+    def test_wallet_add_from_phrase_invalid_phrase(self):
+        bad = PHRASE.rsplit(' ', 1)[0] + ' abandon'
+        result = self.runner.invoke(qrl_cli, ['wallet_add', '--from-phrase'],
+                                    input='\n'.join([bad, '']) + '\n')
+        self.assertIn('Invalid phrase', result.output)
+        self.assertFalse(os.path.exists(os.path.join(self.temp_dir, 'wallet.json')))
+
+    def test_wallet_recover_mnemonic_declined_and_invalid(self):
+        bad = PHRASE.rsplit(' ', 1)[0] + ' abandon'
+        result = self.runner.invoke(
+            qrl_cli, ['wallet_recover', '--seed-type=mnemonic'],
+            input='\n'.join([bad, '']) + '\n')
+        self.assertIn('Invalid phrase', result.output)
+        self.assertFalse(os.path.exists(os.path.join(self.temp_dir, 'wallet.json')))
+        result = self.runner.invoke(
+            qrl_cli, ['wallet_recover', '--seed-type=mnemonic'],
+            input='\n'.join([PHRASE, '', 'n']) + '\n')
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertFalse(os.path.exists(os.path.join(self.temp_dir, 'wallet.json')))
+
+    def test_wallet_recover_mnemonic_into_encrypted_wallet_and_duplicate(self):
+        result = self.runner.invoke(qrl_cli, ['wallet_gen', '--encrypt'],
+                                    input='secret\nsecret\n')
+        self.assertEqual(0, result.exit_code, result.output)
+        result = self.runner.invoke(
+            qrl_cli,
+            ['wallet_recover', '--seed-type=mnemonic',
+             '--hash_function=ml_dsa_65', '--index=1'],
+            input='\n'.join([PHRASE, '', 'y', 'secret']) + '\n')
+        self.assertEqual(0, result.exit_code, result.output)
+        wallet_json = self._wallet()
+        self.assertEqual(2, len(wallet_json['addresses']))
+        self.assertEqual(
+            derive_keypair(PHRASE, 'ml_dsa_65', 1).qaddress.lower(),
+            wallet_json['addresses'][1]['address'].lower())
+        result = self.runner.invoke(
+            qrl_cli,
+            ['wallet_recover', '--seed-type=mnemonic',
+             '--hash_function=ml_dsa_65', '--index=1'],
+            input='\n'.join([PHRASE, '']) + '\n')
+        self.assertIn('already in the wallet list', result.output)
+        self.assertEqual(2, len(self._wallet()['addresses']))
+
+    def test_wallet_secret_without_phrase_shows_placeholder(self):
+        result = self.runner.invoke(
+            qrl_cli, ['wallet_gen', '--hash_function=ml_dsa_44'])
+        self.assertEqual(0, result.exit_code, result.output)
+        result = self.runner.invoke(qrl_cli,
+                                    ['wallet_secret', '--wallet-idx=0'])
+        self.assertEqual(0, result.exit_code, result.output)
+        self.assertIn('(not available; use hexseed)', result.output)

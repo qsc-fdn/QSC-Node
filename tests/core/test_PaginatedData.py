@@ -11,7 +11,7 @@ from qsc.core.PaginatedData import PaginatedData
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.State import State
 
-from tests.misc.helper import set_qrl_dir, get_alice_key
+from tests.misc.helper import set_qsc_dir, get_alice_key
 
 logger.initialize_default()
 
@@ -21,7 +21,7 @@ class TestPaginatedData(TestCase):
         self.alice = get_alice_key()
 
     def test_reset_key_value(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
 
@@ -34,7 +34,7 @@ class TestPaginatedData(TestCase):
             self.assertEqual(len(p.key_value), 0)
 
     def test_get_value(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             storage_key = p.generate_key(b'a', 0)
@@ -42,7 +42,7 @@ class TestPaginatedData(TestCase):
             self.assertEqual(p.get_value(b'a', 0), [10])
 
     def test_insert(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
 
@@ -51,7 +51,7 @@ class TestPaginatedData(TestCase):
 
     @patch('qsc.core.config.DevConfig.data_per_page', new_callable=PropertyMock, return_value=10)
     def test_put_paginated_data(self, mock_dev_config):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -93,7 +93,7 @@ class TestPaginatedData(TestCase):
 
     @patch('qsc.core.config.DevConfig.data_per_page', new_callable=PropertyMock, return_value=10)
     def test_revert_paginated_data(self, mock_dev_config):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -129,7 +129,7 @@ class TestPaginatedData(TestCase):
 
     @patch('qsc.core.config.DevConfig.data_per_page', new_callable=PropertyMock, return_value=10)
     def test_revert_paginated_data2(self, mock_dev_config):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -163,7 +163,7 @@ class TestPaginatedData(TestCase):
 
     @patch('qsc.core.config.DevConfig.data_per_page', new_callable=PropertyMock, return_value=10)
     def test_get_paginated_data(self, mock_dev_config):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             alice_address_state = OptimizedAddressState.get_default(address=self.alice.address)
@@ -189,7 +189,7 @@ class TestPaginatedData(TestCase):
 
     @patch('qsc.core.config.DevConfig.data_per_page', new_callable=PropertyMock, return_value=10)
     def test_put(self, mock_dev_config):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             key = b'test_key'
@@ -201,7 +201,7 @@ class TestPaginatedData(TestCase):
 
     @patch('qsc.core.config.DevConfig.data_per_page', new_callable=PropertyMock, return_value=10)
     def test_remove(self, mock_dev_config):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             p = PaginatedData(b'p_tx_hash', True, state._db)
             key = b'test_key'

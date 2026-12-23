@@ -10,15 +10,20 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir
 
 logger.initialize_default()
 
 
 class TestVoteStats(TestCase):
+    def tearDown(self) -> None:
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
+
     def setUp(self) -> None:
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
 
         self.alice = get_alice_key()
         self.bob = get_bob_key()
