@@ -14,7 +14,7 @@ from qsc.core.State import State
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.generated import qsc_pb2
 from qsc.network_manifest import generate_signing_key
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 def _fake_block(height, round_number, raw_hash):
@@ -36,7 +36,7 @@ class FakeChain(object):
 class TestStrictVoteLock(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.ctx = set_qrl_dir('no_data')
+        self.ctx = set_qsc_dir('no_data')
         self.ctx.__enter__()
         self.chain = ChainManager(State())
         self.genesis = GenesisBlock()
@@ -344,3 +344,40 @@ class TestStrictVoteLock(TestCase):
                          lookup.call_args.args[1])
         self.assertEqual(pos.eligibility_min_stake_at(
             self.block_one.block_number), lookup.call_args.kwargs['min_stake'])
+
+    def test_precommit_support_is_gated_by_activation_height(self):
+        low, high = self._sibling_pair()
+        self.chain.set_precommit_support(
+            lambda height, headerhash: 2000 if headerhash == low.headerhash else 0)
+        validators = [pos.Validator('v0', b'\x05' * 64, 1000)]
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 5), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=validators):
+            self.assertFalse(self.chain._pos_branch_should_win(low))
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=validators):
+            self.assertTrue(self.chain._pos_branch_should_win(low))
+
+    def test_reconsider_side_block_rejects_no_preference_and_tip(self):
+        low, high = self._sibling_pair()
+        self.chain.set_precommit_support(lambda height, headerhash: 0)
+        validators = [pos.Validator('v0', b'\x05' * 64, 1000)]
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=validators):
+            self.assertFalse(self.chain.reconsider_side_block(low.headerhash))
+            self.assertEqual(high.headerhash, self.chain.last_block.headerhash)
+            self.assertFalse(self.chain.reconsider_side_block(high.headerhash))
+            self.assertFalse(self.chain.reconsider_side_block(b'\x00' * 32))
+        self.chain.set_precommit_support(
+            lambda height, headerhash: 2000 if headerhash == low.headerhash else 0)
+        with patch.object(pos, 'AUDIT_FIX_ACTIVATION_HEIGHT', 0), \
+                patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 5), \
+                patch.object(pos, 'validators_from_registry',
+                             return_value=validators):
+            self.assertFalse(self.chain.reconsider_side_block(low.headerhash))
+            self.assertEqual(high.headerhash, self.chain.last_block.headerhash)

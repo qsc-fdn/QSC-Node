@@ -22,7 +22,7 @@ from qsc.crypto.qrllib_compat import hstr2bin
 
 from tests.misc.MockHelper.mock_get_tx_metadata import GetTXMetadata
 from tests.core.test_State import gen_blocks
-from tests.misc.helper import set_qrl_dir, get_alice_key, get_slave_key, replacement_getTime, get_random_key
+from tests.misc.helper import set_qsc_dir, get_alice_key, get_slave_key, replacement_getTime, get_random_key
 
 logger.initialize_default()
 
@@ -35,12 +35,16 @@ slave = get_slave_key()
 class TestQRLNodeReal(TestCase):
     @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
     def setUp(self):
-        # You have to set_qrl_dir to an empty one, otherwise State will have some Transactions from disk
-        with set_qrl_dir('no_data'):
-            self.db_state = State()
-            self.chainmanager = ChainManager(self.db_state)
-            self.qrlnode = QRLNode(mining_address=b'')
-            self.qrlnode.set_chain_manager(self.chainmanager)
+        # You have to set_qsc_dir to an empty one, otherwise State will have some Transactions from disk
+        self._ctx = set_qsc_dir('no_data')
+        self._ctx.__enter__()
+        self.db_state = State()
+        self.chainmanager = ChainManager(self.db_state)
+        self.qrlnode = QRLNode(mining_address=b'')
+        self.qrlnode.set_chain_manager(self.chainmanager)
+
+    def tearDown(self):
+        self._ctx.__exit__(None, None, None)
 
     @patch('qsc.core.qrlnode.QRLNode.block_height', new_callable=PropertyMock, return_value=19)
     def test_get_latest_blocks(self, m_height):
@@ -538,6 +542,37 @@ class TestQRLNode(TestCase):
         self.qrlnode._p2pfactory = Mock(name='mock P2PFactory')
         self.qrlnode.submit_send_tx(m_tx)
         self.qrlnode._p2pfactory.add_unprocessed_txn.assert_called_once()
+
+
+    @patch('qsc.core.BlockMetadata.BlockMetadata.get_block_metadata')
+    def test_monitor_chain_state_rebroadcasts_locked_block_once_per_round(
+            self, mock_get_block_metadata):
+        from types import SimpleNamespace
+
+        m_block_metadata = Mock(autospec=BlockMetadata,
+                                cumulative_difficulty=hstr2bin('01'))
+        mock_get_block_metadata.return_value = m_block_metadata
+        self.qrlnode.peer_manager.get_better_chain.return_value = None
+        self.qrlnode._sync_state = SimpleNamespace(state=ESyncState.synced)
+        self.qrlnode._p2pfactory = Mock()
+        self.qrlnode.finality_manager = Mock()
+        locked = Mock(autospec=Block, block_number=3, headerhash=b'locked')
+        self.qrlnode.finality_manager.unfinalized_locked_block.return_value = locked
+        self.qrlnode.finality_manager._vote_round.return_value = 4
+
+        self.qrlnode._monitor_chain_state_once()
+        self.qrlnode._monitor_chain_state_once()
+        self.assertEqual(1, self.qrlnode._p2pfactory.broadcast_block.call_count)
+        self.qrlnode._p2pfactory.broadcast_block.assert_called_once_with(locked)
+
+        self.qrlnode.finality_manager._vote_round.return_value = 5
+        self.qrlnode._monitor_chain_state_once()
+        self.assertEqual(2, self.qrlnode._p2pfactory.broadcast_block.call_count)
+
+        self.qrlnode.finality_manager.unfinalized_locked_block.return_value = None
+        self.qrlnode.finality_manager._vote_round.return_value = 6
+        self.qrlnode._monitor_chain_state_once()
+        self.assertEqual(2, self.qrlnode._p2pfactory.broadcast_block.call_count)
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)

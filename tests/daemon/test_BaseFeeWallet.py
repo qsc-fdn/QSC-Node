@@ -6,12 +6,12 @@ from unittest.mock import Mock
 
 from qsc.daemon.walletd import WalletD
 from qsc.generated import qsc_pb2
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 
 class TestWalletBaseFee(TestCase):
     def test_ensure_base_fee_raises_below_floor(self):
-        with set_qrl_dir('wallet_ver1'):
+        with set_qsc_dir('wallet_ver1'):
             walletd = WalletD()
             walletd._public_stub.GetNodeState = Mock(return_value=qsc_pb2.GetNodeStateResp(
                 info=qsc_pb2.NodeInfo(block_height=10, base_fee=10)))

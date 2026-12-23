@@ -32,7 +32,7 @@ from qsc.core import validator_registry
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk
 from qsc.generated import qsc_pb2
-from tests.misc.helper import set_default_balance_size, set_qrl_dir
+from tests.misc.helper import set_default_balance_size, set_qsc_dir
 
 SHOR = 10 ** 9
 
@@ -323,7 +323,7 @@ class TestWithdrawAndSlashRevert(TestCase):
 class TestOrderedBlockValidation(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir = set_qsc_dir('no_data')
         self.qsc_dir.__enter__()
         self.balance = set_default_balance_size(100000 * SHOR)
         self.balance.__enter__()

@@ -11,7 +11,7 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.txs.SlaveTransaction import SlaveTransaction
 from qsc.core.qrlnode import QRLNode
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir
 
 
 class MockedBlockchain(object):
@@ -80,7 +80,7 @@ class MockedBlockchain(object):
         tmp_gen = GenesisBlock()
         start_time = tmp_gen.timestamp + config.dev.block_timing_in_seconds
         with mock.patch('qsc.core.misc.ntp.getTime') as ntp_mock, \
-                set_qrl_dir('no_data'), \
+                set_qsc_dir('no_data'), \
                 State() as state, \
                 mock.patch('time.time') as time_mock:  # noqa
             time_mock.return_value = start_time

@@ -16,13 +16,13 @@ from qsc.core.finality import (FinalityError, FinalityManager, build_certificate
                                certificate_bytes, certificate_id, certificate_size,
                                load_finality_key, make_vote, verify_certificate)
 from qsc.network_manifest import generate_signing_key
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 class TestFinalityVotes(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir_context = set_qrl_dir('no_data')
+        self.qsc_dir_context = set_qsc_dir('no_data')
         self.qsc_dir_context.__enter__()
         self.state = State()
         self.chain_manager = ChainManager(self.state)

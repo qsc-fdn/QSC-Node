@@ -7,7 +7,7 @@ from qsc.core import state_commitment as sc
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.state_tree import (DEPTH, EMPTY, ContentAddressedStateTree, SparseMerkleTree,
                                  address_key)
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 
 class TestSparseMerkleTree(TestCase):
@@ -123,9 +123,9 @@ class TestPersistentStateTree(TestCase):
 
     def test_persistent_root_and_proof(self):
         from qsc.core.State import State
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             accounts = self._accounts()
             batch = state.batch
@@ -149,9 +149,9 @@ class TestPersistentStateTree(TestCase):
 
     def test_rollback_and_commit(self):
         from qsc.core.State import State
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             accounts = self._accounts()
             batch = state.batch
@@ -193,9 +193,9 @@ class TestAuxiliaryStateCommitment(TestCase):
         from qsc.core.PaginatedData import PaginatedData
         from qsc.core.State import State
         from qsc.generated import qsc_pb2
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             address = b'\x22' * 64
             account = OptimizedAddressState.get_default(address)
@@ -243,9 +243,9 @@ class TestContentAddressedStateTree(TestCase):
     def test_historical_proofs(self):
         from qsc.core.State import State
         from qsc.core.state_tree import ContentAddressedStateTree
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             address = b'\x44' * 64
             key = address_key(address)
@@ -288,9 +288,9 @@ class TestPruning(TestCase):
     def test_prune_keeps_retained_root_only(self):
         from qsc.core.State import State
         from qsc.core.state_tree import ContentAddressedStateTree
-        from tests.misc.helper import set_qrl_dir
+        from tests.misc.helper import set_qsc_dir
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             address = b'\x66' * 64
             key = address_key(address)
@@ -322,7 +322,7 @@ class TestPersistentTreeCacheRelease(TestCase):
         # every later block. Keeping them is what stops each stake read from
         # paying a database lookup per tree level (P-01). A rejected block must
         # still leave nothing behind: its nodes are not in the database.
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             from qsc.core.State import State
             state = State()
             tree = ContentAddressedStateTree(state._db, root=None)
@@ -362,7 +362,7 @@ class TestTimelockLeaves(TestCase):
         from qsc.core import timelock
         from qsc.core.State import State
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             locks = self._locks(2)
             batch = state.batch
@@ -386,7 +386,7 @@ class TestTimelockLeaves(TestCase):
         from qsc.core.State import State
         from qsc.generated import qsc_pb2
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             locks = self._locks(2)
             first, second = [bytes(record.timelock) for record in locks.records]
@@ -425,7 +425,7 @@ class TestDelegationLeaf(TestCase):
         delegator = b'\x04' * 64
         validator = b'\x05' * 64
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             book = qsc_pb2.DelegationBook()
             self.assertTrue(delegation.add(book, delegator, validator, 900))

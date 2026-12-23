@@ -9,7 +9,7 @@ from qsc.core.State import State
 from qsc.core.misc import logger
 from qsc.generated import qsc_pb2
 
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 logger.initialize_default()
 
@@ -32,7 +32,7 @@ class TestIndexer(TestCase):
             indexer.generate_key((b'alice', 123))
 
     def test_put_and_load_roundtrip(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             key = (b'alice', b'token1')
 
@@ -46,7 +46,7 @@ class TestIndexer(TestCase):
             self.assertEqual(reader.data[key].decimals, 2)
 
     def test_put_honours_delete_flag(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             key = (b'alice', b'token1')
 
@@ -61,7 +61,7 @@ class TestIndexer(TestCase):
             self.assertFalse(reader.load(key, qsc_pb2.TokenBalance()))
 
     def test_remove_deletes_every_key(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             keys = [(b'alice', b'token1'), (b'bob', b'token2')]
 

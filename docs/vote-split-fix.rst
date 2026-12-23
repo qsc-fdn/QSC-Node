@@ -113,17 +113,34 @@ Test methods
 Unit test
 ---------
 
-``tests/core/test_VoteRounds.py`` tests one case with four validators:
+``tests/core/test_VoteRounds.py`` tests vote rounds, locks and unlock rules:
 
-1. Validators 0 and 1 prevote block A. Validators 2 and 3 prevote block B.
-   The result is a 2-2 prevote split.
-2. The test checks that no validator locks and no precommit is recorded.
-3. After one interval, validator 0 prevotes block B in the next round.
-4. The test checks that validators 2 and 3 precommit block B and finalize it.
+* A 2-2 prevote split with four validators locks nobody, and the next round
+  recovers and finalizes block B.
+* A validator sends one prevote per round for one block. A second prevote for
+  another block in the same round is rejected. A repeated prevote for the same
+  round and hash is not sent again.
+* A locked validator prevotes its locked block. It unlocks only on a higher
+  round prevote quorum for another block. It never sends a second precommit.
+* A restart restores the lock, its round and the last vote. The next vote uses
+  a round above the restored one.
+* ``unfinalized_locked_block`` returns a block only for an unfinalized lock
+  above the activation height.
+* ``vote_tip`` moves to the block with the most precommit support. It does not
+  do this below the activation height.
+* The fork rule ignores precommit support below the activation height.
 
-Run it with::
+``tests/core/test_SplitPrevention.py`` tests fork choice with precommit
+support, ``reconsider_side_block`` refusal cases, strict vote locking and
+vote equivocation.
 
-    .venv/Scripts/python.exe -m pytest tests/core/test_VoteRounds.py -q
+``tests/core/test_qrlnode.py`` tests that the node broadcasts a locked block
+once per round and stops when the lock clears.
+
+Run them with::
+
+    .venv/Scripts/python.exe -m pytest tests/core/test_VoteRounds.py \
+        tests/core/test_SplitPrevention.py tests/core/test_qrlnode.py -q
 
 Devnet harness
 --------------
@@ -182,7 +199,8 @@ Results
   ``lock_losing_one``.
 * 5 nodes: all 12 scenarios passed, including ``split_4_1`` and both lock
   scenarios.
-* 6 and 7 nodes: all scenarios passed before the two lock scenarios were added.
+* 6 nodes: all 12 scenarios passed, including both lock scenarios.
+* 7 nodes: all 12 scenarios passed, including both lock scenarios.
 * Every run had different blocks at the split height, and all nodes finalized
   the same hash past the split.
 * In ``lock_losing``, the chain did not finalize the higher-hash block. The

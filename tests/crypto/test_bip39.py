@@ -69,3 +69,30 @@ class TestMnemonic(TestCase):
         with open(bip39.__file__, 'r', encoding='utf-8') as infile:
             source = infile.read()
         self.assertNotIn('import random', source)
+
+    def test_whitespace_tabs_and_nfkd_normalize(self):
+        messy = '\t' + PHRASE_A.replace(' ', '\n  \t') + '\r\n'
+        self.assertEqual(PHRASE_A, bip39.normalize_mnemonic(messy))
+        self.assertEqual(bytes.fromhex(ENTROPY_A),
+                         bip39.mnemonic_to_entropy(messy))
+        composed = bip39.mnemonic_to_seed(PHRASE_A, 'caf\u00e9')
+        decomposed = bip39.mnemonic_to_seed(PHRASE_A, 'cafe\u0301')
+        self.assertEqual(composed, decomposed)
+        self.assertEqual(bip39.normalize_text('caf\u00e9'), 'cafe\u0301')
+
+    def test_rejects_empty_and_wrong_word_counts(self):
+        for phrase in ('', '   ', 'abandon',
+                       ' '.join(['abandon'] * 25)):
+            with self.assertRaises(ValueError):
+                bip39.mnemonic_to_entropy(phrase)
+
+    def test_upper_case_words_are_rejected(self):
+        with self.assertRaises(ValueError):
+            bip39.mnemonic_to_entropy(PHRASE_A.upper())
+
+    def test_all_one_entropy_vector_round_trips(self):
+        entropy = b'\xff' * 32
+        phrase = bip39.entropy_to_mnemonic(entropy)
+        self.assertEqual('zoo ' * 23 + 'vote', phrase)
+        self.assertEqual(entropy, bip39.mnemonic_to_entropy(phrase))
+        self.assertEqual(phrase, bip39.entropy_to_mnemonic(bytearray(entropy)))

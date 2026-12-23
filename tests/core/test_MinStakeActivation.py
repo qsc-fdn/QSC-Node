@@ -19,7 +19,7 @@ from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.StakeTransaction import StakeTransaction
 from qsc.crypto import slhdsa
 from qsc.generated import qsc_pb2
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 SHOR = 10 ** 9
 
@@ -251,7 +251,7 @@ class TestMinStakeActivation(TestCase):
 class TestRealStakeTopUp(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir = set_qsc_dir('no_data')
         self.qsc_dir.__enter__()
         names = ('pos_validators', 'pos_enabled', 'pos_activation_height',
                  'pos_signed_activation_height', 'pos_block_interval',
