@@ -3510,6 +3510,9 @@ class ChainManager:
             return False
 
         parent_height = int(block.block_number) - 1
+        parent_block = Block.get_block(self._state, block.prev_headerhash)
+        parent_root = (bytes(parent_block.blockheader.state_root or b'')
+                       if parent_block is not None else b'')
         self._ensure_state_tree_for_height(parent_height, state_container, batch)
         self._state_tree.set_batch(batch)
         self._state_tree.begin()
@@ -3517,9 +3520,21 @@ class ChainManager:
                          if state_container.addresses_state else None)
         for address, account in state_container.addresses_state.items():
             if is_committed_address(address):
-                self._state_tree.update(address_key(address, height=parent_height),
-                                        account_value_overlay(self._state._db, address, account, state_container,
-                                                              overlay_index=overlay_index))
+                key = address_key(address, height=parent_height)
+                value = account_value_overlay(self._state._db, address, account, state_container,
+                                              overlay_index=overlay_index)
+                if parent_root:
+                    # An account first touched in this block has no leaf at the
+                    # parent root. Writing its reverted (empty) value would keep
+                    # a leaf the parent never had, so the parent root would not
+                    # match and the reorg would be refused.
+                    try:
+                        proof = self._state_tree.prove_at(parent_root, key)
+                    except (KeyError, ValueError):
+                        proof = None
+                    if proof is not None and proof.get('value') is None:
+                        value = None
+                self._state_tree.update(key, value)
         self._commit_validator_registry(state_container, height=parent_height)
         self._commit_delegation_book(state_container, height=parent_height)
         self._commit_timelock_set(state_container, height=parent_height)

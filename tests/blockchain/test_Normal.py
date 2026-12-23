@@ -18,10 +18,10 @@ class TestBlockchain(TestCase):
     def test_sequential_index(self):
         number_blocks = 10
         with MockedBlockchain.create(number_blocks) as mock_blockchain:
-            block = mock_blockchain.qrlnode.get_block_last()
+            block = mock_blockchain.qsc_node.get_block_last()
 
             while block is not None:
-                prev_block = mock_blockchain.qrlnode.get_block_from_hash(block.prev_headerhash)
+                prev_block = mock_blockchain.qsc_node.get_block_from_hash(block.prev_headerhash)
                 if prev_block:
                     self.assertEqual(block.block_number - 1, prev_block.block_number)
                 block = prev_block
@@ -29,14 +29,14 @@ class TestBlockchain(TestCase):
     def test_get_by_index(self):
         number_blocks = 10
         with MockedBlockchain.create(number_blocks) as mock_blockchain:
-            block = mock_blockchain.qrlnode.get_block_last()
+            block = mock_blockchain.qsc_node.get_block_last()
 
             while block is not None:
-                prev_block = mock_blockchain.qrlnode.get_block_from_hash(block.prev_headerhash)
+                prev_block = mock_blockchain.qsc_node.get_block_from_hash(block.prev_headerhash)
                 if prev_block:
                     self.assertEqual(prev_block.block_number + 1, block.block_number)
 
-                    block_from_index = mock_blockchain.qrlnode.get_block_from_index(block.block_number)
+                    block_from_index = mock_blockchain.qsc_node.get_block_from_index(block.block_number)
                     self.assertEqual(block._data, block_from_index._data)
 
                 block = prev_block

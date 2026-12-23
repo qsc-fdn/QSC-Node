@@ -91,6 +91,9 @@ class Wallet:
         # FIXME: slow, makes 2 passes over address_items.
         return any([item.encrypted for item in self.address_items]) and not self.encrypted
 
+    def _clear_key_cache(self):
+        self.get_key_by_index.cache_clear()
+
     @functools.lru_cache(maxsize=20)
     def get_key_by_index(self, idx, passphrase=None) -> Optional[SLHDSAKey]:
         """
@@ -393,6 +396,7 @@ class Wallet:
         self._address_items[index] = AddressItem(**tmp)
 
     def decrypt(self, password: str, first_address_only: bool=False):
+        self._clear_key_cache()
         if self.encrypted_partially:
             raise WalletEncryptionError("Some addresses are already decrypted. Please re-encrypt all addresses before"
                                         "running decrypt().")
@@ -418,6 +422,7 @@ class Wallet:
             raise WalletDecryptionError("Decrypted wallet is not valid. Likely due to invalid password")
 
     def encrypt(self, key: str):
+        self._clear_key_cache()
         if self.encrypted_partially:
             raise WalletEncryptionError("Please decrypt all addresses before adding a new one to the wallet."
                                         "This is to ensure they are all encrypted with the same key.")
@@ -449,10 +454,12 @@ class Wallet:
         except TypeError:
             logger.info("ReadWallet: reading ver1 wallet failed, this must be an old wallet")
             self._read_wallet_ver0(self.wallet_path)
+        self._clear_key_cache()
 
     def append_key(self, key):
         tmp_item = self._get_address_item_from_key(key)
         self._address_items.append(tmp_item)
+        self._clear_key_cache()
 
     def append_slave(self, slave_keys: list, passsphrase: str, index=-1):
         slaves_item = []
@@ -504,9 +511,10 @@ class Wallet:
 
     def remove(self, addr) -> bool:
         for item in self._address_items:
-            if item.qaddress == addr:
+            if item.qaddress.lower() == str(addr).lower():
                 try:
                     self._address_items.remove(item)
+                    self._clear_key_cache()
                     self.save_wallet(self.wallet_path)
                     return True
                 except ValueError:

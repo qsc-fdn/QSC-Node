@@ -68,16 +68,16 @@ class TestP2PPeerManager(TestCase):
 
         return channel_1, channel_2, channel_3
 
-    def test_load_peer_addresses_peer_qrl(self):
+    def test_load_peer_addresses_from_file(self):
         """
-        Should load peers from peers.qrl AND from config.user.peer_list
+        Should load peers from the peers file AND from config.user.peer_list
         """
         with set_qsc_dir('peers') as tmp_dir:
             self.peer_manager.peers_path = os.path.join(tmp_dir, 'peers.json')
 
             self.peer_manager.load_peer_addresses()
 
-            # This was in peers.qrl
+            # This was in the peers file
             self.assertIn(IPMetadata.canonical_full_address('34.208.138.15'), self.peer_manager.known_peer_addresses)
             # config.user.peer_list is all in there too
             for p in config.user.peer_list:
@@ -85,7 +85,7 @@ class TestP2PPeerManager(TestCase):
 
     def test_load_peer_addresses_no_file(self):
         """
-        If no peers.qrl exists, use config.user.peer_list
+        If no peers file exists, use config.user.peer_list
         """
         with set_qsc_dir('no_data') as tmp_dir:
             self.peer_manager.peers_path = os.path.join(tmp_dir, config.dev.peers_filename)
@@ -100,7 +100,7 @@ class TestP2PPeerManager(TestCase):
     @patch('qsc.core.p2p.p2pPeerManager.logger', autospec=True)
     def test_load_peer_addresses_corrupt_file(self, logger):
         """
-        If peers.qrl is corrupt, load_peer_addresses should rewrite it with valid peers from config.user.peer_list
+        If the peers file is corrupt, load_peer_addresses should rewrite it with valid peers from config.user.peer_list
         """
         with set_qsc_dir('peers') as tmp_dir:
             self.peer_manager.peers_path = os.path.join(tmp_dir, 'peers_corrupt.json')

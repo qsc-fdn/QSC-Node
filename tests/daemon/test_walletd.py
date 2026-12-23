@@ -139,6 +139,24 @@ class TestWalletD(TestCase):
             self.assertEqual(len_address_items, 0)
             self.assertFalse(encrypted)
 
+    def test_remove_address_clears_cached_keys(self):
+        import os
+        import tempfile
+        from qsc.daemon.helper.DaemonHelper import Wallet
+        with tempfile.TemporaryDirectory() as tmp:
+            wallet = Wallet(os.path.join(tmp, 'walletd.json'))
+            first = wallet.add_new_address(0, 'ml_dsa_44')
+            second = wallet.add_new_address(0, 'ml_dsa_44')
+            self.assertEqual(first.address, wallet.get_key_by_index(0).address)
+            self.assertEqual(second.address, wallet.get_key_by_index(1).address)
+            self.assertIsNone(wallet.get_key_by_index(2))
+
+            self.assertTrue(wallet.remove(first.qaddress))
+            self.assertEqual(second.address, wallet.get_key_by_index(0).address)
+            self.assertIsNone(wallet.get_key_by_index(1))
+            third = wallet.add_new_address(0, 'ml_dsa_44')
+            self.assertEqual(third.address, wallet.get_key_by_index(1).address)
+
     def test_sign_and_push_transaction(self):
         with set_qsc_dir("wallet_ver1"):
             walletd = WalletD()

@@ -173,6 +173,7 @@ class TransactionPool:
         if pending:
             self._pending_tx_pool_size_in_bytes -= tx.size
             self.pending_tx_pool_hash.discard(tx.txhash)
+            heapq.heapify(pool)
         else:
             self._transaction_pool_size_in_bytes -= tx.size
             self._discard_pool_hash(tx.txhash)
@@ -202,14 +203,6 @@ class TransactionPool:
                             bin2hstr(tx.txhash), tx.fee,
                             config.user.transaction_minimum_fee)
                 return False
-            if self.is_full_pending_transaction_pool(ignore_reserve):
-                # A full pool rejects nothing cheap twice: the new transaction
-                # displaces the cheapest one when it pays a better fee rate,
-                # so spam cannot lock the pool until miners empty it.
-                if not self._beats_lowest_fee(tx, pending=True) or \
-                        not self._evict_lowest_fee(pending=True):
-                    return False
-
             idx = self.get_tx_index_from_pool(tx.txhash)
             if idx > -1:
                 return False
@@ -220,6 +213,14 @@ class TransactionPool:
 
             if tx.txhash in self.pending_tx_pool_hash:
                 return False
+
+            if self.is_full_pending_transaction_pool(ignore_reserve):
+                # A full pool rejects nothing cheap twice: the new transaction
+                # displaces the cheapest one when it pays a better fee rate,
+                # so spam cannot lock the pool until miners empty it.
+                if not self._beats_lowest_fee(tx, pending=True) or \
+                        not self._evict_lowest_fee(pending=True):
+                    return False
 
             # Since its a min heap giving priority to lower number
             # So -1 multiplied to give higher priority to higher txn

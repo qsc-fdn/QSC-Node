@@ -22,9 +22,9 @@ class TestBaseAPI(TestCase):
         super(TestBaseAPI, self).__init__(*args, **kwargs)
 
     def test_getNodeInfo(self):
-        qrlnode = QRLNode(mining_address=b'')
+        qsc_node = QRLNode(mining_address=b'')
 
-        service = BaseService(qrlnode)
+        service = BaseService(qsc_node)
         response = service.GetNodeInfo(request=GetNodeInfoReq, context=None)
 
         self.assertEqual(config.dev.version, response.version)

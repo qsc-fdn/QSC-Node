@@ -35,15 +35,15 @@ class TestPublicAPI(TestCase):
         number_blocks = 10
         with MockedBlockchain.create(number_blocks) as mock_blockchain:
             with set_timeseries_size(timeseries_size):
-                service = PublicAPIService(mock_blockchain.qrlnode)
+                service = PublicAPIService(mock_blockchain.qsc_node)
 
                 request = qsc_pb2.GetStatsReq(include_timeseries=True)
                 stats = service.GetStats(request=request, context=None)
                 self.assertEqual(timeseries_size, len(stats.block_timeseries))
 
                 # Fork at node 9 with 2 blocks (b)
-                block_9 = mock_blockchain.qrlnode.get_block_from_index(9)
-                block_10 = mock_blockchain.qrlnode.get_block_last()
+                block_9 = mock_blockchain.qsc_node.get_block_from_index(9)
+                block_10 = mock_blockchain.qsc_node.get_block_last()
                 block_10b = mock_blockchain.create_block(block_9.headerhash)
                 mock_blockchain.add_block(block_10b)
                 block_11b = mock_blockchain.create_block(block_10b.headerhash)

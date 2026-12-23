@@ -346,6 +346,11 @@ class Miner:
 
         block_size = dummy_block.size
         block_size_limit = self._chain_manager.get_block_size_limit(last_block, dev_config)
+        if not block_size_limit:
+            # A parent with no stored blocks yet (genesis) has no median size.
+            # Fall back to the configured minimum so a pending transaction does
+            # not crash block production.
+            block_size_limit = dev_config.block_min_size_limit_in_bytes
 
         transactions = []
         # Zero-fee transactions get a fixed slice of the block, and only the
