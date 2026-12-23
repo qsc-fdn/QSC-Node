@@ -28,7 +28,7 @@ class TestFormulas(TestCase):
         self.assertEqual(block_reward(1, config.dev), Decimal('10215801936'))
         self.assertEqual(block_reward(2, config.dev), Decimal('10215800197'))
         total_blocks = int(get_total_blocks(config.dev))
-        # The decay leaves under 2 QRL unemitted after 200 years.
+        # The decay leaves under 2 QSC unemitted after 200 years.
         self.assertLess(remaining_emission(total_blocks, config.dev), Decimal(2 * 10 ** 9))
         emitted = remaining_emission(0, config.dev) - remaining_emission(total_blocks, config.dev)
         self.assertEqual(emitted, Decimal('59999999000000000'))

@@ -43,12 +43,12 @@ class TestPublicAPI(TestCase):
         chain_manager.height = 0
         chain_manager.last_block = Block()
 
-        qrlnode = QRLNode(mining_address=b'')
-        qrlnode.set_chain_manager(chain_manager)
-        qrlnode._p2pfactory = p2p_factory
-        qrlnode._block_processor = p2p_factory.block_processor
+        qsc_node = QRLNode(mining_address=b'')
+        qsc_node.set_chain_manager(chain_manager)
+        qsc_node._p2pfactory = p2p_factory
+        qsc_node._block_processor = p2p_factory.block_processor
 
-        service = PublicAPIService(qrlnode)
+        service = PublicAPIService(qsc_node)
         node_state = service.GetNodeState(request=qsc_pb2.GetNodeStateReq, context=None)
 
         # self.assertEqual(__version__, node_state.info.version)  # FIXME
@@ -66,14 +66,14 @@ class TestPublicAPI(TestCase):
         chain_manager.height = 0
         chain_manager.last_block = Block()
 
-        qrlnode = QRLNode(mining_address=b'')
-        qrlnode.set_chain_manager(chain_manager)
-        qrlnode._p2pfactory = p2p_factory
-        qrlnode._block_processor = p2p_factory.block_processor
-        qrlnode.peer_manager = Mock()
-        qrlnode.peer_manager.known_peer_addresses = ['127.0.0.1', '192.168.1.1']
+        qsc_node = QRLNode(mining_address=b'')
+        qsc_node.set_chain_manager(chain_manager)
+        qsc_node._p2pfactory = p2p_factory
+        qsc_node._block_processor = p2p_factory.block_processor
+        qsc_node.peer_manager = Mock()
+        qsc_node.peer_manager.known_peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-        service = PublicAPIService(qrlnode)
+        service = PublicAPIService(qsc_node)
         response = service.GetKnownPeers(request=qsc_pb2.GetKnownPeersReq, context=None)
 
         self.assertEqual(2, len(response.known_peers))
@@ -96,12 +96,12 @@ class TestPublicAPI(TestCase):
         chain_manager = ChainManager(db_state)
         chain_manager._last_block = GenesisBlock()
 
-        qrlnode = QRLNode(mining_address=b'')
-        qrlnode.set_chain_manager(chain_manager)
-        qrlnode._p2pfactory = p2p_factory
-        qrlnode._block_processor = p2p_factory.block_processor
+        qsc_node = QRLNode(mining_address=b'')
+        qsc_node.set_chain_manager(chain_manager)
+        qsc_node._p2pfactory = p2p_factory
+        qsc_node._block_processor = p2p_factory.block_processor
 
-        service = PublicAPIService(qrlnode)
+        service = PublicAPIService(qsc_node)
         request = qsc_pb2.GetStatsReq()
         stats = service.GetStats(request=request, context=None)
 
@@ -142,12 +142,12 @@ class TestPublicAPI(TestCase):
             p2p_factory = Mock(spec=P2PFactory)
             chain_manager = ChainManager(db_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
 
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetAddressStateReq()
@@ -186,9 +186,9 @@ class TestPublicAPI(TestCase):
                                                                    multi_sig_address_count=0)
             AddressState.put_address_state(db_state, optimized_address_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(ChainManager(db_state))
-            service = PublicAPIService(qrlnode)
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(ChainManager(db_state))
+            service = PublicAPIService(qsc_node)
             context = Mock(spec=ServicerContext)
 
             response = service.GetAddressState(
@@ -210,13 +210,13 @@ class TestPublicAPI(TestCase):
 
             chain_manager = ChainManager(db_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._block_processor = p2p_factory.block_processor
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._block_processor = p2p_factory.block_processor
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
 
             # First try an empty request
             context = Mock(spec=ServicerContext)
@@ -367,14 +367,14 @@ class TestPublicAPI(TestCase):
             chain_manager.tx_pool.transactions = heapq.nlargest(len(txpool), txpool)
             chain_manager.tx_pool.transaction_pool = txpool
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode.get_block_from_index = MagicMock(return_value=None)
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node.get_block_from_index = MagicMock(return_value=None)
 
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._block_processor = p2p_factory.block_processor
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._block_processor = p2p_factory.block_processor
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
             context = Mock(spec=ServicerContext)
 
             request = qsc_pb2.GetLatestDataReq(filter=qsc_pb2.GetLatestDataReq.ALL,
@@ -419,12 +419,12 @@ class TestPublicAPI(TestCase):
         chain_manager = Mock(spec=ChainManager)
         chain_manager.height = 0
 
-        qrlnode = QRLNode(mining_address=b'')
-        qrlnode.set_chain_manager(chain_manager)
-        qrlnode._p2pfactory = p2p_factory
-        qrlnode._block_processor = p2p_factory.block_processor
+        qsc_node = QRLNode(mining_address=b'')
+        qsc_node.set_chain_manager(chain_manager)
+        qsc_node._p2pfactory = p2p_factory
+        qsc_node._block_processor = p2p_factory.block_processor
 
-        service = PublicAPIService(qrlnode)
+        service = PublicAPIService(qsc_node)
         request = qsc_pb2.TokenTxnReq()
         context = Mock(spec=ServicerContext)
         context.set_code = MagicMock()
@@ -443,13 +443,13 @@ class TestPublicAPI(TestCase):
 
             chain_manager = ChainManager(db_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._block_processor = p2p_factory.block_processor
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._block_processor = p2p_factory.block_processor
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
 
             # Find a transaction
             alice_key = get_alice_key(8)
@@ -519,13 +519,13 @@ class TestPublicAPI(TestCase):
 
         chain_manager = ChainManager(db_state)
 
-        qrlnode = QRLNode(mining_address=b'')
-        qrlnode.set_chain_manager(chain_manager)
-        qrlnode._p2pfactory = p2p_factory
-        qrlnode._block_processor = p2p_factory.block_processor
-        qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+        qsc_node = QRLNode(mining_address=b'')
+        qsc_node.set_chain_manager(chain_manager)
+        qsc_node._p2pfactory = p2p_factory
+        qsc_node._block_processor = p2p_factory.block_processor
+        qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-        service = PublicAPIService(qrlnode)
+        service = PublicAPIService(qsc_node)
 
         # Find an address
         bob_key = get_bob_key()
@@ -578,12 +578,12 @@ class TestPublicAPI(TestCase):
             p2p_factory = Mock(spec=P2PFactory)
             chain_manager = ChainManager(db_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
 
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetAddressStateReq()
@@ -601,10 +601,10 @@ class TestPublicAPI(TestCase):
 
 
 
-    def _ots_qrlnode(self, db_state):
-        qrlnode = QRLNode(mining_address=b'')
-        qrlnode.set_chain_manager(ChainManager(db_state))
-        return qrlnode
+    def _ots_qsc_node(self, db_state):
+        qsc_node = QRLNode(mining_address=b'')
+        qsc_node.set_chain_manager(ChainManager(db_state))
+        return qsc_node
 
     def test_getOTS_prefers_onchain_bitfield(self):
         """
@@ -625,16 +625,16 @@ class TestPublicAPI(TestCase):
                                                                    multi_sig_address_count=0)
             AddressState.put_addresses_state(db_state, {alice_key.address: optimized_address_state})
 
-            qrlnode = self._ots_qrlnode(db_state)
-            service = PublicAPIService(qrlnode)
+            qsc_node = self._ots_qsc_node(db_state)
+            service = PublicAPIService(qsc_node)
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
-            qrlnode.get_OTS_from_signatures = Mock(return_value=42)
+            qsc_node.get_OTS_from_signatures = Mock(return_value=42)
             response = service.GetOTS(request=request, context=context)
 
             self.assertEqual(0, response.next_unused_ots_index)
-            qrlnode.get_OTS_from_signatures.assert_not_called()
+            qsc_node.get_OTS_from_signatures.assert_not_called()
 
 
     def _reserved_ots_setup(self):
@@ -650,8 +650,8 @@ class TestPublicAPI(TestCase):
                                                                slaves_count=0,
                                                                multi_sig_address_count=0)
         AddressState.put_addresses_state(db_state, {alice_key.address: optimized_address_state})
-        qrlnode = self._ots_qrlnode(db_state)
-        return qrlnode, PublicAPIService(qrlnode), alice_key
+        qsc_node = self._ots_qsc_node(db_state)
+        return qsc_node, PublicAPIService(qsc_node), alice_key
 
     def test_getOTS_does_not_hand_out_reserved_key_from_bitfield(self):
         """
@@ -659,11 +659,11 @@ class TestPublicAPI(TestCase):
         reports no unused index so clients cannot consume the sweep reserve.
         """
         with set_qsc_dir('no_data'):
-            qrlnode, service, alice_key = self._reserved_ots_setup()
+            qsc_node, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
-            qrlnode._chain_manager.get_unused_ots_index2 = Mock(return_value=63)
+            qsc_node._chain_manager.get_unused_ots_index2 = Mock(return_value=63)
             response = service.GetOTS(request=request, context=context)
 
             self.assertFalse(response.unused_ots_index_found)
@@ -674,12 +674,12 @@ class TestPublicAPI(TestCase):
         wallet would be told the reserved key is the next one to use.
         """
         with set_qsc_dir('no_data'):
-            qrlnode, service, alice_key = self._reserved_ots_setup()
+            qsc_node, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetOTSReq(address=alice_key.address)
 
-            qrlnode.get_ots = Mock(return_value=([], None, False))
-            qrlnode.get_OTS_from_signatures = Mock(return_value=63)
+            qsc_node.get_ots = Mock(return_value=([], None, False))
+            qsc_node.get_OTS_from_signatures = Mock(return_value=63)
             response = service.GetOTS(request=request, context=context)
 
             self.assertFalse(response.unused_ots_index_found)
@@ -687,7 +687,7 @@ class TestPublicAPI(TestCase):
 
     def test_getOTS_rate_limited(self):
         with set_qsc_dir('no_data'):
-            qrlnode, service, alice_key = self._reserved_ots_setup()
+            qsc_node, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             context.peer.return_value = 'ipv4:1.2.3.4:1234'
             request = qsc_pb2.GetOTSReq(address=alice_key.address)
@@ -703,8 +703,8 @@ class TestPublicAPI(TestCase):
 
     def test_parseAddress_slhdsa(self):
         with set_qsc_dir('no_data'):
-            qrlnode = self._ots_qrlnode(State())
-            service = PublicAPIService(qrlnode)
+            qsc_node = self._ots_qsc_node(State())
+            service = PublicAPIService(qsc_node)
             context = Mock(spec=ServicerContext)
 
             from qsc.crypto import slhdsa
@@ -719,8 +719,8 @@ class TestPublicAPI(TestCase):
 
     def test_getOTS_slhdsa_has_no_ots(self):
         with set_qsc_dir('no_data'):
-            qrlnode = self._ots_qrlnode(State())
-            service = PublicAPIService(qrlnode)
+            qsc_node = self._ots_qsc_node(State())
+            service = PublicAPIService(qsc_node)
             context = Mock(spec=ServicerContext)
             context.peer.return_value = 'ipv4:1.2.3.4:1'
 
@@ -753,12 +753,12 @@ class TestPublicAPI(TestCase):
             chain_manager._last_block = Mock()
             chain_manager._last_block.block_number = 100
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetHeightReq()
             response = service.GetHeight(request=request, context=context)
@@ -773,13 +773,13 @@ class TestPublicAPI(TestCase):
 
             chain_manager = ChainManager(db_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._block_processor = p2p_factory.block_processor
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._block_processor = p2p_factory.block_processor
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
 
             alice_key = get_alice_key()
             b = Block.create(dev_config=config.dev,
@@ -808,13 +808,13 @@ class TestPublicAPI(TestCase):
 
             chain_manager = ChainManager(db_state)
 
-            qrlnode = QRLNode(mining_address=b'')
-            qrlnode.set_chain_manager(chain_manager)
-            qrlnode._p2pfactory = p2p_factory
-            qrlnode._block_processor = p2p_factory.block_processor
-            qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+            qsc_node = QRLNode(mining_address=b'')
+            qsc_node.set_chain_manager(chain_manager)
+            qsc_node._p2pfactory = p2p_factory
+            qsc_node._block_processor = p2p_factory.block_processor
+            qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-            service = PublicAPIService(qrlnode)
+            service = PublicAPIService(qsc_node)
 
             alice_key = get_alice_key()
             b = Block.create(dev_config=config.dev,

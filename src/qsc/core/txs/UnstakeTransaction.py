@@ -2,6 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 from qsc.core import delegation
+from qsc.core.validator_registry import registered_stake_floor
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.generated import qsclegacy_pb2
@@ -73,6 +74,12 @@ class UnstakeTransaction(Transaction):
             return False
         if address_state.balance < self.fee:
             logger.warning('[UnstakeTransaction] insufficient balance for fee')
+            return False
+        floor = registered_stake_floor(state_container, self.addr_from,
+                                       int(state_container.block_number))
+        if floor and address_state.staked_balance - self.amount < floor:
+            logger.warning('[UnstakeTransaction] deregister the validator key '
+                           'before unstaking below the required stake')
             return False
         return True
 

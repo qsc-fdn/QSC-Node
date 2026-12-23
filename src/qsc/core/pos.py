@@ -513,6 +513,7 @@ ATTESTER_REWARD_ACTIVATION_HEIGHT = AUDIT_FIX_ACTIVATION_HEIGHT
 # blocks already committed keep their validity.
 ATTESTER_FREE_JOIN_ACTIVATION_HEIGHT = 2420
 
+
 # Consensus hash migration: at and after this height block headers,
 # transactions, Merkle/state trees, PoS draws and certificates use legacy
 # Keccak-512 (64-byte digests). Older blocks keep SHA-256.

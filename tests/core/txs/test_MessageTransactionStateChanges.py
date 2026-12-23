@@ -17,8 +17,8 @@ logger.initialize_default()
 
 class TestMessageTransactionStateChanges(TestCase):
     def setUp(self):
-        self._qrl_dir_ctx = set_qsc_dir('no_data')
-        self._qrl_dir_ctx.__enter__()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
         self.state = State()
 
         self.alice = get_alice_key()
@@ -38,7 +38,7 @@ class TestMessageTransactionStateChanges(TestCase):
 
     def tearDown(self):
         self.state._db.close()
-        self._qrl_dir_ctx.__exit__(None, None, None)
+        self._qsc_dir_ctx.__exit__(None, None, None)
 
     def test_apply_message_txn(self):
         tx = MessageTransaction.create(**self.params)

@@ -14,8 +14,12 @@ from qsc.core.Miner import Miner
 from qsc.core.TransactionPool import TransactionPool
 from qsc.core.misc.helper import parse_qaddress
 from qsc.core.node import BlockProcessor
+from qsc.core.GenesisBlock import GenesisBlock
+from qsc.core.State import State
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import get_alice_key, get_bob_key, replacement_getTime
+from tests.misc.helper import (get_alice_key, get_bob_key, get_random_key,
+                                replacement_getTime, set_default_balance_size,
+                                set_qsc_dir)
 
 logger.initialize_default()
 
@@ -195,3 +199,103 @@ class TestMinerWithRealTransactionPool(TestCase):
         result = self.miner.create_block(last_block=self.parent_block, tx_pool=self.txpool,
                                          miner_address=self.m_mining_address)
         self.assertIsNone(result)
+
+
+@patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
+class TestMinerWithRealChain(TestCase):
+    """A bad transaction in the pool must not stop block production."""
+
+    INITIAL = 1000 * int(config.dev.shor_per_quanta)
+
+    def setUp(self):
+        GenesisBlock.instance = None
+        self.qsc_dir = set_qsc_dir('no_data')
+        self.qsc_dir.__enter__()
+        self.balance = set_default_balance_size(0)
+        self.balance.__enter__()
+        self._domain = config.user.tx_signing_domain_enabled
+        config.user.tx_signing_domain_enabled = True
+        self.alice = get_alice_key()
+        self.bob = get_bob_key()
+        self.carol = get_random_key()
+        self.miner_key = get_random_key()
+        from tests.core.test_ChainCriticalPaths import build_funded_genesis
+        self.genesis = build_funded_genesis({self.alice.address: self.INITIAL,
+                                            self.carol.address: self.INITIAL})
+        self.state = State()
+        self.chain = ChainManager(self.state)
+        self.assertTrue(self.chain.load(self.genesis))
+        self.miner = Miner(self.chain, Mock(), self.miner_key.address)
+
+    def tearDown(self):
+        config.user.tx_signing_domain_enabled = self._domain
+        self.balance.__exit__(None, None, None)
+        self.qsc_dir.__exit__(None, None, None)
+        GenesisBlock.instance = None
+
+    def _transfer(self, sender, recipient_address, amount, fee, nonce):
+        tx = TransferTransaction.create(addrs_to=[recipient_address],
+                                        amounts=[int(amount)],
+                                        message_data=None,
+                                        fee=int(fee),
+                                        public_key=sender.pk)
+        tx._data.nonce = int(nonce)
+        tx.sign(sender)
+        return tx
+
+    def test_invalid_and_future_nonce_txs_do_not_block_block_creation(self):
+        pool = self.chain.tx_pool
+        self.assertEqual(0, self.chain.get_optimized_address_state(self.bob.address).balance)
+        self.assertEqual(self.INITIAL,
+                         self.chain.get_optimized_address_state(self.alice.address).balance)
+        # Bob has no coin. Carol's only tx has nonce 2, so it cannot apply yet.
+        receiver = get_random_key().address
+        bob_bad = self._transfer(self.bob, self.alice.address, 100, 0, 1)
+        carol_future = self._transfer(self.carol, receiver, 50, 1, 2)
+        # Alice's transactions arrive out of order; the miner must sort them.
+        # They pay a fresh address so Bob stays unfunded whatever the address
+        # byte order is between Alice and Bob.
+        alice_two = self._transfer(self.alice, receiver, 100, 1, 2)
+        alice_one = self._transfer(self.alice, receiver, 200, 1, 1)
+        for tx in (alice_two, bob_bad, carol_future, alice_one):
+            self.assertTrue(pool.add_tx_to_pool(tx, 0, replacement_getTime()))
+
+        block = self.miner.create_block(self.genesis, pool, self.miner_key.address)
+        self.assertIsNotNone(block)
+        transfers = [tx for tx in block.transactions
+                     if tx.WhichOneof('transactionType') == 'transfer']
+        # Only Alice's two transactions are executable in this block, in nonce
+        # order. Bob has no coin yet and Carol's nonce 2 has no nonce 1 before it.
+        self.assertEqual([1, 2], [int(tx.nonce) for tx in transfers])
+        for tx in transfers:
+            self.assertEqual(bytes(self.alice.pk), bytes(tx.public_key))
+
+        self.assertTrue(self.chain.add_block(block, check_admission=False))
+        alice = self.chain.get_optimized_address_state(self.alice.address)
+        bob = self.chain.get_optimized_address_state(self.bob.address)
+        carol = self.chain.get_optimized_address_state(self.carol.address)
+        paid = self.chain.get_optimized_address_state(receiver)
+        self.assertEqual(self.INITIAL - 300 - 2, alice.balance)
+        self.assertEqual(2, alice.nonce)
+        self.assertEqual(0, bob.balance)
+        self.assertEqual(0, bob.nonce)
+        self.assertEqual(300, paid.balance)
+        self.assertEqual(0, paid.nonce)
+        self.assertEqual(self.INITIAL, carol.balance)
+        self.assertEqual(0, carol.nonce)
+        self.assertEqual([], pool.get_pending_transactions())
+
+    def test_pool_with_only_a_future_nonce_tx_still_produces_a_block(self):
+        pool = self.chain.tx_pool
+        future = self._transfer(self.alice, self.bob.address, 100, 1, 2)
+        self.assertTrue(pool.add_tx_to_pool(future, 0, replacement_getTime()))
+
+        block = self.miner.create_block(self.genesis, pool, self.miner_key.address)
+        self.assertIsNotNone(block)
+        transfers = [tx for tx in block.transactions
+                     if tx.WhichOneof('transactionType') == 'transfer']
+        self.assertEqual([], transfers)
+        self.assertTrue(self.chain.add_block(block, check_admission=False))
+        alice = self.chain.get_optimized_address_state(self.alice.address)
+        self.assertEqual(self.INITIAL, alice.balance)
+        self.assertEqual(0, alice.nonce)

@@ -17,11 +17,11 @@ from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir
 class MockedBlockchain(object):
     MAXNUMBLOCKS = 1000
 
-    def __init__(self, qrlnode, time_mock, ntp_mock):
+    def __init__(self, qsc_node, time_mock, ntp_mock):
         required_height = ceil(log(self.MAXNUMBLOCKS, 2))
         required_height = int(required_height + required_height % 2)
 
-        self.qrlnode = qrlnode
+        self.qsc_node = qsc_node
         self.time_mock = time_mock
         self.ntp_mock = ntp_mock
         self.alice_key = get_alice_key(height=required_height)
@@ -31,7 +31,7 @@ class MockedBlockchain(object):
         if not mining_address:
             mining_address = self.alice_key.address
         transactions = []
-        block_prev = self.qrlnode.get_block_from_hash(prev_hash)
+        block_prev = self.qsc_node.get_block_from_hash(prev_hash)
         block_idx = block_prev.block_number + 1
 
         if block_idx == 1:
@@ -59,18 +59,18 @@ class MockedBlockchain(object):
                                  seed_height=0,
                                  seed_hash=None)
 
-        if block_prev.headerhash == self.qrlnode.get_block_last().headerhash:
-            state_root = self.qrlnode._chain_manager.compute_block_state_root(block_new)
+        if block_prev.headerhash == self.qsc_node.get_block_last().headerhash:
+            state_root = self.qsc_node._chain_manager.compute_block_state_root(block_new)
             if state_root is not None:
                 block_new.set_state_root(config.dev, state_root)
 
         return block_new
 
     def add_block(self, block):
-        return self.qrlnode._chain_manager.add_block(block)
+        return self.qsc_node._chain_manager.add_block(block)
 
     def add_new_block(self, mining_address=None):
-        block_prev = self.qrlnode.get_block_last()
+        block_prev = self.qsc_node.get_block_last()
         block_new = self.create_block(prev_hash=block_prev.headerhash, mining_address=mining_address)
         self.add_block(block_new)
 
@@ -96,10 +96,10 @@ class MockedBlockchain(object):
                 chain_manager.load(genesis_block)
                 chain_manager.validate_state_root = False
 
-                qrlnode = QRLNode(mining_address=b'')
-                qrlnode.set_chain_manager(chain_manager)
+                qsc_node = QRLNode(mining_address=b'')
+                qsc_node.set_chain_manager(chain_manager)
 
-                mock_blockchain = MockedBlockchain(qrlnode, time_mock, ntp_mock)
+                mock_blockchain = MockedBlockchain(qsc_node, time_mock, ntp_mock)
                 for block_idx in range(1, num_blocks + 1):
                     mock_blockchain.add_new_block(mining_address)
 
