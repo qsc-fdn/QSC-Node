@@ -88,6 +88,9 @@ class Wallet:
         # FIXME: slow, makes 2 passes over address_items.
         return any([item.encrypted for item in self.address_items]) and not self.encrypted
 
+    def _clear_key_cache(self):
+        self.get_key_by_index.cache_clear()
+
     @functools.lru_cache(maxsize=20)
     def get_key_by_index(self, idx, passphrase=None) -> Optional[SLHDSAKey]:
         """
@@ -311,6 +314,7 @@ class Wallet:
         self._address_items[index] = AddressItem(**tmp)
 
     def decrypt(self, password: str, first_address_only: bool=False):
+        self._clear_key_cache()
         if self.encrypted_partially:
             raise WalletEncryptionError("Some addresses are already decrypted. Please re-encrypt all addresses before"
                                         "running decrypt().")
@@ -341,8 +345,10 @@ class Wallet:
         # advance the marker. Without this, save() rejects a just-decrypted
         # ver0 wallet as "still version 0" (github.com/theQRL/QRL#1592).
         self.version = 1
+        self._clear_key_cache()
 
     def encrypt(self, key: str):
+        self._clear_key_cache()
         if self.encrypted_partially:
             raise WalletEncryptionError("Please decrypt all addresses before adding a new one to the wallet."
                                         "This is to ensure they are all encrypted with the same key.")
@@ -351,6 +357,7 @@ class Wallet:
 
         for i in range(len(self._address_items)):
             self.encrypt_item(i, key)
+        self._clear_key_cache()
 
     def save(self):
         if self.version == 0:
@@ -374,10 +381,12 @@ class Wallet:
         except TypeError:
             logger.info("ReadWallet: reading ver1 wallet failed, this must be an old wallet")
             self._read_wallet_ver0(self.wallet_path)
+        self._clear_key_cache()
 
     def append_key(self, key):
         tmp_item = self._get_address_item_from_key(key)
         self._address_items.append(tmp_item)
+        self._clear_key_cache()
 
     @staticmethod
     def _resolve_scheme(hash_function=None):
@@ -416,6 +425,7 @@ class Wallet:
             if item.qaddress.lower() == addr.lower():
                 try:
                     self._address_items.remove(item)
+                    self._clear_key_cache()
                     self.save_wallet(self.wallet_path)
                     return True
                 except ValueError:

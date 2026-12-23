@@ -633,7 +633,7 @@ QSC-specific features
   recovers the next unused OTS index from the signatures of an address's
   transactions already on-chain; ``PublicAPIService.GetOTS`` uses it as a
   fallback when the on-chain bitfield lookup yields nothing. Covered by new
-  tests in ``tests/core/test_qrlnode.py``.
+  tests in ``tests/core/test_qscnode.py``.
 - **OTS concurrency safety.** ``get_OTS_from_signatures``, ``QRLNode.get_ots``
   and ``ChainManager.get_unused_ots_index2`` now run under the chain lock so OTS
   index reads are a single consistent snapshot (previously they could interleave

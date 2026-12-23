@@ -208,3 +208,82 @@ class TestMessageReceipt(TestCase):
             mr.register(msg_type, msg_hash, msg_obj)
 
         self.assertEqual(len(mr._hash_msg), config.dev.message_q_size)
+
+class TestMessageReceiptExtra(TestCase):
+    def test_get_returns_typed_message(self):
+        from qsc.generated import qsc_pb2
+        mr = MessageReceipt()
+        msg_hash = b'h1'
+        tx = qsc_pb2.Transaction()
+        mr.register(LegacyMessage.TX, msg_hash, tx)
+        message = mr.get(LegacyMessage.TX, msg_hash)
+        self.assertIsNotNone(message)
+        self.assertEqual(LegacyMessage.TX, message.func_name)
+        self.assertIsNone(mr.get(LegacyMessage.BK, msg_hash))
+        self.assertIsNone(mr.get(LegacyMessage.TX, b'missing'))
+
+    def test_deregister_and_remove_hash(self):
+        mr = MessageReceipt()
+        msg_hash = b'h2'
+        msg_type = LegacyMessage.TX
+        peer = '127.0.0.1'
+        mr.register(msg_type, msg_hash, [1, 2, 3])
+        mr.add_peer(msg_hash, msg_type, peer)
+        mr.deregister(msg_hash, msg_type)
+        self.assertFalse(mr.contains(msg_hash, msg_type))
+        # Removing an unknown message hash or peer must be harmless.
+        mr.remove_hash(b'unknown', peer)
+        mr.deregister(b'unknown', msg_type)
+        mr.remove_peer('127.0.0.2')
+
+    def test_add_peer_filters_disallowed_message_type(self):
+        mr = MessageReceipt()
+        mr.add_peer(b'h3', LegacyMessage.VE, '127.0.0.1')
+        self.assertIsNone(mr.get_msg_request(b'h3'))
+
+    def test_is_requested_tracks_peer_and_drops_on_miss(self):
+        mr = MessageReceipt()
+        msg_type = LegacyMessage.TX
+        msg_hash = b'h4'
+        peer = '127.0.0.1'
+        other = '127.0.0.2'
+        mr.add_peer(msg_hash, msg_type, peer)
+        self.assertTrue(mr.isRequested(msg_hash, peer))
+        self.assertFalse(mr.isRequested(msg_hash, other))
+        self.assertTrue(mr.isRequested(msg_hash, peer))
+        mr.remove_peer(peer)
+        self.assertIsNone(mr.get_msg_request(msg_hash))
+
+    def test_is_requested_uses_block_params(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        mr = MessageReceipt()
+        msg_type = LegacyMessage.TX
+        msg_hash = b'h5'
+        params = SimpleNamespace(stake_selector=b'miner', block_number=7,
+                                 prev_headerhash=b'prev', reveal_hash=b'reveal')
+        mr.add_peer(msg_hash, msg_type, '127.0.0.1', params)
+        block = SimpleNamespace(transactions=[object()], block_number=7,
+                                prev_headerhash=b'prev', reveal_hash=b'reveal')
+        with patch('qsc.core.messagereceipt.CoinBase.from_pbdata',
+                   return_value=SimpleNamespace(addr_from=b'miner')):
+            self.assertTrue(mr.isRequested(msg_hash, '127.0.0.1', block=block))
+            self.assertFalse(mr.block_params(msg_hash, SimpleNamespace(
+                transactions=[object()], block_number=8,
+                prev_headerhash=b'prev', reveal_hash=b'reveal')))
+            self.assertFalse(mr.block_params(msg_hash, SimpleNamespace(
+                transactions=[object()], block_number=7,
+                prev_headerhash=b'other', reveal_hash=b'reveal')))
+            self.assertFalse(mr.block_params(msg_hash, SimpleNamespace(
+                transactions=[object()], block_number=7,
+                prev_headerhash=b'prev', reveal_hash=b'other')))
+        self.assertFalse(mr.block_params(b'missing', block))
+
+    def test_call_later_flag(self):
+        mr = MessageReceipt()
+        self.assertFalse(mr.is_callLater_active(b'h6'))
+        mr.add_peer(b'h6', LegacyMessage.TX, '127.0.0.1')
+        request = mr.get_msg_request(b'h6')
+        self.assertFalse(mr.is_callLater_active(b'h6'))
+        request.callLater = object()
+        self.assertTrue(mr.is_callLater_active(b'h6'))

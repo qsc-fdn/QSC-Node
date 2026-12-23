@@ -35,13 +35,13 @@ class TestPublicAPI(TestCase):
                 p2p_factory.block_processor = Mock(spec=BlockProcessor)
                 chain_manager = ChainManager(db_state)
 
-                qrlnode = QRLNode(mining_address=b'')
-                qrlnode.set_chain_manager(chain_manager)
-                qrlnode._p2pfactory = p2p_factory
-                qrlnode._block_processor = p2p_factory.block_processor
-                qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+                qsc_node = QRLNode(mining_address=b'')
+                qsc_node.set_chain_manager(chain_manager)
+                qsc_node._p2pfactory = p2p_factory
+                qsc_node._block_processor = p2p_factory.block_processor
+                qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-                service = PublicAPIService(qrlnode)
+                service = PublicAPIService(qsc_node)
 
                 context = Mock(spec=ServicerContext, peer=Mock(return_value='ipv4:127.0.0.1:12345'))
 
@@ -103,13 +103,13 @@ class TestPublicAPI(TestCase):
                 p2p_factory.block_processor = Mock(spec=BlockProcessor)
                 chain_manager = ChainManager(db_state)
 
-                qrlnode = QRLNode(mining_address=b'')
-                qrlnode.set_chain_manager(chain_manager)
-                qrlnode._p2pfactory = p2p_factory
-                qrlnode._block_processor = p2p_factory.block_processor
-                qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+                qsc_node = QRLNode(mining_address=b'')
+                qsc_node.set_chain_manager(chain_manager)
+                qsc_node._p2pfactory = p2p_factory
+                qsc_node._block_processor = p2p_factory.block_processor
+                qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-                service = PublicAPIService(qrlnode)
+                service = PublicAPIService(qsc_node)
 
                 context = Mock(spec=ServicerContext, peer=Mock(return_value='ipv4:127.0.0.1:12345'))
 
@@ -150,13 +150,13 @@ class TestPublicAPI(TestCase):
                 p2p_factory.block_processor = Mock(spec=BlockProcessor)
                 chain_manager = ChainManager(db_state)
 
-                qrlnode = QRLNode(mining_address=b'')
-                qrlnode.set_chain_manager(chain_manager)
-                qrlnode._p2pfactory = p2p_factory
-                qrlnode._block_processor = p2p_factory.block_processor
-                qrlnode._peer_addresses = ['127.0.0.1', '192.168.1.1']
+                qsc_node = QRLNode(mining_address=b'')
+                qsc_node.set_chain_manager(chain_manager)
+                qsc_node._p2pfactory = p2p_factory
+                qsc_node._block_processor = p2p_factory.block_processor
+                qsc_node._peer_addresses = ['127.0.0.1', '192.168.1.1']
 
-                service = PublicAPIService(qrlnode)
+                service = PublicAPIService(qsc_node)
 
                 context = Mock(spec=ServicerContext, peer=Mock(return_value='ipv4:127.0.0.1:12345'))
 

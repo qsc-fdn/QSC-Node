@@ -26,9 +26,9 @@ class TestAccountProofAPI(TestCase):
                 genesis = GenesisBlock()
                 self.assertTrue(chain_manager.load(genesis))
 
-                qrlnode = QRLNode(mining_address=b'')
-                qrlnode.set_chain_manager(chain_manager)
-                service = PublicAPIService(qrlnode)
+                qsc_node = QRLNode(mining_address=b'')
+                qsc_node.set_chain_manager(chain_manager)
+                service = PublicAPIService(qsc_node)
 
                 transfer = TransferTransaction.from_pbdata(genesis.transactions[1])
                 address = transfer.addr_from

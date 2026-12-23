@@ -61,6 +61,14 @@ class TestStakingInfoAPI(TestCase):
         self.assertEqual(pos.MIN_STAKE_100K,
                          at.GetStakingInfo(qsc_pb2.GetStakingInfoReq(), None).min_stake)
 
+    def test_policy_error_returns_a_policy_response(self):
+        service = self._service(10)
+        service.qrlnode.get_policy_at = Mock(side_effect=ValueError('bad height'))
+        context = Mock()
+        response = service.GetPolicy(qsc_pb2.GetPolicyReq(height=1), context)
+        self.assertIsInstance(response, qsc_pb2.GetPolicyResp)
+        context.set_details.assert_called_once_with('bad height')
+
     def test_policy_rule_uses_the_response_height_floor(self):
         before = self._service(pos.MIN_STAKE_100K_ACTIVATION_HEIGHT - 1)
         response = before.GetPolicy(qsc_pb2.GetPolicyReq(), None)

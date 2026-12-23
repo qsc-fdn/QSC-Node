@@ -34,6 +34,25 @@ class TestWallet(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestWallet, self).__init__(*args, **kwargs)
 
+    def test_remove_clears_cached_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wallet = Wallet(os.path.join(tmp, 'wallet.json'))
+            first = wallet.add_new_address(0, 'ml_dsa_44')
+            second = wallet.add_new_address(0, 'ml_dsa_44')
+            self.assertEqual(first.address, wallet.get_key_by_index(0).address)
+            self.assertEqual(second.address, wallet.get_key_by_index(1).address)
+
+            self.assertTrue(wallet.remove(first.qaddress))
+            self.assertEqual(second.address, wallet.get_key_by_index(0).address)
+            self.assertIsNone(wallet.get_key_by_index(1))
+
+    def test_add_address_clears_cached_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wallet = Wallet(os.path.join(tmp, 'wallet.json'))
+            self.assertIsNone(wallet.get_key_by_index(0))
+            key = wallet.add_new_address(0, 'ml_dsa_44')
+            self.assertEqual(key.address, wallet.get_key_by_index(0).address)
+
 
 
 
@@ -79,4 +98,17 @@ class TestAtomicWalletWrite(TestCase):
             atomic_write(target, b'created')
             with open(target, 'rb') as infile:
                 self.assertEqual(b'created', infile.read())
+
+    def test_failed_replace_keeps_original_and_removes_temporary_file(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, 'wallet.json')
+            with open(target, 'wb') as outfile:
+                outfile.write(b'old-content')
+            with patch('qsc.core.misc.fileutils.os.replace', side_effect=OSError('disk full')):
+                with self.assertRaises(OSError):
+                    atomic_write(target, b'new-content')
+            with open(target, 'rb') as infile:
+                self.assertEqual(b'old-content', infile.read())
+            self.assertEqual(['wallet.json'], sorted(os.listdir(tmp)))
 

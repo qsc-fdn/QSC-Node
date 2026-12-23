@@ -503,7 +503,7 @@ class PublicAPIService(PublicAPIServicer):
 
         return answer
 
-    @GrpcExceptionWrapper(qsc_pb2.GetLatestDataResp)
+    @GrpcExceptionWrapper(qsc_pb2.GetPolicyResp)
     def GetPolicy(self, request: qsc_pb2.GetPolicyReq, context) -> qsc_pb2.GetPolicyResp:
         """Read-only view of the committed policy record (governance §6).
 

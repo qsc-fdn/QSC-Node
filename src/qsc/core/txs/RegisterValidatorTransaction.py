@@ -4,9 +4,10 @@
 from qsc.core import pos
 from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
-from qsc.core.validator_registry import (MAX_VALIDATORS, add_entry,
+from qsc.core.validator_registry import (add_entry,
                                          count_free_attesters, find_by_address,
-                                         find_by_ip, find_by_key_id)
+                                         find_by_ip, key_id_is_taken,
+                                         registration_has_room)
 from qsc.crypto.misc import address_from_pk, sha256
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
@@ -175,7 +176,7 @@ class RegisterValidatorTransaction(Transaction):
             return False
         # key_id identifies a signer in the finality keyring, so it must be
         # unique chain-wide: a duplicate id would shadow an honest validator.
-        if find_by_key_id(registry, self.key_id) is not None:
+        if key_id_is_taken(registry, self.key_id):
             logger.warning('[RegisterValidatorTransaction] duplicate key_id')
             return False
         # One IP backs one node. Without this, a single host could register a
@@ -190,10 +191,12 @@ class RegisterValidatorTransaction(Transaction):
             if existing is not None:
                 logger.warning('[RegisterValidatorTransaction] ip already registered')
                 return False
-        if state_container.block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
+        block_number = int(state_container.block_number)
+        if block_number >= pos.HARDENING_ACTIVATION_HEIGHT:
             # A full registry must reject the transaction rather than consume a
-            # nonce and silently not register (L-3).
-            if len(registry.entries) >= MAX_VALIDATORS:
+            # nonce and silently not register (L-3). An expired voluntary exit
+            # gives its slot back, so tombstones cannot hold the cap full.
+            if not registration_has_room(registry, block_number):
                 logger.warning('[RegisterValidatorTransaction] registry is full')
                 return False
             if self.attester_only:
@@ -211,8 +214,8 @@ class RegisterValidatorTransaction(Transaction):
                     staked_lookup=(lambda address: getattr(
                         state_container.addresses_state.get(bytes(address)),
                         'staked_balance', 0)),
-                    min_stake=pos.min_stake_at(state_container.block_number),
-                    height=int(state_container.block_number))
+                    min_stake=pos.min_stake_at(block_number),
+                    height=block_number)
                 if free >= int(pos.MAX_FREE_ATTESTERS):
                     logger.warning('[RegisterValidatorTransaction] attester tier is full')
                     return False
@@ -249,14 +252,32 @@ class RegisterValidatorTransaction(Transaction):
 
     def apply(self, state, state_container) -> bool:
         bond_active = self._bond_active(state_container)
-        added = add_entry(state_container.validator_registry, self.addr_from,
+        try:
+            block_number = int(state_container.block_number)
+        except (AttributeError, TypeError, ValueError):
+            block_number = 0
+        registry = state_container.validator_registry
+        snapshot = None
+        try:
+            snapshot = registry.SerializeToString()
+        except Exception:
+            snapshot = None
+        added = add_entry(registry, self.addr_from,
                           self.PK, self.algorithm, self.key_id, self.attester_only,
-                          self.ip)
+                          self.ip, prune_height=block_number)
         if not added and bond_active:
             # Validation already rejected a full or duplicate registry, so this
             # can only be an inconsistent batch: fail closed.
             logger.warning('[RegisterValidatorTransaction] registry rejected the entry')
             return False
+        if added and snapshot is not None:
+            # Pruning can remove expired exits. Keep the exact registry bytes so
+            # a single-transaction revert restores them too.
+            saved = getattr(state_container, 'registry_snapshots_before_add', None)
+            if not isinstance(saved, dict):
+                saved = {}
+                state_container.registry_snapshots_before_add = saved
+            saved[bytes(self.txhash)] = snapshot
         address_state = state_container.addresses_state[self.addr_from]
         if added and bond_active and not self.attester_only:
             bond = int(pos.registration_bond_at(state_container.block_number))
@@ -268,11 +289,23 @@ class RegisterValidatorTransaction(Transaction):
     def revert(self, state, state_container) -> bool:
         registry = state_container.validator_registry
         deposit = 0
-        for index, entry in enumerate(registry.entries):
-            if bytes(entry.address) == self.addr_from:
-                deposit = int(getattr(entry, 'deposit', 0) or 0)
-                del registry.entries[index]
-                break
+        snapshots = getattr(state_container, 'registry_snapshots_before_add', None)
+        snapshot = None
+        if isinstance(snapshots, dict):
+            snapshot = snapshots.pop(bytes(self.txhash), None)
+        if snapshot is not None:
+            for entry in registry.entries:
+                if bytes(entry.address) == self.addr_from:
+                    deposit = int(getattr(entry, 'deposit', 0) or 0)
+                    break
+            del registry.entries[:]
+            registry.ParseFromString(snapshot)
+        else:
+            for index, entry in enumerate(registry.entries):
+                if bytes(entry.address) == self.addr_from:
+                    deposit = int(getattr(entry, 'deposit', 0) or 0)
+                    del registry.entries[index]
+                    break
         address_state = state_container.addresses_state[self.addr_from]
         if self._bond_active(state_container) and not self.attester_only:
             bond = int(pos.registration_bond_at(state_container.block_number))

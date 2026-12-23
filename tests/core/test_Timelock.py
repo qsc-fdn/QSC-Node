@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -208,3 +209,210 @@ class TestTimelockTransactions(TestCase):
         container.addresses_state[record.escrow] = Mock(balance=record.amount)
         # The signer is not the recorded sender.
         self.assertFalse(tx._validate_extended(container))
+
+
+class _SimpleAccount(object):
+    def __init__(self, balance=0):
+        self.balance = balance
+
+    def update_balance(self, container, value, subtract=False):
+        self.balance += -value if subtract else value
+
+    def increase_nonce(self):
+        pass
+
+    def decrease_nonce(self):
+        pass
+
+
+class TestRefundTimelockBranches(TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.sender = slhdsa.KeyPair.generate('ml_dsa_44')
+        self.other = slhdsa.KeyPair.generate('ml_dsa_44')
+
+    def _record(self, amount=1000, unlock=100, refund=500, sender=None):
+        record = _record(amount=amount, unlock=unlock, refund=refund)
+        record.sender = (sender or self.sender).address
+        record.escrow = timelock.escrow_address(LOCK)
+        return record
+
+    def _tx(self, record=None, key=None, fee=0):
+        record = record or self._record(refund=500)
+        key = key or self.sender
+        tx = RefundTimelockTransaction.create(key.pk, LOCK, record, fee=fee)
+        tx._data.nonce = 1
+        tx.sign(key)
+        return tx, record
+
+    def _container(self, lock_set, record, block_number=600, sender_balance=10 ** 15,
+                   escrow_balance=None, fee=0):
+        if escrow_balance is None:
+            escrow_balance = record.amount
+        return SimpleNamespace(
+            block_number=block_number,
+            timelock_set=lock_set,
+            addresses_state={
+                self.sender.address: _SimpleAccount(sender_balance),
+                self.other.address: _SimpleAccount(sender_balance),
+                bytes(record.escrow): _SimpleAccount(escrow_balance),
+            },
+            paginated_tx_hash=Mock(),
+            paginated_bitfield=Mock(),
+            batch=None)
+
+    def _lock_set(self, record):
+        locks = qsc_pb2.TimelockSet()
+        timelock.restore(locks, record)
+        return locks
+
+    def test_validate_custom_rejects_oversized_tx(self):
+        from unittest.mock import patch
+        tx, _ = self._tx()
+        with patch('qsc.core.txs.Transaction.Transaction.validate_size', return_value=False):
+            self.assertFalse(tx._validate_custom())
+
+    def test_validate_custom_rejects_malformed_lock_id(self):
+        tx, _ = self._tx()
+        tx._data.refund_timelock.timelock = b'short'
+        tx._data.refund_timelock.record.timelock = b'short'
+        self.assertFalse(tx._validate_custom())
+
+    def test_validate_custom_rejects_negative_fee(self):
+        from unittest.mock import PropertyMock, patch
+        tx, _ = self._tx()
+        with patch('qsc.core.txs.RefundTimelockTransaction.RefundTimelockTransaction.fee',
+                   new_callable=PropertyMock, return_value=-1):
+            self.assertFalse(tx._validate_custom())
+
+    def test_validate_custom_rejects_zero_amount(self):
+        tx, record = self._tx()
+        tx._data.refund_timelock.record.amount = 0
+        self.assertFalse(tx._validate_custom())
+
+    def test_validate_custom_rejects_mismatched_record_lock(self):
+        tx, _ = self._tx()
+        tx._data.refund_timelock.record.timelock = b'x' * 32
+        self.assertFalse(tx._validate_custom())
+
+    def test_validate_extended_rejects_before_activation(self):
+        tx, record = self._tx()
+        container = self._container(self._lock_set(record), record, block_number=-1)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_rejects_missing_lock(self):
+        tx, record = self._tx()
+        container = self._container(qsc_pb2.TimelockSet(), record)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_rejects_record_mismatch(self):
+        tx, record = self._tx()
+        locked = self._record(amount=1001, refund=500)
+        container = self._container(self._lock_set(locked), record)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_rejects_stranger(self):
+        record = self._record(refund=500)
+        tx, _ = self._tx(record=record, key=self.other)
+        container = self._container(self._lock_set(record), record)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_rejects_before_refund_height(self):
+        tx, record = self._tx()
+        container = self._container(self._lock_set(record), record, block_number=499)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_requires_fee_balance(self):
+        record = self._record(refund=500)
+        tx, _ = self._tx(record=record, fee=50)
+        container = self._container(self._lock_set(record), record,
+                                    sender_balance=40, fee=50)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_requires_exact_escrow_before_followup(self):
+        tx, record = self._tx()
+        container = self._container(self._lock_set(record), record,
+                                    block_number=600, escrow_balance=record.amount + 1)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_requires_escrow_after_followup(self):
+        tx, record = self._tx()
+        container = self._container(self._lock_set(record), record,
+                                    block_number=pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT,
+                                    escrow_balance=record.amount - 1)
+        self.assertFalse(tx._validate_extended(container))
+
+    def test_validate_extended_accepts_valid_refund(self):
+        tx, record = self._tx()
+        container = self._container(self._lock_set(record), record)
+        self.assertTrue(tx._validate_extended(container))
+        container = self._container(self._lock_set(record), record,
+                                    block_number=pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT,
+                                    escrow_balance=record.amount + 5)
+        self.assertTrue(tx._validate_extended(container))
+
+    def test_apply_and_revert_before_followup(self):
+        tx, record = self._tx()
+        locks = self._lock_set(record)
+        sender_state = _SimpleAccount(10 ** 15)
+        escrow_state = _SimpleAccount(record.amount)
+        container = SimpleNamespace(
+            block_number=600, timelock_set=locks,
+            addresses_state={self.sender.address: sender_state,
+                             bytes(record.escrow): escrow_state},
+            paginated_tx_hash=Mock(), paginated_bitfield=Mock(), batch=None)
+        self.assertTrue(tx.apply(Mock(), container))
+        self.assertEqual(10 ** 15 + record.amount, sender_state.balance)
+        self.assertEqual(0, escrow_state.balance)
+        self.assertIsNone(timelock.find(locks, LOCK))
+        self.assertEqual(record.amount, container.timelock_settled_amounts[bytes(tx.txhash)])
+        self.assertTrue(tx.revert(Mock(), container))
+        self.assertEqual(10 ** 15, sender_state.balance)
+        self.assertEqual(record.amount, escrow_state.balance)
+        self.assertIsNotNone(timelock.find(locks, LOCK))
+
+    def test_apply_sweeps_escrow_after_followup(self):
+        tx, record = self._tx()
+        locks = self._lock_set(record)
+        sender_state = _SimpleAccount(10 ** 15)
+        escrow_state = _SimpleAccount(record.amount + 5)
+        container = SimpleNamespace(
+            block_number=pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT, timelock_set=locks,
+            addresses_state={self.sender.address: sender_state,
+                             bytes(record.escrow): escrow_state},
+            paginated_tx_hash=Mock(), paginated_bitfield=Mock(), batch=None)
+        self.assertTrue(tx.apply(Mock(), container))
+        self.assertEqual(10 ** 15 + record.amount + 5, sender_state.balance)
+        self.assertEqual(0, escrow_state.balance)
+        self.assertEqual(record.amount + 5, container.timelock_settled_amounts[bytes(tx.txhash)])
+
+        fresh_sender = _SimpleAccount(10 ** 15 + record.amount + 5)
+        fresh_escrow = _SimpleAccount(0)
+        fresh = SimpleNamespace(
+            block_number=pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT,
+            timelock_set=qsc_pb2.TimelockSet(),
+            addresses_state={self.sender.address: fresh_sender,
+                             bytes(record.escrow): fresh_escrow},
+            paginated_tx_hash=Mock(), paginated_bitfield=Mock(), batch=None,
+            parent_headerhash=b'\x11' * 32,
+            chain_manager=SimpleNamespace(committed_account_at_parent=Mock(
+                return_value=SimpleNamespace(balance=record.amount + 5))))
+        self.assertTrue(tx.revert(Mock(), fresh))
+        self.assertEqual(record.amount + 5, fresh_escrow.balance)
+        self.assertEqual(10 ** 15, fresh_sender.balance)
+        self.assertIsNotNone(timelock.find(fresh.timelock_set, LOCK))
+
+    def test_revert_fails_when_lock_cannot_be_restored(self):
+        tx, record = self._tx()
+        locks = self._lock_set(record)
+        sender_state = _SimpleAccount(10 ** 15)
+        escrow_state = _SimpleAccount(record.amount)
+        container = SimpleNamespace(
+            block_number=600, timelock_set=locks,
+            addresses_state={self.sender.address: sender_state,
+                             bytes(record.escrow): escrow_state},
+            paginated_tx_hash=Mock(), paginated_bitfield=Mock(), batch=None)
+        # Apply settles the lock, then put it back so revert's restore fails.
+        self.assertTrue(tx.apply(Mock(), container))
+        timelock.restore(locks, record)
+        self.assertFalse(tx.revert(Mock(), container))

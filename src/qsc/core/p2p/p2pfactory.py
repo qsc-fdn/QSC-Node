@@ -359,7 +359,11 @@ class P2PFactory(ServerFactory):
             self._qsc_node.peer_manager.ban_channel(source)
             return
 
+        self._resync_probe_sent = False
         if not self._apply_ready_blocks(source, window.ready()):
+            if self._resync_probe_sent:
+                self._resync_probe_sent = False
+                return
             source.loseConnection()
             return
 
@@ -389,10 +393,25 @@ class P2PFactory(ServerFactory):
         removed_old = []
         applied_blocks = []
         for ready_block in ready_blocks:
+            missing_parent = self._chain_manager.get_block(
+                ready_block.prev_headerhash) is None
             if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):
                 logger.warning('Syncing Failed: Block Validation Failed (resetting sync)')
                 self._restore_after_failed_rollback(rolled_back_to, removed_old)
                 self.is_syncing_finished(force_finish=True)
+                if missing_parent:
+                    # The block extends a branch we do not have (a one-block
+                    # sync can be this: the peer tip's parent is not our tip).
+                    # Ask for a header window back to the reorg limit so the
+                    # fork point is found instead of dropping the honest peer.
+                    probe_start = max(0, int(self._chain_manager.height or 0)
+                                      - int(config.dev.reorg_limit))
+                    try:
+                        source.send_get_headerhash_list(probe_start)
+                        self._resync_probe_sent = True
+                    except Exception as exc:
+                        logger.debug('Could not request fork headers from %s: %s',
+                                     source.peer, exc)
                 return False
             pending = self._pending_fork_rollback
             if (pending is not None
@@ -578,6 +597,22 @@ class P2PFactory(ServerFactory):
                     break
             fork_block_number = i
             fork_found = True
+
+        # A header answer that starts at our own tip hides the common ancestor
+        # of a deeper fork: every header in it is on the peer branch. Ask once
+        # for a window back to the reorg limit so the real fork point is found
+        # before a rollback or a block download starts.
+        if (fork_found and fork_block_number == node_header_hash.block_number
+                and node_header_hash.block_number >= last_block.block_number
+                and node_header_hash.block_number > 0
+                and int(config.dev.reorg_limit) > 0):
+            probe_start = max(0, int(node_header_hash.block_number)
+                              - int(config.dev.reorg_limit))
+            if probe_start < int(node_header_hash.block_number):
+                logger.info('Fork starts below our tip #%d; requesting headers from #%d',
+                            node_header_hash.block_number, probe_start)
+                source_peer.send_get_headerhash_list(probe_start)
+                return
 
         if fork_found or (last_block.block_number < node_last_block_number):
             if self._maybe_start_fast_sync(source_peer, node_last_block_number):

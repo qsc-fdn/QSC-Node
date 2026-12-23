@@ -1647,6 +1647,9 @@ message TimelockSet {
 
 message ValidatorRegistry {
     repeated ValidatorRegistryEntry entries = 1;
+    // key_ids of pruned exited entries. A finality key_id stays unique for the
+    // whole chain after its entry is pruned, so a new key cannot shadow it.
+    repeated string retired_key_ids = 2;
 }
 
 //////////

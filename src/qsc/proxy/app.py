@@ -1,12 +1,70 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import base64
+
 from flask import Flask, Response, request
+from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.json_format import MessageToJson
 from jsonrpc.backend.flask import JSONRPCAPI
 
 from qsc.generated import qsc_pb2
 from qsc.proxy.jsonrpc import register_methods
+
+
+def _parse_bytes(raw: str) -> bytes:
+    """Decode a bytes query value from hex (address style) or base64."""
+    text = str(raw).strip()
+    if text[:2].lower() == '0x':
+        text = text[2:]
+    if text[:1] in ('Q', 'q') and len(text) > 1:
+        text = text[1:]
+    try:
+        return bytes.fromhex(text)
+    except ValueError:
+        pass
+    try:
+        return base64.b64decode(text, validate=True)
+    except Exception:
+        raise ValueError('invalid bytes value')
+
+
+def _parse_bool(raw: str) -> bool:
+    text = str(raw).strip().lower()
+    if text in ('1', 'true', 'yes'):
+        return True
+    if text in ('0', 'false', 'no'):
+        return False
+    raise ValueError('invalid boolean value')
+
+
+def _is_repeated(field) -> bool:
+    repeated = getattr(field, 'is_repeated', None)
+    if repeated is not None:
+        return bool(repeated)
+    return getattr(field, 'label', None) == FieldDescriptor.LABEL_REPEATED
+
+
+def _set_query_arg(api_request, field, raw: str) -> None:
+    if _is_repeated(field):
+        raise ValueError('repeated argument %s is not supported in the REST route'
+                         % field.name)
+    if field.type == FieldDescriptor.TYPE_BYTES:
+        setattr(api_request, field.name, _parse_bytes(raw))
+    elif field.type == FieldDescriptor.TYPE_BOOL:
+        setattr(api_request, field.name, _parse_bool(raw))
+    elif field.type == FieldDescriptor.TYPE_STRING:
+        setattr(api_request, field.name, str(raw))
+    elif field.type in (FieldDescriptor.TYPE_INT32, FieldDescriptor.TYPE_INT64,
+                        FieldDescriptor.TYPE_SINT32, FieldDescriptor.TYPE_SINT64,
+                        FieldDescriptor.TYPE_SFIXED32, FieldDescriptor.TYPE_SFIXED64,
+                        FieldDescriptor.TYPE_UINT32, FieldDescriptor.TYPE_UINT64,
+                        FieldDescriptor.TYPE_FIXED32, FieldDescriptor.TYPE_FIXED64):
+        setattr(api_request, field.name, int(raw))
+    elif field.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE):
+        setattr(api_request, field.name, float(raw))
+    else:
+        raise ValueError('argument %s is not supported in the REST route' % field.name)
 
 
 def create_app(clients, payments):
@@ -23,12 +81,14 @@ def create_app(clients, payments):
         api_request = getattr(qsc_pb2, api_method.input_type.name)()
 
         for arg in request.args:
-            if arg not in api_method.input_type.fields_by_name:
-                raise Exception('Invalid args %s' % arg)
-            data_type = type(getattr(api_request, arg))
-            if data_type == bool and request.args[arg].lower() == 'false':
-                continue
-            setattr(api_request, arg, data_type(request.args.get(arg, type=data_type)))
+            field = api_method.input_type.fields_by_name.get(arg)
+            if field is None:
+                return Response(response='Invalid args %s' % arg, status=400)
+            try:
+                _set_query_arg(api_request, field, request.args.get(arg))
+            except (TypeError, ValueError) as exc:
+                return Response(response='Invalid value for %s: %s' % (arg, exc),
+                                status=400)
 
         response = getattr(clients.public_stub, api_method_name)(api_request, timeout=10)
         return Response(response=MessageToJson(response, sort_keys=True),

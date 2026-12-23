@@ -268,6 +268,55 @@ class TestTransactionPool(TestCase):
         self.assertEqual(self.txpool._pending_tx_pool_size_in_bytes,
                          tx3.size + tx4.size + tx5.size)
 
+    def test_duplicate_pending_tx_does_not_evict_another_tx(self):
+        previous = (config.user.pending_transaction_pool_size,
+                    config.user.pending_transaction_pool_reserve,
+                    config.user.pending_transaction_pool_size_in_bytes)
+        self.addCleanup(setattr, config.user, 'pending_transaction_pool_size', previous[0])
+        self.addCleanup(setattr, config.user, 'pending_transaction_pool_reserve', previous[1])
+        self.addCleanup(setattr, config.user, 'pending_transaction_pool_size_in_bytes', previous[2])
+        config.user.pending_transaction_pool_size = 2
+        config.user.pending_transaction_pool_reserve = 0
+        config.user.pending_transaction_pool_size_in_bytes = 10 ** 9
+        ip = '127.0.0.1'
+        low = make_tx(txhash=b'lowfee', fee=1, size=10)
+        high = make_tx(txhash=b'highfee', fee=10, size=10)
+        self.assertTrue(self.txpool.update_pending_tx_pool(low, ip, ignore_reserve=False))
+        self.assertTrue(self.txpool.update_pending_tx_pool(high, ip, ignore_reserve=False))
+
+        # A replay of a transaction that is already pending is still a duplicate
+        # and must be refused without displacing the cheaper entry.
+        self.assertFalse(self.txpool.update_pending_tx_pool(high, ip, ignore_reserve=False))
+        self.assertIn(low.txhash, self.txpool.pending_tx_pool_hash)
+        self.assertEqual(2, len(self.txpool.pending_tx_pool_hash))
+
+    def test_pending_eviction_keeps_heap_order(self):
+        previous = (config.user.pending_transaction_pool_size,
+                    config.user.pending_transaction_pool_reserve,
+                    config.user.pending_transaction_pool_size_in_bytes)
+        self.addCleanup(setattr, config.user, 'pending_transaction_pool_size', previous[0])
+        self.addCleanup(setattr, config.user, 'pending_transaction_pool_reserve', previous[1])
+        self.addCleanup(setattr, config.user, 'pending_transaction_pool_size_in_bytes', previous[2])
+        config.user.pending_transaction_pool_size = 11
+        config.user.pending_transaction_pool_reserve = 0
+        config.user.pending_transaction_pool_size_in_bytes = 10 ** 9
+        ip = '127.0.0.1'
+        # This insertion order puts the cheapest entry at a middle heap index.
+        fees = [881, 495, 488, 583, 133, 11, 249, 580, 179, 288, 259]
+        for index, fee in enumerate(fees):
+            self.assertTrue(self.txpool.update_pending_tx_pool(
+                make_tx(txhash=index.to_bytes(2, 'big'), fee=fee, size=10),
+                ip, ignore_reserve=False))
+        self.assertTrue(self.txpool.update_pending_tx_pool(
+            make_tx(txhash=b'new', fee=10000, size=10), ip, ignore_reserve=False))
+
+        selected = []
+        while self.txpool.pending_tx_pool_hash:
+            selected.append(self.txpool.get_pending_transaction()[0].fee)
+        # The miner must still pop transactions in descending fee order.
+        expected = sorted([fee for fee in fees if fee != 11] + [10000], reverse=True)
+        self.assertEqual(expected, selected)
+
     @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
     def test_get_pending_transaction(self):
         """

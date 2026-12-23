@@ -65,10 +65,10 @@ class TestP2PFactory(TestCase):
         super(TestP2PFactory, self).__init__(*args, **kwargs)
 
     def setUp(self):
-        self.m_qrlnode = Mock(autospec=QRLNode, name='Fake QRLNode')
-        self.m_qrlnode.peer_manager = Mock(autospec=P2PPeerManager, name='Fake PeerManager')
-        self.m_qrlnode.peer_manager.is_banned.return_value = False
-        self.m_qrlnode.peer_manager.load_known_peers.return_value = ['8.8.8.8', '9.9.9.9']
+        self.m_qsc_node = Mock(autospec=QRLNode, name='Fake QSCNode')
+        self.m_qsc_node.peer_manager = Mock(autospec=P2PPeerManager, name='Fake PeerManager')
+        self.m_qsc_node.peer_manager.is_banned.return_value = False
+        self.m_qsc_node.peer_manager.load_known_peers.return_value = ['8.8.8.8', '9.9.9.9']
 
         self.channel_1 = Mock(autospec=P2PProtocol,
                               name='mock Channel 1',
@@ -82,7 +82,7 @@ class TestP2PFactory(TestCase):
 
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)),
                                   sync_state=None,
-                                  qsc_node=self.m_qrlnode)
+                                  qsc_node=self.m_qsc_node)
         self.factory.block_processor = Mock(autospec=BlockProcessor)
 
         self.factory.add_connection(self.channel_1)
@@ -632,10 +632,10 @@ class TestP2PFactoryCompareAndSync(TestCase):
             return self.blocks[i - 1]
 
         port = '9000'
-        self.m_qrlnode = Mock(autospec=QRLNode, name='Fake QRLNode')
+        self.m_qsc_node = Mock(autospec=QRLNode, name='Fake QSCNode')
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)),
                                   sync_state=None,
-                                  qsc_node=self.m_qrlnode)
+                                  qsc_node=self.m_qsc_node)
 
         self.factory.peer_fetch_block = Mock(autospec=P2PFactory.peer_fetch_block)
         self.factory._chain_manager.get_block_by_number = replacement_get_block_by_number
@@ -715,17 +715,17 @@ class TestP2PFactoryCompareAndSync(TestCase):
 class TestP2PFactoryPeerFetchBlock(TestCase):
     def setUp(self):
         port = '9000'
-        self.m_qrlnode = Mock(autospec=QRLNode, name='Fake QRLNode')
+        self.m_qsc_node = Mock(autospec=QRLNode, name='Fake QSCNode')
         self.channel_1 = Mock(autospec=P2PProtocol, name='mock Channel 1', peer_ip='1.1.1.1', peer_port=port)
         self.channel_2 = Mock(autospec=P2PProtocol, name='mock Channel 2', peer_ip='2.2.2.2', peer_port=port)
         self.channel_3 = Mock(autospec=P2PProtocol, name='mock Channel 3', peer_ip='3.3.3.3', peer_port=port)
 
         self.factory = P2PFactory(chain_manager=ChainManager(state=Mock(autospec=State)),
                                   sync_state=None,
-                                  qsc_node=self.m_qrlnode)
+                                  qsc_node=self.m_qsc_node)
         self.factory.block_processor = Mock(autospec=BlockProcessor)
 
-        self.m_qrlnode.is_banned.return_value = False
+        self.m_qsc_node.is_banned.return_value = False
         self.factory.add_connection(self.channel_1)
         self.factory.add_connection(self.channel_2)
         self.factory.add_connection(self.channel_3)
@@ -793,17 +793,17 @@ class TestP2PFactoryPeerFetchBlock(TestCase):
 class TestP2PFactoryBlockReceived(TestCase):
     def setUp(self):
         port = '9000'
-        self.m_qrlnode = Mock(autospec=QRLNode, name='Fake QRLNode')
+        self.m_qsc_node = Mock(autospec=QRLNode, name='Fake QSCNode')
         self.channel_1 = Mock(autospec=P2PProtocol, name='mock Channel 1', peer_ip='1.1.1.1', peer_port=port)
         self.channel_2 = Mock(autospec=P2PProtocol, name='mock Channel 2', peer_ip='2.2.2.2', peer_port=port)
         self.channel_3 = Mock(autospec=P2PProtocol, name='mock Channel 3', peer_ip='3.3.3.3', peer_port=port)
 
         self.factory = P2PFactory(chain_manager=Mock(autospec=ChainManager),
                                   sync_state=None,
-                                  qsc_node=self.m_qrlnode)
+                                  qsc_node=self.m_qsc_node)
         self.factory.block_processor = Mock(autospec=BlockProcessor)
 
-        self.m_qrlnode.is_banned.return_value = False
+        self.m_qsc_node.is_banned.return_value = False
         self.factory.add_connection(self.channel_1)
         self.factory.add_connection(self.channel_2)
         self.factory.add_connection(self.channel_3)

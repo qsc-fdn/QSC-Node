@@ -15,7 +15,7 @@ from tests.misc.helper import get_bob_key
 class TestSLHDSABlock(TestCase):
     def test_block_with_slhdsa_transaction(self):
         with MockedBlockchain.create(1) as mock_blockchain:
-            chain_manager = mock_blockchain.qrlnode._chain_manager
+            chain_manager = mock_blockchain.qsc_node._chain_manager
             state = chain_manager._state
 
             alice = slhdsa.KeyPair.generate()

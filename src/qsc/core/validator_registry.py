@@ -129,9 +129,95 @@ def registry_from_records(records) -> qsc_pb2.ValidatorRegistry:
     return reg
 
 
+def is_prunable_tombstone(entry, height: int) -> bool:
+    """True for a voluntary exit whose effective height has passed.
+
+    A slashed entry is never pruned: it must keep the key out for good. A
+    deregistered entry may be removed once the exit has taken effect, so it no
+    longer counts toward the registry cap. A key that exited may register again
+    later with a fresh bond.
+    """
+    if bool(getattr(entry, 'slashed', False)):
+        return False
+    exit_height = int(getattr(entry, 'deregistered_height', 0) or 0)
+    return exit_height > 0 and int(height) >= exit_height
+
+
+def key_id_is_taken(pbdata: qsc_pb2.ValidatorRegistry, key_id: str) -> bool:
+    """True if ``key_id`` belongs to an entry or a pruned exited entry."""
+    key_id = str(key_id)
+    if find_by_key_id(pbdata, key_id) is not None:
+        return True
+    return key_id in (str(item) for item in
+                      getattr(pbdata, 'retired_key_ids', []) or [])
+
+
+def prune_expired_exits(pbdata: qsc_pb2.ValidatorRegistry, height: int) -> int:
+    """Remove voluntary-exit tombstones whose exit height has passed.
+
+    The key_id of each pruned entry stays in ``retired_key_ids``, so a new
+    proposer key can never reuse an old finality key_id.
+    """
+    kept = []
+    removed = 0
+    retired = [str(item) for item in
+               getattr(pbdata, 'retired_key_ids', []) or []]
+    for entry in pbdata.entries:
+        if is_prunable_tombstone(entry, height):
+            removed += 1
+            key_id = str(getattr(entry, 'key_id', '') or '')
+            if key_id and key_id not in retired:
+                retired.append(key_id)
+            continue
+        kept.append(entry)
+    if removed:
+        del pbdata.entries[:]
+        for entry in kept:
+            pbdata.entries.add().CopyFrom(entry)
+        del pbdata.retired_key_ids[:]
+        for key_id in retired:
+            pbdata.retired_key_ids.append(key_id)
+    return removed
+
+
+def registration_has_room(pbdata: qsc_pb2.ValidatorRegistry, height: int) -> bool:
+    """Whether a new entry fits after expired exit tombstones are ignored."""
+    live = sum(1 for entry in pbdata.entries
+               if not is_prunable_tombstone(entry, height))
+    return live < MAX_VALIDATORS
+
+
+def registered_stake_floor(state_container, address: bytes, height: int) -> int:
+    """Staked balance a registered key must keep at ``height``.
+
+    Zero when the key holds no active registry entry, has exited, or is an
+    attester-only entry. Otherwise a bonded entry keeps the proposer bond.
+    This stops a refundable bond from holding a registry slot after the stake
+    is withdrawn; the key must deregister first, and the expired exit then
+    frees its slot.
+    """
+    from qsc.core import pos
+    height = int(height)
+    registry = getattr(state_container, 'validator_registry', None)
+    if not isinstance(registry, qsc_pb2.ValidatorRegistry):
+        return 0
+    entry = find_by_address(registry, bytes(address))
+    if entry is None:
+        return 0
+    if bool(getattr(entry, 'slashed', False)):
+        return 0
+    if int(getattr(entry, 'deregistered_height', 0) or 0) > 0:
+        return 0
+    if bool(getattr(entry, 'attester_only', False)):
+        # Attesters are bond-free and need no balance.
+        return 0
+    return int(pos.min_stake_at(height))
+
+
 def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
               public_key: bytes, algorithm: str, key_id: str,
-              attester_only: bool = False, ip: bytes = b''):
+              attester_only: bool = False, ip: bytes = b'',
+              prune_height: int = None):
     """Append a validator if it is not already registered.
 
     Both the address and the ``key_id`` must be unique: ``key_id`` is the
@@ -153,13 +239,23 @@ def add_entry(pbdata: qsc_pb2.ValidatorRegistry, address: bytes,
     second height it needs no stake. The tier cap (``pos.MAX_FREE_ATTESTERS``)
     and the one-IP rule are the other limits.
     """
-    if len(pbdata.entries) >= MAX_VALIDATORS:
-        return False
-    if find_by_address(pbdata, address) is not None:
-        return False
-    if find_by_key_id(pbdata, key_id) is not None:
+    # All refusal checks run before any prune, so a rejected call never changes
+    # the registry.
+    if key_id_is_taken(pbdata, key_id):
         return False
     if find_by_ip(pbdata, ip) is not None:
+        return False
+    existing = find_by_address(pbdata, address)
+    if existing is not None:
+        rejoin = (prune_height is not None and
+                  is_prunable_tombstone(existing, int(prune_height)))
+        if not rejoin:
+            return False
+    if prune_height is not None:
+        if not registration_has_room(pbdata, int(prune_height)):
+            return False
+        prune_expired_exits(pbdata, int(prune_height))
+    elif len(pbdata.entries) >= MAX_VALIDATORS:
         return False
     entry = pbdata.entries.add()
     entry.address = bytes(address)
@@ -195,10 +291,11 @@ def count_free_attesters(pbdata: qsc_pb2.ValidatorRegistry, staked_lookup=None,
             continue
         if staked_lookup is not None and min_stake is not None:
             try:
-                if int(staked_lookup(bytes(entry.address)) or 0) >= int(min_stake):
-                    continue
+                staked = int(staked_lookup(bytes(entry.address)) or 0)
             except Exception:
-                pass
+                staked = 0
+            if staked >= int(min_stake):
+                continue
         total += 1
     return total
 

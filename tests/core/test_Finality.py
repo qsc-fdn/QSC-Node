@@ -41,8 +41,8 @@ class TestFinality(TestCase):
                                         [], get_bob_key(4).address, None, None)
                 self.assertFalse(chain_manager.add_block(conflict))
 
-                qrlnode = QRLNode(mining_address=b'')
-                qrlnode.set_chain_manager(chain_manager)
-                self.assertEqual(1, qrlnode.get_node_info().finalized_height)
+                qsc_node = QRLNode(mining_address=b'')
+                qsc_node.set_chain_manager(chain_manager)
+                self.assertEqual(1, qsc_node.get_node_info().finalized_height)
         finally:
             GenesisBlock.instance = None

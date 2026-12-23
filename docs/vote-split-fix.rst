@@ -134,13 +134,13 @@ Unit test
 support, ``reconsider_side_block`` refusal cases, strict vote locking and
 vote equivocation.
 
-``tests/core/test_qrlnode.py`` tests that the node broadcasts a locked block
+``tests/core/test_qscnode.py`` tests that the node broadcasts a locked block
 once per round and stops when the lock clears.
 
 Run them with::
 
     .venv/Scripts/python.exe -m pytest tests/core/test_VoteRounds.py \
-        tests/core/test_SplitPrevention.py tests/core/test_qrlnode.py -q
+        tests/core/test_SplitPrevention.py tests/core/test_qscnode.py -q
 
 Devnet harness
 --------------
