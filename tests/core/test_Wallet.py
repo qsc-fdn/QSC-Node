@@ -10,7 +10,7 @@ import tempfile
 from qsc.core.Wallet import Wallet
 from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 logger.initialize_default()
 
@@ -20,7 +20,7 @@ class TestWalletVer0(TestCase):
         super(TestWalletVer0, self).__init__(*args, **kwargs)
 
     def test_init(self):
-        with set_qrl_dir("wallet_ver0"):
+        with set_qsc_dir("wallet_ver0"):
             wallet = Wallet()
             self.assertIsNotNone(wallet)
 
@@ -61,6 +61,8 @@ class TestAtomicWalletWrite(TestCase):
             self.assertEqual(['wallet.json'], sorted(os.listdir(tmp)))
 
     def test_atomic_write_preserves_existing_mode(self):
+        if os.name != 'posix':
+            self.skipTest('Windows has no POSIX file modes')
         with tempfile.TemporaryDirectory() as tmp:
             target = os.path.join(tmp, 'wallet.json')
             with open(target, 'wb') as outfile:

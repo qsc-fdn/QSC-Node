@@ -10,14 +10,14 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.txs.CoinBase import CoinBase
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 class TestBaseFee(TestCase):
     def test_next_base_fee_adjustment(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain_manager = ChainManager(State())
                 chain_manager.get_block_size_limit = Mock(return_value=1000)
                 parent = Mock()
@@ -50,7 +50,7 @@ class TestBaseFee(TestCase):
     def test_block_base_fee_is_validated(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()

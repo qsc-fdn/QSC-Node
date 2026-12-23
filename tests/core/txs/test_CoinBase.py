@@ -12,7 +12,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.BlockHeader import BlockHeader
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.crypto.misc import sha256
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir
 
 logger.initialize_default()
 
@@ -21,9 +21,6 @@ logger.initialize_default()
 class TestCoinBase(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestCoinBase, self).__init__(*args, **kwargs)
-        with set_qrl_dir('no_data'):
-            self.state = State()
-
         self.alice = get_alice_key()
         self.alice.set_ots_index(11)
 
@@ -37,6 +34,15 @@ class TestCoinBase(TestCase):
 
         self.amount = self.mock_blockheader.block_reward + self.mock_blockheader.fee_reward
         self.maxDiff = None
+
+    def setUp(self):
+        self._qrl_dir_ctx = set_qsc_dir('no_data')
+        self._qrl_dir_ctx.__enter__()
+        self.state = State()
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qrl_dir_ctx.__exit__(None, None, None)
 
     def test_create(self, m_logger):
         tx = CoinBase.create(config.dev, self.amount, self.alice.address, self.mock_blockheader.block_number)

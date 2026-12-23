@@ -19,7 +19,8 @@ class TestPQIdentity(TestCase):
         second = load_or_create_identity(path)
         self.assertEqual(first['public_key'], second['public_key'])
         self.assertEqual(first['secret_key'], second['secret_key'])
-        self.assertEqual(0o600, stat.S_IMODE(os.stat(path).st_mode))
+        if os.name == 'posix':  # Windows has no POSIX file modes
+            self.assertEqual(0o600, stat.S_IMODE(os.stat(path).st_mode))
         self.assertEqual(128, len(identity_fingerprint(first['public_key'])))
 
 

@@ -10,7 +10,7 @@ from qsc.core.State import State
 from qsc.core.Block import Block
 from qsc.generated import qscstateinfo_pb2
 
-from tests.misc.helper import set_qrl_dir, get_alice_key, replacement_getTime, gen_blocks
+from tests.misc.helper import set_qsc_dir, get_alice_key, replacement_getTime, gen_blocks
 
 logger.initialize_default()
 
@@ -18,9 +18,14 @@ logger.initialize_default()
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
 class TestState(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
         self.m_db = MagicMock(name='mock DB', autospec=db.DB)
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
 
     def test_create_state(self):
         self.assertIsNotNone(self.state)  # to avoid warning (unused variable)

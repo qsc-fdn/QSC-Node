@@ -25,7 +25,7 @@ from qsc.core.qrlnode import QRLNode
 from qsc.crypto.misc import sha256
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
-from tests.misc.helper import get_alice_key, get_bob_key, replacement_getTime, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, replacement_getTime, set_qsc_dir
 
 
 @patch('qsc.core.misc.ntp.getTime', new=replacement_getTime)
@@ -125,7 +125,7 @@ class TestPublicAPI(TestCase):
 
 
     def test_getAddressState(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
             alice_key = get_alice_key()
             optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
@@ -168,7 +168,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual([], response.state.transaction_hashes)
 
     def test_getAddressState_slhdsa(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             from qsc.crypto import slhdsa
             from qsc.crypto.address import address_from_pk
             pk, _ = slhdsa.generate_keypair()
@@ -202,7 +202,7 @@ class TestPublicAPI(TestCase):
     def test_getObject(self):
         SOME_ODD_HASH = sha256(b'this should not be found')
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
 
             p2p_factory = Mock(spec=P2PFactory)
@@ -316,7 +316,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual(1, response.block_extended.header.block_number)
 
     def test_getLatestData(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
             chain_manager = ChainManager(db_state)
             blocks = []
@@ -435,7 +435,7 @@ class TestPublicAPI(TestCase):
     @patch('qsc.core.config.DevConfig', new_callable=PropertyMock)
     def test_getMiniTransactionsByAddress(self, mock_dev_config):
         mock_dev_config.data_per_page = 5
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
 
             p2p_factory = Mock(spec=P2PFactory)
@@ -560,7 +560,7 @@ class TestPublicAPI(TestCase):
         self.assertEqual(19, response.tx.fee)
 
     def test_getBalance(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
             alice_key = get_alice_key()
             optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
@@ -611,7 +611,7 @@ class TestPublicAPI(TestCase):
         GetOTS returns the on-chain bitfield result and does not fall back to
         deriving the index from signatures.
         """
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
             alice_key = get_alice_key()
             optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
@@ -658,7 +658,7 @@ class TestPublicAPI(TestCase):
         Node-level enforcement: once only the reserved key(s) remain, GetOTS
         reports no unused index so clients cannot consume the sweep reserve.
         """
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             qrlnode, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetOTSReq(address=alice_key.address)
@@ -673,7 +673,7 @@ class TestPublicAPI(TestCase):
         The signature-derived fallback is clamped too, otherwise a restored
         wallet would be told the reserved key is the next one to use.
         """
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             qrlnode, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             request = qsc_pb2.GetOTSReq(address=alice_key.address)
@@ -686,7 +686,7 @@ class TestPublicAPI(TestCase):
 
 
     def test_getOTS_rate_limited(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             qrlnode, service, alice_key = self._reserved_ots_setup()
             context = Mock(spec=ServicerContext)
             context.peer.return_value = 'ipv4:1.2.3.4:1234'
@@ -702,7 +702,7 @@ class TestPublicAPI(TestCase):
             self.assertFalse(response.unused_ots_index_found)
 
     def test_parseAddress_slhdsa(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             qrlnode = self._ots_qrlnode(State())
             service = PublicAPIService(qrlnode)
             context = Mock(spec=ServicerContext)
@@ -718,7 +718,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual('SHA2-512', response.desc.address_format)
 
     def test_getOTS_slhdsa_has_no_ots(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             qrlnode = self._ots_qrlnode(State())
             service = PublicAPIService(qrlnode)
             context = Mock(spec=ServicerContext)
@@ -733,7 +733,7 @@ class TestPublicAPI(TestCase):
             self.assertFalse(response.unused_ots_index_found)
 
     def test_getHeight(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
             alice_key = get_alice_key()
             optimized_address_state = OptimizedAddressState.create(address=alice_key.address,
@@ -765,7 +765,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual(response.height, 100)
 
     def test_getBlock(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
 
             p2p_factory = Mock(spec=P2PFactory)
@@ -800,7 +800,7 @@ class TestPublicAPI(TestCase):
             self.assertEqual(1, response.block.header.block_number)
 
     def test_getBlockByNumber(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             db_state = State()
 
             p2p_factory = Mock(spec=P2PFactory)

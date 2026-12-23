@@ -8,7 +8,7 @@ from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir
 
 
 def _mine(chain_manager, parent, miner):
@@ -22,7 +22,7 @@ class TestForkRollback(TestCase):
     def test_rollback_drops_unfinalized_tip_and_accepts_the_other_fork(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain.load(genesis))
@@ -59,7 +59,7 @@ class TestForkRollback(TestCase):
     def test_rollback_refuses_to_cross_the_finalized_height(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain.load(genesis))

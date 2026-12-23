@@ -18,7 +18,7 @@ from qsc.core.p2p.p2pfactory import P2PFactory
 from qsc.core.p2p.p2pprotocol import P2PProtocol
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 from tests.misc.helper import replacement_getTime
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 logger.initialize_default()
 
@@ -72,7 +72,7 @@ class TestP2PPeerManager(TestCase):
         """
         Should load peers from peers.qrl AND from config.user.peer_list
         """
-        with set_qrl_dir('peers') as tmp_dir:
+        with set_qsc_dir('peers') as tmp_dir:
             self.peer_manager.peers_path = os.path.join(tmp_dir, 'peers.json')
 
             self.peer_manager.load_peer_addresses()
@@ -87,7 +87,7 @@ class TestP2PPeerManager(TestCase):
         """
         If no peers.qrl exists, use config.user.peer_list
         """
-        with set_qrl_dir('no_data') as tmp_dir:
+        with set_qsc_dir('no_data') as tmp_dir:
             self.peer_manager.peers_path = os.path.join(tmp_dir, config.dev.peers_filename)
 
             self.peer_manager.load_peer_addresses()
@@ -102,7 +102,7 @@ class TestP2PPeerManager(TestCase):
         """
         If peers.qrl is corrupt, load_peer_addresses should rewrite it with valid peers from config.user.peer_list
         """
-        with set_qrl_dir('peers') as tmp_dir:
+        with set_qsc_dir('peers') as tmp_dir:
             self.peer_manager.peers_path = os.path.join(tmp_dir, 'peers_corrupt.json')
 
             self.peer_manager.load_peer_addresses()
@@ -160,7 +160,7 @@ class TestP2PPeerManager(TestCase):
         """
         self.peer_manager._p2p_factory = Mock()
         self.peer_manager._known_peers = {'1.1.1.1:9000'}
-        with set_qrl_dir('no_data') as tempdir:
+        with set_qsc_dir('no_data') as tempdir:
             self.peer_manager.peers_path = os.path.join(tempdir, config.dev.peers_filename)
             self.peer_manager.extend_known_peers({'2.2.2.2:9000'})
 
@@ -232,7 +232,7 @@ class TestP2PPeerManager(TestCase):
         """
         If the genesis_prev_headerhash is different, the nodes should disconnect from each other.
         """
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             channel = make_channel()
 
             message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.VE,

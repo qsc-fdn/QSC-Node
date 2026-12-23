@@ -9,7 +9,7 @@ from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.qrlnode import QRLNode
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir
 
 
 class TestFinality(TestCase):
@@ -20,7 +20,7 @@ class TestFinality(TestCase):
     def test_signed_checkpoint_finalizes_height(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()

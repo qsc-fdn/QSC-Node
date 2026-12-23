@@ -5,7 +5,7 @@ from random import shuffle
 from unittest import TestCase
 from unittest.mock import Mock, PropertyMock, patch
 
-from tests.misc.helper import get_alice_key, get_slave_key, get_random_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_slave_key, get_random_key, set_qsc_dir
 from qsc.core.misc import logger
 from qsc.core import config
 from qsc.core.State import State
@@ -215,12 +215,12 @@ class TestAddressState(TestCase):
 
 
     def test_return_all_addresses(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             with State() as state:
                 self.assertEqual(AddressState.return_all_addresses(state), [])
 
     def test_put_addresses_state(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             with State() as state:
                 alice_key = get_alice_key()
                 alice_state = OptimizedAddressState.get_default(alice_key.address)

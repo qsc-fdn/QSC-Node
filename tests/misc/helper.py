@@ -69,7 +69,7 @@ def set_wallet_dir(wallet_name):
 
 
 @contextlib.contextmanager
-def set_qrl_dir(data_name):
+def set_qsc_dir(data_name):
     dst_dir = tempfile.mkdtemp()
     prev_val = config.user.qsc_dir
     prev_custom_genesis = GenesisBlock.custom_genesis_allowed()
@@ -85,13 +85,11 @@ def set_qrl_dir(data_name):
         config.user.qsc_dir = dst_dir
         yield dst_dir
     finally:
-        try:
-            shutil.rmtree(dst_dir)
-        except OSError:
-            # Some tests keep a State open after this context. On Windows the
-            # open handle blocks removal, so close the database and retry.
-            close_open_dbs_under(dst_dir)
-            shutil.rmtree(dst_dir)
+        # Close any database still open under the temporary folder before
+        # deleting it. On Windows an open file blocks removal; on other systems
+        # the delete would silently leave the database pointing at removed files.
+        close_open_dbs_under(dst_dir)
+        shutil.rmtree(dst_dir, ignore_errors=True)
         config.user.qsc_dir = prev_val
         GenesisBlock.allow_custom_genesis(prev_custom_genesis)
 

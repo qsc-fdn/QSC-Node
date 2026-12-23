@@ -9,14 +9,14 @@ from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 class TestStateRoot(TestCase):
     def test_genesis_state_root_matches_header(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -29,7 +29,7 @@ class TestStateRoot(TestCase):
     def test_block_state_root_is_validated(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -58,7 +58,7 @@ class TestStatePruning(TestCase):
     def test_prune_retains_only_recent_roots(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -97,7 +97,7 @@ class TestTrustedLocalStateRoot(TestCase):
     def test_trusted_root_skips_tree_rebuild_and_next_block_works(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -124,7 +124,7 @@ class TestFinalityRollbackGuard(TestCase):
     def test_rollback_refuses_to_cross_finalized_height(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain_manager = ChainManager(State())
                 chain_manager._finality_height = 5
                 chain_manager._last_block = Mock()

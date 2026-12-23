@@ -492,7 +492,7 @@ def wallet_recover(ctx, seed_type, public_key, hash_function, index):
         wallet = Wallet(wallet_path=ctx.obj.wallet_path)
         click.echo('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_stateless.address),))
         for addr in wallet.address_items:
-            if recovered_stateless.qaddress == addr.qaddress:
+            if recovered_stateless.qaddress.lower() == addr.qaddress.lower():
                 click.echo('Wallet Address is already in the wallet list')
                 return
 
@@ -564,7 +564,7 @@ def wallet_recover(ctx, seed_type, public_key, hash_function, index):
     recovered_key = recovered_stateless
     print('Recovered Wallet Address : %s' % (Wallet._get_Qaddress(recovered_key.address),))
     for addr in wallet.address_items:
-        if recovered_key.qaddress == addr.qaddress:
+        if recovered_key.qaddress.lower() == addr.qaddress.lower():
             print('Wallet Address is already in the wallet list')
             return
 

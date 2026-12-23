@@ -10,6 +10,8 @@ from qsc.core.Wallet import Wallet
 
 class TestWalletLock(TestCase):
     def test_save_uses_a_cross_process_lock_file(self):
+        if os.name != 'posix':
+            self.skipTest('filelock removes the lock file on Windows')
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, 'wallet.json')
             wallet = Wallet(path)

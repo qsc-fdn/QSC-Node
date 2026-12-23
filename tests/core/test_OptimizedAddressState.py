@@ -8,7 +8,7 @@ from qsc.core.State import State
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.AddressState import AddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
-from tests.misc.helper import get_alice_key, get_slave_key, set_qrl_dir, MAINNET_UNKNOWN_HASH_FN_ADDRESS
+from tests.misc.helper import get_alice_key, get_slave_key, set_qsc_dir, MAINNET_UNKNOWN_HASH_FN_ADDRESS
 
 logger.initialize_default()
 
@@ -18,8 +18,13 @@ slave = get_slave_key()
 
 class TestOptimizedAddressState(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
 
     # TODO: Move this test to Optimized Address State
     def test_get_optimized_address_state(self):

@@ -11,7 +11,10 @@ import threading
 import grpc
 from typing import Optional
 from time import sleep
-from daemonize import Daemonize
+try:
+    from daemonize import Daemonize
+except ImportError:  # Windows has no fcntl, which daemonize needs.
+    Daemonize = None
 
 from qsc.crypto.qrllib_compat import hstr2bin, bin2hstr
 from qsc.crypto.misc import address_from_pk
@@ -1170,6 +1173,8 @@ def main():
     config.create_path(config.user.qsc_dir, copy_files)
     config.user.load_yaml(config.user.config_path)
 
+    if Daemonize is None:
+        raise RuntimeError("walletd daemon mode is not supported on this platform")
     daemon = Daemonize(app="qsc_walletd", pid=pid, action=run)
     daemon.start()
 

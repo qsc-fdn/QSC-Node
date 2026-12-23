@@ -13,7 +13,7 @@ from qsc.core.finality import make_vote, verify_vote_signature, vote_message
 from qsc.core.txs.StakeTransaction import StakeTransaction
 from qsc.crypto import slhdsa
 from qsc.network_manifest import generate_signing_key
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 HEADER = b'\x01' * 32
 
@@ -21,7 +21,7 @@ HEADER = b'\x01' * 32
 class TestChainId(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir = set_qsc_dir('no_data')
         self.qsc_dir.__enter__()
         self._activation = config.user.chain_id_activation_height
 

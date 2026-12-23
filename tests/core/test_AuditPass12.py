@@ -25,7 +25,7 @@ from qsc.core.txs.UnstakeTransaction import UnstakeTransaction
 from qsc.core.txs.WithdrawStakeTransaction import WithdrawStakeTransaction
 from qsc.crypto import slhdsa
 from qsc.generated import qsc_pb2
-from tests.misc.helper import set_default_balance_size, set_qrl_dir
+from tests.misc.helper import set_default_balance_size, set_qsc_dir
 
 SHOR = 10 ** 9
 BLOCK = pos.POLICY_APPROVAL_ACTIVATION_HEIGHT
@@ -184,7 +184,7 @@ class TestRollbackRestore(TestCase):
     def test_failed_competing_branch_restores_removed_chain(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain.load(genesis))
@@ -231,7 +231,7 @@ class TestRollbackRestore(TestCase):
     def test_failed_ready_batch_restores_chain_without_finality_side_effects(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 chain = ChainManager(State())
                 genesis = GenesisBlock()
                 self.assertTrue(chain.load(genesis))
@@ -365,7 +365,7 @@ class TestFreshContainerReverts(TestCase):
     def test_real_revert_state_changes_full_withdrawal(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 balance = set_default_balance_size(100000 * SHOR)
                 balance.__enter__()
                 try:
@@ -475,7 +475,7 @@ class TestTimelockSweep(TestCase):
         self.addCleanup(patcher.stop)
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 with set_default_balance_size(100000 * SHOR):
                     state = State()
                     chain = ChainManager(state)

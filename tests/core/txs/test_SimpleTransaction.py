@@ -6,7 +6,7 @@ from qsc.core.State import State
 from qsc.core.misc import logger
 from qsc.core.TransactionInfo import TransactionInfo
 from qsc.core.txs.TransferTransaction import TransferTransaction
-from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, replacement_getTime, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, replacement_getTime, set_qsc_dir
 
 logger.initialize_default()
 
@@ -16,7 +16,7 @@ class TestSimpleTransaction(TestCase):
 
     def __init__(self, *args, **kwargs):
         super(TestSimpleTransaction, self).__init__(*args, **kwargs)
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             self.state = State()
 
         self.alice = get_alice_key()

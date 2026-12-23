@@ -22,7 +22,7 @@ import ctypes
 
 from pqcrypto.sign import ml_dsa_44, ml_dsa_65, ml_dsa_87
 
-from qsc.crypto import mldsa_keygen
+from qsc.crypto import mldsa_keygen, slhdsa_keygen
 
 try:
     from pqcrypto.sign import slh_dsa_sha2_256s
@@ -161,17 +161,19 @@ _SLH_SEED_KEYPAIR = None
 
 
 def _slh_seed_keypair_function():
-    """Load the PQClean seeded keygen symbol from the bundled library."""
+    """Load the PQClean seeded keygen symbol, or None when it is absent."""
     global _SLH_SEED_KEYPAIR
     if _SLH_SEED_KEYPAIR is not None:
-        return _SLH_SEED_KEYPAIR
+        return _SLH_SEED_KEYPAIR or None
     symbol = 'PQCLEAN_SPHINCSSHA2256SSIMPLE_CLEAN_crypto_sign_seed_keypair'
     try:
         from pqcrypto._sign import sphincs_sha2_256s_simple as native_module
         library = ctypes.CDLL(native_module.__file__)
         function = getattr(library, symbol)
-    except (AttributeError, OSError) as exc:
-        raise RuntimeError("SLH-DSA seeded key generation symbol is missing: %s" % exc)
+    except (AttributeError, OSError):
+        # Windows pqcrypto wheels do not export this symbol.
+        _SLH_SEED_KEYPAIR = False
+        return None
     function.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     function.restype = ctypes.c_int
     _SLH_SEED_KEYPAIR = function
@@ -188,6 +190,8 @@ def keygen_from_seed(seed: bytes, scheme=SCHEME_NAME):
     if len(seed) != 96:
         raise ValueError("SLH-DSA key generation seed must be 96 bytes")
     function = _slh_seed_keypair_function()
+    if function is None:
+        return slhdsa_keygen.keygen_from_seed(seed)
     pk_buf = ctypes.create_string_buffer(PUBLIC_KEY_SIZE)
     sk_buf = ctypes.create_string_buffer(SECRET_KEY_SIZE)
     seed_buf = ctypes.create_string_buffer(seed, len(seed))

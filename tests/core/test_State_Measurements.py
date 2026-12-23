@@ -10,7 +10,7 @@ from qsc.core import config
 from qsc.core.State import State
 from qsc.core.ChainManager import ChainManager
 from qsc.core.misc import logger
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 logger.initialize_default()
 
@@ -61,7 +61,7 @@ class TestStateMeasurement(TestCase):
         return None
 
     def test_check_mock(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             with State() as state:
                 self.assertIsNotNone(state)  # to avoid warning (unused variable)
 
@@ -77,7 +77,7 @@ class TestStateMeasurement(TestCase):
 
     @patch('qsc.core.Block.Block.get_block')
     def test_check_mock_get(self, mock_get_block):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             with State() as state:
                 self.assertIsNotNone(state)  # to avoid warning (unused variable)
 
@@ -98,7 +98,7 @@ class TestStateMeasurement(TestCase):
 
     @patch('qsc.core.Block.Block.get_block')
     def test_measurement_0(self, mock_get_block):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             with State() as state:
                 self.assertIsNotNone(state)  # to avoid warning (unused variable)
                 chain_manager = ChainManager(state)
@@ -120,7 +120,7 @@ class TestStateMeasurement(TestCase):
 
     @patch('qsc.core.Block.Block.get_block')
     def test_measurement_1(self, mock_get_block):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             with State() as state:
                 self.assertIsNotNone(state)  # to avoid warning (unused variable)
                 chain_manager = ChainManager(state)
@@ -140,7 +140,7 @@ class TestStateMeasurement(TestCase):
         with mock.patch('qsc.core.config.dev') as devconfig:
             devconfig.N_measurement = 2
             devconfig.db_name = db_name
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 with State() as state:
                     self.assertIsNotNone(state)  # to avoid warning (unused variable)
                     chain_manager = ChainManager(state)
@@ -160,7 +160,7 @@ class TestStateMeasurement(TestCase):
         with mock.patch('qsc.core.config.dev') as devconfig:
             devconfig.N_measurement = 3
             devconfig.db_name = db_name
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 with State() as state:
                     self.assertIsNotNone(state)  # to avoid warning (unused variable)
                     chain_manager = ChainManager(state)

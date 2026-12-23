@@ -11,14 +11,14 @@ from qsc.core.GenesisBlock import GenesisBlock
 from qsc.core.State import State
 from qsc.core.checkpoints import CheckpointError, parse_checkpoint_records
 from qsc.core.state_snapshot import export_snapshot
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 class TestCheckpointBootstrap(TestCase):
     def test_bootstrap_and_continue(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -44,7 +44,7 @@ class TestCheckpointBootstrap(TestCase):
                 }
 
             GenesisBlock.instance = None
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 fresh = State()
                 bootstrapped = ChainManager(fresh)
                 self.assertTrue(bootstrapped.bootstrap_from_checkpoint(
@@ -81,7 +81,7 @@ class TestCheckpointSecurity(TestCase):
     def _build(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()
@@ -109,7 +109,7 @@ class TestCheckpointSecurity(TestCase):
         genesis, block, snapshot, record = self._build()
         forged = Block.deserialize(block.serialize())
         forged.blockheader._data.state_root = b'\x99' * 32
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             fresh = State()
             manager = ChainManager(fresh)
             with self.assertRaises(CheckpointError):
@@ -122,7 +122,7 @@ class TestCheckpointSecurity(TestCase):
         genesis, block, snapshot, record = self._build()
         forged_prior = Block.deserialize(genesis.serialize())
         forged_prior.blockheader._data.timestamp_seconds += 1
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             fresh = State()
             manager = ChainManager(fresh)
             with self.assertRaises(CheckpointError):
@@ -134,7 +134,7 @@ class TestCheckpointSecurity(TestCase):
         genesis, block, snapshot, record = self._build()
         missing = dict(record)
         missing.pop('total_coin_supply')
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             fresh = State()
             manager = ChainManager(fresh)
             with self.assertRaises(ValueError):
@@ -143,7 +143,7 @@ class TestCheckpointSecurity(TestCase):
             self.assertEqual([b'state_version'], [bytes(key) for key, _ in fresh._db.db])
         wrong = dict(record)
         wrong['total_coin_supply'] = int(record['total_coin_supply']) + 1
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             fresh = State()
             manager = ChainManager(fresh)
             with self.assertRaises(ValueError):
@@ -153,7 +153,7 @@ class TestCheckpointSecurity(TestCase):
 
     def test_bootstrap_accepts_genesis_only_and_rejects_nonempty_state(self):
         genesis, block, snapshot, record = self._build()
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             fresh = State()
             manager = ChainManager(fresh)
             self.assertTrue(manager.load(genesis))
@@ -171,7 +171,7 @@ class TestCheckpointSecurity(TestCase):
         previous_pos = config.user.pos_enabled
         config.user.pos_enabled = False
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 fresh = State()
                 manager = ChainManager(fresh)
                 with self.assertRaises(ValueError):

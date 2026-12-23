@@ -10,7 +10,7 @@ from qsc.core.misc import logger
 from qsc.core.State import State
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.PaginatedBitfield import PaginatedBitfield
-from tests.misc.helper import get_alice_key, get_slave_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_slave_key, set_qsc_dir
 
 logger.initialize_default()
 
@@ -23,7 +23,7 @@ class TestPaginatedBitfield(TestCase):
         pass
 
     def test_generate_bitfield_key(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             paginated_bitfield = PaginatedBitfield(True, state._db)
             address = b'addr1'
@@ -33,7 +33,7 @@ class TestPaginatedBitfield(TestCase):
             self.assertEqual(expected_key, found_key)
 
     def test_load_bitfield_and_ots_key_reuse(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             alice_key = get_alice_key(4)
             paginated_bitfield = PaginatedBitfield(True, state._db)
@@ -51,7 +51,7 @@ class TestPaginatedBitfield(TestCase):
     def test_load_bitfield_and_ots_key_reuse_after_first_page(self,
                                                               mock_ots_bitfield_size,
                                                               mock_ots_tracking_per_page):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             mock_ots_bitfield_size.return_value = ceil(config.dev.ots_tracking_per_page / 8)
 
@@ -77,7 +77,7 @@ class TestPaginatedBitfield(TestCase):
         Randomly using OTS key
         :return:
         """
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
 
             mock_ots_bitfield_size.return_value = ceil(config.dev.ots_tracking_per_page / 8)

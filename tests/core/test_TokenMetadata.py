@@ -11,7 +11,7 @@ from qsc.core.State import State
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.TokenMetadata import TokenMetadata
 
-from tests.misc.helper import set_qrl_dir, get_alice_key, get_bob_key, get_token_transaction
+from tests.misc.helper import set_qsc_dir, get_alice_key, get_bob_key, get_token_transaction
 
 logger.initialize_default()
 
@@ -21,8 +21,13 @@ slave = get_slave_key()
 
 class TestTokenMetadata(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
 
     def test_create_token_metadata(self):
         alice_key = get_alice_key()

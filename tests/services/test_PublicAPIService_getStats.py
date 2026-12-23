@@ -11,7 +11,7 @@ from qsc.core.misc import logger
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
 from tests.blockchain.MockedBlockchain import MockedBlockchain
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 logger.initialize_default()
 
@@ -74,7 +74,7 @@ class TestPublicAPI(TestCase):
 class TestChainStats(TestCase):
     def test_state_size_survives_a_table_removed_during_the_walk(self):
         """LevelDB compacts while GetChainStats walks the state directory."""
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state_dir = os.path.join(config.user.data_dir, 'state')
             os.makedirs(state_dir, exist_ok=True)
             for name, size in (('000001.ldb', 5), ('000002.ldb', 10)):

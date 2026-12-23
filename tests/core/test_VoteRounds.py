@@ -283,3 +283,157 @@ class TestVoteRounds(TestCase):
             1, self.block_b.headerhash))
         self.assertFalse([key for key in self.manager._prevote_objs
                           if key[2] == 'v1'])
+
+    def test_send_prevote_dedupes_same_round_and_hash(self):
+        broadcasts = []
+        self.manager.set_broadcast(broadcasts.append)
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            first = self.manager.vote_tip(self.block_a)
+            self.assertIsNotNone(first)
+            vote_round = int(first.round)
+            self.assertIsNone(self.manager._send_prevote(
+                1, self.block_a.headerhash, vote_round))
+            self.assertIsNone(self.manager._send_prevote(
+                1, self.block_b.headerhash, vote_round))
+            self.assertIsNone(self.manager._send_prevote(
+                1, self.block_b.headerhash, vote_round - 1))
+            later = self.manager._send_prevote(
+                1, self.block_b.headerhash, vote_round + 1)
+            self.assertIsNotNone(later)
+            self.assertEqual(vote_round + 1, int(later.round))
+            self.assertEqual(self.block_b.headerhash, bytes(later.headerhash))
+        self.assertEqual(2, len(broadcasts))
+
+    def test_second_prevote_same_round_for_other_block_is_rejected(self):
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self._prevote(1, self.block_a, 0))
+            self.assertFalse(self._prevote(1, self.block_b, 0))
+        self.assertIn('v1', self.manager._prevote_signers(
+            1, self.block_a.headerhash, 0))
+        self.assertNotIn('v1', self.manager._prevote_signers(
+            1, self.block_b.headerhash, 0))
+
+    def test_restart_restores_lock_round_and_votes_in_a_later_round(self):
+        self.chain.record_last_vote(1, self.block_a.headerhash, 500)
+        _, secret = self.keys[0]
+        key = {'key_id': 'v0', 'algorithm': 'ed25519',
+               'secret_key': secret}
+        restarted = FinalityManager(self.chain, self.keyring, key)
+        restarted._stake_weights = Mock(
+            return_value={'v%d' % i: 1000 for i in range(4)})
+        self.assertEqual((1, self.block_a.headerhash, 500),
+                         restarted._lock)
+        self.assertEqual(500, restarted._last_voted_round)
+        locked = restarted.unfinalized_locked_block()
+        self.assertIsNotNone(locked)
+        self.assertEqual(self.block_a.headerhash, bytes(locked.headerhash))
+        # After restart the validator may unlock and prevote the sibling in a
+        # round higher than the restored one.
+        restarted._lock = None
+        with patch.object(finality.ntp, 'getTime', return_value=2000), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            vote = restarted.vote_tip(self.block_b)
+        self.assertIsNotNone(vote)
+        self.assertEqual(finality.PREVOTE_PHASE, vote.phase)
+        self.assertEqual(501, int(vote.round))
+        self.assertEqual(self.block_b.headerhash, bytes(vote.headerhash))
+
+    def test_unfinalized_locked_block_reports_only_unfinalized_lock(self):
+        self.manager._quorum_met = (
+            lambda height, headerhash, signers: len(set(signers)) >= 3)
+        with patch.object(finality.ntp, 'getTime', return_value=2000), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertIsNone(self.manager.unfinalized_locked_block())
+            vote = self.manager.vote_tip(self.block_a)
+            self.assertIsNotNone(vote)
+            vote_round = int(vote.round)
+            self.assertTrue(self._prevote(1, self.block_a, vote_round))
+            self.assertTrue(self._prevote(2, self.block_a, vote_round))
+            self.assertIsNotNone(self.manager._lock)
+            locked = self.manager.unfinalized_locked_block()
+            self.assertEqual(self.block_a.headerhash,
+                             bytes(locked.headerhash))
+        self.chain.finalized = (1, self.block_a.headerhash)
+        self.assertIsNone(self.manager.unfinalized_locked_block())
+        self.chain.finalized = (0, b'')
+        with patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 5):
+            self.assertIsNone(self.manager.unfinalized_locked_block())
+        self.manager._lock = (1, b'\xee' * 32, 0)
+        self.assertIsNone(self.manager.unfinalized_locked_block())
+
+    def test_unlock_requires_a_higher_round_quorum_for_another_block(self):
+        self.manager._quorum_met = (
+            lambda height, headerhash, signers: len(set(signers)) >= 3)
+        with patch.object(finality.ntp, 'getTime', return_value=2000), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            vote = self.manager.vote_tip(self.block_a)
+            vote_round = int(vote.round)
+            self._prevote(1, self.block_a, vote_round)
+            self._prevote(2, self.block_a, vote_round)
+            self.assertIsNotNone(self.manager._lock)
+            self.assertFalse(self.manager._unlock_for_prevote(
+                1, self.block_a.headerhash, vote_round + 1))
+            self.assertFalse(self.manager._unlock_for_prevote(
+                1, self.block_b.headerhash, vote_round))
+            self._prevote(1, self.block_b, vote_round + 1)
+            self.assertIsNotNone(self.manager._lock)
+            self.assertFalse(self.manager._unlock_for_prevote(
+                1, self.block_b.headerhash, vote_round + 1))
+            self._prevote(2, self.block_b, vote_round + 1)
+            self.assertIsNotNone(self.manager._lock)
+            self._prevote(3, self.block_b, vote_round + 1)
+            self.assertIsNone(self.manager._lock)
+
+    def test_vote_tip_switches_to_the_precommitted_block(self):
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self.manager.on_vote(make_vote(
+                'v1', 'ed25519', self.secrets[1], 1,
+                self.block_a.headerhash)))
+            self.assertTrue(self.manager.on_vote(make_vote(
+                'v2', 'ed25519', self.secrets[2], 1,
+                self.block_a.headerhash)))
+        self.assertEqual(self.block_a.headerhash,
+                         self.manager._preferred_precommit_hash(1))
+        reconsidered = []
+
+        def reconsider(headerhash):
+            reconsidered.append(bytes(headerhash))
+            self.chain.by_number[1] = self.block_a
+            return True
+
+        self.chain.reconsider_side_block = reconsider
+        self.assertEqual(self.block_b.headerhash,
+                         self.chain.get_block_by_number(1).headerhash)
+        with patch.object(finality.ntp, 'getTime', return_value=2000), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            vote = self.manager.vote_tip(self.block_b)
+        self.assertEqual([self.block_a.headerhash], reconsidered)
+        self.assertIsNotNone(vote)
+        self.assertEqual(finality.PREVOTE_PHASE, vote.phase)
+        self.assertEqual(self.block_a.headerhash, bytes(vote.headerhash))
+
+    def test_precommit_support_excludes_equivocated_and_counts_without_stake(self):
+        self.manager._stake_weights = Mock(return_value={})
+        with patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self.manager.on_vote(make_vote(
+                'v1', 'ed25519', self.secrets[1], 1,
+                self.block_a.headerhash)))
+        self.assertEqual(1, self.manager.precommit_support(
+            1, self.block_a.headerhash))
+        self.assertEqual(0, self.manager.precommit_support(
+            1, self.block_b.headerhash))
+        self.manager._equivocated.add('v1')
+        self.assertEqual(0, self.manager.precommit_support(
+            1, self.block_a.headerhash))
+        self.assertIsNone(self.manager._preferred_precommit_hash(1))
+
+    def test_vote_tip_does_not_reconsider_below_activation_height(self):
+        reconsider = Mock()
+        self.chain.reconsider_side_block = reconsider
+        with patch.object(pos, 'VOTE_ROUNDS_ACTIVATION_HEIGHT', 5), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            vote = self.manager.vote_tip(self.block_b)
+        reconsider.assert_not_called()
+        self.assertIsNotNone(vote)
+        self.assertEqual(finality.PRECOMMIT_PHASE, int(vote.phase))
+        self.assertEqual(self.block_b.headerhash, bytes(vote.headerhash))

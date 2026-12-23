@@ -10,15 +10,16 @@ from qsc.core.StateContainer import StateContainer
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.ChainManager import ChainManager
 from qsc.core.txs.MessageTransaction import MessageTransaction
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 logger.initialize_default()
 
 
 class TestMessageTransactionStateChanges(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qrl_dir_ctx = set_qsc_dir('no_data')
+        self._qrl_dir_ctx.__enter__()
+        self.state = State()
 
         self.alice = get_alice_key()
         alice_address_state = OptimizedAddressState.get_default(self.alice.address)
@@ -34,6 +35,10 @@ class TestMessageTransactionStateChanges(TestCase):
             "public_key": self.alice.pk
         }
         self.unused_chain_manager_mock = Mock(autospec=ChainManager, name='unused ChainManager')
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qrl_dir_ctx.__exit__(None, None, None)
 
     def test_apply_message_txn(self):
         tx = MessageTransaction.create(**self.params)

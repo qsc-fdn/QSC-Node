@@ -11,16 +11,21 @@ from qsc.core.State import State
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.Block import Block
 
-from tests.misc.helper import set_qrl_dir, get_alice_key, get_some_address
+from tests.misc.helper import set_qsc_dir, get_alice_key, get_some_address
 
 logger.initialize_default()
 
 
 class TestTransactionMetadata(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qrl_dir_ctx = set_qsc_dir('no_data')
+        self._qrl_dir_ctx.__enter__()
+        self.state = State()
         self.m_db = MagicMock(name='mock DB', autospec=db.DB)
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qrl_dir_ctx.__exit__(None, None, None)
 
     def test_rollback_tx_metadata(self):
         alice_key = get_alice_key()

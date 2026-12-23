@@ -13,7 +13,7 @@ from qsc.core.txs.CoinBase import CoinBase
 from qsc.core.txs.SlashTransaction import SlashTransaction
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.TransactionPool import TransactionPool
-from tests.misc.helper import replacement_getTime, set_qrl_dir, get_alice_key, get_bob_key
+from tests.misc.helper import replacement_getTime, set_qsc_dir, get_alice_key, get_bob_key
 from tests.misc.MockHelper.mock_function import MockFunction
 
 
@@ -393,7 +393,7 @@ class TestTransactionPool(TestCase):
         self.txpool.add_tx_to_pool(tx2, 5)
         self.txpool.set_broadcast_tx(m_broadcast_tx)
 
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             state = State()
             chain_manager = ChainManager(state)
             self.txpool.check_stale_txn(chain_manager.new_state_container, chain_manager.update_state_container, 8)

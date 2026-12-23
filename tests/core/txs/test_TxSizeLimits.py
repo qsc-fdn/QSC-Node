@@ -29,7 +29,7 @@ from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.crypto import slhdsa
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 # (transaction class, base limit) for each type that widens by signature size.
 TYPES = (
@@ -110,7 +110,7 @@ class TestTxSizeLimits(TestCase):
         self.assertEqual(8497, tx.max_size_limit)
 
     def test_signed_ml_dsa_message_and_vote_fit(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             alice = get_alice_key()
             msg = MessageTransaction.create(message_hash=b'Test Message',
                                             addr_to=None, fee=1,

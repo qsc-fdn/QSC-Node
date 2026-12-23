@@ -15,14 +15,14 @@ from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.State import State
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
-from tests.misc.helper import get_alice_key, get_bob_key, set_hard_fork_block_number, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, set_hard_fork_block_number, set_qsc_dir
 
 
 class MultiSigExpiryTestCase(TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(set_qrl_dir('no_data'))
+        stack.enter_context(set_qsc_dir('no_data'))
         stack.enter_context(set_hard_fork_block_number(new_value=1))
         stack.enter_context(patch.object(config.user, 'stale_transaction_threshold', 2))
         stack.enter_context(patch('qsc.core.misc.ntp.getTime', return_value=1526830585))

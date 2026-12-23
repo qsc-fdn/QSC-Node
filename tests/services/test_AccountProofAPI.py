@@ -13,14 +13,14 @@ from qsc.core.state_commitment import verify_account_proof
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.generated import qsc_pb2
 from qsc.services.PublicAPIService import PublicAPIService
-from tests.misc.helper import get_alice_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, set_qsc_dir
 
 
 class TestAccountProofAPI(TestCase):
     def test_inclusion_and_non_inclusion_proofs(self):
         GenesisBlock.instance = None
         try:
-            with set_qrl_dir('no_data'):
+            with set_qsc_dir('no_data'):
                 state = State()
                 chain_manager = ChainManager(state)
                 genesis = GenesisBlock()

@@ -10,15 +10,20 @@ from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.txs.multisig.MultiSigCreate import MultiSigCreate
 from qsc.core.State import State
-from tests.misc.helper import set_qrl_dir, get_bob_key, get_alice_key, get_random_key
+from tests.misc.helper import set_qsc_dir, get_bob_key, get_alice_key, get_random_key
 
 logger.initialize_default()
 
 
 class TestMultiSigAddressState(TestCase):
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
+
+    def tearDown(self):
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
 
     def test_generate_multi_sig_address(self):
         creation_tx_hash = bytes(hstr2bin("5a4c37ef7e5b7cc5a2a58ab730269ed8"

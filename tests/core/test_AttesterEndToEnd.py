@@ -23,7 +23,7 @@ from qsc.core.txs.RegisterValidatorTransaction import RegisterValidatorTransacti
 from qsc.core.txs.Transaction import Transaction
 from qsc.crypto import slhdsa
 from qsc.crypto.misc import address_from_pk, certificate_digest
-from tests.misc.helper import set_qrl_dir
+from tests.misc.helper import set_qsc_dir
 
 SHOR = int(config.dev.shor_per_quanta)
 
@@ -31,7 +31,7 @@ SHOR = int(config.dev.shor_per_quanta)
 class TestAttesterEndToEnd(TestCase):
     def setUp(self):
         GenesisBlock.instance = None
-        self.qsc_dir = set_qrl_dir('no_data')
+        self.qsc_dir = set_qsc_dir('no_data')
         self.qsc_dir.__enter__()
         self._save_config()
 

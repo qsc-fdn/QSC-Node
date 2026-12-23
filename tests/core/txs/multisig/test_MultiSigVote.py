@@ -13,7 +13,7 @@ from qsc.core.OptimizedAddressState import OptimizedAddressState
 from qsc.core.MultiSigAddressState import MultiSigAddressState
 from qsc.core.txs.multisig.MultiSigSpend import MultiSigSpend
 from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
-from tests.misc.helper import get_alice_key, get_bob_key, set_qrl_dir, set_hard_fork_block_number
+from tests.misc.helper import get_alice_key, get_bob_key, set_qsc_dir, set_hard_fork_block_number
 from tests.misc.multisig_expiry import MultiSigExpiryTestCase
 
 logger.initialize_default()
@@ -22,7 +22,7 @@ logger.initialize_default()
 class TestMultiSigVote(TestCase):
     def __init__(self, *args, **kwargs):
         super(TestMultiSigVote, self).__init__(*args, **kwargs)
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             self.state = State()
 
         self.alice = get_alice_key()

@@ -5,7 +5,7 @@ from unittest.mock import patch, PropertyMock
 from qsc.core.misc import logger
 from qsc.core.State import State
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
-from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qrl_dir
+from tests.misc.helper import get_alice_key, get_bob_key, get_slave_key, set_qsc_dir
 
 logger.initialize_default()
 
@@ -14,7 +14,7 @@ logger.initialize_default()
 class TestTransferTokenTransaction(TestCase):
 
     def setUp(self):
-        with set_qrl_dir('no_data'):
+        with set_qsc_dir('no_data'):
             self.state = State()
         self.alice = get_alice_key()
         self.bob = get_bob_key()

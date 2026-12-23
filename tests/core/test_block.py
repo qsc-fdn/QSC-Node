@@ -20,7 +20,7 @@ from qsc.core.txs.TransferTransaction import TransferTransaction
 from qsc.core.txs.CoinBase import CoinBase
 from qsc.crypto.misc import merkle_tx_hash
 
-from tests.misc.helper import replacement_getTime, set_qrl_dir
+from tests.misc.helper import replacement_getTime, set_qsc_dir
 from tests.misc.MockHelper.mock_function import MockFunction
 
 alice = get_alice_key()
@@ -188,9 +188,14 @@ class TestBlockApplyStateChanges(TestCase):
         }
         return address_states
 
+    def tearDown(self):
+        self.state._db.close()
+        self._qsc_dir_ctx.__exit__(None, None, None)
+
     def setUp(self):
-        with set_qrl_dir('no_data'):
-            self.state = State()
+        self._qsc_dir_ctx = set_qsc_dir('no_data')
+        self._qsc_dir_ctx.__enter__()
+        self.state = State()
         self.chain_manager = ChainManager(self.state)
         self.chain_manager.validate_state_root = False
         self.alice = get_alice_key()
