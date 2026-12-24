@@ -66,9 +66,10 @@ class TestDeepForkSync(TestCase):
                                  qsc_node=Mock())
             factory.peer_fetch_block = Mock()
             factory.compare_and_sync(channel, peer_headers)
-            # The fork is deeper than our tip. The node asks for a wider window.
+            # The fork is deeper than our tip. The node asks for a wider window
+            # by passing its height; the protocol subtracts the reorg limit once.
             probe_start = max(0, chain_a.height - int(config.dev.reorg_limit))
-            channel.send_get_headerhash_list.assert_called_once_with(probe_start)
+            channel.send_get_headerhash_list.assert_called_once_with(chain_a.height)
             self.assertFalse(factory._syncing_enabled)
 
             wide_headers = chain_b.get_headerhashes(probe_start)
@@ -114,8 +115,7 @@ class TestDeepForkSync(TestCase):
                 channel, 4, bytes(peer_tip.headerhash)))
             factory.block_received(channel, peer_tip)
 
-            probe_start = max(0, chain_a.height - int(config.dev.reorg_limit))
-            channel.send_get_headerhash_list.assert_called_with(probe_start)
+            channel.send_get_headerhash_list.assert_called_with(chain_a.height)
             channel.loseConnection.assert_not_called()
             self.assertFalse(factory._syncing_enabled)
         finally:
