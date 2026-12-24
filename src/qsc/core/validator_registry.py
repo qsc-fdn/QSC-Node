@@ -137,6 +137,9 @@ def is_prunable_tombstone(entry, height: int) -> bool:
     longer counts toward the registry cap. A key that exited may register again
     later with a fresh bond.
     """
+    from qsc.core import pos
+    if int(height) < int(pos.REGISTRY_FIX_ACTIVATION_HEIGHT):
+        return False
     if bool(getattr(entry, 'slashed', False)):
         return False
     exit_height = int(getattr(entry, 'deregistered_height', 0) or 0)
@@ -198,6 +201,8 @@ def registered_stake_floor(state_container, address: bytes, height: int) -> int:
     """
     from qsc.core import pos
     height = int(height)
+    if height < int(pos.REGISTRY_FIX_ACTIVATION_HEIGHT):
+        return 0
     registry = getattr(state_container, 'validator_registry', None)
     if not isinstance(registry, qsc_pb2.ValidatorRegistry):
         return 0

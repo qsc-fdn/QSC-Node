@@ -1,12 +1,13 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+import base64
 import json
 from unittest import TestCase
 from unittest.mock import Mock
 
 from qsc.generated import qsc_pb2
-from qsc.proxy.app import create_app
+from qsc.proxy.app import _parse_bytes, create_app
 
 
 class TestProxyApp(TestCase):
@@ -33,7 +34,7 @@ class TestProxyApp(TestCase):
         app.testing = True
         client = app.test_client()
         header_hash = 'ab' * 32
-        response = client.get('/api/GetBlock?header_hash=' + header_hash)
+        response = client.get('/api/GetBlock?header_hash=0x' + header_hash)
         self.assertEqual(200, response.status_code)
         request = clients.public_stub.GetBlock.call_args[0][0]
         self.assertEqual(bytes.fromhex(header_hash), bytes(request.header_hash))
@@ -43,6 +44,17 @@ class TestProxyApp(TestCase):
         self.assertEqual(200, response.status_code)
         request = clients.public_stub.GetAddressState.call_args[0][0]
         self.assertEqual(bytes.fromhex('cd' * 32), bytes(request.address))
+
+    def test_parse_bytes_accepts_base64_and_prefixed_hex(self):
+        self.assertEqual(b'A', _parse_bytes('QQ=='))
+        self.assertEqual(base64.b64decode('deadbeef'), _parse_bytes('deadbeef'))
+        self.assertEqual(b'\xde\xad\xbe\xef', _parse_bytes('0xdeadbeef'))
+        self.assertEqual(b'\xde\xad\xbe\xef', _parse_bytes('Qdeadbeef'))
+        self.assertEqual(b'\x01\x02\x03', _parse_bytes('010203'))
+        with self.assertRaises(ValueError):
+            _parse_bytes('zz')
+        with self.assertRaises(ValueError):
+            _parse_bytes('0xzz')
 
     def test_rest_route_rejects_bad_bytes_and_bool_values(self):
         clients = Mock()

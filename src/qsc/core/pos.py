@@ -116,6 +116,12 @@ ROUND_BOUNDARY_GRACE_SECONDS = 10
 # 7,079 when this was set, so every node must run the new build before height
 # 7,150.
 VOTE_ROUNDS_ACTIVATION_HEIGHT = 7150
+# Registry slot fixes: expired voluntary-exit tombstones return their slot
+# and IP, a bonded key must deregister before unstaking or undelegating below
+# the bond, and an exited key may rejoin with a fresh key_id. These change
+# state roots and transaction validity, so they start at a separate height.
+# Every node must run the new build before height 9,000.
+REGISTRY_FIX_ACTIVATION_HEIGHT = 9000
 # Voting round length is a protocol constant, not a local setting, so every
 # node computes the same round for a height. Nodes need synchronized clocks.
 VOTE_ROUND_INTERVAL_SECONDS = 60

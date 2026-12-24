@@ -268,6 +268,14 @@ class TestP2PProtocol(TestCase):
         self.channel.send_get_headerhash_list(1)
         self.channel.transport.write.assert_called_with(get_headerhash_request)
 
+    def test_get_headerhash_list_subtracts_reorg_limit_once(self):
+        self.channel.send = Mock()
+        with patch('qsc.core.p2p.p2pprotocol.config.dev', autospec=True) as m_dev:
+            m_dev.reorg_limit = 5
+            self.channel.send_get_headerhash_list(12)
+        msg = self.channel.send.call_args[0][0]
+        self.assertEqual(7, msg.nodeHeaderHash.block_number)
+
     def test_parse_buffer_works(self):
         self.channel._buffer = bytes(hstr2bin('000000191a170a0776657273696f6e120c67656e657369735f68617368' +
                                               '000000191a170a0776657273696f6e120c67656e657369735f68617368'))

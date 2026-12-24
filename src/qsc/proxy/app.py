@@ -12,21 +12,39 @@ from qsc.generated import qsc_pb2
 from qsc.proxy.jsonrpc import register_methods
 
 
+def _is_hex(text: str) -> bool:
+    if not text or len(text) % 2:
+        return False
+    try:
+        bytes.fromhex(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _parse_bytes(raw: str) -> bytes:
-    """Decode a bytes query value from hex (address style) or base64."""
+    """Decode a bytes query value from base64 or prefixed hex.
+
+    Hex is accepted with a ``0x`` prefix, or with the ``Q``/``q`` address
+    prefix when the rest is even-length hex. Any other value is base64, which
+    is how protobuf JSON encodes bytes. Plain hex works only as a fallback
+    when the value is not valid base64.
+    """
     text = str(raw).strip()
     if text[:2].lower() == '0x':
-        text = text[2:]
-    if text[:1] in ('Q', 'q') and len(text) > 1:
-        text = text[1:]
-    try:
-        return bytes.fromhex(text)
-    except ValueError:
-        pass
+        try:
+            return bytes.fromhex(text[2:])
+        except ValueError:
+            raise ValueError('invalid bytes value')
+    if text[:1] in ('Q', 'q') and _is_hex(text[1:]):
+        return bytes.fromhex(text[1:])
     try:
         return base64.b64decode(text, validate=True)
     except Exception:
-        raise ValueError('invalid bytes value')
+        pass
+    if _is_hex(text):
+        return bytes.fromhex(text)
+    raise ValueError('invalid bytes value')
 
 
 def _parse_bool(raw: str) -> bool:
