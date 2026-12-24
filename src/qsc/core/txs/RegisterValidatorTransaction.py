@@ -6,8 +6,8 @@ from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.validator_registry import (add_entry,
                                          count_free_attesters, find_by_address,
-                                         find_by_ip, key_id_is_taken,
-                                         registration_has_room)
+                                         find_by_ip, is_prunable_tombstone,
+                                         key_id_is_taken, registration_has_room)
 from qsc.crypto.misc import address_from_pk, sha256
 from qsc.crypto import slhdsa
 from qsc.generated import qsclegacy_pb2
@@ -171,7 +171,9 @@ class RegisterValidatorTransaction(Transaction):
             logger.warning('[RegisterValidatorTransaction] attester tier not activated')
             return False
         registry = state_container.validator_registry
-        if find_by_address(registry, self.addr_from) is not None:
+        existing = find_by_address(registry, self.addr_from)
+        if existing is not None and not is_prunable_tombstone(
+                existing, state_container.block_number):
             logger.warning('[RegisterValidatorTransaction] already registered')
             return False
         # key_id identifies a signer in the finality keyring, so it must be

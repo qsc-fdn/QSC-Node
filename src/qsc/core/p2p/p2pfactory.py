@@ -404,10 +404,12 @@ class P2PFactory(ServerFactory):
                     # sync can be this: the peer tip's parent is not our tip).
                     # Ask for a header window back to the reorg limit so the
                     # fork point is found instead of dropping the honest peer.
-                    probe_start = max(0, int(self._chain_manager.height or 0)
-                                      - int(config.dev.reorg_limit))
+                    height = int(self._chain_manager.height or 0)
+                    probe_start = max(0, height - int(config.dev.reorg_limit))
                     try:
-                        source.send_get_headerhash_list(probe_start)
+                        # send_get_headerhash_list() subtracts the reorg limit
+                        # itself, so pass the current height, not probe_start.
+                        source.send_get_headerhash_list(height)
                         self._resync_probe_sent = True
                     except Exception as exc:
                         logger.debug('Could not request fork headers from %s: %s',
@@ -611,7 +613,9 @@ class P2PFactory(ServerFactory):
             if probe_start < int(node_header_hash.block_number):
                 logger.info('Fork starts below our tip #%d; requesting headers from #%d',
                             node_header_hash.block_number, probe_start)
-                source_peer.send_get_headerhash_list(probe_start)
+                # send_get_headerhash_list() subtracts the reorg limit itself,
+                # so pass the unadjusted start height.
+                source_peer.send_get_headerhash_list(int(node_header_hash.block_number))
                 return
 
         if fork_found or (last_block.block_number < node_last_block_number):
