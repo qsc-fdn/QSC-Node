@@ -281,6 +281,16 @@ every node must run the new build before that height. VS-05 stays open: block
 validation and apply still run synchronously in the reactor thread. The
 focused test set passed 429 tests. No live node was changed.
 
+A twenty-first pass reviewed the uncommitted pass-20 changes on 25 December
+2026. The new regression file passed 24 of 25 tests and the related existing
+tests passed 193 of 194. It found five issues (P20-01 to P20-05): a broken new
+snapshot test, a prevote round limit that rejects valid rounds and breaks the
+height-10688 split test, an incomplete prevote memory bound for unknown
+blocks, repeated wallet key encryption on every key access, and an overbroad
+nonce-conflict exemption for liveness penalty transactions. The live chain
+recovered and finalized block #11384 by 22:39 HKT. This review changed no code
+or node.
+
 **Note:** the remediation commits through ``25c257a`` are on ``main``: the
 second-pass fixes start at 1,460 (``pos.py``, ``ChainManager.py``,
 ``test_AuditFixes.py``), the third- and fourth-pass fixes are included, the
@@ -4344,6 +4354,171 @@ finalized height or higher finality. Regression tests are in
 ``tests/core/test_AuditPass19.py``.
 
 
+Review of pass-20 fixes - 25 December 2026
+-------------------------------------------
+
+This pass read the uncommitted pass-20 changes in 19 files and the new
+``tests/core/test_AuditPass20.py``. The new test file passed 24 of 25 tests.
+The related existing tests passed 193 of 194. The live chain had recovered and
+finalized block #11384 by 22:39 HKT. No code or node was changed by this
+review.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+P20-01    Medium      Fixed     New snapshot test closes its buffer before reading
+P20-02    High        Fixed     Prevote round limit rejects valid or issued rounds
+P20-03    Medium      Fixed     Prevote memory bound skips unknown blocks
+P20-04    Medium      Fixed     Wallet key access repeats Scrypt decrypt and encrypt
+P20-05    Medium      Fixed     Liveness penalty is exempt from nonce conflict
+========  ==========  ========  ==================================================
+
+P20-01 - New snapshot test closes its buffer before reading
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``tests/core/test_AuditPass20.py:343-346`` passes an
+``io.BytesIO`` to ``zstd.ZstdCompressor().stream_writer(io_buf)``, calls
+``streamed.close()``, and then calls ``io_buf.getvalue()``. The close also
+closes ``io_buf``, so the test fails with
+``ValueError: I/O operation on closed file``. The production
+``decode_snapshot`` function worked on the same frame when the stream used
+``closefd=False``.
+
+**Impact:** the new regression test fails before it checks the code.
+
+**Recommendation:** use ``stream_writer(io_buf, closefd=False)``, or read the
+bytes before closing the stream.
+
+**Fix (working tree):** the test now calls
+``stream_writer(io_buf, closefd=False)`` so the buffer stays readable after
+close.
+
+P20-02 - Prevote round limit rejects valid or issued rounds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``finality._on_prevote`` now drops a prevote when its round is
+greater than the local ``_vote_round(block)`` plus
+``MAX_PREVOTE_ROUND_SLACK`` (4 rounds, about 4 minutes at 60 s per round).
+This breaks the existing test
+``tests/core/test_AuditPass19.py::TestFinalitySplitFixes::
+test_two_two_precommit_split_recovers_to_higher_hash``. In that test the
+precommits call ``_recover_split`` under real wall time and create a prevote
+at round 29,970,144. The test then patches NTP to 2000, where the local round
+is 16. The new check rejects the prevote.
+
+**Impact:** a node whose prevote round is ahead of a peer's local NTP time by
+more than 4 rounds will have its votes ignored. A backward clock step of more
+than 4 minutes, or a node whose round advances through repeated retries, can
+make valid votes fail. The node also rejects its own prevote through
+``on_vote``.
+
+**Recommendation:** patch NTP for the whole split test. Make the round bound
+allow observed and persisted rounds, and do not reject the node's own issued
+prevote. Add tests for clock steps and round escalation.
+
+**Fix (working tree):** ``_on_prevote`` accepts the node's own issued prevote.
+The round bound also allows the highest observed prevote round at the height,
+the persisted last-voted round, and the last issued prevote round. That keeps
+votes valid after a backward clock step or a restart. The split test now
+patches NTP for its whole body. New tests cover a backward clock step, a
+persisted round after restart, and round escalation.
+
+P20-03 - Prevote memory bound skips unknown blocks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the new check in ``finality._on_prevote`` only runs when the
+block hash resolves to a known block. For an unknown hash, any round is
+accepted. The entry is stored in ``_prevote_first``, which has no
+``MAX_PENDING_VOTES`` cap. ``_prune_vote_history`` only removes entries below
+the finalized height.
+
+**Impact:** while finality is stalled, a validator can grow
+``_prevote_first`` without limit with prevotes for unknown blocks and
+arbitrary rounds.
+
+**Recommendation:** cap ``_prevote_first`` like ``_prevotes`` and
+``_prevote_objs``, or reject prevotes for unknown blocks.
+
+**Fix (working tree):** ``_prevote_first`` now has the same
+``MAX_PENDING_VOTES`` cap as ``_prevotes`` and ``_prevote_objs``. Pruning applies
+the same cap. A test sends prevotes for unknown blocks over the cap and checks
+all three maps stay bounded.
+
+P20-04 - Wallet key access repeats Scrypt decrypt and encrypt
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the change removes ``lru_cache`` from
+``Wallet.get_key_by_index`` and the copy in ``DaemonHelper``. Every call with
+a passphrase now calls ``decrypt_item`` and ``encrypt_item``. In the new
+AESHelper v4 format each item has two fields, ``hexseed`` and ``mnemonic``,
+and each field uses Scrypt with N = 2**15. Each key access therefore runs four
+Scrypt derivations. The call also changes the in-memory ciphertext and
+``encrypted`` flag while it runs. The comment in ``walletd.py`` still
+describes the old LRU cache.
+
+**Impact:** wallet operations that read a key become much slower and the
+shared address item is exposed to races between threads.
+
+**Recommendation:** do not keep plaintext keys in an unbounded cache. Cache
+the derived key under a lock, or avoid decrypting and re-encrypting the item
+on every access. Update the ``walletd.py`` comment.
+
+**Fix (working tree):** ``Wallet.get_key_by_index`` and the daemon copy now
+decrypt one item into a temporary copy under a lock. They do not change the
+stored ciphertext or the ``encrypted`` flag. A key access now runs two Scrypt
+derivations instead of four, and concurrent reads no longer race on the shared
+item. The ``walletd.py`` comment no longer refers to the removed LRU cache.
+A test checks that an encrypted item keeps its ciphertext and that encrypt is
+not called.
+
+P20-05 - Liveness penalty is exempt from nonce conflict
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``TransactionPool._conflicting_tx`` now skips
+``SlashTransaction`` and ``PenalizeLivenessTransaction``. The comment says
+evidence transactions do not consume sender nonces. That is true for
+``SlashTransaction.apply``, but ``PenalizeLivenessTransaction.apply`` ends
+with ``_apply_state_changes_for_PK(state_container)``, which calls
+``increase_nonce()``. A normal transaction with the same sender and nonce can
+now sit in the pool with a penalty transaction.
+
+**Impact:** conflicting transactions can stay in the pool together and be
+selected for a block. The block producer must then reject one while building
+or validating the block.
+
+**Recommendation:** keep the nonce-conflict exemption for
+``SlashTransaction`` only, unless the liveness penalty nonce rule is changed.
+
+**Fix (working tree):** ``_conflicting_tx`` now exempts only
+``SlashTransaction``. A penalty transaction conflicts with another transaction
+from the same sender and nonce. The regression test checks that two slash
+transactions coexist, a second penalty with the same nonce is rejected, and a
+normal transaction replaces the first penalty.
+
+Smaller points:
+
+* ``p2pfactory._download_header_mismatches`` is bounded to 1024 entries, but
+  the per-peer counts never expire. Two old mismatches and one new mismatch
+  can ban a peer later. Fixed: counts now expire after 600 seconds.
+* ``state_tree.py`` adds a cache limit to ``PersistentStateTree``, but
+  production uses ``ContentAddressedStateTree``, which already has a limit.
+* ``pos.py:135`` says "height > 11,348", while the constant was 13,000. Fixed:
+  the comment now matches the constant at height >= 11,500.
+* The pass-20 Dockerfile change uses ``--require-hashes`` with the x86_64
+  Linux lock file. I did not test a non-x86_64 Docker build.
+* Some unrelated tests fail during genesis validation in this environment
+  (``test_state_snapshot`` and ``test_FinalityVotes``). The cause was commit
+  ``564cd05``: it used the legacy merkle root for both pinned legacy genesis
+  blocks, but the packaged mainnet genesis uses the current root. Fixed in the
+  working tree: the two pinned legacy hashes accept either merkle root, and
+  all other genesis blocks require the current root.
+
+**Deployment note:** the pass-20 consensus changes activate at height 11,500
+(``FINALITY_V2_ACTIVATION_HEIGHT`` and
+``SLASH_REPORTER_FIX_ACTIVATION_HEIGHT``). The chain was at #11384 at 22:39
+HKT, so all nodes must run one build before height 11,500.
+
+
 What is strong
 --------------
 
@@ -4397,7 +4572,11 @@ blocks. The live recheck and height 10807 stall add a fork-choice switch
 failure (VS-07) and three communication failures (VS-04 to VS-06): a download
 mismatch bans a recovering peer, block processing holds the reactor for 10
 minutes, queued handshakes expire and ban all peers, and a losing same-height
-block does not switch to finality. Read all sections together.
+block does not switch to finality. The twenty-first review adds a
+clock-sensitive prevote limit (P20-02), an unbounded prevote map for unknown
+blocks (P20-03), repeated Scrypt work on wallet key access (P20-04), an
+overbroad nonce exemption (P20-05) and a broken new snapshot test (P20-01).
+Read all sections together.
 
 1. **Fast sync from a malicious peer (F-01).** A node that starts or catches up
    through checkpoint fast sync accepted a peer-supplied block header whose
@@ -4664,6 +4843,10 @@ Verification
   fixed a missing split-recovery prevote. The five devnet tests passed in
   235.57s. After the fix the full non-integration suite passed 1,582 tests
   with 7 subtests in 557.87s. No live node was changed.
+* The pass-21 follow-up fixes P20-01 to P20-05 and the smaller points. The
+  full non-integration suite passed 1,612 tests with 7 subtests in 278.14s.
+  The five devnet regression tests passed in 193.00s. No live node was
+  changed.
 * The live 100,000 QSC stake check was not run. ``pos.cutover_shortfall`` and
   the node-start warning now check own stake, including delegated-out
   principal; the operator must still confirm every deployed validator's own
@@ -4795,3 +4978,18 @@ Next steps
 32. Recover the current stall: clear the banned peers on validator-e so it can
     reconnect, and resync validator-f to canonical blocks #10806 and #10807.
     Confirm a 3/6 certificate for #10807 before clearing any finality lock.
+33. P20-01 is fixed in the working tree: the snapshot test uses
+    ``stream_writer(io_buf, closefd=False)``.
+34. P20-02 is fixed in the working tree: the split test patches NTP for its
+    whole body, and the prevote round limit allows own, observed and persisted
+    rounds. New tests cover clock steps and restart rounds.
+35. P20-03 is fixed in the working tree: ``_prevote_first`` is capped at
+    ``MAX_PENDING_VOTES``.
+36. P20-04 is fixed in the working tree: wallet key access decrypts a temporary
+    copy under a lock and does not decrypt and re-encrypt the stored item. The
+    ``walletd.py`` note is updated.
+37. P20-05 is fixed in the working tree: only ``SlashTransaction`` is exempt
+    from the nonce conflict check.
+38. The smaller points are fixed: download mismatch counts expire after 600
+    seconds and the ``pos.py`` activation comment is correct. Deploy one build
+    with the pass-20 and pass-21 changes to every node before height 11,500.

@@ -1,4 +1,6 @@
 import random
+import time
+from collections import OrderedDict, deque
 
 from qsc.crypto.qrllib_compat import bin2hstr
 
@@ -10,6 +12,11 @@ from qsc.core.misc import logger, ntp
 from qsc.core.p2p.p2pObserver import P2PBaseObserver
 from qsc.crypto.slhdsa import is_slhdsa_pk, validate_signature_shape as slhdsa_validate_signature_shape
 from qsc.generated import qsclegacy_pb2
+
+
+SFM_RATE_LIMIT_MAX_REQUESTS = 60
+SFM_RATE_LIMIT_WINDOW_SECONDS = 10.0
+SFM_RATE_LIMIT_MAX_PEERS = 1024
 
 
 class P2PTxManagement(P2PBaseObserver):
@@ -86,12 +93,45 @@ class P2PTxManagement(P2PBaseObserver):
         source.factory.request_full_message(mr_data)
 
     @staticmethod
+    def _allow_sfm_request(source) -> bool:
+        factory = getattr(source, 'factory', None)
+        if factory is None:
+            return True
+        windows = getattr(factory, '_sfm_rate_windows', None)
+        if not isinstance(windows, OrderedDict):
+            windows = OrderedDict()
+            try:
+                factory._sfm_rate_windows = windows
+            except Exception:
+                return True
+        peer_ip = getattr(getattr(source, 'peer', None), 'ip', '') or id(source)
+        now = time.monotonic()
+        cutoff = now - SFM_RATE_LIMIT_WINDOW_SECONDS
+        bucket = windows.get(peer_ip)
+        if not isinstance(bucket, deque):
+            bucket = deque()
+            windows[peer_ip] = bucket
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        windows.move_to_end(peer_ip)
+        while len(windows) > SFM_RATE_LIMIT_MAX_PEERS:
+            windows.popitem(last=False)
+        if len(bucket) >= SFM_RATE_LIMIT_MAX_REQUESTS:
+            return False
+        bucket.append(now)
+        return True
+
+    @staticmethod
     def handle_full_message_request(source, message: qsclegacy_pb2.LegacyMessage):
         """
         Send Full Message
         This function serves the request made for the full message.
         :return:
         """
+        if not P2PTxManagement._allow_sfm_request(source):
+            logger.debug('Dropping rate-limited SFM request from %s',
+                         getattr(source, 'peer', 'unknown'))
+            return
         msg = source.factory.master_mr.get(message.mrData.type, message.mrData.hash)
         if msg is not None:
             source.send(msg)

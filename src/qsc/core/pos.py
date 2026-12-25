@@ -132,6 +132,17 @@ VOTE_ROUNDS_ACTIVATION_HEIGHT = 7150
 # the higher header hash. Every node must run the new build before height
 # 10,950.
 FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT = 10950
+# Finality v2 (height >= 11,500): retires the unsafe dual-precommit split
+# recovery from FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT and restores strict
+# one-precommit-per-height safety with prevote-round unlocking, while keeping
+# cross-round prevote isolation, precommit exclusion, and side-block quorum
+# checks active. Blocks in [10950, 11500) keep their historical rules for replay.
+# Every node must run the new build before height 11,500.
+FINALITY_V2_ACTIVATION_HEIGHT = 11500
+# Slash reporter address fix: switches SlashTransaction.reporter validation from
+# the broken 32-byte check to address_is_well_formed() (64-byte stateless or
+# 39-byte multisig) from height 11,500 onward.
+SLASH_REPORTER_FIX_ACTIVATION_HEIGHT = 11500
 # Registry slot fixes: expired voluntary-exit tombstones return their slot
 # and IP, a bonded key must deregister before unstaking or undelegating below
 # the bond, and an exited key may rejoin with a fresh key_id. These change

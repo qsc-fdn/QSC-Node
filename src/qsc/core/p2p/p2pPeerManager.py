@@ -3,7 +3,7 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import math
 import os
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from enum import Enum
 from ipaddress import IPv4Address
 from typing import Callable, Set, List
@@ -42,6 +42,8 @@ class P2PPeerManager(P2PBaseObserver):
         self._banned_peer_ips = ExpiringSet(expiration_time=config.user.ban_minutes * 60,
                                             filename=self.banned_peers_filename)
         self._ignore_tx_from_ips = OrderedDict()  # key is ip, value is timestamp
+        self._misbehavior_by_ip = OrderedDict()  # key is ip, value is (score, last_time)
+        self._same_height_fetches = OrderedDict()  # key is ip, value is deque of timestamps
 
         self._observable = Observable(self)
         self._p2p_factory = None
@@ -421,6 +423,24 @@ class P2PPeerManager(P2PBaseObserver):
             if (tip_hash and tip_hash != local_hash and wants_block
                     and len(tip_hash) in (32, 64)
                     and not factory.is_block_present(tip_hash)):
+                fetches = getattr(self, '_same_height_fetches', None)
+                if not isinstance(fetches, OrderedDict):
+                    fetches = OrderedDict()
+                    self._same_height_fetches = fetches
+                now = ntp.getTime()
+                peer_ip = getattr(getattr(source, 'peer', None), 'ip', '')
+                bucket = fetches.get(peer_ip)
+                if not isinstance(bucket, deque):
+                    bucket = deque()
+                    fetches[peer_ip] = bucket
+                while bucket and now - bucket[0] >= 10:
+                    bucket.popleft()
+                fetches.move_to_end(peer_ip)
+                while len(fetches) > 1024:
+                    fetches.popitem(last=False)
+                if len(bucket) >= 3:
+                    return
+                bucket.append(now)
                 fetch_one = getattr(factory, 'fetch_single_block', None)
                 if callable(fetch_one):
                     try:
@@ -481,17 +501,37 @@ class P2PPeerManager(P2PBaseObserver):
 
     def record_misbehavior(self, channel: P2PProtocol, weight: int, reason: str):
         now = ntp.getTime()
+        decay = config.user.peer_misbehavior_decay_seconds
         score = float(getattr(channel, 'misbehavior_score', 0))
         last = getattr(channel, 'last_misbehavior_time', 0)
-        decay = config.user.peer_misbehavior_decay_seconds
         if last and decay > 0 and now > last:
             score *= math.pow(0.5, (now - last) / decay)
-        channel.misbehavior_score = int(score) + weight
+        peer_ip = getattr(getattr(channel, 'peer', None), 'ip', '')
+        by_ip = getattr(self, '_misbehavior_by_ip', None)
+        if not isinstance(by_ip, OrderedDict):
+            by_ip = OrderedDict()
+            self._misbehavior_by_ip = by_ip
+        if peer_ip:
+            ip_entry = by_ip.get(peer_ip)
+            if ip_entry is not None:
+                ip_score, ip_last = ip_entry
+                if ip_last and decay > 0 and now > ip_last:
+                    ip_score *= math.pow(0.5, (now - ip_last) / decay)
+                score = max(score, float(ip_score))
+        new_score = int(score) + weight
+        channel.misbehavior_score = new_score
         channel.last_misbehavior_time = now
+        if peer_ip:
+            by_ip[peer_ip] = (float(new_score), now)
+            by_ip.move_to_end(peer_ip)
+            while len(by_ip) > 4096:
+                by_ip.popitem(last=False)
         logger.warning('Peer %s misbehavior (%s, score %d/%d)',
                        channel.peer.ip, reason, channel.misbehavior_score,
                        config.user.peer_misbehavior_limit)
         if channel.misbehavior_score >= config.user.peer_misbehavior_limit:
+            if peer_ip:
+                by_ip.pop(peer_ip, None)
             self.ban_channel(channel)
 
     def add_channel_to_ignore_incoming_tx(self, channel: P2PProtocol):

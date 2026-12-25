@@ -31,6 +31,7 @@ PREVOTE_DOMAIN = b'QSC-FINALITY-PREVOTE-V1'
 PRECOMMIT_PHASE = 0
 PREVOTE_PHASE = 1
 FINALITY_VOTE_WINDOW = 100
+MAX_PREVOTE_ROUND_SLACK = 4
 MAX_PENDING_VOTES = 8192
 MAX_SEEN_VOTES = 8192
 MAX_STAKE_CACHE = 256
@@ -72,6 +73,21 @@ def split_fix_active(height) -> bool:
     """Whether finality split fixes apply at ``height``."""
     try:
         return int(height) >= int(pos.FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT)
+    except (TypeError, ValueError):
+        return False
+
+
+def dual_precommit_recovery_active(height) -> bool:
+    """Legacy [10950, FINALITY_V2) dual-precommit split recovery window.
+
+    Retained strictly so historical blocks in [10950, 11500) replay under the
+    same rules live mainnet ran. From ``FINALITY_V2_ACTIVATION_HEIGHT`` onward
+    finality enforces strict one-precommit-per-height safety again.
+    """
+    try:
+        h = int(height)
+        return (int(pos.FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT) <= h
+                < int(pos.FINALITY_V2_ACTIVATION_HEIGHT))
     except (TypeError, ValueError):
         return False
 
@@ -923,7 +939,8 @@ class FinalityManager:
                 return False
             return self._on_prevote(vote, height, headerhash, keyring, round_number)
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
-        recovery = self._split_recovery_hash(height) if split_fix_active(height) else None
+        recovery = (self._split_recovery_hash(height)
+                    if dual_precommit_recovery_active(height) else None)
         if first != headerhash and recovery is not None and headerhash == recovery:
             old_signers = self._votes.get((height, first))
             if old_signers is not None:
@@ -993,7 +1010,7 @@ class FinalityManager:
             self._votes[vote_key] = set()
         self._votes[vote_key].add(vote.key_id)
         self._try_finalize(height, headerhash)
-        if split_fix_active(height):
+        if dual_precommit_recovery_active(height):
             self._recover_split(height)
         return True
 
@@ -1012,6 +1029,18 @@ class FinalityManager:
             return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
         except Exception:
             return 0
+
+    def _is_own_prevote(self, height: int, headerhash: bytes,
+                        round_number: int, key_id) -> bool:
+        """True when this is the prevote the node just issued."""
+        if self._key is None or self._last_prevote is None:
+            return False
+        if str(key_id) != str(self._key.get('key_id', '')):
+            return False
+        last_height, last_round, last_hash = self._last_prevote
+        return (int(last_height) == int(height)
+                and int(last_round) == int(round_number)
+                and bytes(last_hash) == bytes(headerhash))
 
     def _clear_prevotes_for(self, key_id: str):
         """Drop prevote records from a validator that equivocated on precommit."""
@@ -1044,7 +1073,8 @@ class FinalityManager:
         if (round_number is None or int(round_number) == 0) and int(min_round) < 0:
             signers.update(self._votes.get((int(height), bytes(headerhash)), ()))
         if split_fix_active(height):
-            recovery = self._split_recovery_hash(height)
+            recovery = (self._split_recovery_hash(height)
+                        if dual_precommit_recovery_active(height) else None)
             if recovery is None or bytes(headerhash) != recovery:
                 other = set()
                 for (vote_height, vote_hash), keys in self._votes.items():
@@ -1111,8 +1141,42 @@ class FinalityManager:
                     round_number: int) -> bool:
         if height <= int(self._chain_manager.finalized_height()):
             return False
-        first = self._prevote_first.setdefault((height, round_number, vote.key_id),
-                                               headerhash)
+        block = None
+        getter = getattr(self._chain_manager, 'get_block', None)
+        if callable(getter):
+            try:
+                block = getter(bytes(headerhash))
+            except Exception:
+                block = None
+        if block is None:
+            try:
+                candidate = self._chain_manager.get_block_by_number(height)
+                if candidate is not None and bytes(candidate.headerhash) == bytes(headerhash):
+                    block = candidate
+            except Exception:
+                block = None
+        if block is not None and int(getattr(block, 'block_number', height)) == int(height):
+            if not self._is_own_prevote(height, headerhash, round_number, vote.key_id):
+                current_round = self._vote_round(block)
+                limit = current_round + MAX_PREVOTE_ROUND_SLACK
+                # Keep votes at a round this node already observed, issued or
+                # persisted. A clock step back must not reject them.
+                limit = max(limit, self._max_prevote_round_at(height))
+                if self._last_voted_height == int(height):
+                    limit = max(limit, int(self._last_voted_round))
+                if (self._last_prevote is not None
+                        and int(self._last_prevote[0]) == int(height)):
+                    limit = max(limit, int(self._last_prevote[1]))
+                if int(round_number) > limit:
+                    logger.debug('Ignoring prevote for #%d with far-future round %d (local %d)',
+                                 height, round_number, current_round)
+                    return False
+        vote_key = (height, round_number, vote.key_id)
+        if vote_key not in self._prevote_first:
+            while len(self._prevote_first) >= MAX_PENDING_VOTES:
+                self._prevote_first.pop(next(iter(self._prevote_first)), None)
+            self._prevote_first[vote_key] = headerhash
+        first = self._prevote_first[vote_key]
         if first != headerhash:
             return False
         key = (height, round_number, vote.key_id)
@@ -1126,14 +1190,14 @@ class FinalityManager:
                 self._prevotes.popitem(last=False)
             self._prevotes[slot] = set()
         self._prevotes[slot].add(vote.key_id)
-        if split_fix_active(height) and self._key is not None:
+        if dual_precommit_recovery_active(height) and self._key is not None and block is not None:
             recovery = self._split_recovery_hash(height)
             same_precommit = (
                 self._last_voted_height == height and
                 self._last_voted is not None and
                 int(self._last_voted[0]) == int(height) and
                 bytes(self._last_voted[1]) == bytes(headerhash))
-            if recovery == bytes(headerhash) or same_precommit:
+            if (recovery == bytes(headerhash) or same_precommit) and self._in_attester_draw(block):
                 local_id = str(self._key.get('key_id', ''))
                 if local_id not in self._prevote_signers(
                         height, headerhash, round_number=round_number):
@@ -1341,7 +1405,9 @@ class FinalityManager:
                 recheck(winner)
             except Exception:
                 pass
-        round_number = max(self._vote_round(block), self._last_voted_round + 1)
+        round_number = self._vote_round(block)
+        if self._last_voted_height == height:
+            round_number = max(round_number, self._last_voted_round + 1)
         if self._last_prevote is not None:
             last_height, last_round, _ = self._last_prevote
             if int(last_height) == int(height):
@@ -1351,10 +1417,11 @@ class FinalityManager:
     def _split_recovery_hash(self, height: int):
         """Deterministic winner of a 2-2 precommit split, or None.
 
-        The higher header hash wins once two different blocks hold precommits
-        at the same unfinalized height. Every node chooses the same block.
+        Active only in the legacy [10950, FINALITY_V2) window; disabled from
+        ``FINALITY_V2_ACTIVATION_HEIGHT`` onward to preserve strict BFT
+        one-precommit-per-height safety.
         """
-        if not split_fix_active(height):
+        if not dual_precommit_recovery_active(height):
             return None
         if int(height) <= int(self._chain_manager.finalized_height()):
             return None
@@ -1494,7 +1561,7 @@ class FinalityManager:
                 if tip is not None and bytes(tip.headerhash) == preferred:
                     block = tip
                     headerhash = preferred
-        if split_fix_active(height):
+        if dual_precommit_recovery_active(height):
             split_hash = self._split_recovery_hash(height)
             if split_hash is not None and split_hash != headerhash:
                 getter = getattr(self._chain_manager, 'get_block', None)
@@ -1702,6 +1769,8 @@ class FinalityManager:
             self._prevotes.popitem(last=False)
         while len(self._prevote_objs) > MAX_PENDING_VOTES:
             self._prevote_objs.popitem(last=False)
+        while len(self._prevote_first) > MAX_PENDING_VOTES:
+            self._prevote_first.pop(next(iter(self._prevote_first)), None)
         for key in list(self._seen_votes):
             if key[0] < cutoff:
                 self._seen_votes.pop(key, None)

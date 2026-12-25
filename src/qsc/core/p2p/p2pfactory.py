@@ -1,6 +1,7 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+from collections import OrderedDict
 import itertools
 import os
 import random
@@ -27,6 +28,8 @@ from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.processors.TxnProcessor import TxnProcessor
 from qsc.core.TransactionPool import is_zero_fee_protocol_transaction
 from qsc.generated import qsclegacy_pb2, qsc_pb2
+
+DOWNLOAD_HEADER_MISMATCH_WINDOW_SECONDS = 600
 
 p2p_msg_priority = {
             qsclegacy_pb2.LegacyMessage.VE: 0,
@@ -92,7 +95,7 @@ class P2PFactory(ServerFactory):
         self._fast_sync_in_progress = False
         self._fast_sync_failed_peers = set()
         self._pending_fork_rollback = None
-        self._download_header_mismatches = {}
+        self._download_header_mismatches = OrderedDict()
 
         self._genesis_processed = False
         self._peer_connections = []
@@ -353,11 +356,29 @@ class P2PFactory(ServerFactory):
             logger.warning('Expected headerhash %s', expected_headerhash)
             logger.warning('Found headerhash %s', block.headerhash)
             peer_ip = getattr(getattr(source, 'peer', None), 'ip', '')
-            count = int(self._download_header_mismatches.get(peer_ip, 0)) + 1
-            self._download_header_mismatches[peer_ip] = count
+            mismatches = self._download_header_mismatches
+            if not isinstance(mismatches, OrderedDict):
+                mismatches = OrderedDict(mismatches)
+                self._download_header_mismatches = mismatches
+            now = int(ntp.getTime())
+            entry = mismatches.get(peer_ip)
+            if entry is None:
+                prior, first_seen = 0, now
+            else:
+                try:
+                    prior, first_seen = int(entry[0]), int(entry[1])
+                except (TypeError, ValueError, IndexError):
+                    prior, first_seen = int(entry or 0), now
+                if now - first_seen > DOWNLOAD_HEADER_MISMATCH_WINDOW_SECONDS:
+                    prior, first_seen = 0, now
+            count = prior + 1
+            mismatches[peer_ip] = (count, first_seen)
+            mismatches.move_to_end(peer_ip)
+            while len(mismatches) > 1024:
+                mismatches.popitem(last=False)
             self.is_syncing_finished(force_finish=True)
             if count >= 3:
-                self._download_header_mismatches.pop(peer_ip, None)
+                mismatches.pop(peer_ip, None)
                 self._qsc_node.peer_manager.ban_channel(source)
             else:
                 try:
@@ -365,6 +386,10 @@ class P2PFactory(ServerFactory):
                 except Exception:
                     pass
             return
+
+        peer_ip = getattr(getattr(source, 'peer', None), 'ip', '')
+        if peer_ip and isinstance(getattr(self, '_download_header_mismatches', None), dict):
+            self._download_header_mismatches.pop(peer_ip, None)
 
         if not window.receive(block.block_number, block):
             logger.warning('Duplicate or out-of-window block #%s', block.block_number)
