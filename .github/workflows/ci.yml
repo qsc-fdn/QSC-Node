@@ -123,7 +123,7 @@ jobs:
         run: |
           curl -fsSL -o "$RUNNER_TEMP/leveldb.tar.gz" \
             https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz
-          tar --force-local -xzf "$RUNNER_TEMP/leveldb.tar.gz" -C "$RUNNER_TEMP"
+          tar --force-local -xzf "$(cygpath -u "$RUNNER_TEMP/leveldb.tar.gz")" -C "$(cygpath -u "$RUNNER_TEMP")"
           sed -i 's|/GR-|/GR|g' "$RUNNER_TEMP/leveldb-1.23/CMakeLists.txt"
           cmake -S "$RUNNER_TEMP/leveldb-1.23" -B "$RUNNER_TEMP/leveldb-build" \
             -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -144,7 +144,7 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel cython setuptools_scm
           python -m pip download --no-deps --no-binary=:all: "plyvel==1.5.1" \
             -d "$RUNNER_TEMP/plyvel-src"
-          tar --force-local -xzf "$RUNNER_TEMP/plyvel-src/plyvel-1.5.1.tar.gz" -C "$RUNNER_TEMP"
+          tar --force-local -xzf "$(cygpath -u "$RUNNER_TEMP/plyvel-src/plyvel-1.5.1.tar.gz")" -C "$(cygpath -u "$RUNNER_TEMP")"
           # plyvel hardcodes GCC-only flags (-x c++, -std=c++11) that MSVC rejects.
           sed -i "s/^extra_compile_args = .*/extra_compile_args = []/" \
             "$RUNNER_TEMP/plyvel-1.5.1/setup.py"
