@@ -222,9 +222,13 @@ class TransactionPool:
                         not self._evict_lowest_fee(pending=True):
                     return False
 
-            # Since its a min heap giving priority to lower number
-            # So -1 multiplied to give higher priority to higher txn
-            heapq.heappush(self.pending_tx_pool, [tx.fee * -1, TransactionInfo(tx, -1), ip])
+            # Since its a min heap giving priority to lower number, negate the
+            # fee per byte so smaller high-rate transactions validate first.
+            try:
+                priority = -(int(tx.fee) / (int(tx.size) or 1))
+            except (TypeError, ValueError, ZeroDivisionError):
+                priority = tx.fee * -1
+            heapq.heappush(self.pending_tx_pool, [priority, TransactionInfo(tx, -1), ip])
             self._pending_tx_pool_size_in_bytes += tx.size
 
             self.pending_tx_pool_hash.add(tx.txhash)
@@ -249,6 +253,11 @@ class TransactionPool:
 
     def _conflicting_tx(self, tx):
         """Pooled transaction with the same sender and nonce, if any."""
+        from qsc.core.txs.SlashTransaction import SlashTransaction
+        if isinstance(tx, SlashTransaction):
+            # Slash evidence carries fee=0 and does not consume sender nonces,
+            # so distinct evidence payloads must not collide on (addr_from, 0).
+            return None
         try:
             sender = bytes(tx.addr_from)
             nonce = int(tx.nonce)
@@ -256,6 +265,8 @@ class TransactionPool:
             return None
         for item in self.transaction_pool:
             other = item[1].transaction
+            if isinstance(other, SlashTransaction):
+                continue
             try:
                 if bytes(other.addr_from) == sender and int(other.nonce) == nonce:
                     return other
@@ -383,7 +394,7 @@ class TransactionPool:
                 if not self.add_tx_to_pool(Transaction.from_pbdata(protobuf_tx), current_block_number):
                     logger.warning('Failed to Add transaction into transaction pool')
                     logger.warning('Block #%s %s', block.block_number, bin2hstr(block.headerhash))
-                    return
+                    continue
 
     def check_stale_txn(self, new_state_container, update_state_container, current_block_number):
         to_broadcast = []

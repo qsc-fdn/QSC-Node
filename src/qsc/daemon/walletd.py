@@ -44,9 +44,8 @@ pid = os.path.join(config.user.wallet_dir, 'qsc_walletd.pid')
 def ots_locked(method):
     """
     Serialize a wallet method that selects, signs with, and persists an OTS
-    index. Without this, concurrent requests for the same address share the
-    ``lru_cache``-d key returned by ``Wallet.get_key_by_index`` and can each
-    read the same ``ots_index``, signing two different transactions with the
+    index. Without this, concurrent requests for the same address can each
+    read the same ``ots_index`` and sign two different transactions with the
     same one-time key.
     """
     @functools.wraps(method)

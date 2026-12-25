@@ -83,10 +83,19 @@ def load_or_create_identity(path: str) -> dict:
     public_key, secret_key = falcon_1024.generate_keypair()
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp_path = path + '.tmp'
-    with open(tmp_path, 'w') as identity_file:
-        json.dump({'algorithm': IDENTITY_ALGORITHM,
-                   'public_key': public_key.hex(),
-                   'secret_key': secret_key.hex()}, identity_file)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(tmp_path, flags, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        with os.fdopen(fd, 'w') as identity_file:
+            json.dump({'algorithm': IDENTITY_ALGORITHM,
+                       'public_key': public_key.hex(),
+                       'secret_key': secret_key.hex()}, identity_file)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
     os.replace(tmp_path, path)
     return {'algorithm': IDENTITY_ALGORITHM,

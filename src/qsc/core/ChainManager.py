@@ -2429,7 +2429,9 @@ class ChainManager:
             # If above condition is true, then it means, the node failed to add_chain
             # Thus old chain state, must be retrieved
             self._rollback(forked_header_hash)
-            self.add_chain(old_hash_path[-1::-1], fork_state)  # Restores the old chain state
+            restored = self.add_chain(old_hash_path[-1::-1], fork_state)  # Restores the old chain state
+            if not restored and (not old_hash_path or self._last_block.headerhash in old_hash_path):
+                self._state.delete_fork_state()
             return False
 
         logger.info("Fork Recovery Finished")

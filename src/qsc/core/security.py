@@ -7,6 +7,7 @@ Every server that can spend coins or control the node (admin, debug, wallet)
 fails closed: a non-loopback bind needs TLS and a bearer token, because the
 default loopback bind is the only thing that protects a plain socket.
 """
+import hmac
 import ipaddress
 import os
 
@@ -87,7 +88,8 @@ class BearerAuthInterceptor(grpc.ServerInterceptor):
         if not self._token or method.startswith('/grpc.health.'):
             return continuation(handler_call_details)
         metadata = dict(handler_call_details.invocation_metadata or ())
-        if metadata.get('authorization') != 'Bearer ' + self._token:
+        if not hmac.compare_digest(str(metadata.get('authorization') or ''),
+                                   'Bearer ' + self._token):
             def abort(request, context):
                 context.abort(grpc.StatusCode.UNAUTHENTICATED, 'authentication required')
             return grpc.unary_unary_rpc_method_handler(abort)

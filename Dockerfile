@@ -22,7 +22,7 @@ WORKDIR /build
 RUN pip install --upgrade pip setuptools wheel cython setuptools_scm
 
 COPY requirements.txt requirements.lock ./
-RUN pip install -r requirements.lock
+RUN pip install --require-hashes -r requirements.lock
 
 COPY . .
 RUN pip install --no-deps .
@@ -75,7 +75,8 @@ RUN apt-get update \
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
-COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
+COPY docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
+RUN chmod 0755 /usr/local/bin/qsc-entrypoint
 COPY docker/config.yml /data/config.yml
 # The runtime base image ships pip 25.0.1; the builder stage already removed
 # its pip, but copying site-packages over the base does not delete base files.

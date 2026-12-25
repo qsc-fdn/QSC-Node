@@ -8,7 +8,7 @@ from qsc.core.misc import logger
 from qsc.core.txs.Transaction import Transaction
 from qsc.core.validator_registry import find_by_address, is_slashed, mark_slashed
 from qsc.crypto import slhdsa
-from qsc.crypto.misc import address_from_pk
+from qsc.crypto.misc import address_from_pk, address_is_well_formed
 from qsc.generated import qsc_pb2, qsclegacy_pb2
 
 SLASH_DOMAIN = b'QSC-SLASH-V1'
@@ -140,7 +140,23 @@ class SlashTransaction(Transaction):
         transaction.validate_or_raise(verify_signature=False)
         return transaction
 
-    def _validate_custom(self):
+    @staticmethod
+    def _valid_reporter_address(reporter: bytes, height=None) -> bool:
+        """Validate ``slash.reporter`` according to the rule active at ``height``.
+
+        Before ``SLASH_REPORTER_FIX_ACTIVATION_HEIGHT`` (11,500) the historical
+        rule required 32 bytes; from 11,500 onward real spendable addresses
+        (64-byte stateless or 39-byte multisig) are required. When ``height`` is
+        unknown (off-chain ``create()``), accept either form.
+        """
+        reporter = bytes(reporter)
+        if height is not None:
+            if int(height) >= int(pos.SLASH_REPORTER_FIX_ACTIVATION_HEIGHT):
+                return address_is_well_formed(reporter)
+            return len(reporter) == 32
+        return len(reporter) == 32 or address_is_well_formed(reporter)
+
+    def _validate_custom(self, height=None):
         slash = self._data.slash
         if not self.validate_size():
             return False
@@ -148,7 +164,7 @@ class SlashTransaction(Transaction):
             return False
         if not slash.public_key:
             return False
-        if slash.reporter and len(slash.reporter) != 32:
+        if slash.reporter and not self._valid_reporter_address(bytes(slash.reporter), height):
             return False
         if self.evidence_kind == EVIDENCE_HEADERS:
             return self._validate_header_evidence_fields()
@@ -245,7 +261,7 @@ class SlashTransaction(Transaction):
                 raise ValueError('Unsupported transaction version: %d' % self.version)
         elif self.version not in (TX_VERSION, TX_VERSION_KECCAK512):
             raise ValueError('Unsupported transaction version: %d' % self.version)
-        if not self._validate_custom():
+        if not self._validate_custom(height=height):
             raise ValueError('Custom validation failed')
         if self.txhash != self.generate_txhash():
             raise ValueError('Invalid slash transaction hash')

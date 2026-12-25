@@ -3,20 +3,22 @@
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 """Wallet payload encryption.
 
-Current format (version 3) is AES-256-GCM with a Keccak-512 key derivation:
+Current format (version 4) is AES-256-GCM with Scrypt (RFC 7914) memory-hard
+key derivation:
 
-    base64("QSCW3" || salt(16) || nonce(12) || ciphertext || tag(16))
+    base64("QSCW4" || salt(16) || nonce(12) || ciphertext || tag(16))
 
-Version 2 (QSCW2) is AES-256-GCM with a PBKDF2-HMAC-SHA256 key; it is still
-read so wallets written by older nodes keep working.
+Version 3 (QSCW3) uses iterative Keccak-512 and version 2 (QSCW2) uses
+PBKDF2-HMAC-SHA256; both remain readable so existing wallets keep working.
 
 The version tag is authenticated as associated data, the salt is random per
-payload and the KDF iteration count is fixed by the version. A wrong password
+payload and the KDF parameters are fixed by the version. A wrong password
 fails the GCM tag check instead of silently decrypting to garbage.
 
 Version 1 (legacy) payloads are AES-256-CTR with key = sha256(passphrase) and a
-leading 16-byte IV. They are still decrypted so existing wallets keep working,
-but every newly written payload uses the authenticated format.
+leading 16-byte IV. They are still decrypted when ``allow_legacy_ctr=True``
+(default) so existing wallets keep working, but every newly written payload uses
+the authenticated Scrypt format.
 """
 import base64
 
@@ -27,16 +29,21 @@ from cryptography.hazmat.primitives.ciphers import Cipher, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.ciphers.algorithms import AES
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from qsc.crypto.qrllib_compat import getRandomSeed
 
 from qsc.crypto.misc import sha256, keccak512
 
-MAGIC = b'QSCW3'
+MAGIC = b'QSCW4'
+MAGIC_V3 = b'QSCW3'
 MAGIC_V2 = b'QSCW2'
 SALT_SIZE = 16
 NONCE_SIZE = 12
 TAG_SIZE = 16
 KDF_ITERATIONS = 200_000
+SCRYPT_N = 2 ** 15
+SCRYPT_R = 8
+SCRYPT_P = 1
 LEGACY_IV_SIZE = 16
 
 
@@ -52,8 +59,13 @@ class AESHelper(object):
                           iterations=KDF_ITERATIONS,
                           backend=default_backend()).derive(self.key)
 
+    def _derive_scrypt(self, salt: bytes) -> bytes:
+        """Version-4 derivation: memory-hard Scrypt (RFC 7914), 32-byte key."""
+        return Scrypt(salt=bytes(salt), length=32, n=SCRYPT_N, r=SCRYPT_R,
+                      p=SCRYPT_P, backend=default_backend()).derive(self.key)
+
     def _derive_keccak512(self, salt: bytes) -> bytes:
-        """Version-3 derivation: salted iterative Keccak-512, 32-byte key."""
+        """Legacy version-3 derivation: salted iterative Keccak-512, 32-byte key."""
         salt = bytes(salt)
         digest = keccak512(self.key + salt)
         for _ in range(1, KDF_ITERATIONS):
@@ -66,25 +78,28 @@ class AESHelper(object):
             nonce = bytes(getRandomSeed(NONCE_SIZE, ''))
         else:
             nonce = bytes(iv)
-        ciphertext = AESGCM(self._derive_keccak512(salt)).encrypt(nonce, bytes(message), MAGIC)
+        ciphertext = AESGCM(self._derive_scrypt(salt)).encrypt(nonce, bytes(message), MAGIC)
         return base64.standard_b64encode(MAGIC + salt + nonce + ciphertext).decode()
 
-    def decrypt(self, data: str) -> bytes:
+    def decrypt(self, data: str, allow_legacy_ctr: bool = True) -> bytes:
         secret_message = base64.standard_b64decode(data.encode())
-        if secret_message.startswith(MAGIC) or secret_message.startswith(MAGIC_V2):
-            magic = MAGIC if secret_message.startswith(MAGIC) else MAGIC_V2
-            body = secret_message[len(magic):]
-            if len(body) < SALT_SIZE + NONCE_SIZE + TAG_SIZE:
-                raise ValueError('truncated encrypted payload')
-            salt = body[:SALT_SIZE]
-            nonce = body[SALT_SIZE:SALT_SIZE + NONCE_SIZE]
-            ciphertext = body[SALT_SIZE + NONCE_SIZE:]
-            derive = (self._derive_keccak512 if magic == MAGIC else self._derive)
-            try:
-                return AESGCM(derive(salt)).decrypt(nonce, ciphertext, magic)
-            except InvalidTag:
-                raise ValueError('invalid password or corrupted payload')
+        for magic, derive in ((MAGIC, self._derive_scrypt),
+                              (MAGIC_V3, self._derive_keccak512),
+                              (MAGIC_V2, self._derive)):
+            if secret_message.startswith(magic):
+                body = secret_message[len(magic):]
+                if len(body) < SALT_SIZE + NONCE_SIZE + TAG_SIZE:
+                    raise ValueError('truncated encrypted payload')
+                salt = body[:SALT_SIZE]
+                nonce = body[SALT_SIZE:SALT_SIZE + NONCE_SIZE]
+                ciphertext = body[SALT_SIZE + NONCE_SIZE:]
+                try:
+                    return AESGCM(derive(salt)).decrypt(nonce, ciphertext, magic)
+                except InvalidTag:
+                    raise ValueError('invalid password or corrupted payload')
 
+        if not allow_legacy_ctr:
+            raise ValueError('legacy unauthenticated wallet payload is disabled')
         # Legacy AES-CTR payload: IV || ciphertext, key = sha256(passphrase).
         if len(secret_message) < LEGACY_IV_SIZE:
             raise ValueError('truncated encrypted payload')
@@ -103,7 +118,7 @@ class AESHelper(object):
             raw = base64.standard_b64decode(value.encode())
         except Exception:
             return False
-        if raw.startswith(MAGIC) or raw.startswith(MAGIC_V2):
-            magic = MAGIC if raw.startswith(MAGIC) else MAGIC_V2
-            return len(raw) >= len(magic) + SALT_SIZE + NONCE_SIZE + TAG_SIZE
+        for magic in (MAGIC, MAGIC_V3, MAGIC_V2):
+            if raw.startswith(magic):
+                return len(raw) >= len(magic) + SALT_SIZE + NONCE_SIZE + TAG_SIZE
         return len(raw) >= LEGACY_IV_SIZE + 1

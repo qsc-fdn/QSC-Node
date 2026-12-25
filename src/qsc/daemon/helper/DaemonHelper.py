@@ -1,8 +1,8 @@
 # coding=utf-8
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
-import functools
 import os
+import threading
 from collections import namedtuple
 from typing import List, Optional
 
@@ -15,7 +15,7 @@ from qsc.core.misc import logger
 from qsc.core.misc.fileutils import atomic_write
 from qsc.crypto.AESHelper import AESHelper
 from qsc.crypto.slhdsa import KeyPair as SLHDSAKey, SCHEMES as SLHDSA_SCHEMES, \
-    SIGNATURE_TYPES as SLHDSA_SIGNATURE_TYPES
+    TYPE_TO_SCHEME as SLHDSA_TYPE_TO_SCHEME
 from qsc.crypto.bip39_derivation import derive_keypair
 
 AddressItem = namedtuple('AddressItem',
@@ -43,7 +43,7 @@ class WalletVersionError(WalletException):
 
 
 def _is_slhdsa_item(item) -> bool:
-    return item is not None and (getattr(item, 'signatureType', None) in SLHDSA_SIGNATURE_TYPES or
+    return item is not None and (getattr(item, 'signatureType', None) in SLHDSA_TYPE_TO_SCHEME or
                                  getattr(item, 'hashFunction', None) in SLHDSA_SCHEMES)
 
 
@@ -55,6 +55,7 @@ class Wallet:
         self.wallet_path = wallet_path
         self._address_items = []
         self.version = 1
+        self._key_lock = threading.RLock()
 
         self.load()
 
@@ -91,10 +92,30 @@ class Wallet:
         # FIXME: slow, makes 2 passes over address_items.
         return any([item.encrypted for item in self.address_items]) and not self.encrypted
 
-    def _clear_key_cache(self):
-        self.get_key_by_index.cache_clear()
+    def _key_access_lock(self):
+        lock = getattr(self, '_key_lock', None)
+        if lock is None:
+            lock = threading.RLock()
+            self._key_lock = lock
+        return lock
 
-    @functools.lru_cache(maxsize=20)
+    def _clear_key_cache(self):
+        # Keys and passphrases are no longer cached in memory.
+        return None
+
+    def _decrypt_item_copy(self, item, passphrase):
+        """Decrypt one item into a temporary copy without changing the wallet."""
+        if not passphrase or not getattr(item, 'encrypted', False):
+            return item
+        cipher = AESHelper(passphrase)
+        tmp = item._asdict()
+        if getattr(self, 'version', 1) == 0:
+            tmp['qaddress'] = cipher.decrypt(tmp['qaddress']).decode()
+        tmp['hexseed'] = cipher.decrypt(tmp['hexseed']).decode()
+        tmp['mnemonic'] = cipher.decrypt(tmp['mnemonic']).decode()
+        tmp['encrypted'] = False
+        return AddressItem(**tmp)
+
     def get_key_by_index(self, idx, passphrase=None) -> Optional[SLHDSAKey]:
         """
         Loads the key based on the information contained in the wallet
@@ -102,15 +123,11 @@ class Wallet:
         :param passphrase: passphrase to decrypt
         :return: A key object
         """
-        if passphrase:
-            self.decrypt_item(idx, passphrase)
-
-        key = self._get_key_by_index_no_cache(idx)
-
-        if passphrase:
-            self.encrypt_item(idx, passphrase)
-
-        return key
+        with self._key_access_lock():
+            if idx < 0 or idx >= len(self._address_items):
+                return None
+            item = self._decrypt_item_copy(self._address_items[idx], passphrase)
+            return self.get_key_by_item(item)
 
     def is_encrypted(self) -> bool:
         if len(self.address_items) == 0:

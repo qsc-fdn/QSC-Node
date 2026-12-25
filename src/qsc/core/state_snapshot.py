@@ -9,6 +9,7 @@ state-DB entries at a block's state root. Import verifies every value against
 its raw entries and the aggregate Merkle root before writing the state. Snapshots
 are currently taken at a node's tip; chain/header bootstrap is the next phase.
 """
+import io
 import json
 import os
 from typing import Optional
@@ -39,6 +40,7 @@ MAX_SNAPSHOT_PAGES = 200_000
 MAX_SNAPSHOT_ACCOUNTS = 20_000_000
 MAX_SNAPSHOT_RAW_ENTRIES = 4096
 MAX_SNAPSHOT_RAW_BYTES = 16 * 1024 * 1024
+MAX_SNAPSHOT_DECOMPRESSED_BYTES = 512 * 1024 * 1024
 
 
 def encode_snapshot(snapshot: dict, compress: bool = True) -> bytes:
@@ -48,7 +50,19 @@ def encode_snapshot(snapshot: dict, compress: bool = True) -> bytes:
 
 def decode_snapshot(data: bytes) -> dict:
     if data.startswith(ZSTD_MAGIC):
-        data = zstd.ZstdDecompressor().decompress(data)
+        decompressor = zstd.ZstdDecompressor()
+        chunks = []
+        total = 0
+        with decompressor.stream_reader(io.BytesIO(data)) as reader:
+            while True:
+                chunk = reader.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_SNAPSHOT_DECOMPRESSED_BYTES:
+                    raise ValueError('decompressed snapshot exceeds size limit')
+                chunks.append(chunk)
+        data = b''.join(chunks)
     return json.loads(data)
 
 
