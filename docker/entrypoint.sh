@@ -4,6 +4,14 @@ set -eu
 QSC_DIR="${QSC_DIR:-/data}"
 QSC_NETWORK="${QSC_NETWORK:-mainnet}"
 
+# The public API binds 0.0.0.0 in the container config so the published port
+# works, which the node's startup security check refuses without TLS. That
+# trade-off is acceptable on testnet/devnet only; mainnet operators must set
+# QSC_ALLOW_INSECURE_API=1 explicitly (or configure TLS) themselves.
+if [ "$QSC_NETWORK" != "mainnet" ]; then
+  export QSC_ALLOW_INSECURE_API="${QSC_ALLOW_INSECURE_API:-1}"
+fi
+
 # glibc keeps a 64 MB malloc arena per thread by default. Two is plenty for the
 # node and stops RSS creeping up with thread count on small hosts.
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
