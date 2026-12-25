@@ -14,7 +14,11 @@ import shutil
 import tempfile
 
 import pytest  # noqa
-import yaml
+
+try:
+    import yaml
+except ImportError:  # container-integration job installs no node deps
+    yaml = None
 
 
 @pytest.fixture(autouse=True, scope='session')
@@ -27,8 +31,15 @@ def _packaged_genesis_fixture():
     an empty temporary one too: otherwise a developer's own ``~/.qsc`` genesis
     decides whether the suite loads a block at all.
     """
-    from qsc.core import GenesisBlock as genesis_block_module
-    from qsc.core import config
+    if yaml is None:
+        yield
+        return
+    try:
+        from qsc.core import GenesisBlock as genesis_block_module
+        from qsc.core import config
+    except ImportError:
+        yield
+        return
 
     fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            'data', 'core', 'genesis.yml')
@@ -65,7 +76,11 @@ def _packaged_genesis_fixture():
 @pytest.fixture(autouse=True)
 def _legacy_tx_signing_for_existing_vectors():
     """Existing transaction test vectors predate the signing-domain change."""
-    from qsc.core import config
+    try:
+        from qsc.core import config
+    except ImportError:
+        yield
+        return
     previous = getattr(config.user, 'tx_signing_domain_enabled', True)
     config.user.tx_signing_domain_enabled = False
     yield
@@ -77,7 +92,11 @@ def _legacy_tx_signing_for_existing_vectors():
 
 @pytest.fixture(autouse=True)
 def _disable_tail_emission_for_existing_vectors():
-    from qsc.core import config
+    try:
+        from qsc.core import config
+    except ImportError:
+        yield
+        return
 
     original_create = config.DevConfig.create
 
