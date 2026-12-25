@@ -107,10 +107,26 @@ class ClaimTimelockTransaction(Transaction):
             # only possible spend, so it is refused rather than raced.
             logger.warning('[ClaimTimelockTransaction] the refund window has opened')
             return False
-        hash_height = pos.KECCAK512_ACTIVATION_HEIGHT if self.version >= 2 else None
-        if record.secret_hash and timelock.secret_hash(self.secret, height=hash_height) != bytes(record.secret_hash):
-            logger.warning('[ClaimTimelockTransaction] wrong or missing secret')
-            return False
+        if record.secret_hash:
+            # Verify by the record's digest length, not the claim's version:
+            # 32 bytes is SHA-256, 64 bytes is Keccak-512. A 32-byte digest
+            # in a version-2 claim is only accepted from
+            # SHA256_TIMELOCK_ACTIVATION_HEIGHT -- below it such a lock could
+            # not have been created (a version-2 create required 64 bytes),
+            # and old nodes compute the Keccak-512 digest here and reject, so
+            # accepting it would fork. A version-1 claim keeps the pre-fork
+            # rule and may always claim a 32-byte (SHA-256) lock. A digest of
+            # any other length never verifies.
+            digest = bytes(record.secret_hash)
+            if (len(digest) == 32 and self.version >= 2 and
+                    state_container.block_number < pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT):
+                logger.warning('[ClaimTimelockTransaction] SHA-256 secret hash '
+                               'not activated until height %d',
+                               pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT)
+                return False
+            if not timelock.verify_secret(self.secret, digest):
+                logger.warning('[ClaimTimelockTransaction] wrong or missing secret')
+                return False
         address_state = state_container.addresses_state[self.addr_from]
         if address_state.balance < self.fee:
             logger.warning('[ClaimTimelockTransaction] insufficient balance for fee')

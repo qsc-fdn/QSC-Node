@@ -350,6 +350,24 @@ Limits: the beneficiary of a lock must sign the claim, so a third party cannot
 settle early or late on their behalf, and a lock cannot be partially claimed.
 There is no ``qscctl`` command for any of the three transactions yet.
 
+SHA-256 hash-link (from height 12,000)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``secret_hash`` digest is length-tagged: 64 bytes is Keccak-512 (the
+version-2 rule since the hash-migration fork) and 32 bytes is SHA-256. From
+``pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT`` (12,000) a version-2 lock may carry
+the 32-byte SHA-256 form, and its claim verifies the secret against SHA-256.
+That lets one secret hash-link a QSC lock to a cross-chain HTLC whose other
+leg (Ethereum/Garden) verifies SHA-256, which is what QSwap needs. Below
+12,000 the rules are unchanged: a version-2 create with a 32-byte digest and
+a version-2 claim of one are both rejected, so historical blocks replay as
+before, and pre-fork version-1 locks (already 32-byte SHA-256) claim as they
+always did. **Rollout: every node must run a build with this change before
+height 12,000.** A node on the old build rejects a block containing a
+SHA-256 lock or its claim and forks away from upgraded peers; do not create
+a SHA-256 lock intended to land before 12,000, as it cannot be mined until
+activation.
+
 Checklist
 ---------
 

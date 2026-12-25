@@ -109,16 +109,36 @@ class CreateTimelockTransaction(Transaction):
         if self.refund_height <= self.unlock_height:
             logger.warning('[CreateTimelockTransaction] refund must follow the unlock')
             return False
-        expected_secret_len = 64 if self.version >= 2 else 32
-        if self.secret_hash and len(self.secret_hash) != expected_secret_len:
-            logger.warning('[CreateTimelockTransaction] secret hash must be %d bytes',
-                           expected_secret_len)
+        # The digest is length-tagged: 32 bytes is SHA-256, 64 bytes is
+        # Keccak-512. A version-1 lock only ever carries the 32-byte form.
+        # A version-2 lock may carry either length here, but _validate_custom
+        # has no block height, so it cannot apply the SHA-256 activation
+        # gate: _validate_extended (the consensus gate, which knows the
+        # height) rejects a 32-byte version-2 digest below
+        # SHA256_TIMELOCK_ACTIVATION_HEIGHT. Mempool admission that only runs
+        # this check may therefore hold a SHA-256 lock that cannot be mined
+        # until activation; it can never enter a block early.
+        allowed_secret_lens = (32, 64) if self.version >= 2 else (32,)
+        if self.secret_hash and len(self.secret_hash) not in allowed_secret_lens:
+            logger.warning('[CreateTimelockTransaction] secret hash must be %s bytes',
+                           ' or '.join(str(n) for n in allowed_secret_lens))
             return False
         return True
 
     def _validate_extended(self, state_container):
         if state_container.block_number < pos.TIMELOCK_ACTIVATION_HEIGHT:
             logger.warning('[CreateTimelockTransaction] timelocks not activated')
+            return False
+        if (self.version >= 2 and len(self.secret_hash) == 32 and
+                state_container.block_number < pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT):
+            # Before activation a version-2 lock's secret_hash must be the
+            # 64-byte Keccak-512 digest; the 32-byte SHA-256 form (for
+            # cross-chain HTLCs) is only valid from the activation height.
+            # This is the consensus gate for the length _validate_custom
+            # deliberately lets through without a height.
+            logger.warning('[CreateTimelockTransaction] SHA-256 secret hash '
+                           'not activated until height %d',
+                           pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT)
             return False
         if self.unlock_height <= state_container.block_number:
             # A lock that can be released in the block that creates it is just a

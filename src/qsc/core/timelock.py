@@ -30,8 +30,17 @@ A lock releases two ways:
 has a window in which the claim is the only possible spend. That window is what
 makes the primitive usable for escrow and for the settlement leg of a payment
 channel.
+
+The ``secret_hash`` digest is length-tagged: 64 bytes is legacy Keccak-512
+(the version-2 rule since the hash-migration fork) and 32 bytes is SHA-256.
+A version-2 lock may only carry the 32-byte SHA-256 form from
+``pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT`` onward; that is what lets one secret
+hash-link a QSC lock to a SHA-256 HTLC on another chain. The height gate
+lives in the create/claim transactions, not here: this module only knows how
+to hash and verify each form.
 """
-from qsc.crypto.misc import address_from_pk, sha256, hash_for_height
+from qsc.crypto.misc import (KECCAK512_ACTIVATION_HEIGHT, address_from_pk,
+                             sha256, hash_for_height)
 from qsc.generated import qsc_pb2
 
 # One committed leaf per outstanding lock, so an update is O(1) in the number
@@ -219,6 +228,47 @@ def secret_hash(secret: bytes, height=None, version=None) -> bytes:
         height = (int(pos.KECCAK512_ACTIVATION_HEIGHT)
                   if int(version) >= 2 else 0)
     return hash_for_height(bytes(secret), height)
+
+
+def sha256_secret_hash(secret: bytes) -> bytes:
+    """32-byte SHA-256 digest of a timelock secret.
+
+    This is the form a cross-chain HTLC commits to when the other leg
+    (Ethereum/Garden) verifies SHA-256. A version-2 lock may carry it only
+    from ``pos.SHA256_TIMELOCK_ACTIVATION_HEIGHT``; see
+    :func:`verify_secret` for the length-tagged dispatch.
+    """
+    return sha256(bytes(secret))
+
+
+def secret_hash_for_digest(secret: bytes, digest: bytes) -> bytes:
+    """Hash ``secret`` with the scheme ``digest``'s length tags.
+
+    32 bytes -> SHA-256, 64 bytes -> legacy Keccak-512 (via
+    ``hash_for_height`` at the fork height). Any other length is not a
+    timelock digest this chain recognises and raises ``ValueError``, so a
+    malformed record can never be matched by accident.
+    """
+    digest = bytes(digest or b'')
+    if len(digest) == 32:
+        return sha256_secret_hash(secret)
+    if len(digest) == 64:
+        return hash_for_height(bytes(secret), KECCAK512_ACTIVATION_HEIGHT)
+    raise ValueError('timelock secret_hash must be 32 or 64 bytes, got %d'
+                     % len(digest))
+
+
+def verify_secret(secret: bytes, digest: bytes) -> bool:
+    """True when ``secret`` is the preimage of the length-tagged ``digest``.
+
+    Dispatches on the digest length alone (32 = SHA-256, 64 = Keccak-512),
+    independent of transaction version or height; callers enforce any
+    activation-height gate. A digest of any other length never verifies.
+    """
+    digest = bytes(digest or b'')
+    if len(digest) not in (32, 64):
+        return False
+    return secret_hash_for_digest(secret, digest) == digest
 
 
 def find(pbdata: qsc_pb2.TimelockSet, timelock: bytes):

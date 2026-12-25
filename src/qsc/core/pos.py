@@ -209,6 +209,19 @@ LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT = 10950
 # state roots from the first lock onward -- which is why the rule has to belong
 # to the chain rather than be switched on over one that already exists.
 TIMELOCK_ACTIVATION_HEIGHT = 0
+# SHA-256 hash-link for timelocks (QSwap C1): from this height a timelock
+# secret_hash may be a 32-byte SHA-256 digest instead of the 64-byte
+# Keccak-512 digest a version-2 lock otherwise carries. The digest is
+# length-tagged -- 32 bytes means SHA-256, 64 bytes means Keccak-512 -- so
+# no new field or transaction version is needed. This enables cross-chain
+# HTLCs whose other leg (Ethereum/Garden) verifies SHA-256: both legs can
+# commit to the same hash of the same secret. Below this height the rules
+# are unchanged (a version-2 lock's secret_hash must be 64 bytes, and a
+# version-2 claim of a 32-byte digest is rejected), so historical blocks
+# replay exactly as before. Every node must upgrade before height 12,000:
+# a node on the old build rejects a block containing a SHA-256 lock or its
+# claim, and would fork away from upgraded peers.
+SHA256_TIMELOCK_ACTIVATION_HEIGHT = 12000
 
 
 def liveness_penalty(missed: int, available: int, height=None) -> int:

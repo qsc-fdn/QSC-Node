@@ -1412,7 +1412,10 @@ message Transaction {
         uint64 amount = 2;
         uint64 unlock_height = 3;
         uint64 refund_height = 4;
-        bytes secret_hash = 5;   // empty: a pure time lock
+        // empty: a pure time lock. Length-tagged digest: 64 bytes is
+        // Keccak-512; 32 bytes is SHA-256, allowed in a version-2 lock
+        // only from SHA256_TIMELOCK_ACTIVATION_HEIGHT (12,000).
+        bytes secret_hash = 5;
     }
 
     // The beneficiary takes the escrowed coin at or after ``unlock_height``.
@@ -1635,7 +1638,7 @@ message TimelockRecord {
     uint64 amount = 5;
     uint64 unlock_height = 6;
     uint64 refund_height = 7;
-    bytes secret_hash = 8;
+    bytes secret_hash = 8;  // as in CreateTimelock: 32 = SHA-256, 64 = Keccak-512
 }
 
 // Committed under a reserved state-tree leaf (see core/timelock.py). A lock is
