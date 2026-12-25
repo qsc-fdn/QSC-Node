@@ -75,8 +75,15 @@ RUN apt-get update \
 
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
-COPY docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
+COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/qsc-entrypoint
 COPY docker/config.yml /data/config.yml
+# The runtime base image ships pip 25.0.1; the builder stage already removed
+# its pip, but copying site-packages over the base does not delete base files.
+# Drop pip entirely: the node never installs packages at runtime, and the
+# stale pip is what Trivy flags (CVE-2025-8869 and friends).
+RUN rm -rf /usr/local/lib/python3.12/site-packages/pip \
+           /usr/local/lib/python3.12/site-packages/pip-*.dist-info \
+           /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12
 RUN chown -R qsc:qsc /data
 
 USER qsc
