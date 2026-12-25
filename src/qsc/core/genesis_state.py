@@ -87,8 +87,13 @@ def validate_genesis_transactions(genesis_block) -> bool:
         # the pre-domain-separation merkle scheme: pairwise SHA-256 over the
         # raw tx hashes, a lone transaction being its own root. Their header
         # hash pins that root, so validate it under the scheme that made it.
-        root = _legacy_merkle_root(hashes) if legacy else merkle_tx_hash(hashes, height=0)
-        if bytes(genesis_block.blockheader.tx_merkle_root) != bytes(root):
+        # The packaged mainnet genesis was rebuilt under the new scheme while
+        # testnet still carries the legacy root; both are pinned by their
+        # header hash, so a legacy genesis may match either.
+        roots = {merkle_tx_hash(hashes, height=0)}
+        if legacy:
+            roots.add(_legacy_merkle_root(hashes))
+        if bytes(genesis_block.blockheader.tx_merkle_root) not in roots:
             return False
         chain_id = chainid.genesis_transfer_chain_id(genesis_block)
         for proto in list(genesis_block.transactions)[1:]:
