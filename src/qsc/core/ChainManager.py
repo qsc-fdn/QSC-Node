@@ -2064,8 +2064,17 @@ class ChainManager:
                 expected_supply = genesis_allocation_total(genesis_block)
             root = root_for_container(self._state._db, state_container)
             if bytes(genesis_block.blockheader.state_root) != root:
-                raise Exception('Genesis state root mismatch: header %s, computed %s' %
-                                (bin2hstr(genesis_block.blockheader.state_root), bin2hstr(root)))
+                if is_legacy_genesis(genesis_block):
+                    # Packaged legacy genesis blocks predate the current state
+                    # commitment scheme; their header hash pins the allocation,
+                    # so a root computed under the new scheme cannot match.
+                    logger.warning('Legacy genesis state root %s != computed %s; '
+                                   'accepting pinned legacy genesis',
+                                   bin2hstr(genesis_block.blockheader.state_root),
+                                   bin2hstr(root))
+                else:
+                    raise Exception('Genesis state root mismatch: header %s, computed %s' %
+                                    (bin2hstr(genesis_block.blockheader.state_root), bin2hstr(root)))
 
             state_container.paginated_tx_hash.put_paginated_data(None)
             AddressState.put_addresses_state(self._state, state_container.addresses_state)
