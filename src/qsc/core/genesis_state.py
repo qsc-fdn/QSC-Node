@@ -60,6 +60,19 @@ def validate_genesis_allocation(genesis_block, dev_config=None) -> bool:
     return genesis_allocation_total(genesis_block) <= cap
 
 
+def _legacy_merkle_root(hashes) -> bytes:
+    from qsc.crypto.misc import sha256
+    level = [bytes(txhash) for txhash in hashes]
+    if not level:
+        return sha256(b'')
+    while len(level) > 1:
+        if len(level) % 2:
+            level = level + [level[-1]]
+        level = [sha256(level[i] + level[i + 1])
+                 for i in range(0, len(level), 2)]
+    return level[0]
+
+
 def validate_genesis_transactions(genesis_block) -> bool:
     """Check genesis merkle root and premine-transfer signatures."""
     from qsc.core.txs.Transaction import Transaction
@@ -69,10 +82,14 @@ def validate_genesis_transactions(genesis_block) -> bool:
     try:
         hashes = [Transaction.from_pbdata(proto).txhash
                   for proto in genesis_block.transactions]
-        root = merkle_tx_hash(hashes, height=0)
+        legacy = bytes(genesis_block.headerhash) in LEGACY_GENESIS_HASHES
+        # Legacy genesis blocks (mainnet/testnet as packaged) were built with
+        # the pre-domain-separation merkle scheme: pairwise SHA-256 over the
+        # raw tx hashes, a lone transaction being its own root. Their header
+        # hash pins that root, so validate it under the scheme that made it.
+        root = _legacy_merkle_root(hashes) if legacy else merkle_tx_hash(hashes, height=0)
         if bytes(genesis_block.blockheader.tx_merkle_root) != bytes(root):
             return False
-        legacy = bytes(genesis_block.headerhash) in LEGACY_GENESIS_HASHES
         chain_id = chainid.genesis_transfer_chain_id(genesis_block)
         for proto in list(genesis_block.transactions)[1:]:
             tx = Transaction.from_pbdata(proto)
