@@ -413,7 +413,12 @@ class P2PPeerManager(P2PBaseObserver):
                 tip_hash = bytes(message.chainStateData.header_hash)
             except Exception:
                 local_hash, tip_hash = b'', b''
-            if (tip_hash and tip_hash != local_hash and tip_hash > local_hash
+            local_finalized = int(factory._chain_manager.finalized_height())
+            peer_finalized = int(message.chainStateData.finalized_height)
+            wants_block = (tip_hash > local_hash or
+                           peer_finalized >= peer_height or
+                           peer_finalized > local_finalized)
+            if (tip_hash and tip_hash != local_hash and wants_block
                     and len(tip_hash) in (32, 64)
                     and not factory.is_block_present(tip_hash)):
                 fetch_one = getattr(factory, 'fetch_single_block', None)

@@ -21,6 +21,10 @@ from qsc.crypto.misc import certificate_digest
 
 
 class Miner:
+    # Local polling interval while a certificate is short of quorum or while
+    # waiting for attester votes. This changes no consensus rule.
+    CERTIFICATE_RETRY_SECONDS = 0.25
+
     def __init__(self,
                  chain_manager,
                  pre_block_logic,
@@ -36,6 +40,9 @@ class Miner:
         self._pos_round = None
         self._pos_timer = None
         self._pos_submit_at = None
+        self._pos_retry_timer = None
+        self._pos_cert_parent = None
+        self._pos_cert_ready_at = None
         # Supplied by the node: builds the quorum certificate for a parent block
         # from the finality votes it has seen. A miner with no provider cannot
         # propose once certificates are required, and says so rather than
@@ -71,6 +78,45 @@ class Miner:
         except Exception:
             return False
 
+    def _certificate_status(self, parent_block):
+        """(quorum_met, has_attesters) for the parent's local certificate.
+
+        Uses the chain manager's quiet certificate check, so polling does not
+        log a validation warning before the missing votes arrive.
+        """
+        from qsc.core import finality
+        provider = self._certificate_provider
+        if provider is None:
+            return False, False
+        try:
+            cert = provider(int(parent_block.block_number),
+                            bytes(parent_block.headerhash))
+        except Exception:
+            return False, False
+        if not cert:
+            return False, False
+        has_attesters = bool(cert.get('attesters'))
+        try:
+            encoded = finality.encode_certificate(cert)
+        except Exception:
+            return False, has_attesters
+        try:
+            validator = getattr(self._chain_manager, 'validate_pos_certificate', None)
+            if validator is None:
+                return False, has_attesters
+            ready = bool(validator(parent_block, encoded,
+                                   int(parent_block.block_number) + 1,
+                                   log_failure=False))
+        except TypeError:
+            try:
+                ready = bool(self._chain_manager.validate_pos_certificate(
+                    parent_block, encoded, int(parent_block.block_number) + 1))
+            except Exception:
+                ready = False
+        except Exception:
+            ready = False
+        return ready, has_attesters
+
     def _certificate_for(self, parent_block):
         """Encoded, quorum-checked certificate for ``parent_block``, or None."""
         from qsc.core import finality
@@ -91,24 +137,6 @@ class Miner:
             logger.info('No finality votes for block #%s yet; not proposing on top of it',
                         parent_block.block_number)
             return None
-        # Attester votes arrive from other machines, so they can come a moment
-        # after this node saw the parent. Its own bonded vote is already enough
-        # for the quorum, so without this wait a proposer would certify before
-        # any attester vote lands and the attesters would never be paid. The
-        # wait changes what is included, never what is valid.
-        if not cert.get('attesters') and self._attesters_expected(parent_block):
-            logger.info('Waiting for attester votes on #%s', parent_block.block_number)
-            deadline = time.monotonic() + float(pos.ATTESTER_VOTE_GRACE)
-            while time.monotonic() < deadline:
-                time.sleep(0.1)
-                try:
-                    later = provider(int(parent_block.block_number),
-                                     bytes(parent_block.headerhash))
-                except Exception:
-                    break
-                if later and later.get('attesters'):
-                    cert = later
-                    break
         try:
             encoded = finality.encode_certificate(cert)
         except Exception as exc:
@@ -121,6 +149,46 @@ class Miner:
                         parent_block.block_number)
             return None
         return encoded
+
+    def _clear_certificate_wait(self):
+        self._pos_cert_parent = None
+        self._pos_cert_ready_at = None
+
+    def _schedule_certificate_retry(self, mining_address, tx_pool, parent_block,
+                                    parent_difficulty, dev_config, round_number):
+        """Wake this proposer again without blocking the reactor on votes."""
+        if getattr(self, '_pos_retry_timer', None) is not None:
+            return
+        parent_hash = bytes(parent_block.headerhash)
+        child_height = int(parent_block.block_number) + 1
+
+        def retry():
+            with self.lock:
+                self._pos_retry_timer = None
+                if not getattr(config.user, 'mining_enabled', False):
+                    return
+                processor = getattr(self._pre_block_logic, '__self__', None)
+                sync_state = getattr(getattr(processor, 'sync_state', None), 'state', None)
+                if sync_state is not None and getattr(sync_state, 'name', None) != 'synced':
+                    return
+                last_block = getattr(self._chain_manager, 'last_block', None)
+                if last_block is None or bytes(last_block.headerhash) != parent_hash:
+                    self._clear_certificate_wait()
+                    return
+                if self._pos_scheduled or not self._pos_mode(child_height):
+                    return
+                if self._current_round(parent_block, ntp.getTime()) != int(round_number):
+                    self._clear_certificate_wait()
+                    return
+                self.prepare_next_unmined_block_template(
+                    mining_address=mining_address,
+                    tx_pool=tx_pool,
+                    parent_block=parent_block,
+                    parent_difficulty=parent_difficulty,
+                    dev_config=dev_config)
+
+        delay = float(getattr(self, 'CERTIFICATE_RETRY_SECONDS', 0.25))
+        self._pos_retry_timer = reactor.callLater(delay, retry)
 
     def _select_pos_proposer(self, parent_block, round_number: int = 0):
         return pos.proposer_for(self._chain_manager,
@@ -194,6 +262,14 @@ class Miner:
                 self._pos_timer.cancel()
             except Exception:
                 pass
+        retry_timer = getattr(self, '_pos_retry_timer', None)
+        if retry_timer is not None:
+            try:
+                retry_timer.cancel()
+            except Exception:
+                pass
+        self._pos_retry_timer = None
+        self._clear_certificate_wait()
         self._pos_timer = None
         self._pos_submit_at = None
         self._pos_scheduled = False
@@ -216,6 +292,19 @@ class Miner:
             block_number = self._mining_block.block_number if self._mining_block else 0
         return block_number >= pos.SIGNED_ACTIVATION_HEIGHT
 
+    def _proposal_stale(self, block) -> bool:
+        """Whether a locally built PoS proposal has outlived its round."""
+        try:
+            parent = self._chain_manager.get_block(block.prev_headerhash)
+            if parent is None:
+                return False
+            block_round = pos.proposal_round(block.blockheader)
+            if block_round < 0:
+                return True
+            return self._current_round(parent, ntp.getTime()) > block_round
+        except Exception:
+            return False
+
     def _submit_pos_block(self, block):
         with self.lock:
             self._pos_timer = None
@@ -234,6 +323,10 @@ class Miner:
                 if parent is not None and self._current_round(parent, ntp.getTime()) > block_round:
                     self._mining_block = None
                     return
+            except Exception:
+                pass
+            try:
+                block._qsc_local_proposal = True
             except Exception:
                 pass
             self._pre_block_logic(block)
@@ -283,7 +376,39 @@ class Miner:
                 # staked validator above.
                 reward_address = mining_address or self._mining_address or proposer_address
                 slot = self._proposal_slot(parent_block, round_number, now)
+                child_height = int(parent_block.block_number) + 1
+                if child_height >= int(pos.CERTIFICATE_ACTIVATION_HEIGHT):
+                    if self._certificate_provider is None:
+                        logger.error('No finality certificate provider is configured; '
+                                     'this node cannot propose blocks at height %s '
+                                     'and above', pos.CERTIFICATE_ACTIVATION_HEIGHT)
+                        return False
+                    ready, has_attesters = self._certificate_status(parent_block)
+                    if not ready:
+                        self._schedule_certificate_retry(
+                            mining_address, tx_pool, parent_block,
+                            parent_difficulty, dev_config, round_number)
+                        return False
+                    if not has_attesters and self._attesters_expected(parent_block):
+                        parent_hash = bytes(parent_block.headerhash)
+                        if (getattr(self, '_pos_cert_parent', None) != parent_hash
+                                or getattr(self, '_pos_cert_ready_at', None) is None):
+                            self._pos_cert_parent = parent_hash
+                            self._pos_cert_ready_at = time.monotonic()
+                        waited = time.monotonic() - self._pos_cert_ready_at
+                        if waited < float(pos.ATTESTER_VOTE_GRACE):
+                            self._schedule_certificate_retry(
+                                mining_address, tx_pool, parent_block,
+                                parent_difficulty, dev_config, round_number)
+                            return False
                 with self.lock:
+                    retry_timer = getattr(self, '_pos_retry_timer', None)
+                    if retry_timer is not None:
+                        try:
+                            retry_timer.cancel()
+                        except Exception:
+                            pass
+                        self._pos_retry_timer = None
                     self._mining_block = self.create_block(last_block=parent_block,
                                                            tx_pool=tx_pool,
                                                            miner_address=reward_address,
@@ -291,8 +416,15 @@ class Miner:
                                                            timestamp=slot)
                     if self._mining_block is None:
                         # create_block already logged why (no certificate for the
-                        # parent, invalid reward address, ...). Returning keeps
-                        # the miner waiting instead of failing on a None block.
+                        # parent, invalid reward address, ...). If the quorum was
+                        # still short (for example after a race), retry within
+                        # this round instead of waiting for the next boundary.
+                        if child_height >= int(pos.CERTIFICATE_ACTIVATION_HEIGHT):
+                            ready, _ = self._certificate_status(parent_block)
+                            if not ready:
+                                self._schedule_certificate_retry(
+                                    mining_address, tx_pool, parent_block,
+                                    parent_difficulty, dev_config, round_number)
                         return False
                     if parent_block.block_number + 1 >= pos.SIGNED_ACTIVATION_HEIGHT:
                         if self._pos_key is None:
@@ -308,6 +440,7 @@ class Miner:
                     self._pos_scheduled = True
                     self._pos_round = int(round_number)
                     self._pos_submit_at = slot
+                    self._clear_certificate_wait()
                     delay = max(0.0, float(slot) - ntp.getTime())
                     self._pos_timer = reactor.callLater(delay,
                                                         self._submit_pos_block, self._mining_block)

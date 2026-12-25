@@ -12,8 +12,9 @@ D-01 to D-12 follow-up fixes, the follow-up fixes for D-13 and D-14, a
 fourteenth review of PoS block production timing, a fifteenth verification
 pass over the D-15 timing follow-up, and a sixteenth verification pass over the
 D-16 to D-18 timing follow-up, a seventeenth review of PQ signature size
-limits, the follow-up fix for D-19, and an eighteenth review of blockchain
-parameters.
+limits, the follow-up fix for D-19, an eighteenth review of blockchain
+parameters, a nineteenth review of the live mainnet chain, and a twentieth
+review of the 2-2 precommit split at height 10688.
 
 **Scope:** ``d465c94``, the remediation work that followed the first draft,
 ``fc8d425`` with the Keccak-512 migration, state-tree pre-build, checkpoint
@@ -27,7 +28,11 @@ D-13 and D-14 follow-up fixes, the fourteenth-pass review of PoS proposer
 timing, round selection and live block cadence, the fifteenth-pass review of
 the D-15 timing follow-up, the sixteenth-pass review of the D-16 to D-18
 timing follow-up, the seventeenth-pass review of PQ signature size limits, the
-D-19 follow-up fix, and the eighteenth-pass review of blockchain parameters.
+D-19 follow-up fix, the eighteenth-pass review of blockchain parameters, the
+nineteenth-pass read-only review of the live mainnet chain at heights
+10678-10684 on 25 December 2026, the twentieth-pass review of the 2-2
+precommit split at height 10688 on 25 December 2026, the live recheck at
+11:50 HKT and the height 10807 stall on 25 December 2026.
 **Method:** manual review of the consensus and state code, block and transaction
 validation, staking and finality, the mempool, checkpoints, fast sync and state
 snapshots, the gRPC services, the wallet daemon, the crypto bindings, the
@@ -230,6 +235,51 @@ slots, but the height-4,800 floor is still a hardcoded live-chain migration
 constant for fresh builds. The new consensus rules share
 ``pos.PARAMETER_FIX_ACTIVATION_HEIGHT`` = 6,000; the live chain was at 5,834
 when the height was set.
+
+A nineteenth pass monitored the live mainnet chain read-only on 25 December
+2026 (height 10678 to 10684). The chain was live, SYNCED and finalized at the
+tip, with no reorg, conflicting finality or equivocation event. It found two
+high, three medium and one low open operational and liveness issues (LC-01 to
+LC-06): round-0 proposer misses on about 85% of blocks, liveness penalty
+exposure of all four bonded validators, a retired validator key on ``node-a``,
+an unstable and lagging peer, false validation failures on duplicate gossip,
+and a finality quorum with one bonded validator of margin. No live node was
+changed. A follow-up in the working tree fixes LC-01, LC-05 and the code part
+of LC-04: the round-0 miner retries the certificate without blocking the
+reactor, duplicate
+gossip is ignored before validation and during sync, and a stale block at or
+below the finalized height adds no misbehavior score. LC-02 now has a
+working-tree consensus fix at height 10,950; LC-03 and LC-06 need node or
+validator operations. The focused set passed 281 tests and the full suite
+passed 1572 tests with 7 subtests. No live node was changed.
+
+A twentieth pass audited the 2-2 precommit split at height 10688 on 25
+December 2026 from the incident record and the read-only validator logs. It
+found three open issues (VS-01 to VS-03): the 2-2 precommit split has no
+automatic recovery; cross-round prevotes can build two precommit sets; and a
+late round-1 block from validator-f raced the round-2 proposer tencent-node,
+so two valid blocks existed at height 10688. The chain stalled for about 95
+minutes and recovered only after a manual ``finality.json`` reset and
+restart. No live node was changed by this review.
+
+A live recheck at 11:50 HKT found LC-01, the LC-04 code part and LC-05 fixed
+and active on all four remote validators. LC-03 was fixed on ``node-a`` at
+10:07 HKT. LC-02 and LC-06 stay open. The same check found a new fork-choice
+problem on local ``node-a`` after two blocks at height 10779.
+
+A second live stall started at height 10807 at 11:50:55 HKT on 25 December
+2026. It found four more open issues (VS-04 to VS-07): a hard ban on a
+download header mismatch isolated validator-f during fork recovery; a
+10-minute block-processing lock blocked validator-e; queued handshakes
+expired and made validator-e ban all peers; and the losing block at height
+10806 did not switch to the finalized block. The chain was still at height
+10807 at 12:38 HKT.
+
+A follow-up in the working tree fixes LC-02, VS-01 to VS-04, VS-06 and VS-07.
+The consensus fixes (LC-02, VS-01 and VS-02) activate at height 10,950, so
+every node must run the new build before that height. VS-05 stays open: block
+validation and apply still run synchronously in the reactor thread. The
+focused test set passed 429 tests. No live node was changed.
 
 **Note:** the remediation commits through ``25c257a`` are on ``main``: the
 second-pass fixes start at 1,460 (``pos.py``, ``ChainManager.py``,
@@ -3778,6 +3828,522 @@ consensus spec and staking/tokenomics pages, correct the tail-emission and
 certificate-size statements, and add a docs consistency test that checks the
 quoted constants against the code.
 
+Nineteenth review - live chain monitoring
+-----------------------------------------
+
+This pass checked the live mainnet node on 127.0.0.1:19009 from 08:02 to 08:10
+HKT on 25 December 2026. The node ran the main checkout at ``3e67e48``. The
+review used only read-only public gRPC queries, block certificate decode, peer
+status and the local logs. No transaction was sent and no node configuration
+was changed. Height and finalized height matched at every check, from 10678 at
+08:02 to 10684 at 08:09. The node was SYNCED with 5 connections and 4 known
+peers. No reorg, conflicting finality or equivocation event appeared in the
+log. The pass found six open issues:
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+LC-01     High        Fixed     Round-0 proposer misses about 85% of slots
+LC-02     High        Fixed     Liveness penalty rule exposes all bonded validators
+LC-03     Medium      Fixed     ``node-a`` uses retired ``validator-a`` key
+LC-04     Medium      Partial   Peer 151.145.54.229 is unstable and behind
+LC-05     Low         Fixed     Duplicate gossip resets sync and logs a failure
+LC-06     Medium      Open      Finality quorum has one bonded validator of margin
+========  ==========  ========  ==================================================
+
+LC-01 - Round-0 proposer misses about 85% of slots
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the target block interval is 60 s. In blocks 10481 to 10680, 170
+were round 1, 19 were round 0, 9 were round 2 and 2 were round 3. The median
+gap was 70 s, the average 73.5 s, and the maximum 213 s. The same pattern held
+in 100-block samples at heights 8000, 9000, 10000 and 10400 (about 80-87% round
+1 or later). Round-1 blocks are timestamped parent + 70 s (60 s interval plus
+10 s grace). ``GetStakingInfo`` reported 66, 60, 60 and 70 missed proposals in
+the 288-block window for validator-e, validator-f, validator-b and
+validator-tencent. After the parent block arrives, the round-0 proposer builds
+at once and may hold only its own finality vote. ``Miner._certificate_for``
+then returns "Finality certificate for #... is short of the quorum; not
+proposing" and the miner does not appear to retry when the remaining votes
+arrive.
+
+**Impact:** the effective block time is about 70 s, not 60 s. All four bonded
+validators collect missed round-0 proposals and become liable under LC-02.
+
+**Recommendation:** retry or reschedule the round-0 candidate when the parent
+finality quorum becomes available. Confirm on the active validators' logs that
+"short of the quorum; not proposing" and "No finality votes for block" stop.
+This is a new finding after the D-15 to D-18 timing follow-up; the live chain
+shows the same round-1 cadence as the fourteenth pass.
+
+**Fix (follow-up after the nineteenth pass):** ``Miner`` now polls the parent
+finality certificate without blocking the reactor. When the quorum is short,
+or while attester votes are still inside the existing grace, it schedules a
+0.25 s retry within the same round. The retry cancels on a new tip or round
+change. ``ChainManager.validate_pos_certificate`` has a ``log_failure`` switch
+so the poll is quiet. This is local miner behavior and changes no consensus
+rule. Deploy it and confirm on the active validator logs that round-0 blocks
+return and that the short-quorum warnings stop.
+
+LC-02 - Liveness penalty rule exposes all bonded validators
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``pos.LIVENESS_PENALTY_ACTIVATION_HEIGHT`` is 0 and
+``LIVENESS_REPORTER_ACTIVATION_HEIGHT`` is 1460. The window is 288 blocks.
+From height 4,800 the charge is 10,000 QSC per missed height, capped at the
+validator's balance. Ten misses exhaust a 100,000 QSC bond, and a charge that
+takes the bond below the 50% eviction buffer deregisters the key. All four
+bonded validators have 60-70 misses in the current window. Recent blocks
+contain only the coinbase transaction, so no penalty has been applied yet.
+``PenalizeLivenessTransaction`` validates the missed count from the parent
+chain and lets any account report it.
+
+**Impact:** a valid penalty transaction could burn the full 100,000 QSC bond
+and deregister a bonded validator. Penalizing all four would leave no bonded
+proposer set and could halt the chain.
+
+**Recommendation:** fix LC-01 before any penalty report lands. Watch for
+``PenalizeLivenessTransaction`` in the mempool and blocks, and verify that no
+validator is evicted while round-0 misses continue.
+
+**Follow-up after the nineteenth pass:** no consensus change is made now. The
+penalty rule changes stake and the registry, so nodes with different rules
+would compute different state roots. The mitigation is to deploy the LC-01
+fix and watch the mempool and blocks for ``PenalizeLivenessTransaction`` for
+one 288-block window. A rule change, if needed, must use a shared activation
+height.
+
+**Fix (working tree):** from ``pos.LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT`` =
+10,950, one window's charge is capped at 20% of the bond floor, so a
+100,000 QSC validator loses at most 20,000 QSC per window. A penalized
+validator stays eligible down to the 50% eviction floor, so it remains in the
+proposer and finality set until the registry deregisters it. Every node must
+run the new build before height 10,950.
+
+LC-03 - ``node-a`` uses retired ``validator-a`` key
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the on-chain registry has 7 entries. ``validator-a`` has
+``deregistered_height = 936`` and is not active at the current height. Its key
+still has 100,000 QSC staked. ``node-a`` still sets ``pos_proposer_id:
+validator-a``, ``finality_key_file: .../pos-a.json`` and ``mining_enabled:
+true``. It signs and broadcasts a finality vote for every new block, and every
+node rejects it. Today's log has 451 "Ignoring invalid finality vote from
+validator-a" warnings. The node never proposes a block.
+
+**Impact:** no consensus fault, but wasted signing work, gossip and log noise,
+and an operator may think node-a participates in consensus when it does not.
+The 100,000 QSC stake is idle.
+
+**Recommendation:** run node-a with an active validator key, or remove the
+finality key and mining settings if node-a should only follow the chain.
+
+**Operational note (follow-up after the nineteenth pass):** ``validator-a`` is
+deregistered, not slashed. Its 100,000 QSC stake remains. No code change is
+needed. The operator changes the ``node-a`` configuration in the deployment
+project: either set ``mining_enabled: false`` and remove the retired finality
+key and ``pos_proposer_id``, or use an active validator key. Confirm the
+rejected vote warnings stop.
+
+**Live status at 11:50 HKT:** fixed operationally. ``node-a`` now sets
+``mining_enabled: false``. The last "Ignoring invalid finality vote from
+validator-a" warning on the four remote validators was at 02:07:42 UTC
+(10:07:42 HKT). No new warning appeared after that. The 100,000 QSC stake is
+still idle.
+
+LC-04 - Peer 151.145.54.229 is unstable and behind
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** today the node logged 15 PQ P2P handshake timeouts and 10
+successful handshakes with 151.145.54.229. After 08:02:04 the handshake stayed
+connected, but at 08:09 the peer was at height 10682 while other peers and
+node-a were at 10684. At 08:04:12 it sent block #10679 with hash
+``68ccaa1a...``, while the canonical block #10679 is ``d9ff5df4...``. node-a
+rejected it as below finalized height and gave the peer misbehavior score
+50/100. Similar events occurred on 22, 23 and 24 December; one reached 78/100.
+
+**Impact:** one of five connections is unreliable and behind the tip. More
+stale blocks or more failed peers would slow propagation and sync. Scoring a
+stale or alternate block below finality as 50 misbehavior may ban a peer that
+is only catching up.
+
+**Recommendation:** check the Oracle node's sync state and network path.
+Review whether a stale block below the finalized height should carry a
+misbehavior score.
+
+**Fix (code part, follow-up after the nineteenth pass):**
+``P2PChainManager._penalise_rejected_block`` gives no misbehavior score to a
+block at or below the finalized height, because that block is stale, not
+malicious. The Oracle peer 151.145.54.229 still needs an operational check of
+its sync state and network path.
+
+LC-05 - Duplicate gossip resets sync and logs a failure
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** at 07:29, 07:32, 07:50 and 08:03 the node received the same block
+from two peers. The second copy produced "Duplicate Block #...", "Block
+Validation failed for #..." and "Syncing Failed: Block Validation Failed
+(resetting sync)".
+
+**Impact:** sync state churn and false error logs. The chain kept moving and
+finality was not lost in the observed events.
+
+**Recommendation:** treat a duplicate block as benign. Do not log a validation
+failure or reset the sync state for a block that is already in the chain.
+
+**Fix (follow-up after the nineteenth pass):** a duplicate block is ignored
+before validation in ``node.py``, and the sync download loop in
+``p2pfactory.py`` skips a block that is already known. A duplicate is logged
+at debug level and does not reset sync.
+
+LC-06 - Finality quorum has one bonded validator of margin
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the active keyring has 6 entries. The bonded set has four
+validators: validator-b, validator-e, validator-f and validator-tencent, each
+with 100,000 QSC. ``attester-1`` has 0 QSC stake; ``join-test1`` has 50 QSC and
+is attester-only. Recent certificates carry 3 bonded signers plus attester-1.
+The quorum needs more than two thirds of 400,000 QSC, that is 266,667 QSC.
+Three bonded validators give 300,000 QSC; two give 200,000 QSC, below the
+threshold.
+
+**Impact:** with four bonded validators at 100,000 QSC each, three can
+finalize (300,000 QSC against the 266,667 QSC threshold). If two stop
+signing, only 200,000 QSC remain and finality stalls until the live-set rule
+applies after the liveness window. The quorum has one validator of margin.
+
+**Recommendation:** keep or add online bonded validators to restore margin.
+Six bonded validators give two validators of quorum margin. Track the bonded
+validator count and the certificate signer set.
+
+**Follow-up after the nineteenth pass:** no code change. The operator must add
+or restore online bonded validators. The live registry has four bonded
+validators at 100,000 QSC each; a fifth raises the quorum to 4 of 5 and still
+leaves one spare validator. Six bonded validators (two more) give two spare
+validators.
+
+
+
+Twentieth review - 2-2 precommit split at height 10688
+------------------------------------------------------
+
+On 25 December 2026 the live chain stalled at height 10688 from about 08:14
+HKT to 09:50 HKT. Two different valid blocks existed at the same height:
+``4ff6a7...`` from validator-f and ``60257b...`` from tencent-node. The
+finalized height stayed at 10687 until the manual recovery. This review used
+the read-only validator logs on validator-f, validator-b, validator-e,
+tencent-node, node-a and attester-1, the node-a gRPC API, and the finality,
+miner and fork-choice code. No node or configuration was changed.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+VS-01     High        Fixed     2-2 precommit split has no automatic recovery
+VS-02     High        Fixed     Cross-round prevotes can build two precommit sets
+VS-03     Medium      Fixed     Late round block races the next proposer
+========  ==========  ========  ==================================================
+
+VS-01 - 2-2 precommit split has no automatic recovery
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** two bonded validators precommitted ``4ff6a7...`` and two
+precommitted ``60257b...`` (2-2, from the incident record). The four bonded
+validators are the whole quorum set; two give 200,000 QSC of 400,000, below
+the 266,667 QSC threshold. Each precommit sets ``FinalityManager._lock``, and
+``vote_tip`` never sends a second precommit at the height. A locked validator
+only prevotes its locked hash. ``_unlock_for_prevote`` clears the lock only
+after a prevote quorum for the other block in a higher round. It calls
+``_quorum_met``, which requires ``get_block_by_number(height)`` to return that
+other hash. With two locked validators on each side, neither side can produce
+a third prevote for the other block, and fork choice sees equal two-vote
+precommit support, so no node switches.
+
+The logs show no "Unlocking vote" line on any node from 00:14 to 01:50 UTC.
+validator-f logged "Waiting for attester votes on #10688" and "Finality
+certificate for #10688 is short of the quorum; not proposing" from 00:15:54
+UTC through 01:18 UTC and later. The chain stayed at height 10688 until the
+manual recovery. ``finality.json`` was reset to #10687 (backup at 09:41 HKT),
+nodes restarted, and a new block ``361b156e...`` at height 10688 (header round
+64) finalized with 4/6 votes at 09:50:18 HKT.
+
+**Impact:** a 2-2 precommit split is a permanent liveness stop. Finality and
+the chain cannot move without an operator reset that erases the last-vote
+lock. With four bonded validators, two validators on each side are enough to
+stop the chain.
+
+**Recommendation:** add an automatic liveness escape for a 2-2 or similar
+precommit lock. For example, unlock a locked validator after a higher-round
+prevote quorum for a sibling even when that sibling is not the canonical tip
+(check the side block, not only ``get_block_by_number``), or define a
+deterministic tie-break that moves all nodes and all locks to one sibling. Add
+a devnet scenario that actually forms two precommit sets and verifies recovery
+without a restart or ``finality.json`` reset. The claim in
+``docs/vote-split-fix.rst`` that this state cannot form from the vote rules
+alone is not true (see VS-02).
+
+**Fix (working tree):** from ``pos.FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT`` =
+10,950, a height with precommits for two different blocks chooses the higher
+header hash as the deterministic winner. A locked validator can prevote that
+winner in a higher round, and a validator that already precommitted the loser
+may precommit the winner after the winner has a same-round prevote quorum.
+Old precommits for the loser are replaced. Unlock checks accept a stored side
+block, not only the canonical block. A node that receives a prevote for the
+split winner joins that round, and a validator that already precommitted the
+block sends a same-round prevote so the round can reach quorum. Every node
+must run the new build before height 10,950. The devnet scenario
+``deadlock_split`` forms two precommit sets and checks recovery without a
+restart or a ``finality.json`` reset.
+
+VS-02 - Cross-round prevotes can build two precommit sets
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``FinalityManager._maybe_precommit`` calls
+``self._prevote_signers(height, headerhash)`` with the default
+``round_number=None`` and ``min_round=-1``. This counts every prevote for the
+hash from all rounds and also counts precommit votes, without excluding a
+validator that later prevoted or precommitted another block. A validator may
+legally prevote block A in one round and block B in a later round before it
+locks. With four validators, the union of one round's three prevotes for A
+and another round's three prevotes for B can overlap in two validators. The
+overlapping prevotes let up to two validators on each side see a
+three-prevote quorum and precommit their own tip block, producing the 2-2
+split in VS-01.
+
+**Impact:** the prevote rule does not stop two blocks from each holding a
+blocking precommit set, so the core safety assumption in the split fix does
+not hold in a four-validator set with staggered rounds or messages.
+
+**Recommendation:** count a prevote quorum for a round only from prevotes in
+that round (or the highest round seen), and exclude validators that already
+precommitted a different hash at the height. Add a unit or devnet test with
+four validators and adjacent proposal rounds that asserts that only one block
+can reach a precommit quorum, or that the losing side can recover.
+
+**Fix (working tree):** from ``pos.FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT`` =
+10,950, ``_maybe_precommit`` counts prevotes only from the current round and
+excludes a validator that already precommitted another block at the height.
+The deterministic split-recovery winner is exempt so a 2-2 split can recover.
+Regression tests are in ``tests/core/test_AuditPass19.py``.
+
+VS-03 - Late round block races the next proposer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** parent block #10687 has timestamp 00:12:36 UTC. With the 60 s
+interval and 10 s grace, round 1 starts at 00:13:46 and round 2 at 00:14:46.
+validator-f logged "Mining Block #10688" at 00:14:13 (round 1), then locked
+``pre_block_logic`` at 00:14:14.627 and did not add its own block until
+00:14:38.818, 24.2 s later. Peers received ``4ff6a7...`` at 00:14:47.
+tencent-node logged "Mining Block #10688" at 00:14:48.255 and added
+``60257b...`` at 00:14:48.344, after the round-2 boundary and before it saw
+the round-1 block (fetch at 00:14:48.258). Both blocks are valid for their
+own rounds, so the height had two proposals in adjacent rounds. The stale
+round check in ``Miner._submit_pos_block`` runs before the slow
+``_pre_block_logic`` path and does not run again after block validation,
+apply and broadcast.
+
+**Impact:** a slow proposer can publish a block for a round that has already
+ended while the next round's proposer publishes another block. This is the
+trigger for the vote split.
+
+**Recommendation:** re-check the current proposal round after block creation
+and before broadcast; drop a block whose round has passed. Remove or shorten
+the 24 s add/validate delay on validator-f (check CPU load, disk I/O and lock
+contention), and add a test for a slow proposer whose round ends before
+broadcast.
+
+**Fix (working tree):** ``Miner._proposal_stale`` checks the round again after
+validation, before the block is added and before broadcast. ``BlockProcessor``
+drops a stale local proposal and skips its broadcast. Peer blocks are not
+dropped by this check.
+
+
+Live recheck - LC-01 to LC-06 on 25 December 2026
+-------------------------------------------------
+
+The chain recovered at 09:50 HKT and finalized block 10805 at 11:50 HKT. This
+check used the four remote validator logs, the public gRPC API on
+151.145.54.229, block headers, ``GetStakingInfo`` on ``node-a``, and local
+logs. All four remote validators run the new image. They log
+"Ignoring duplicate block" and "Block at or below finalized height ... is
+stale" at debug level, which are lines from the working-tree fixes. No node
+was changed by this check.
+
+* **LC-01 - fixed and active.** Blocks 10689 to 10778 were 79 round 0, 10
+  round 1 and 1 round 2. Blocks 10779 to 10805 were 26 round 0 and 1 round 1.
+  The median gap was 60 s and the average gap was 61.3 s from 10689 to 10778,
+  then 60.5 s from 10779 to 10805. After 01:30 UTC no remote validator logged
+  "short of the quorum; not proposing" or "Waiting for attester votes" (last
+  at 01:18 UTC). The round-0 fix works on the live chain.
+* **LC-02 - open, risk lower.** No block from 10689 to 10805 has a
+  non-coinbase transaction, so no ``PenalizeLivenessTransaction`` landed.
+  All four bonded validators keep 100,000 QSC each. At height 10778,
+  ``missed_proposals`` in the 288-block window was 46 (validator-e), 52
+  (validator-f), 41 (validator-b) and 52 (validator-tencent), down from
+  66, 60, 60 and 70 at 08:10. The window still includes pre-fix blocks.
+  Keep watching as the window rolls forward.
+* **LC-03 - fixed on ``node-a``.** See the live status under LC-03. The
+  rejected ``validator-a`` vote warnings stopped after 10:07:42 HKT.
+* **LC-04 - code part live, peer still unstable.** validator-b, validator-e
+  and tencent-node log stale blocks at or below the finalized height at debug
+  level and add no misbehavior score. The Oracle peer 151.145.54.229 still
+  sent stale blocks after finality (for example at 02:55 and 03:13 UTC). Its
+  sync and network path still need an operational check.
+* **LC-05 - fixed and active.** After 01:30 UTC the four remote validators
+  logged 36, 25, 26 and 24 "Ignoring duplicate block" debug lines. They had
+  zero "Duplicate Block" warnings and zero "Syncing Failed: Block Validation
+  Failed" messages in that time. Duplicate gossip no longer resets sync.
+* **LC-06 - open, unchanged.** The bonded set still has four validators of
+  100,000 QSC each. No fifth validator was added, so the quorum still has one
+  validator of margin.
+
+**New issue at height 10779 (VS-07):** at 11:23 HKT validator-b proposed
+``280c7e...`` for height 10779. A second block ``f32cc3...`` also appeared at
+height 10779, and the four remote validators and attester-1 finalized it with
+3/6 votes at 11:23:49 HKT. Local ``node-a`` accepted both blocks but kept
+``280c7e...`` as its tip. It stayed at finalized height 10778, logs "Refusing
+to finalize unknown/fork block #10779", and rejects every #10780 with "No
+bonded proposer is registered for block #10780" because it validates on the
+wrong branch. At 11:50 HKT the remote chain was still live; it stalled again
+at height 10807 (see below). This is not an LC issue; it is a fork-choice
+switch failure on ``node-a`` after two blocks at one height. It is the same
+failure class as VS-07. ``node-a`` needs a resync.
+
+
+Height 10807 stall - 25 December 2026
+--------------------------------------
+
+The chain finalized block 10806 at 11:50:55 HKT and then stalled at height
+10807. At 12:38 HKT validator-b and tencent-node were at height 10807 with
+finalized height 10806. validator-f was at height 10806 on its own block
+``70bc79...`` with finalized height 10805. validator-e was at height 10807
+with finalized height 10806 and had no connected peers. The chain did not
+move.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+VS-04     High        Fixed     Download hash mismatch hard-bans a recovering peer
+VS-05     High        Open      Block processing holds the reactor for 10 minutes
+VS-06     High        Fixed     Queued handshakes expire and ban all peers after a stall
+VS-07     High        Fixed     Losing same-height block does not switch to finality
+========  ==========  ========  ==================================================
+
+VS-04 - Download hash mismatch hard-bans a recovering peer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** validator-f started fork recovery at 11:49:56 HKT and finished
+at 11:50:17 HKT. It added canonical block #10805 ``32a02d...`` at 11:50:17
+HKT. While it recovered, validator-b still held old header hash
+``cb155e...`` for #10805 from an earlier advertisement. At 11:50:21 HKT
+validator-b fetched #10805 from 151.145.54.229. validator-f sent the canonical
+block. validator-b logged "Did not match headerhash" at 11:50:22.030 HKT and
+"Banned 151.145.54.229" at 11:50:22.073 HKT. tencent-node banned the same
+address at 11:50:22 HKT. validator-f lost all validator peers by 11:50:24 HKT.
+
+The code path is ``p2p/p2pfactory.py`` ``block_received``. It compares the
+block hash with ``_target_node_header_hash`` and calls ``ban_channel`` on a
+mismatch. It does not check the finalized height and does not use the
+misbehavior score. The LC-04 fix only changed ``_penalise_rejected_block``
+for invalid gossip blocks, so it did not cover this path. The default ban is
+20 minutes (``config.py`` ``ban_minutes``).
+
+**Impact:** a normal fork recovery can isolate a validator just before its
+proposal slot. The validator then builds on an old fork and its block reaches
+no peer.
+
+**Recommendation:** do not ban on a download header mismatch while the peer
+is recovering a fork. Abort the download, clear the target, and re-read the
+peer's current chain state. Ban only after repeated bad responses.
+
+**Fix (working tree):** ``P2PFactory.block_received`` aborts the download on a
+header mismatch and asks the peer for a fresh header list. It counts mismatches
+per peer address and bans only on the third mismatch. Regression test in
+``tests/core/test_AuditPass19.py``.
+
+VS-05 - Block processing holds the reactor for 10 minutes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** validator-f was isolated, so its round-0 block ``70bc79...`` at
+height 10806 was made at 11:50:42 HKT and added at 11:50:48 HKT. No other
+validator received it. validator-b produced ``e525...`` at 11:50:54 HKT, and
+validator-b, validator-e and tencent-node finalized it with 3/6 votes at
+11:50:55 HKT.
+
+At height 10807, validator-b and tencent-node added ``555c67...`` at 11:51:54
+HKT. validator-e received it at 11:52:41 HKT, added it at 11:56:07 HKT, and
+released ``pre_block_logic`` at 12:03:27 HKT. The node was blocked for about
+10 minutes. Block validation and apply run in the node process under the
+reactor lock (L-05); this is the same slow path that took 24.2 s on
+validator-f at height 10688.
+
+**Impact:** during the stall the node does not process votes, new blocks or
+peer handshakes. The delay turns a slow block into a network fault.
+
+**Recommendation:** move block validation and apply off the reactor lock, or
+yield between steps. Measure the block-add time on all validators and find
+why validator-e took 10 minutes.
+
+VS-06 - Queued handshakes expire and ban all peers after a stall
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``p2p/pq_handshake.py`` rejects a peer when
+``abs(time.time() - hello.timestamp) > HANDSHAKE_SKEW_SECONDS`` and
+``HANDSHAKE_SKEW_SECONDS`` is 300. Peer hello messages arrived while
+validator-e held its 10-minute lock. When the node resumed at 12:05:39 HKT,
+it rejected them as "handshake timestamp outside allowed skew". It banned
+validator-b, tencent-node and the observer peer at 12:05:39 to 12:05:40 HKT.
+The ban lasts 20 minutes. validator-e logged "No Connected Peer Found" from
+12:06 to 12:26 HKT.
+
+**Impact:** one long block processing stall marks every peer as malicious and
+isolates the node. The node then cannot send or receive finality votes.
+
+**Recommendation:** do not ban a peer for a handshake timestamp that expired
+while the local node was stalled. Check skew at receive time, or allow a
+grace period after the event loop resumes. Drop stale pending handshakes
+without adding bans.
+
+**Fix (working tree):** a hello outside the timestamp skew now raises
+``PQHandshakeStaleError``. ``P2PProtocol._handle_pq_message`` drops that
+connection without adding a ban. Invalid keys, pins and signatures still ban
+as before. Regression test in ``tests/core/test_AuditPass19.py``.
+
+VS-07 - Losing same-height block does not switch to finality
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** validator-f added its own block ``70bc79...`` at height 10806
+at 11:50:48 HKT. The other three validators finalized ``e525...`` at the same
+height at 11:50:55 HKT. validator-f kept ``70bc79...``. Its logs show
+"Local chain (finalized=10805, height=10806), remote best
+(finalized=10805, height=10806)" and "Got better chain None". It did not
+fetch ``e525...`` and could not vote on height 10807. Local ``node-a`` showed
+the same failure at height 10779, where it kept ``280c7e...`` after the chain
+finalized ``f32cc3...``.
+
+The same-height rule in ``p2p/p2pPeerManager.py`` only asks for a competing
+block when it receives a chain state with a higher tip hash. The sync path
+ranks by finalized height and then height, so equal heights look like "no
+better chain". A finalized block at the same height must replace the losing
+block.
+
+**Impact:** one validator on a losing fork reduces the bonded set from four
+to three. With validator-e isolated, only validator-b and tencent-node could
+vote on 10807: 200,000 QSC of 400,000, below the 266,667 quorum.
+
+**Recommendation:** when a peer reports a finalized block at the local
+height, fetch it by hash and switch to that branch. Also make
+``ChainManager.set_finalized`` and ``FinalityManager._try_finalize`` switch
+the mainchain to a stored certified sibling at the same height instead of
+refusing it. Add a test with an isolated round-0 proposer and a finalized round-1 block at the same height.
+
+**Fix (working tree):** ``FinalityManager._try_finalize`` accepts a stored side
+block. ``ChainManager.set_finalized`` switches the mainchain to a stored
+certified sibling through fork recovery instead of refusing it. The P2P
+same-height fetch now asks for a different tip block when the peer reports a
+finalized height or higher finality. Regression tests are in
+``tests/core/test_AuditPass19.py``.
+
+
 What is strong
 --------------
 
@@ -3820,7 +4386,18 @@ the follow-up. The seventeenth review adds the ML-DSA transaction-size
 allowance issue D-19; the eighteenth review adds parameter issues D-20 to
 D-28, including genesis supply accounting, the 100,000 QSC capacity mismatch,
 certificate sizing, attester committee behavior, missing-attester rewards,
-tail emission and fee-market defaults. Read all sections together.
+tail emission and fee-market defaults. The nineteenth review adds live
+operational risks: the active liveness penalty rule (LC-02) lets any reporter
+charge all four bonded validators for the systematic round-0 misses (LC-01),
+and the finality quorum has only one bonded validator of margin (LC-06). The
+twentieth review adds the 2-2 precommit split at height 10688 (VS-01 to
+VS-03): two validators on each side of a split can stop finality permanently
+under the current lock rules, and a slow round-1 proposer can create the two
+blocks. The live recheck and height 10807 stall add a fork-choice switch
+failure (VS-07) and three communication failures (VS-04 to VS-06): a download
+mismatch bans a recovering peer, block processing holds the reactor for 10
+minutes, queued handshakes expire and ban all peers, and a losing same-height
+block does not switch to finality. Read all sections together.
 
 1. **Fast sync from a malicious peer (F-01).** A node that starts or catches up
    through checkpoint fast sync accepted a peer-supplied block header whose
@@ -4030,8 +4607,9 @@ Verification
   the base-fee floor, the aligned future-timestamp tolerance and the ignored
   unbonding YAML field. The full audit-fix set then passed 1,307 tests and 7
   subtests in 96.32s. No live node was changed.
-* The follow-up fixes are uncommitted working-tree changes. The tests cover the
-  strict single-vote lock, both arrival orders, justified-height conflict,
+* The E-01, split-prevention and post-tenth follow-up fixes are committed in
+  the repository. The tests cover the strict single-vote lock, both arrival
+  orders, justified-height conflict,
   known-block equivocation and PoSState purge, real post-4,800
   ``SlashTransaction`` validation with no block-store read, a real chain and
   real ``StakeTransaction`` top-up across 4,800, cutover shortfall reporting
@@ -4042,6 +4620,50 @@ Verification
   fork-choice committed-vote path and helper math, post-4,800 RPC/API and
   run-node bond output, and the ``tools/qsc_keyrotate.py`` bond path. T-06 is
   documented as an accepted rule in ``docs/consensus-spec.rst``.
+* The nineteenth-pass live check was read-only on node-a at heights 10678 to
+  10684. Two live samples over about 10 minutes showed height = finalized at
+  every sample, round 1 blocks every 70 s, 3 bonded signers plus attester-1,
+  451 rejected validator-a votes today, 15 PQ handshake failures for
+  151.145.54.229 today, and peer 151.145.54.229 two blocks behind the tip. No
+  transaction was sent and no node was changed.
+* The twentieth-pass review read the live validator logs and code read-only
+  for the height-10688 split. Logs from validator-f, validator-b,
+  validator-e, tencent-node, node-a and attester-1 show two proposals in
+  adjacent rounds (validator-f at 00:14:13 UTC, tencent-node at 00:14:48
+  UTC), a 24.2 s validation/apply delay on validator-f, no "Unlocking vote"
+  line during the stall, and finality returning at 09:50:18 HKT after the
+  manual reset with block 361b156e... at round 64. Vote contents are not
+  logged, so the 2-2 precommit split uses the incident record. No node
+  configuration was changed by this review.
+* The live recheck at 11:50 HKT read the four remote validator logs, the public
+  gRPC API, block headers, ``GetStakingInfo`` on ``node-a`` and local logs. It
+  confirmed LC-01 and LC-05 active on all four remote validators, the LC-04
+  code part active, and LC-03 fixed on ``node-a``. No node was changed. The
+  LC-01, LC-04 and LC-05 code fixes are uncommitted in this checkout.
+* The height-10807 stall review read the validator-f, validator-b, validator-e
+  and tencent-node logs read-only, plus the local ``node-a`` logs. The logs
+  show the download mismatch ban at 11:50:22 HKT, the block-processing lock
+  and handshake bans on validator-e, and the same-height fork states at 10806
+  and 10779. No node or configuration was changed.
+* The nineteenth-pass follow-up fixes passed 281 focused tests. The full suite
+  passed 1,572 tests with 7 subtests.
+* The VS follow-up adds ``tests/core/test_AuditPass19.py`` (10 tests) and fixes
+  LC-02, VS-01 to VS-04, VS-06 and VS-07. It covers same-round prevote
+  quorums, exclusion of other-block precommit signers, 2-2 split recovery to
+  the higher hash, stale proposal drop, download mismatch retry without
+  immediate ban, stale handshake drop without ban, switching the mainchain to
+  a stored finalized sibling, and the LC-02 penalty cap. The focused finality,
+  miner, node, liveness and P2P set passed 429 tests in 11.31s. VS-05 remains
+  open. No live node was changed.
+* The devnet regression file ``tests/integration/test_devnet_regression.py``
+  starts four real nodes on a throwaway devnet and checks balanced split,
+  losing-block lock, 2-2 precommit deadlock, sync after outage and quorum
+  loss. Each scenario checks that the split forms and that all nodes finalize
+  the same hash after heal. The devnet sets the vote rounds and the 10,950
+  split and liveness fixes from genesis. The 2-2 deadlock scenario found and
+  fixed a missing split-recovery prevote. The five devnet tests passed in
+  235.57s. After the fix the full non-integration suite passed 1,582 tests
+  with 7 subtests in 557.87s. No live node was changed.
 * The live 100,000 QSC stake check was not run. ``pos.cutover_shortfall`` and
   the node-start warning now check own stake, including delegated-out
   principal; the operator must still confirm every deployed validator's own
@@ -4129,3 +4751,47 @@ Next steps
     legacy proposal delay matches the reorg limit, future-block deferral uses
     ``block_lead_timestamp``, the liveness comment is corrected, and the docs
     use height-aware parameters and measured certificate sizes.
+18. LC-01 is fixed and live: 79 of 90 blocks after the recovery were round 0,
+    the median gap is 60 s, and short-quorum warnings stopped after 01:18 UTC.
+    Keep watching the missed proposal counts as the 288-block window rolls.
+19. LC-02 is fixed in the working tree. Deploy one build to every node before
+    height 10,950. The per-window cap and the 50% eligibility buffer keep a
+    penalized validator active until the registry evicts it. Keep watching
+    ``PenalizeLivenessTransaction`` in blocks 10689 to 10805 until then.
+20. LC-03 is fixed operationally: ``node-a`` has mining disabled and the
+    rejected ``validator-a`` vote warnings stopped after 10:07:42 HKT. The
+    100,000 QSC stake is still idle.
+21. LC-04's code part is live: a stale block at or below the finalized height
+    adds no misbehavior score. The Oracle peer 151.145.54.229 still sends
+    stale blocks; check its sync and network stability.
+22. LC-05 is fixed and live: duplicate gossip is ignored at debug level on all
+    four validators, with no duplicate validation failures after 01:30 UTC.
+23. LC-06 needs no code change. Add or restore two online bonded validators
+    (six bonded in total) so the finality quorum has two validators of margin.
+24. VS-01 and VS-02 are fixed in the working tree. Deploy one build to every
+    node before height 10,950. The new rule counts prevotes per round,
+    excludes other-block precommit signers, and recovers a 2-2 precommit split
+    to the higher header hash. Unit tests are in
+    ``tests/core/test_AuditPass19.py`` and the real 4-node devnet scenario is
+    ``deadlock_split`` in ``tests/integration/test_devnet_regression.py``.
+25. VS-03 is fixed in the working tree: a stale local proposal is dropped
+    before add and before broadcast. The 24 s block-add delay on validator-f
+    still needs a live measurement.
+26. Keep the manual reset procedure ready, but note that it erases the saved
+    last-vote lock. Do not use it as the normal recovery path after VS-01 is
+    deployed.
+27. Resync local ``node-a`` after the height-10779 split. VS-07 fixes the
+    same-height finality switch in code.
+28. VS-04 is fixed in the working tree: a download header mismatch aborts the
+    download and bans only on the third mismatch.
+29. VS-05 is still open: take block validation and apply off the reactor
+    thread, or yield between steps. Find why validator-e held
+    ``pre_block_logic`` for about 10 minutes at height 10807.
+30. VS-06 is fixed in the working tree: a stale handshake timestamp drops the
+    connection without a ban.
+31. VS-07 is fixed in the working tree: a certified same-height sibling now
+    switches the mainchain, and P2P fetches a competing same-height block when
+    the peer reports finality or a higher tip.
+32. Recover the current stall: clear the banned peers on validator-e so it can
+    reconnect, and resync validator-f to canonical blocks #10806 and #10807.
+    Confirm a 3/6 certificate for #10807 before clearing any finality lock.

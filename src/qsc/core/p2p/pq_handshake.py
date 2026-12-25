@@ -41,6 +41,11 @@ class PQHandshakeError(Exception):
     pass
 
 
+class PQHandshakeStaleError(PQHandshakeError):
+    """The peer hello timestamp aged out while the local event loop stalled."""
+    pass
+
+
 def identity_fingerprint(public_key: bytes) -> str:
     """128-character Keccak-512 fingerprint of a peer identity key."""
     return keccak_512(bytes(public_key)).hex()
@@ -154,7 +159,7 @@ class PQHandshake(object):
         if len(hello.nonce) != 16:
             raise PQHandshakeError('invalid handshake nonce')
         if abs(int(time.time()) - int(hello.timestamp)) > HANDSHAKE_SKEW_SECONDS:
-            raise PQHandshakeError('handshake timestamp outside allowed skew')
+            raise PQHandshakeStaleError('handshake timestamp outside allowed skew')
         if self._expected_peer_key is not None and bytes(hello.falcon_pk) != self._expected_peer_key:
             raise PQHandshakeError('peer Falcon key does not match configured pin')
 

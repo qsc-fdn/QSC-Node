@@ -60,8 +60,18 @@ def registration_bond_at(height) -> int:
 
 
 def eligibility_min_stake_at(height) -> int:
-    """Stake floor for a validator's weight and rewards at ``height``."""
-    return min_stake_at(height)
+    """Stake floor for a validator's weight and rewards at ``height``.
+
+    From ``LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT`` a penalized validator stays
+    eligible down to the eviction floor until the registry deregisters it.
+    """
+    floor = min_stake_at(height)
+    try:
+        if int(height) >= int(LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT):
+            return floor * (10000 - int(LIVENESS_EVICTION_BUFFER_BPS)) // 10000
+    except (TypeError, ValueError):
+        pass
+    return floor
 SIGNED_ACTIVATION_HEIGHT = 0
 
 # Liveness rule for finality: a bonded validator that produced no block in this
@@ -116,6 +126,12 @@ ROUND_BOUNDARY_GRACE_SECONDS = 10
 # 7,079 when this was set, so every node must run the new build before height
 # 7,150.
 VOTE_ROUNDS_ACTIVATION_HEIGHT = 7150
+# Finality split fixes: count a prevote quorum only within one round, exclude
+# validators that already precommitted another block at the height, unlock on
+# a side-block prevote quorum, and recover a 2-2 precommit split by choosing
+# the higher header hash. Every node must run the new build before height
+# 10,950.
+FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT = 10950
 # Registry slot fixes: expired voluntary-exit tombstones return their slot
 # and IP, a bonded key must deregister before unstaking or undelegating below
 # the bond, and an exited key may rejoin with a fresh key_id. These change
@@ -171,6 +187,11 @@ LIVENESS_PENALTY_INTERVAL_BLOCKS = LIVENESS_WINDOW_BLOCKS
 # that charged a penalty its peers did not would burn stake they still hold and
 # the state roots would diverge immediately.
 LIVENESS_PENALTY_ACTIVATION_HEIGHT = 0
+# Liveness penalty fix: cap one window's charge at 20% of the floor and keep a
+# penalized validator eligible down to the 50% eviction floor. A full bond
+# therefore needs several bad windows before eviction, not one report. Every
+# node must run the new build before height 10,950.
+LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT = 10950
 
 # Timelocked, optionally hash-conditional payments. A lock commits a new
 # reserved leaf, so nodes that disagree about the boundary compute different
@@ -186,10 +207,16 @@ def liveness_penalty(missed: int, available: int, height=None) -> int:
     """
     missed = max(0, int(missed))
     available = max(0, int(available))
+    floor = int(MIN_STAKE_100K) if (
+        height is not None and int(height) >= int(MIN_STAKE_100K_ACTIVATION_HEIGHT)
+    ) else int(MIN_STAKE)
     per_miss = int(LIVENESS_PENALTY_PER_MISS)
     if height is not None and int(height) >= int(MIN_STAKE_100K_ACTIVATION_HEIGHT):
-        per_miss = int(MIN_STAKE_100K) // 10
-    return min(available, missed * per_miss)
+        per_miss = floor // 10
+    charge = min(available, missed * per_miss)
+    if height is not None and int(height) >= int(LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT):
+        charge = min(charge, floor // 5)
+    return charge
 # Separate activation boundary from the hardening batch and from finality
 # certificates: a node that applied exits early would compute a different
 # proposer set for the same height than its peers.
