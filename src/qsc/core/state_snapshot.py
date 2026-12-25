@@ -83,7 +83,7 @@ def is_committed_account(address) -> bool:
                                        DELEGATION_BOOK_ADDRESS_KECCAK))
 
 
-def _registry_snapshot(state) -> dict:
+def _registry_snapshot(state) -> Optional[dict]:
     """Committed registry value and raw bytes, or None when the registry is empty."""
     try:
         raw = bytes(state._db.get_raw(POS_REGISTRY_ADDRESS))
@@ -95,7 +95,7 @@ def _registry_snapshot(state) -> dict:
     return {'raw': raw.hex(), 'value': registry_value(reg).hex()}
 
 
-def _delegation_snapshot(state) -> dict:
+def _delegation_snapshot(state) -> Optional[dict]:
     """Committed delegation book and its raw bytes, or None when nobody delegates."""
     try:
         raw = bytes(state._db.get_raw(DELEGATION_BOOK_ADDRESS))
@@ -107,7 +107,7 @@ def _delegation_snapshot(state) -> dict:
     return {'raw': raw.hex(), 'value': book_value(book).hex()}
 
 
-def _timelock_snapshot(state) -> dict:
+def _timelock_snapshot(state) -> Optional[dict]:
     """Outstanding locks in their bulk form, or None when nothing is locked.
 
     Each lock has its own committed leaf, so there is no single leaf to copy:
@@ -119,7 +119,7 @@ def _timelock_snapshot(state) -> dict:
     return {'raw': timelock.set_value(locks).hex()}
 
 
-def _policy_snapshot(state) -> dict:
+def _policy_snapshot(state) -> Optional[dict]:
     """Committed policy leaf, or None when no record has ever been written."""
     try:
         raw = bytes(state._db.get_raw(POLICY_ADDRESS))
@@ -283,10 +283,10 @@ def _validate_account_raw(address: bytes, raw: dict) -> None:
             raise ValueError('snapshot account contains a disallowed raw key')
 
 
-def verify_snapshot(snapshot: dict, expected_state_root: bytes = None,
-                    expected_header_hash: bytes = None,
-                    expected_block_number: int = None,
-                    expected_total_coin_supply: int = None) -> bytes:
+def verify_snapshot(snapshot: dict, expected_state_root: Optional[bytes] = None,
+                    expected_header_hash: Optional[bytes] = None,
+                    expected_block_number: Optional[int] = None,
+                    expected_total_coin_supply: Optional[int] = None) -> bytes:
     if snapshot.get('version') not in SUPPORTED_SNAPSHOT_VERSIONS:
         raise ValueError('unsupported snapshot version')
     height = int(snapshot.get('block_number', 0) or 0)
@@ -341,8 +341,8 @@ def verify_snapshot(snapshot: dict, expected_state_root: bytes = None,
         tree.update(address_key(address, height=height), value)
     registry = snapshot.get('validator_registry')
     if registry is not None:
-        raw = bytes.fromhex(registry['raw'])
-        reg = registry_from_value(raw)
+        registry_raw = bytes.fromhex(registry['raw'])
+        reg = registry_from_value(registry_raw)
         if len(reg.entries) == 0:
             raise ValueError('empty validator registry in snapshot')
         if registry_value(reg).hex() != registry['value']:
@@ -393,9 +393,9 @@ def _state_is_empty(state) -> bool:
     return True
 
 
-def import_snapshot(state, snapshot: dict, batch=None, expected_state_root: bytes = None,
-                    expected_header_hash: bytes = None, expected_block_number: int = None,
-                    expected_total_coin_supply: int = None, replace: bool = False) -> bytes:
+def import_snapshot(state, snapshot: dict, batch=None, expected_state_root: Optional[bytes] = None,
+                    expected_header_hash: Optional[bytes] = None, expected_block_number: Optional[int] = None,
+                    expected_total_coin_supply: Optional[int] = None, replace: bool = False) -> bytes:
     """Write a verified snapshot into an empty (or genesis-only) state DB.
 
     Verification runs before any write. The snapshot rows and the state-tree
@@ -480,7 +480,7 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
     The page loop is bounded: a malicious peer cannot keep the importer
     allocating pages forever by never setting ``done``.
     """
-    accounts = []
+    accounts: list[dict] = []
     after = b''
     meta = None
     registry_raw = None
@@ -505,11 +505,11 @@ def fetch_snapshot(request_fn, header_hash: Optional[bytes] = None, page_size: i
             raise ValueError('state changed while downloading the snapshot')
         if not after and response.validator_registry:
             registry_raw = bytes(response.validator_registry)
-        if not after and getattr(response, 'policy', b''):
+        if not after and getattr(response, 'policy', None):
             policy_raw = bytes(response.policy)
-        if not after and getattr(response, 'delegation_book', b''):
+        if not after and getattr(response, 'delegation_book', None):
             delegation_raw = bytes(response.delegation_book)
-        if not after and getattr(response, 'timelock_set', b''):
+        if not after and getattr(response, 'timelock_set', None):
             timelock_raw = bytes(response.timelock_set)
         for account in response.accounts:
             accounts.append({
