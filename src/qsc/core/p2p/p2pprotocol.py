@@ -16,7 +16,8 @@ from qsc.core.misc import logger, ntp
 from qsc.core.p2p.IPMetadata import IPMetadata
 from qsc.core.p2p.p2pObservable import P2PObservable
 from qsc.core.p2p.pq_handshake import (PQChannel, PQHandshake, PQHandshakeError,
-                                       identity_fingerprint, identity_fingerprint_legacy)
+                                       PQHandshakeStaleError, identity_fingerprint,
+                                       identity_fingerprint_legacy)
 from qsc.generated import qsclegacy_pb2, qsc_pb2
 
 OUT_FACTOR = 0.9
@@ -413,6 +414,13 @@ class P2PProtocol(Protocol):
             else:
                 self._pq_handshake.process_ack(message.pqHelloAck)
                 self._finish_pq(True)
+        except PQHandshakeStaleError as exc:
+            logger.warning('Stale PQ P2P handshake from %s: %s', self.peer, exc)
+            self._pq_pending = False
+            if self._pq_timer is not None and self._pq_timer.active():
+                self._pq_timer.cancel()
+            self._pq_timer = None
+            self.loseConnection()
         except PQHandshakeError as exc:
             logger.warning('PQ P2P handshake rejected from %s: %s', self.peer, exc)
             self.peer_manager.ban_channel(self)

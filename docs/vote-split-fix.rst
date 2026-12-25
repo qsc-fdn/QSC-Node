@@ -168,19 +168,29 @@ Scenarios:
 * ``minority_restart``: the minority split, and restart the isolated nodes.
 * ``restart_voter``: stop one node for 5 seconds, then restart it.
 * ``quorum_loss``: stop enough nodes to remove the quorum for 8 seconds.
+* ``sync_after_outage``: stop one node until the others are three blocks
+  ahead, then restart it and check that it syncs and finalizes.
 * ``short_partition``: cut the network until one side makes a block, then heal.
 * ``lock_losing``: lock more than one third of the stake on the block that
   loses fork choice, then heal.
 * ``lock_losing_one``: lock one node on the block that loses fork choice, then
   heal.
+* ``deadlock_split``: form a real 2-2 precommit split with the higher hash on
+  one side, then heal and check recovery.
 
 The balanced split cuts the nodes into ``count // 2`` against the rest. The
 minority split cuts one node for 4 and 5 nodes, and two nodes for 6 and 7
 nodes.
 
-The lock scenarios use the test-only ``QSC_DEVNET_FAULT_LOCK`` hook. The node
-wraps ``vote_tip`` and signs a precommit for the target block, so the locked
-state is the same as after a real lock.
+The lock and deadlock scenarios use the test-only ``QSC_DEVNET_FAULT_LOCK``
+hook. The node wraps ``vote_tip`` and signs a precommit for the target block,
+so the locked state is the same as after a real lock.
+
+Fresh devnets turn on vote rounds and the 10,950 split and liveness fixes from
+genesis. The pytest regression file starts four-node devnets and runs the
+split, deadlock, lock, sync and quorum-loss scenarios::
+
+    PYTHONPATH=src:. pytest tests/integration/test_devnet_regression.py -q
 
 Run one scenario on one node count::
 
@@ -206,17 +216,17 @@ Results
 * In ``lock_losing``, the chain did not finalize the higher-hash block. The
   nodes moved back to the locked block and finalized it with 4/5 then 5/5
   votes.
+* The 4-node devnet regression file passed split, 2-2 deadlock, losing-block
+  lock, sync after outage and quorum loss. In ``deadlock_split`` the two sides
+  precommit different blocks and all four nodes recover to the higher hash.
 
 Known limits
 ------------
 
-* The ``lock_losing`` and ``lock_losing_one`` devnet scenarios inject a
-  precommit lock on the losing block through a test-only fault hook. They test
-  recovery after the lock exists, not how the lock was made. The lock rule stops
-  a second block from collecting a prevote quorum while more than one third of
-  the stake is locked on the first, so the state where two blocks both hold
-  blocking precommit sets cannot form from the vote rules alone. No devnet
-  scenario uses a crash or message loss inside one round to try to make it.
+* The ``lock_losing``, ``lock_losing_one`` and ``deadlock_split`` devnet
+  scenarios inject precommit locks through a test-only fault hook. They test
+  recovery after the split exists, not how a split forms from message loss or
+  a crash inside one round.
 * No test runs old and new nodes together. The change needs an all-at-once
   upgrade.
 * Tests that use ``ChainManager.load`` need the session fixture in

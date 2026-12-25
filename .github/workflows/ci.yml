@@ -53,6 +53,11 @@ jobs:
             PYTHONPATH=src python tools/p2p_smoke_test.py --mode "$mode" --timeout 90
           done
 
+      - name: Run devnet regression scenarios
+        run: |
+          PYTHONPATH=src:. pytest tests/integration/test_devnet_regression.py \
+            -q -o addopts="" -p no:cacheprovider
+
       - name: Audit dependencies
         run: pip-audit -r requirements.lock
 

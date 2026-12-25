@@ -291,7 +291,7 @@ class Block(object):
         the rules that make the block that block.
         """
         if chain_manager.get_block_is_duplicate(self):
-            logger.warning('Duplicate Block #%s %s', self.block_number, bin2hstr(self.headerhash))
+            logger.debug('Duplicate Block #%s %s', self.block_number, bin2hstr(self.headerhash))
             return False
 
         parent_block = chain_manager.get_block(self.prev_headerhash)

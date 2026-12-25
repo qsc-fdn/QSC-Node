@@ -2,6 +2,8 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 import contextlib
+import threading
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, MagicMock, patch
 
@@ -114,6 +116,19 @@ class TestNode(TestCase):
             self.assertIsNotNone(node)
             node.update_node_state(ESyncState.synced)
         # FIXME: Add more asserts
+
+    def test_duplicate_block_is_ignored_before_validation(self):
+        processor = BlockProcessor.__new__(BlockProcessor)
+        processor.miner = SimpleNamespace(lock=threading.RLock())
+        processor.chain_manager = Mock()
+        processor.chain_manager.get_block_is_duplicate.return_value = True
+        processor.future_blocks = {}
+        block = Mock()
+        block.block_number = 7
+        block.headerhash = b'\x11' * 32
+        self.assertFalse(processor.pre_block_logic(block))
+        block.validate.assert_not_called()
+        processor.chain_manager.add_block.assert_not_called()
 
     def test_sync_state_change_forked(self):
         chain_manager = Mock()

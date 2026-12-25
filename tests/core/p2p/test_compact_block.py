@@ -131,7 +131,7 @@ class TestPeerScoring(TestCase):
 class TestRejectedBlockScoring(TestCase):
     """Only a genuinely bad block costs a peer misbehaviour points."""
 
-    def _rejected_compact(self, duplicate, re_org_limit):
+    def _rejected_compact(self, duplicate, re_org_limit, finalized=0):
         alice = get_alice_key(4)
         block = Block.create(config.dev, 1, b'\x55' * 32, 0, [], alice.address,
                              None, None, base_fee=0)
@@ -141,6 +141,7 @@ class TestRejectedBlockScoring(TestCase):
         source.factory._chain_manager.tx_pool = _EmptyPool()
         source.factory._chain_manager.get_block_is_duplicate.return_value = duplicate
         source.factory._chain_manager.re_org_limit = re_org_limit
+        source.factory._chain_manager.finalized_height.return_value = finalized
         source.factory.block_processor.future_blocks = {}
         source.factory.block_processor.pre_block_logic.return_value = False
         message = qsclegacy_pb2.LegacyMessage(func_name=qsclegacy_pb2.LegacyMessage.CB,
@@ -154,6 +155,11 @@ class TestRejectedBlockScoring(TestCase):
 
     def test_a_stale_block_is_not_misbehaviour(self):
         source = self._rejected_compact(duplicate=False, re_org_limit=5)
+        source.peer_manager.record_misbehavior.assert_not_called()
+
+    def test_a_block_below_finalized_height_is_not_misbehaviour(self):
+        source = self._rejected_compact(duplicate=False, re_org_limit=0,
+                                        finalized=10)
         source.peer_manager.record_misbehavior.assert_not_called()
 
     def test_an_invalid_block_still_scores_the_peer(self):

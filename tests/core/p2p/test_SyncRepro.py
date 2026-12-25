@@ -3,6 +3,8 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from qsc.core.p2p.p2pfactory import P2PFactory
+
 from qsc.core import config
 from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
@@ -23,6 +25,33 @@ def _build_chain(chain, genesis, miner, count, timestamp_step):
         assert chain.add_block(block, check_admission=False)
         parent = block
     return parent
+
+
+class TestDuplicateBlockDuringSync(TestCase):
+    """LC-05: duplicate gossip must not reset sync or log a validation error."""
+
+    def _factory(self, duplicate_side_effect):
+        factory = object.__new__(P2PFactory)
+        factory._chain_manager = Mock()
+        factory._chain_manager.get_block_is_duplicate.side_effect = duplicate_side_effect
+        factory._chain_manager.add_block.return_value = False
+        factory._qsc_node = None
+        factory.block_processor = Mock()
+        factory._pending_fork_rollback = None
+        factory._sync_last_progress = 0.0
+        factory.is_syncing_finished = Mock(return_value=False)
+        factory._restore_after_failed_rollback = Mock()
+        return factory
+
+    def test_known_block_is_skipped_without_validation(self):
+        factory = self._factory([True])
+        block = Mock(block_number=7)
+        block.validate = Mock(return_value=False)
+        self.assertTrue(factory._apply_ready_blocks(Mock(), [block]))
+        block.validate.assert_not_called()
+        factory._chain_manager.add_block.assert_not_called()
+        factory.is_syncing_finished.assert_not_called()
+        factory._restore_after_failed_rollback.assert_not_called()
 
 
 @patch('qsc.core.p2p.p2pfactory.reactor')
