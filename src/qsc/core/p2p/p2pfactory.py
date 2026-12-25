@@ -92,6 +92,7 @@ class P2PFactory(ServerFactory):
         self._fast_sync_in_progress = False
         self._fast_sync_failed_peers = set()
         self._pending_fork_rollback = None
+        self._download_header_mismatches = {}
 
         self._genesis_processed = False
         self._peer_connections = []
@@ -351,7 +352,18 @@ class P2PFactory(ServerFactory):
             logger.warning('Did not match headerhash')
             logger.warning('Expected headerhash %s', expected_headerhash)
             logger.warning('Found headerhash %s', block.headerhash)
-            self._qsc_node.peer_manager.ban_channel(source)
+            peer_ip = getattr(getattr(source, 'peer', None), 'ip', '')
+            count = int(self._download_header_mismatches.get(peer_ip, 0)) + 1
+            self._download_header_mismatches[peer_ip] = count
+            self.is_syncing_finished(force_finish=True)
+            if count >= 3:
+                self._download_header_mismatches.pop(peer_ip, None)
+                self._qsc_node.peer_manager.ban_channel(source)
+            else:
+                try:
+                    source.send_get_headerhash_list(int(self._chain_manager.height))
+                except Exception:
+                    pass
             return
 
         if not window.receive(block.block_number, block):
@@ -393,6 +405,13 @@ class P2PFactory(ServerFactory):
         removed_old = []
         applied_blocks = []
         for ready_block in ready_blocks:
+            if self._chain_manager.get_block_is_duplicate(ready_block):
+                # Another peer already delivered this block by gossip. The
+                # download window advanced when ready() popped it, so skip it
+                # without a validation failure or a sync reset.
+                logger.debug('Ignoring duplicate block #%s during sync',
+                             ready_block.block_number)
+                continue
             missing_parent = self._chain_manager.get_block(
                 ready_block.prev_headerhash) is None
             if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):

@@ -314,6 +314,8 @@ def run_node(argv):
     # Set QSC_DEVNET_LEGACY_VOTES=1 to keep the old single-vote rule.
     if os.environ.get('QSC_DEVNET_LEGACY_VOTES') != '1':
         pos.VOTE_ROUNDS_ACTIVATION_HEIGHT = 0
+        pos.FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT = 0
+        pos.LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT = 0
     pos.VOTE_ROUND_INTERVAL_SECONDS = 6
     fault = os.environ.get('QSC_DEVNET_FAULT_LOCK', '')
     if fault:
@@ -891,6 +893,63 @@ def scenario_quorum_loss(h):
     return h.wait_converged(base + 3)
 
 
+def scenario_sync_after_outage(h):
+    """Stop one node, let the others advance, then restart it and sync."""
+    h.start_cluster()
+    base = h.common_tip
+    victim = 0
+    others = [i for i in range(h.count) if i != victim]
+    print('[%s] stopping node-%d at #%d for sync test'
+          % (h.name, victim, base), flush=True)
+    h.stop_node(victim)
+    h.wait_for(lambda s: all(isinstance(s[i].get('height'), int)
+                             and s[i]['height'] >= base + 3 for i in others),
+               h.timeout(180), 'remaining nodes did not advance during outage')
+    h.start_node(victim, 'ab')
+    h.wait_for(lambda s: isinstance(s[victim].get('height'), int)
+               and s[victim]['height'] >= base + 3,
+               h.timeout(180), 'restarted node did not sync past outage')
+    return h.wait_converged(base + 4)
+
+
+def scenario_deadlock_split(h):
+    """Make a real 2-2 precommit split, then heal and verify recovery."""
+    h.start_cluster()
+    split = h.split_height
+    a, b = balanced_groups(h.count)
+    h.set_partition(a, b)
+    conflict = wait_split(h, split, a, b)
+    if not conflict:
+        return False
+    hashes = h.block_hashes_at(split)
+
+    def side_hash(group):
+        for block_hash, nodes in hashes.items():
+            if set(nodes) & set(group):
+                return block_hash
+        return ''
+
+    a_hash, b_hash = side_hash(a), side_hash(b)
+    if not a_hash or not b_hash or a_hash == b_hash:
+        return False
+    print('[%s] locking both sides at #%d: %s=%s %s=%s'
+          % (h.name, split, a, a_hash[:12], b, b_hash[:12]), flush=True)
+    for idx in a + b:
+        h.stop_node(idx)
+    time.sleep(0.5)
+    targets = {idx: a_hash for idx in a}
+    targets.update({idx: b_hash for idx in b})
+    for idx in a + b:
+        h.start_node(idx, 'ab', extra_env={
+            'QSC_DEVNET_FAULT_LOCK': '%d:%s' % (split, targets[idx])})
+    h.wait_for(lambda s: all(isinstance(x.get('height'), int)
+                             and x['height'] >= split for x in s),
+               h.timeout(120), 'faulted split nodes did not come up')
+    time.sleep(2.0)
+    h.enable_all()
+    return h.wait_converged(split + 1)
+
+
 def scenario_short_partition_any(h):
     h.start_cluster()
     split = h.split_height
@@ -972,7 +1031,9 @@ SCENARIOS = [('balanced', scenario_balanced),
              ('quorum_loss', scenario_quorum_loss),
              ('short_partition', scenario_short_partition_any),
              ('lock_losing', scenario_lock_losing),
-             ('lock_losing_one', scenario_lock_losing_one)]
+             ('lock_losing_one', scenario_lock_losing_one),
+             ('sync_after_outage', scenario_sync_after_outage),
+             ('deadlock_split', scenario_deadlock_split)]
 
 
 def main():

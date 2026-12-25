@@ -1589,7 +1589,8 @@ class ChainManager:
         return committee
 
     def validate_pos_certificate(self, parent_block, certificate: bytes,
-                                 child_height: int = None) -> bool:
+                                 child_height: int = None,
+                                 log_failure: bool = True) -> bool:
         """Check the quorum certificate a child block commits for its parent.
 
         Before activation there is no certificate and nothing to check. After
@@ -1620,18 +1621,22 @@ class ChainManager:
             return True
         certificate = bytes(certificate or b'')
         if not certificate:
-            logger.warning('Block #%s has no finality certificate for its parent', height)
+            if log_failure:
+                logger.warning('Block #%s has no finality certificate for its parent', height)
             return False
         cert = finality.decode_certificate(certificate)
         if cert is None:
-            logger.warning('Block #%s carries a malformed finality certificate', height)
+            if log_failure:
+                logger.warning('Block #%s carries a malformed finality certificate', height)
             return False
         if int(cert['height']) != int(parent_block.block_number):
-            logger.warning('Finality certificate at block #%s is for height %s',
-                           height, cert['height'])
+            if log_failure:
+                logger.warning('Finality certificate at block #%s is for height %s',
+                               height, cert['height'])
             return False
         if bytes(cert['headerhash']) != bytes(parent_block.headerhash):
-            logger.warning('Finality certificate at block #%s is for another hash', height)
+            if log_failure:
+                logger.warning('Finality certificate at block #%s is for another hash', height)
             return False
         keyring, weights = self._certificate_signers(parent_block.prev_headerhash,
                                                      parent_block.block_number)
@@ -1666,8 +1671,9 @@ class ChainManager:
                     parent_block.blockheader.state_root),
                 eligible_attesters=eligible_attesters,
                 live_weights=live_weights):
-            logger.warning('Finality certificate at block #%s does not meet the quorum',
-                           height)
+            if log_failure:
+                logger.warning('Finality certificate at block #%s does not meet the quorum',
+                               height)
             return False
         return True
 
@@ -2745,8 +2751,18 @@ class ChainManager:
                 return height == self._finality_height
             block = self.get_block_by_number(height)
             if block is None or bytes(block.headerhash) != headerhash:
-                logger.warning('Refusing to finalize unknown/fork block #%d', height)
-                return False
+                side = self.get_block(headerhash)
+                if side is not None and int(side.block_number) == height:
+                    logger.warning('Switching mainchain to finalized sibling #%d %s',
+                                   height, bin2hstr(headerhash))
+                    fork_state = qscstateinfo_pb2.ForkState(
+                        initiator_headerhash=headerhash)
+                    self._state.put_fork_state(fork_state)
+                    if self._fork_recovery(side, fork_state):
+                        block = self.get_block_by_number(height)
+                if block is None or bytes(block.headerhash) != headerhash:
+                    logger.warning('Refusing to finalize unknown/fork block #%d', height)
+                    return False
             self._finality_height = height
             self._finality_hash = headerhash
             self._persist_finality()

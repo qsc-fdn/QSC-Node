@@ -820,6 +820,7 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.factory._target_channel = self.channel_1
         self.factory._syncing_enabled = True
         self.factory._block_download = BlockDownloadWindow(1, 2, 16)
+        self.factory._chain_manager.get_block_is_duplicate.return_value = False
         self.factory._chain_manager.add_block.return_value = True
         self.factory.peer_fetch_block = Mock(autospec=P2PFactory.peer_fetch_block)
 

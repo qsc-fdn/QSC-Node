@@ -31,6 +31,14 @@ class P2PChainManager(P2PBaseObserver):
             if block.block_number <= chain_manager.re_org_limit:
                 logger.debug('Stale block from %s is not misbehaviour', source.peer)
                 return
+            try:
+                finalized = int(chain_manager.finalized_height())
+            except Exception:
+                finalized = None
+            if finalized is not None and int(block.block_number) <= finalized:
+                logger.debug('Block at or below finalized height from %s is stale',
+                             source.peer)
+                return
         source.peer_manager.record_misbehavior(source, 50, reason)
 
     def new_channel(self, channel):

@@ -228,9 +228,25 @@ class BlockProcessor(ConsensusMechanism):
         with self.miner.lock:
             logger.debug('LOCK - LOCKED - pre_block_logic')
 
+            # The second copy of a gossiped block is not a validation fault.
+            # Ignore it before Block.validate logs a duplicate rejection.
+            if self.chain_manager.get_block_is_duplicate(block):
+                logger.debug('Ignoring duplicate block #%s %s',
+                             block.block_number, bin2hstr(block.headerhash))
+                return False
+
             if not block.validate(self.chain_manager, self.future_blocks):
                 logger.warning('Block Validation failed for #%s %s', block.block_number, bin2hstr(block.headerhash))
                 return False
+
+            if getattr(block, '_qsc_local_proposal', False):
+                stale = getattr(self.miner, '_proposal_stale', None)
+                if callable(stale) and stale(block):
+                    logger.warning('Dropping stale local proposal for #%s %s',
+                                   block.block_number, bin2hstr(block.headerhash))
+                    if getattr(self.miner, '_mining_block', None) is block:
+                        self.miner._mining_block = None
+                    return False
 
             dev_config = self.chain_manager.get_config_by_block_number(block.block_number)
             if block.is_future_block(dev_config):
@@ -271,6 +287,12 @@ class BlockProcessor(ConsensusMechanism):
 
     def broadcast_block(self, block):
         if self.sync_state.state == ESyncState.synced:
+            if getattr(block, '_qsc_local_proposal', False):
+                stale = getattr(self.miner, '_proposal_stale', None)
+                if callable(stale) and stale(block):
+                    logger.warning('Not broadcasting stale local proposal for #%s %s',
+                                   block.block_number, bin2hstr(block.headerhash))
+                    return
             self.p2p_factory.broadcast_block(block)
 
     def isSynced(self, block_timestamp) -> bool:
