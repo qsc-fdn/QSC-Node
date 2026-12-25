@@ -200,6 +200,8 @@ class PersistentStateTree:
     discard the LevelDB batch used for the rejected block.
     """
 
+    CACHE_LIMIT = 65536
+
     def __init__(self, db, batch=None, height=None, keccak: bool = None):
         self._db = db
         self._batch = batch
@@ -218,6 +220,7 @@ class PersistentStateTree:
 
     def commit(self):
         self._journal = None
+        self._trim_cache()
 
     def rollback(self):
         if self._journal is None:
@@ -229,6 +232,15 @@ class PersistentStateTree:
             else:
                 cache[key] = old
         self._journal = None
+        self._trim_cache()
+
+    def _trim_cache(self):
+        if self._journal is not None:
+            return
+        while len(self._nodes) > self.CACHE_LIMIT:
+            self._nodes.pop(next(iter(self._nodes)), None)
+        while len(self._values) > self.CACHE_LIMIT:
+            self._values.pop(next(iter(self._values)), None)
 
     def _record(self, kind, key, cache):
         if self._journal is not None:
@@ -244,6 +256,7 @@ class PersistentStateTree:
         else:
             value = bytes(value)
         self._nodes[cache_key] = value
+        self._trim_cache()
         return value
 
     def _write_node(self, level: int, prefix: int, value: bytes):
@@ -263,6 +276,7 @@ class PersistentStateTree:
         if value is not None:
             value = bytes(value)
         self._values[key] = value
+        self._trim_cache()
         return value
 
     def _write_value(self, key: bytes, value: bytes = None):

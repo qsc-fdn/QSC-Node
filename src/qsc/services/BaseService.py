@@ -31,5 +31,5 @@ class BaseService(BaseServicer):
         except Exception as e:
             logger.error('GetNodeInfo error: %s', e)
             context.set_code(StatusCode.unknown)
-            context.set_details(e)
+            context.set_details(str(e))
             return GetNodeInfoResp()

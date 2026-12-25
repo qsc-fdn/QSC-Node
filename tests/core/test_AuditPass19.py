@@ -84,19 +84,18 @@ class TestFinalitySplitFixes(TestCase):
         self.assertEqual({'v0', 'v1'}, signers)
 
     def test_two_two_precommit_split_recovers_to_higher_hash(self):
-        self.assertTrue(self._precommit(0, self.block_a))
-        self.assertTrue(self._precommit(1, self.block_a))
-        self.assertTrue(self._precommit(2, self.block_b))
-        self.assertTrue(self._precommit(3, self.block_b))
-        self.assertEqual(self.block_b.headerhash,
-                         self.manager._split_recovery_hash(1))
-        self.manager._last_voted = (1, self.block_a.headerhash)
-        self.manager._last_voted_height = 1
-        self.manager._last_voted_round = 0
-        self.manager._lock = (1, self.block_a.headerhash, 0)
-        now = [2000]
-        with patch.object(finality.ntp, 'getTime', side_effect=lambda: now[0]), \
+        with patch.object(finality.ntp, 'getTime', return_value=2000), \
                 patch('qsc.core.finality.verify_vote', return_value=True):
+            self.assertTrue(self._precommit(0, self.block_a))
+            self.assertTrue(self._precommit(1, self.block_a))
+            self.assertTrue(self._precommit(2, self.block_b))
+            self.assertTrue(self._precommit(3, self.block_b))
+            self.assertEqual(self.block_b.headerhash,
+                             self.manager._split_recovery_hash(1))
+            self.manager._last_voted = (1, self.block_a.headerhash)
+            self.manager._last_voted_height = 1
+            self.manager._last_voted_round = 0
+            self.manager._lock = (1, self.block_a.headerhash, 0)
             vote = self.manager.vote_tip(self.block_b)
             self.assertIsNotNone(vote)
             self.assertEqual(finality.PREVOTE_PHASE, int(vote.phase))
