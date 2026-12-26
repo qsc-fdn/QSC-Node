@@ -39,7 +39,14 @@ class TxnProcessor:
             return False
 
         logger.info('A TXN has been Processed %s', bin2hstr(tx.txhash))
-        self.transaction_pool_obj.add_tx_to_pool(tx, self.chain_manager.last_block.block_number, timestamp)
+        if not self.transaction_pool_obj.add_tx_to_pool(
+                tx, self.chain_manager.last_block.block_number, timestamp):
+            # Pool admission refused it (replacement that did not beat the
+            # pooled transaction, or a full pool): do not relay a transaction
+            # this node will not mine.
+            logger.info('>>>TX %s not admitted to pool, not broadcasting',
+                        bin2hstr(tx.txhash))
+            return False
         self.broadcast_tx(tx)
 
         return True
