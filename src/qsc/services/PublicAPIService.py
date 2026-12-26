@@ -278,13 +278,37 @@ class PublicAPIService(PublicAPIServicer):
             tx = Transaction.from_pbdata(request.transaction_signed)
             tx.update_txhash()
 
-            # FIXME: Full validation takes too much time. At least verify there is a signature
-            # the validation happens later in the tx pool
             if not tx.validate_size():
                 answer.error_description = 'transaction size is too long'
                 answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
             elif not tx.validate(verify_signature=True):
-                answer.error_description = 'signature validation failed for transaction'
+                # Not always the signature: validate() also covers the
+                # envelope version and per-type field rules (e.g. a 64-byte
+                # secret_hash before the keccak512 fork). Surface the actual
+                # reason instead of mislabelling every failure as a bad
+                # signature.
+                answer.error_description = (
+                    tx.validation_error or 'signature validation failed for transaction')
+                answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
+            elif not self.qrlnode.validate_send_tx(tx):
+                # State validation used to happen only asynchronously in the
+                # tx processor, after this call had already reported
+                # SUBMITTED: an invalid timelock claim/refund (wrong secret,
+                # double claim, early refund, late claim) was silently
+                # dropped and the client waited out its confirmation timeout
+                # holding the sender nonce. Validate against the next block
+                # now and refuse with the reason. This is the same check the
+                # processor runs (check_nonce=False), so nothing that would
+                # have entered the pool is refused here; the per-IP rate
+                # limit above bounds the extra work.
+                # Name the height: some refusals are 'too early' (claim
+                # before unlock, refund before its window) and the same
+                # signed transaction may be resubmitted later, while others
+                # (wrong secret, settled lock) will never become valid.
+                answer.error_description = (
+                    '%s (not valid at next block height %d)'
+                    % (tx.validation_error or 'transaction failed state validation',
+                       int(self.qrlnode.block_height) + 1))
                 answer.error_code = qsc_pb2.PushTransactionResp.VALIDATION_FAILED
             else:
                 accepted = self.qrlnode.submit_send_tx(tx)
