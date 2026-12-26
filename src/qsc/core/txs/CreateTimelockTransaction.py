@@ -93,46 +93,40 @@ class CreateTimelockTransaction(Transaction):
         if not self.validate_size():
             return False
         if self.amount <= 0:
-            logger.warning('[CreateTimelockTransaction] amount must be positive')
-            return False
+            return self._validation_fail('amount must be positive')
         if self.fee < 0:
-            logger.warning('[CreateTimelockTransaction] negative fee')
-            return False
+            return self._validation_fail('negative fee')
         if not OptimizedAddressState.address_is_valid(self.beneficiary):
-            logger.warning('[CreateTimelockTransaction] invalid beneficiary address')
-            return False
+            return self._validation_fail('invalid beneficiary address')
         if self.unlock_height <= 0:
-            logger.warning('[CreateTimelockTransaction] unlock height must be positive')
-            return False
+            return self._validation_fail('unlock height must be positive')
         # The beneficiary must have a window in which the claim is the only
         # possible spend; otherwise the sender could refund before it opens.
         if self.refund_height <= self.unlock_height:
-            logger.warning('[CreateTimelockTransaction] refund must follow the unlock')
-            return False
+            return self._validation_fail('refund must follow the unlock')
         expected_secret_len = 64 if self.version >= 2 else 32
         if self.secret_hash and len(self.secret_hash) != expected_secret_len:
-            logger.warning('[CreateTimelockTransaction] secret hash must be %d bytes',
-                           expected_secret_len)
-            return False
+            return self._validation_fail(
+                'secret_hash must be %d bytes for transaction version %d '
+                '(got %d); a 64-byte Keccak-512 secret_hash is only valid '
+                'from the keccak512 activation height, before it the '
+                'hashlock is the 32-byte SHA-256 digest'
+                % (expected_secret_len, self.version, len(self.secret_hash)))
         return True
 
     def _validate_extended(self, state_container):
         if state_container.block_number < pos.TIMELOCK_ACTIVATION_HEIGHT:
-            logger.warning('[CreateTimelockTransaction] timelocks not activated')
-            return False
+            return self._validation_fail('timelocks not activated')
         if self.unlock_height <= state_container.block_number:
             # A lock that can be released in the block that creates it is just a
             # transfer with extra steps; refusing it keeps the intent explicit.
-            logger.warning('[CreateTimelockTransaction] unlock height is not in the future')
-            return False
+            return self._validation_fail('unlock height is not in the future')
         address_state = state_container.addresses_state[self.addr_from]
         if address_state.balance < self.amount + self.fee:
-            logger.warning('[CreateTimelockTransaction] insufficient balance')
-            return False
+            return self._validation_fail('insufficient balance')
         locks = state_container.timelock_set
         if len(locks.records) >= timelock.MAX_TIMELOCKS:
-            logger.warning('[CreateTimelockTransaction] too many outstanding timelocks')
-            return False
+            return self._validation_fail('too many outstanding timelocks')
         return True
 
     def apply(self, state, state_container) -> bool:
@@ -143,8 +137,7 @@ class CreateTimelockTransaction(Transaction):
         if not timelock.add(state_container.timelock_set, self.txhash, self.addr_from,
                             self.beneficiary, self.escrow, self.amount,
                             self.unlock_height, self.refund_height, self.secret_hash):
-            logger.warning('[CreateTimelockTransaction] failed to record the lock')
-            return False
+            return self._validation_fail('failed to record the lock')
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
@@ -152,8 +145,7 @@ class CreateTimelockTransaction(Transaction):
         address_state = state_container.addresses_state[self.addr_from]
         escrow_state = state_container.addresses_state[self.escrow]
         if not timelock.remove(state_container.timelock_set, self.txhash):
-            logger.warning('[CreateTimelockTransaction] lock is missing on revert')
-            return False
+            return self._validation_fail('lock is missing on revert')
         escrow_state.update_balance(state_container, self.amount, subtract=True)
         address_state.update_balance(state_container, self.amount + self.fee)
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
