@@ -88,7 +88,7 @@ master_doc = "index"
 
 # General information about the project.
 project = "QSC"
-copyright = "2024, jim"
+copyright = "2024, QSC Foundation"
 
 # The version info for the project you're documenting, acts as replacement for
 # |version| and |release|, also used in various other places throughout the
