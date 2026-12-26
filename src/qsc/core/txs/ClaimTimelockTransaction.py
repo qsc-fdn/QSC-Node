@@ -72,60 +72,52 @@ class ClaimTimelockTransaction(Transaction):
             return False
         expected_lock_len = 64 if self.version >= 2 else 32
         if len(self.timelock_id) != expected_lock_len:
-            logger.warning('[ClaimTimelockTransaction] malformed lock id')
-            return False
+            return self._validation_fail('malformed lock id')
         if self.fee < 0:
-            logger.warning('[ClaimTimelockTransaction] negative fee')
-            return False
+            return self._validation_fail('negative fee')
         if bytes(self.record.timelock) != self.timelock_id or int(self.record.amount) <= 0:
-            logger.warning('[ClaimTimelockTransaction] carried record is incomplete')
-            return False
+            return self._validation_fail('carried record is incomplete')
         return True
 
     def _validate_extended(self, state_container):
         if state_container.block_number < pos.TIMELOCK_ACTIVATION_HEIGHT:
-            logger.warning('[ClaimTimelockTransaction] timelocks not activated')
-            return False
+            return self._validation_fail('timelocks not activated')
         record = timelock.find(state_container.timelock_set, self.timelock_id)
         if record is None:
-            logger.warning('[ClaimTimelockTransaction] lock does not exist')
-            return False
+            return self._validation_fail('lock does not exist')
         if record.SerializeToString(deterministic=True) != \
                 self.record.SerializeToString(deterministic=True):
             # The claim must state the lock it is settling, so a revert can put
             # back exactly what it removed.
-            logger.warning('[ClaimTimelockTransaction] carried record does not match the lock')
-            return False
+            return self._validation_fail('carried record does not match the lock')
         if bytes(self.addr_from) != bytes(record.beneficiary):
-            logger.warning('[ClaimTimelockTransaction] only the beneficiary may claim')
-            return False
+            return self._validation_fail('only the beneficiary may claim')
         if state_container.block_number < int(record.unlock_height):
-            logger.warning('[ClaimTimelockTransaction] lock is not unlocked yet')
-            return False
+            return self._validation_fail('lock is not unlocked yet')
         if state_container.block_number >= int(record.refund_height):
             # The sender's refund window has opened; the claim is no longer the
             # only possible spend, so it is refused rather than raced.
-            logger.warning('[ClaimTimelockTransaction] the refund window has opened')
-            return False
-        hash_height = pos.KECCAK512_ACTIVATION_HEIGHT if self.version >= 2 else None
-        if record.secret_hash and timelock.secret_hash(self.secret, height=hash_height) != bytes(record.secret_hash):
-            logger.warning('[ClaimTimelockTransaction] wrong or missing secret')
-            return False
+            return self._validation_fail('the refund window has opened')
+        # Pass the envelope version explicitly: secret_hash() refuses an
+        # unspecified rule, and height=None here raised ValueError for every
+        # pre-fork (version 1) claim carrying a secret_hash instead of
+        # checking the secret. Version 1 is the 32-byte SHA-256 hashlock,
+        # version 2 the 64-byte Keccak-512 one -- the documented rule.
+        if record.secret_hash and timelock.secret_hash(
+                self.secret, version=self.version) != bytes(record.secret_hash):
+            return self._validation_fail('wrong or missing secret')
         address_state = state_container.addresses_state[self.addr_from]
         if address_state.balance < self.fee:
-            logger.warning('[ClaimTimelockTransaction] insufficient balance for fee')
-            return False
+            return self._validation_fail('insufficient balance for fee')
         escrow_state = state_container.addresses_state[bytes(record.escrow)]
         if int(state_container.block_number) >= int(pos.AUDIT_FOLLOWUP_ACTIVATION_HEIGHT):
             if escrow_state.balance < int(record.amount):
                 # The escrow account has no key, so this can only be a state bug or a
                 # corrupted set; either way the claim must not proceed on a guess.
-                logger.warning('[ClaimTimelockTransaction] escrow balance is below the lock')
-                return False
+                return self._validation_fail('escrow balance is below the lock')
         elif escrow_state.balance != int(record.amount):
             # Before the follow-up height the escrow must hold the exact lock.
-            logger.warning('[ClaimTimelockTransaction] escrow balance does not match the lock')
-            return False
+            return self._validation_fail('escrow balance does not match the lock')
         return True
 
     def apply(self, state, state_container) -> bool:
@@ -150,8 +142,7 @@ class ClaimTimelockTransaction(Transaction):
             state_container.timelock_settled_amounts = saved
         saved[bytes(self.txhash)] = settled
         if not timelock.remove(state_container.timelock_set, self.timelock_id):
-            logger.warning('[ClaimTimelockTransaction] failed to settle the lock')
-            return False
+            return self._validation_fail('failed to settle the lock')
         state_container.paginated_tx_hash.insert(address_state, self.txhash)
         return self._apply_state_changes_for_PK(state_container)
 
@@ -187,7 +178,6 @@ class ClaimTimelockTransaction(Transaction):
         escrow_state.update_balance(state_container, settled)
         address_state.update_balance(state_container, self.fee)
         if not timelock.restore(state_container.timelock_set, record):
-            logger.warning('[ClaimTimelockTransaction] failed to restore the lock')
-            return False
+            return self._validation_fail('failed to restore the lock')
         state_container.paginated_tx_hash.remove(address_state, self.txhash)
         return self._revert_state_changes_for_PK(state_container)
