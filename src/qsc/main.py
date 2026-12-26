@@ -282,9 +282,12 @@ def main():
     if args.mining_pause is not None:
         config.user.mining_pause = max(0, int(args.mining_pause))
 
+    # Always on, not just --debug: a native crash (LevelDB/crypto) otherwise
+    # exits silently with no traceback anywhere, which made a devnet node
+    # death undiagnosable. The cost is nil until a fatal signal arrives.
+    faulthandler.enable()
     if args.debug:
         logger.warning("FAULT HANDLER ENABLED")
-        faulthandler.enable()
 
     if args.mining or args.mining_address is not None:
         config.user.mining_enabled = True
