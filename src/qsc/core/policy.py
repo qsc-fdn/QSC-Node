@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """On-chain governance policy record (docs/governance.rst §3, §4).
 
 One reserved 32-byte address holds a deterministic protobuf record, committed

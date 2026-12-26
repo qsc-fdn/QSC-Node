@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """In-house replacements for the small `pyqrllib` helpers QSC used.
 
 Only the byte/hash/random utilities live here; the QRL stateful-key stack was

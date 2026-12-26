@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 from qsc.crypto.qrllib_compat import bin2hstr
 from qsc.generated import qscwallet_pb2
 from qsc.generated.qscwallet_pb2_grpc import WalletAPIServicer
