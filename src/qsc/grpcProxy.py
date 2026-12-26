@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """Compatibility facade for the modular ``qsc.proxy`` package."""
 from qsc.core import config
 from qsc.proxy.app import create_app
