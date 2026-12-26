@@ -552,6 +552,23 @@ class QRLNode:
                                          public_key=public_key,
                                          master_addr=master_addr)
 
+    def validate_send_tx(self, tx) -> bool:
+        """State-validate a transaction against the next block, synchronously.
+
+        This is exactly the check TxnProcessor runs before a pending
+        transaction enters the validated pool (``check_nonce=False``: the
+        miner binds/orders nonces, and a future-nonce transaction must not be
+        refused here). Running it at submission lets PushTransaction tell the
+        sender immediately that e.g. a timelock claim has the wrong secret,
+        instead of reporting SUBMITTED and silently dropping the transaction
+        in the processor, which left clients waiting out a confirmation
+        timeout and holding the sender nonce. Mempool policy only: block
+        validity is unchanged, and the processor/miner still re-validate.
+        """
+        if tx is None:
+            raise ValueError("The transaction was empty")
+        return self._chain_manager.validate_all(tx, check_nonce=False)
+
     # FIXME: Rename this appropriately
     def submit_send_tx(self, tx) -> bool:
         if tx is None:

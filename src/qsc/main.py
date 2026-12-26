@@ -37,6 +37,32 @@ from qsc.core.State import State
 from qsc.core.security import validate_api_security, warn_if_mixed_p2p
 
 
+WATCHDOG_STALL_SECONDS = 120
+WATCHDOG_HEARTBEAT_SECONDS = 30
+
+
+def arm_reactor_watchdog(reactor_obj, stall_seconds=WATCHDOG_STALL_SECONDS,
+                         heartbeat_seconds=WATCHDOG_HEARTBEAT_SECONDS):
+    """Dump thread tracebacks only when the reactor stops turning.
+
+    ``faulthandler.dump_traceback_later`` fires on a timer thread whether or
+    not the reactor is alive, so it must be re-armed from a reactor heartbeat:
+    while the reactor runs, the heartbeat keeps cancelling and re-arming the
+    timer and nothing is dumped. If the reactor stalls (a blocking call on the
+    reactor thread, a deadlock), the heartbeat stops, the timer expires, and
+    the dump shows where every thread is stuck. Repeat stays on so a long
+    stall keeps reporting.
+    """
+    def _heartbeat():
+        faulthandler.cancel_dump_traceback_later()
+        faulthandler.dump_traceback_later(stall_seconds, repeat=True)
+        reactor_obj.callLater(heartbeat_seconds, _heartbeat)
+
+    faulthandler.dump_traceback_later(stall_seconds, repeat=True)
+    reactor_obj.callLater(heartbeat_seconds, _heartbeat)
+
+
+
 def parse_arguments():
     parser = argparse.ArgumentParser(description='QSC node')
     parser.add_argument('--quiet', '-q', dest='quiet', action='store_true', required=False, default=False,
@@ -256,9 +282,12 @@ def main():
     if args.mining_pause is not None:
         config.user.mining_pause = max(0, int(args.mining_pause))
 
+    # Always on, not just --debug: a native crash (LevelDB/crypto) otherwise
+    # exits silently with no traceback anywhere, which made a devnet node
+    # death undiagnosable. The cost is nil until a fatal signal arrives.
+    faulthandler.enable()
     if args.debug:
         logger.warning("FAULT HANDLER ENABLED")
-        faulthandler.enable()
 
     if args.mining or args.mining_address is not None:
         config.user.mining_enabled = True
@@ -372,9 +401,13 @@ def main():
 
         reactor.callLater(args.manifest_refresh, _refresh_manifest)
 
-    # Watchdog: if the reactor stalls (block production stops for minutes), dump
-    # every thread's traceback so the blocking call can be identified.
-    faulthandler.dump_traceback_later(120, repeat=True)
+    # Watchdog: dump every thread's traceback only if the reactor actually
+    # stalls. A heartbeat on the reactor re-arms the faulthandler timer, so a
+    # healthy node never dumps; the previous unconditional
+    # dump_traceback_later(120, repeat=True) dumped every two minutes whether
+    # or not anything was wrong, which made the dump useless as a crash
+    # signal (it was mistaken for one during devnet testing).
+    arm_reactor_watchdog(reactor)
 
     reactor.run()
 
