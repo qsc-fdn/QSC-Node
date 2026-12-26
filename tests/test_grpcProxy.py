@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """Safety guard for the grpcProxy migration from GetAddressState to GetOTS/IsSlave.
 
 grpcProxy.set_unused_ots_key now asks the node for the next unused OTS index via

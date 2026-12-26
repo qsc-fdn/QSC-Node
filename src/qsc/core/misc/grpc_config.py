@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """Shared gRPC message limits.
 
 Blocks can exceed gRPC's default 4 MiB receive limit once a block contains

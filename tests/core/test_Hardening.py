@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """Tests for the hardening batch: C-3 seed, H-1 bond, H-2 evidence, M-1, M-3, L-3."""
 from unittest import TestCase
 from unittest.mock import Mock

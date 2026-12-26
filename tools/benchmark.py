@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """
 Benchmark QSC crypto, transaction validation, consensus apply/revert and block
 assembly, then derive the bytes-bound TPS from the block budget.

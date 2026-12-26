@@ -1,6 +1,6 @@
 # coding=utf-8
-# Distributed under the MIT software license, see the accompanying
-# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+# Distributed under the PolyForm Noncommercial License 1.0.0, see the
+# accompanying file LICENSE.txt.
 """FIPS 204 ML-DSA key generation from a 32-byte seed.
 
 ``pqcrypto`` 0.3.4 exposes only the random ``crypto_sign_keypair`` call for

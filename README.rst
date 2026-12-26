@@ -147,4 +147,5 @@ Project structure
 License
 -------
 
-MIT License. See ``LICENSE.txt``.
+Noncommercial use only. The project uses the PolyForm Noncommercial License
+1.0.0. See ``LICENSE.txt``.
