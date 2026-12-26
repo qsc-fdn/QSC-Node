@@ -105,6 +105,11 @@ class Transaction(object, metaclass=ABCMeta):
         self._txhash_value = None
         self._signable_key = None
         self._signable_value = None
+        # Human-readable reason for the most recent validation failure, set by
+        # _validation_fail(). Admission paths (PushTransaction) surface it so a
+        # rejected sender learns why instead of a generic label. It is local
+        # diagnostics only: never serialized, never part of block validity.
+        self.validation_error = None
 
     def __lt__(self, tx):
         if self.fee < tx.fee:
@@ -434,6 +439,16 @@ class Transaction(object, metaclass=ABCMeta):
         addresses_set.add(self.addr_from)
         addresses_set.add(address_from_pk(self.PK))
 
+    def _validation_fail(self, reason: str) -> bool:
+        """Record why validation failed and return False for the caller.
+
+        The reason is safe to return to the transaction's sender: it describes
+        their own transaction against public chain state, nothing internal.
+        """
+        self.validation_error = reason
+        logger.warning('[%s] %s', type(self).__name__, reason)
+        return False
+
     @abstractmethod
     def _validate_custom(self) -> bool:
         """
@@ -488,6 +503,7 @@ class Transaction(object, metaclass=ABCMeta):
         try:
             self.validate_or_raise(verify_signature, height)
         except ValueError as e:
+            self.validation_error = str(e)
             logger.info('[%s] failed validate_tx', bin2hstr(self.txhash))
             logger.warning(str(e))
             return False
@@ -659,7 +675,7 @@ class Transaction(object, metaclass=ABCMeta):
             raise ValueError("Unsupported transaction version: %d" % self.version)
 
         if not self._validate_custom():
-            raise ValueError("Custom validation failed")
+            raise ValueError(self.validation_error or "Custom validation failed")
 
         self._coinbase_filter()
 
