@@ -39,7 +39,8 @@ class TestProxyApp(TestCase):
         request = clients.public_stub.GetBlock.call_args[0][0]
         self.assertEqual(bytes.fromhex(header_hash), bytes(request.header_hash))
 
-        response = client.get('/api/GetBlock?header_hash=' + header_hash)
+        encoded_hash = base64.b64encode(bytes.fromhex(header_hash)).decode()
+        response = client.get('/api/GetBlock?header_hash=' + encoded_hash)
         self.assertEqual(200, response.status_code)
         request = clients.public_stub.GetBlock.call_args[0][0]
         self.assertEqual(bytes.fromhex(header_hash), bytes(request.header_hash))
@@ -50,13 +51,16 @@ class TestProxyApp(TestCase):
         request = clients.public_stub.GetAddressState.call_args[0][0]
         self.assertEqual(bytes.fromhex('cd' * 32), bytes(request.address))
 
-    def test_parse_bytes_accepts_base64_and_prefixed_hex(self):
+    def test_parse_bytes_accepts_base64_and_marked_hex(self):
         self.assertEqual(b'A', _parse_bytes('QQ=='))
-        self.assertEqual(b'\xde\xad\xbe\xef', _parse_bytes('deadbeef'))
+        self.assertEqual(base64.b64decode('deadbeef'), _parse_bytes('deadbeef'))
+        self.assertEqual(b'\x00\x00\x00', _parse_bytes('AAAA'))
         self.assertEqual(base64.b64decode('+/8='), _parse_bytes('+/8='))
         self.assertEqual(b'\xde\xad\xbe\xef', _parse_bytes('0xdeadbeef'))
         self.assertEqual(b'\xde\xad\xbe\xef', _parse_bytes('Qdeadbeef'))
-        self.assertEqual(b'\x01\x02\x03', _parse_bytes('010203'))
+        self.assertEqual(b'\x01\x02\x03', _parse_bytes('0x010203'))
+        with self.assertRaises(ValueError):
+            _parse_bytes('010203')
         with self.assertRaises(ValueError):
             _parse_bytes('zz')
         with self.assertRaises(ValueError):

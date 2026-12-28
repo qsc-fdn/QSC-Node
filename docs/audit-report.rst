@@ -291,6 +291,14 @@ nonce-conflict exemption for liveness penalty transactions. The live chain
 recovered and finalized block #11384 by 22:39 HKT. This review changed no code
 or node.
 
+A twenty-second pass reviewed commit ``407090f`` on 28 December 2026. The
+focused test set passed 63 tests. It found three issues (P22-01 to P22-03): an
+ambiguous hex/base64 REST parser, an untested unknown-block round fallback with
+a copied round formula, and rejected far-future prevotes kept in the seen-vote
+cache. The follow-up fixes all three in the working tree with regression tests.
+The Docker, entrypoint, docs and line-ending changes matched the code. No live
+node was changed.
+
 **Note:** the remediation commits through ``25c257a`` are on ``main``: the
 second-pass fixes start at 1,460 (``pos.py``, ``ChainManager.py``,
 ``test_AuditFixes.py``), the third- and fourth-pass fixes are included, the
@@ -4519,6 +4527,98 @@ Smaller points:
 HKT, so all nodes must run one build before height 11,500.
 
 
+Review of commit 407090f - 28 December 2026
+-------------------------------------------
+
+This pass reviewed commit ``407090f`` after pulling ``main`` on 28 December
+2026. The focused test set passed 63 tests, including the pass-19 and pass-20
+regression files, the REST proxy tests and the vote-round tests. The full
+suite was not run, and no live node was checked.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+P22-01    Medium      Fixed     Bare hex takes priority over base64 in REST parser
+P22-02    Low         Fixed     Unknown-block round fallback is untested
+P22-03    Low         Fixed     Rejected far-future prevotes stay in seen cache
+========  ==========  ========  ==================================================
+
+P22-01 - Bare hex takes priority over base64 in REST parser
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``src/qsc/proxy/app.py:_parse_bytes`` now checks ``_is_hex``
+before it tries base64. A base64 value that has only hex characters and an
+even length is decoded as hex. For example, ``_parse_bytes('AAAA')`` returns
+``b'\xaa\xaa'``, while base64 ``'AAAA'`` means ``b'\x00\x00\x00'``. The
+tests cover base64 values with ``=`` or ``+/``, but not an all-hex base64
+value.
+
+**Impact:** a REST caller that sends protobuf JSON base64 bytes can get wrong
+bytes for some values. Many hash fields are 32 or 64 bytes, so their base64
+form has padding. Other byte fields, and lengths that are a multiple of 3,
+have no padding and can hit this case.
+
+**Recommendation:** require a marker for hex, such as an ``0x`` prefix or a
+separate argument, and keep bare values as base64. If bare hex must stay,
+document the rule and add a test for all-hex base64.
+
+**Fix (working tree):** ``_parse_bytes`` now requires the ``0x`` prefix for
+hex, or the ``Q``/``q`` address prefix. All other values are strict base64.
+The tests cover all-hex base64 ``AAAA``, bare ``deadbeef`` as base64, marked
+hex, and rejection of an unmarked hex value. REST callers that send an
+unprefixed hex hash must add ``0x``.
+
+P22-02 - Unknown-block round fallback is untested
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``finality._local_prevote_round`` first calls
+``get_block_by_number(height)`` and then falls back to the parent at
+``height - 1``. The new test ``test_on_prevote_rejects_far_future_round_for_
+unknown_block`` uses ``_setup``, which always has a local block at the tested
+height, so the parent fallback is not used. The fallback also copies the round
+formula from ``_vote_round``.
+
+**Impact:** a later change can break or change one copy of the formula and
+leave the other copy in place. The fallback path can fail without a test.
+
+**Recommendation:** add a test where no local block exists at the tested
+height. Move the round formula into one helper.
+
+**Fix (working tree):** the round formula now lives in
+``_round_from_parent_timestamp``, and ``_vote_round`` and
+``_local_prevote_round`` both call it. New tests remove the local block at the
+tested height, use the parent fallback, check both round paths agree, and
+check the far-future prevote limit uses the parent round.
+
+P22-03 - Rejected far-future prevotes stay in seen cache
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``FinalityManager.on_vote`` inserts the vote identity into
+``_seen_votes`` before ``_on_prevote``. When the far-future round check
+rejects a valid prevote, the identity stays in ``_seen_votes`` until
+``MAX_SEEN_VOTES`` prunes it. A later copy of the same vote returns False at
+the seen-vote check.
+
+**Impact:** if a valid prevote arrives while the local clock is behind by more
+than 4 rounds, the node drops it and ignores a later copy after its clock
+catches up. This can delay finality during clock skew.
+
+**Recommendation:** do not keep the seen-vote entry when only the local round
+check rejects the vote, or check the round before adding the identity.
+
+**Fix (working tree):** ``_on_prevote`` returns a private marker when only the
+far-future round check rejects a prevote. ``on_vote`` then removes that vote
+identity from ``_seen_votes``, so a later copy can pass after the clock catches
+up. Other rejections stay in the seen cache. A new test sends the same prevote
+before and after the clock catches up and checks that the second copy is
+accepted.
+
+Verified without findings: ``docker/entrypoint.sh`` is executable and sets
+``QSC_ALLOW_INSECURE_API=1`` only outside mainnet. The Compose file, changelog
+and Docker documentation match that rule. ``Message.py`` and
+``MessageRequest.py`` changed only line endings.
+
+
 What is strong
 --------------
 
@@ -4576,7 +4676,10 @@ block does not switch to finality. The twenty-first review adds a
 clock-sensitive prevote limit (P20-02), an unbounded prevote map for unknown
 blocks (P20-03), repeated Scrypt work on wallet key access (P20-04), an
 overbroad nonce exemption (P20-05) and a broken new snapshot test (P20-01).
-Read all sections together.
+The twenty-second review of commit ``407090f`` found ambiguous REST
+bytes decoding (P22-01), an untested round fallback (P22-02) and
+cached rejected prevotes (P22-03). The follow-up fixes all three. Read all
+sections together.
 
 1. **Fast sync from a malicious peer (F-01).** A node that starts or catches up
    through checkpoint fast sync accepted a peer-supplied block header whose
@@ -4847,6 +4950,12 @@ Verification
   full non-integration suite passed 1,612 tests with 7 subtests in 278.14s.
   The five devnet regression tests passed in 193.00s. No live node was
   changed.
+* The pass-22 review of commit ``407090f`` ran 63 focused tests; all passed.
+  It found P22-01 to P22-03 and changed no code or live node.
+* The pass-22 follow-up fixes P22-01 to P22-03 and adds
+  ``tests/core/test_AuditPass22.py``. The focused REST proxy, finality and
+  audit tests passed 56 tests in 2.22s. The full non-integration suite passed
+  1,625 tests with 7 subtests in 277.38s. No live node was changed.
 * The live 100,000 QSC stake check was not run. ``pos.cutover_shortfall`` and
   the node-start warning now check own stake, including delegated-out
   principal; the operator must still confirm every deployed validator's own
@@ -4993,3 +5102,10 @@ Next steps
 38. The smaller points are fixed: download mismatch counts expire after 600
     seconds and the ``pos.py`` activation comment is correct. Deploy one build
     with the pass-20 and pass-21 changes to every node before height 11,500.
+39. P22-01 is fixed in the working tree: the REST parser requires ``0x`` or
+    the ``Q``/``q`` prefix for hex, and bare values are strict base64.
+40. P22-02 is fixed in the working tree: the round formula has one helper, and
+    a test covers the parent fallback for an unknown block.
+41. P22-03 is fixed in the working tree: a far-future prevote rejected by the
+    local round check is removed from the seen-vote cache and can be retried.
+    Deploy one build with the pass-22 fixes to every node.
