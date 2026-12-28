@@ -42,4 +42,4 @@ class MessageRequest:
         except AttributeError:
             logger.error('MessageRequest.params was not initialized before calling validate()')
 
-        return False
+        return False

@@ -1030,6 +1030,38 @@ class FinalityManager:
         except Exception:
             return 0
 
+    def _local_prevote_round(self, height: int) -> int:
+        """Best local voting round for ``height`` when its block is unknown.
+
+        Uses the local block at ``height`` when one exists, otherwise the
+        parent block at ``height - 1``. Returns 0 when neither is known.
+        """
+        getter = getattr(self._chain_manager, 'get_block_by_number', None)
+        if not callable(getter):
+            return 0
+        try:
+            block = getter(int(height))
+        except Exception:
+            block = None
+        if block is not None:
+            return self._vote_round(block)
+        try:
+            parent = getter(int(height) - 1)
+        except Exception:
+            parent = None
+        if parent is None:
+            return 0
+        try:
+            interval = max(1, int(pos.VOTE_ROUND_INTERVAL_SECONDS))
+            base = (int(parent.timestamp) + interval +
+                    int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
+            now = int(ntp.getTime())
+            if now < base:
+                return 0
+            return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
+        except Exception:
+            return 0
+
     def _is_own_prevote(self, height: int, headerhash: bytes,
                         round_number: int, key_id) -> bool:
         """True when this is the prevote the node just issued."""
@@ -1155,22 +1187,27 @@ class FinalityManager:
                     block = candidate
             except Exception:
                 block = None
-        if block is not None and int(getattr(block, 'block_number', height)) == int(height):
-            if not self._is_own_prevote(height, headerhash, round_number, vote.key_id):
-                current_round = self._vote_round(block)
-                limit = current_round + MAX_PREVOTE_ROUND_SLACK
-                # Keep votes at a round this node already observed, issued or
-                # persisted. A clock step back must not reject them.
+        block_known = (block is not None
+                       and int(getattr(block, 'block_number', height)) == int(height))
+        if not self._is_own_prevote(height, headerhash, round_number, vote.key_id):
+            current_round = (self._vote_round(block) if block_known
+                             else self._local_prevote_round(height))
+            limit = current_round + MAX_PREVOTE_ROUND_SLACK
+            # Keep votes at a round this node already observed, issued or
+            # persisted. A clock step back must not reject them. For an unknown
+            # block, only local state raises the limit; injected votes must not
+            # ratchet it upward.
+            if block_known:
                 limit = max(limit, self._max_prevote_round_at(height))
-                if self._last_voted_height == int(height):
-                    limit = max(limit, int(self._last_voted_round))
-                if (self._last_prevote is not None
-                        and int(self._last_prevote[0]) == int(height)):
-                    limit = max(limit, int(self._last_prevote[1]))
-                if int(round_number) > limit:
-                    logger.debug('Ignoring prevote for #%d with far-future round %d (local %d)',
-                                 height, round_number, current_round)
-                    return False
+            if self._last_voted_height == int(height):
+                limit = max(limit, int(self._last_voted_round))
+            if (self._last_prevote is not None
+                    and int(self._last_prevote[0]) == int(height)):
+                limit = max(limit, int(self._last_prevote[1]))
+            if int(round_number) > limit:
+                logger.debug('Ignoring prevote for #%d with far-future round %d (local %d)',
+                             height, round_number, current_round)
+                return False
         vote_key = (height, round_number, vote.key_id)
         if vote_key not in self._prevote_first:
             while len(self._prevote_first) >= MAX_PENDING_VOTES:

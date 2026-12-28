@@ -153,10 +153,12 @@ from the package rather than from that file. Relative to genesis, ``QSC_DIR``
 must be writable by the container user (``qsc``, uid 999).
 
 The node refuses a public API bound to a non-loopback address without TLS.
-Compose publishes ``19009`` and sets ``QSC_ALLOW_INSECURE_API=1`` so a plain
-``qsc-deploy up`` starts; terminate TLS in front of it, or set
-``QSC_ALLOW_INSECURE_API=0`` and configure the TLS files, before exposing the
-port to the internet.
+Compose publishes ``19009`` and leaves ``QSC_ALLOW_INSECURE_API`` empty. The
+entrypoint sets it to ``1`` on testnet and devnet, so ``qsc-deploy testnet``
+starts with a plain API. On mainnet the variable stays unset and the node
+refuses to start until you set ``QSC_ALLOW_INSECURE_API=1`` or configure the
+TLS files. Terminate TLS in front of the published port, or configure the TLS
+files, before exposing it to the internet.
 
 Mining
 ------
