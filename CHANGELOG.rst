@@ -101,10 +101,12 @@ Changed
 - The version is one string again: ``1.5.0`` in ``qsc.__version__``, the package
   metadata and the image. It was ``1.0.0`` in all three while the changelog said
   1.5.0, so a deployed node reported a version that identified no release.
-- The Compose file sets ``QSC_ALLOW_INSECURE_API=1`` for the published API. The
-  node refuses a non-loopback API without TLS, so the previous container
-  published 19009 and exited at startup. Terminate TLS in front of it, or set the
-  variable to ``0`` and configure the TLS files, before exposing the port.
+- The Compose file leaves ``QSC_ALLOW_INSECURE_API`` empty, and
+  ``docker/entrypoint.sh`` sets it to ``1`` only on testnet and devnet. The node
+  refuses a non-loopback API without TLS, so on mainnet the container exits at
+  startup until the operator sets ``QSC_ALLOW_INSECURE_API=1`` or configures
+  the TLS files. Terminate TLS in front of the port, or configure TLS, before
+  exposing it to the internet.
 - Consensus accepts only spendable addresses. ``crypto.misc.address_is_well_formed``
   now allows just the two forms this chain can actually spend from: a 64-byte
   stateless account address and the 39-byte multisig address (descriptor

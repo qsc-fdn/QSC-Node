@@ -259,16 +259,41 @@ class TestFinalityV2AndPrevoteBounds(TestCase):
                                   block_a.headerhash, 26)
             self.assertFalse(manager.on_vote(beyond))
 
-    def test_prevote_first_is_capped_for_unknown_blocks(self):
+    def test_on_prevote_rejects_far_future_round_for_unknown_block(self):
         height = pos.FINALITY_V2_ACTIVATION_HEIGHT
         _chain, _block_a, _block_b, secrets, manager = self._setup(height)
         unknown_hash = b'\xcc' * 64
+        with patch.object(finality.ntp, 'getTime', return_value=1000), \
+                patch('qsc.core.finality.verify_vote', return_value=True):
+            too_far = make_prevote('v1', 'ed25519', secrets[1], height,
+                                   unknown_hash,
+                                   finality.MAX_PREVOTE_ROUND_SLACK + 1)
+            self.assertFalse(manager.on_vote(too_far))
+            self.assertEqual({}, manager._prevotes)
+            self.assertEqual({}, manager._prevote_first)
+
+            at_limit = make_prevote('v1', 'ed25519', secrets[1], height,
+                                    unknown_hash,
+                                    finality.MAX_PREVOTE_ROUND_SLACK)
+            self.assertTrue(manager.on_vote(at_limit))
+            # An accepted unknown-block prevote must not raise the limit.
+            ratchet = make_prevote('v2', 'ed25519', secrets[2], height,
+                                   b'\xdd' * 64,
+                                   finality.MAX_PREVOTE_ROUND_SLACK + 1)
+            self.assertFalse(manager.on_vote(ratchet))
+
+    def test_prevote_first_is_capped_for_unknown_blocks(self):
+        height = pos.FINALITY_V2_ACTIVATION_HEIGHT
+        _chain, _block_a, _block_b, secrets, manager = self._setup(height)
         with patch.object(finality, 'MAX_PENDING_VOTES', 4), \
                 patch.object(finality.ntp, 'getTime', return_value=1000), \
                 patch('qsc.core.finality.verify_vote', return_value=True):
-            for round_number in range(10):
-                vote = make_prevote('v1', 'ed25519', secrets[1], height,
-                                    unknown_hash, round_number)
+            for index in range(10):
+                key_id = 'v1' if index < 5 else 'v2'
+                round_number = index % 5
+                unknown_hash = bytes([0xc0 + index]) * 64
+                vote = make_prevote(key_id, 'ed25519', secrets[1],
+                                    height, unknown_hash, round_number)
                 self.assertTrue(manager.on_vote(vote))
         self.assertLessEqual(len(manager._prevote_first), 4)
         self.assertLessEqual(len(manager._prevote_objs), 4)
