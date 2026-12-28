@@ -34,6 +34,7 @@ FINALITY_VOTE_WINDOW = 100
 MAX_PREVOTE_ROUND_SLACK = 4
 MAX_PENDING_VOTES = 8192
 MAX_SEEN_VOTES = 8192
+_PREVOTE_ROUND_REJECTED = object()
 MAX_STAKE_CACHE = 256
 
 
@@ -937,7 +938,12 @@ class FinalityManager:
         if phase == PREVOTE_PHASE:
             if not vote_rounds_active(height):
                 return False
-            return self._on_prevote(vote, height, headerhash, keyring, round_number)
+            accepted = self._on_prevote(vote, height, headerhash, keyring,
+                                        round_number)
+            if accepted is _PREVOTE_ROUND_REJECTED:
+                self._seen_votes.pop(identity, None)
+                return False
+            return accepted
         first = self._first_vote.setdefault((height, vote.key_id), headerhash)
         recovery = (self._split_recovery_hash(height)
                     if dual_precommit_recovery_active(height) else None)
@@ -1014,19 +1020,26 @@ class FinalityManager:
             self._recover_split(height)
         return True
 
+    def _round_from_parent_timestamp(self, timestamp) -> int:
+        """Voting round from a parent timestamp, capped to uint32."""
+        try:
+            interval = max(1, int(pos.VOTE_ROUND_INTERVAL_SECONDS))
+            base = (int(timestamp) + interval +
+                    int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
+            now = int(ntp.getTime())
+            if now < base:
+                return 0
+            return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
+        except Exception:
+            return 0
+
     def _vote_round(self, block) -> int:
         """Shared voting round for a height, from its parent's timestamp."""
         try:
             parent = self._chain_manager.get_block(bytes(block.prev_headerhash))
             if parent is None:
                 return 0
-            interval = max(1, int(pos.VOTE_ROUND_INTERVAL_SECONDS))
-            base = (int(parent.timestamp) + interval +
-                    int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
-            now = int(ntp.getTime())
-            if now < base:
-                return 0
-            return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
+            return self._round_from_parent_timestamp(parent.timestamp)
         except Exception:
             return 0
 
@@ -1051,16 +1064,7 @@ class FinalityManager:
             parent = None
         if parent is None:
             return 0
-        try:
-            interval = max(1, int(pos.VOTE_ROUND_INTERVAL_SECONDS))
-            base = (int(parent.timestamp) + interval +
-                    int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
-            now = int(ntp.getTime())
-            if now < base:
-                return 0
-            return min(0xFFFFFFFF, max(0, int((now - base) // interval) + 1))
-        except Exception:
-            return 0
+        return self._round_from_parent_timestamp(parent.timestamp)
 
     def _is_own_prevote(self, height: int, headerhash: bytes,
                         round_number: int, key_id) -> bool:
@@ -1207,7 +1211,7 @@ class FinalityManager:
             if int(round_number) > limit:
                 logger.debug('Ignoring prevote for #%d with far-future round %d (local %d)',
                              height, round_number, current_round)
-                return False
+                return _PREVOTE_ROUND_REJECTED
         vote_key = (height, round_number, vote.key_id)
         if vote_key not in self._prevote_first:
             while len(self._prevote_first) >= MAX_PENDING_VOTES:

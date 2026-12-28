@@ -23,13 +23,11 @@ def _is_hex(text: str) -> bool:
 
 
 def _parse_bytes(raw: str) -> bytes:
-    """Decode a bytes query value from base64 or prefixed hex.
+    """Decode a bytes query value from marked hex or base64.
 
     Hex is accepted with a ``0x`` prefix, or with the ``Q``/``q`` address
-    prefix when the rest is even-length hex. Bare even-length hex is decoded
-    as hex before base64, so an unprefixed hash is not read as base64 by
-    mistake. Other values are base64, which is how protobuf JSON encodes
-    bytes.
+    prefix when the rest is even-length hex. Bare values are base64, which is
+    how protobuf JSON encodes bytes. Use ``0x`` for an unprefixed hex hash.
     """
     text = str(raw).strip()
     if text[:2].lower() == '0x':
@@ -39,8 +37,6 @@ def _parse_bytes(raw: str) -> bytes:
             raise ValueError('invalid bytes value')
     if text[:1] in ('Q', 'q') and _is_hex(text[1:]):
         return bytes.fromhex(text[1:])
-    if _is_hex(text):
-        return bytes.fromhex(text)
     try:
         return base64.b64decode(text, validate=True)
     except Exception:
