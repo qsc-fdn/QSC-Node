@@ -253,6 +253,9 @@ class QRLNode:
         setter = getattr(self._chain_manager, 'set_precommit_support', None)
         if callable(setter):
             setter(self.finality_manager.precommit_support)
+        setter = getattr(self._chain_manager, 'set_prevote_support', None)
+        if callable(setter):
+            setter(self.finality_manager.prevote_support)
         self._wire_certificate_provider()
 
     def broadcast_finality_vote(self, vote):

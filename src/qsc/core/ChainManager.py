@@ -68,7 +68,7 @@ from qsc.core.txs.ReinstateValidatorTransaction import ReinstateValidatorTransac
 from qsc.core.txs.TransferTokenTransaction import TransferTokenTransaction
 from qsc.core.txs.multisig.MultiSigVote import MultiSigVote
 from qsc.core.TransactionPool import TransactionPool, is_zero_fee_protocol_transaction
-from qsc.core.misc import logger
+from qsc.core.misc import logger, ntp
 from qsc.generated import qsc_pb2, qscstateinfo_pb2
 
 
@@ -112,6 +112,7 @@ class ChainManager:
         self._certificates_pruned_to = 0
         self._pos_state = None
         self._precommit_support = None
+        self._prevote_support = None
         self._finality_hash = None
         self._equivocated_keys = set()
         self._slash_evidence = []
@@ -1184,6 +1185,42 @@ class ChainManager:
             self._state.put_fork_state(fork_state)
             return self._fork_recovery(block, fork_state)
 
+    def discard_unfinalized_tip(self, headerhash: bytes) -> bool:
+        """Remove an unfinalized local tip that became stale before broadcast."""
+        headerhash = bytes(headerhash)
+        with self.lock:
+            last = getattr(self, '_last_block', None)
+            if last is None or bytes(last.headerhash) != headerhash:
+                return False
+            if int(last.block_number) <= int(self.finalized_height()):
+                return False
+            parent_hash = bytes(last.prev_headerhash)
+            removed, ok = self._rollback(parent_hash)
+            if ok:
+                self.trigger_miner = True
+                logger.warning('Discarded stale local block #%s %s',
+                               last.block_number, bin2hstr(headerhash))
+            return bool(ok)
+
+    def is_stale_proposal_block(self, block) -> bool:
+        """Whether a live block arrived after its proposal round ended."""
+        try:
+            height = int(block.block_number)
+            if height < int(pos.ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT):
+                return False
+            block_round = pos.proposal_round(block.blockheader)
+            if block_round < 0:
+                return False
+            parent = self.get_block(block.prev_headerhash)
+            if parent is None:
+                return False
+            interval = max(1, int(getattr(config.user, 'pos_block_interval', 5)))
+            current = pos.current_proposal_round(
+                parent.timestamp, height, interval, ntp.getTime())
+            return current > block_round
+        except Exception:
+            return False
+
     def rollback_to_block(self, headerhash: bytes):
         """Drop unfinalized blocks down to the given hash, for fork recovery.
 
@@ -1836,6 +1873,11 @@ class ChainManager:
         with self.lock:
             self._precommit_support = func
 
+    def set_prevote_support(self, func):
+        """Set the callback that reports local prevote support per block."""
+        with self.lock:
+            self._prevote_support = func
+
     def _committed_votes(self, blocks) -> dict:
         """Latest vote per key, taken from the certificates in ``blocks``.
 
@@ -1972,6 +2014,22 @@ class ChainManager:
                 side_support = tip_support = 0
             if side_support != tip_support:
                 return side_support > tip_support
+            if (int(block.block_number) >=
+                    int(pos.ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT)
+                    and callable(self._prevote_support)):
+                # A 3-2 prevote split has no precommit and no certificate.
+                # Follow the sibling with more prevote support so the minority
+                # can move and form a quorum in the next round.
+                try:
+                    side_prevotes = int(self._prevote_support(
+                        int(block.block_number), bytes(block.headerhash)) or 0)
+                    tip_prevotes = int(self._prevote_support(
+                        int(block.block_number),
+                        bytes(self._last_block.headerhash)) or 0)
+                except Exception:
+                    side_prevotes = tip_prevotes = 0
+                if side_prevotes != tip_prevotes:
+                    return side_prevotes > tip_prevotes
 
         combined = dict(blocks)
         combined.update(side)

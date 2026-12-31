@@ -28,6 +28,8 @@ from tools.vote_split_devnet import (  # noqa: E402
     scenario_deadlock_split,
     scenario_lock_losing,
     scenario_quorum_loss,
+    scenario_slow_round0_and_1_proposer,
+    scenario_slow_round0_proposer,
     scenario_sync_after_outage,
 )
 
@@ -46,8 +48,8 @@ def _log_tail(harness, lines=25):
 
 @pytest.mark.integration
 class TestDevnetRegression(TestCase):
-    def _run_scenario(self, scenario, timeout_note=''):
-        harness = Harness(REPO, scenario.__name__, count=4)
+    def _run_scenario(self, scenario, timeout_note='', count=4):
+        harness = Harness(REPO, scenario.__name__, count=count)
         try:
             ok = bool(scenario(harness))
             if not ok:
@@ -72,3 +74,12 @@ class TestDevnetRegression(TestCase):
 
     def test_quorum_loss_recovers(self):
         self._run_scenario(scenario_quorum_loss)
+
+    def test_slow_round0_proposer_does_not_split(self):
+        self._run_scenario(scenario_slow_round0_proposer)
+
+    def test_slow_round0_proposer_does_not_split_5_nodes(self):
+        self._run_scenario(scenario_slow_round0_proposer, count=5)
+
+    def test_slow_round0_and_1_fallback_to_round_2_5_nodes(self):
+        self._run_scenario(scenario_slow_round0_and_1_proposer, count=5)

@@ -39,6 +39,12 @@ class P2PChainManager(P2PBaseObserver):
                 logger.debug('Block at or below finalized height from %s is stale',
                              source.peer)
                 return
+            stale_proposal = getattr(chain_manager,
+                                     'is_stale_proposal_block', None)
+            if callable(stale_proposal) and stale_proposal(block) is True:
+                logger.debug('Stale proposal from %s is not misbehaviour',
+                             source.peer)
+                return
         source.peer_manager.record_misbehavior(source, 50, reason)
 
     def new_channel(self, channel):

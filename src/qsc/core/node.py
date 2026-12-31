@@ -235,6 +235,13 @@ class BlockProcessor(ConsensusMechanism):
                              block.block_number, bin2hstr(block.headerhash))
                 return False
 
+            stale_proposal = getattr(self.chain_manager,
+                                     'is_stale_proposal_block', None)
+            if callable(stale_proposal) and stale_proposal(block) is True:
+                logger.warning('Dropping stale proposal for #%s %s',
+                               block.block_number, bin2hstr(block.headerhash))
+                return False
+
             if not block.validate(self.chain_manager, self.future_blocks):
                 logger.warning('Block Validation failed for #%s %s', block.block_number, bin2hstr(block.headerhash))
                 return False
@@ -292,6 +299,13 @@ class BlockProcessor(ConsensusMechanism):
                 if callable(stale) and stale(block):
                     logger.warning('Not broadcasting stale local proposal for #%s %s',
                                    block.block_number, bin2hstr(block.headerhash))
+                    chain_manager = getattr(self, 'chain_manager', None)
+                    discard = getattr(chain_manager, 'discard_unfinalized_tip', None)
+                    if callable(discard):
+                        try:
+                            discard(block.headerhash)
+                        except Exception as exc:
+                            logger.warning('Could not discard stale local proposal: %s', exc)
                     return
             self.p2p_factory.broadcast_block(block)
 

@@ -1020,12 +1020,12 @@ class FinalityManager:
             self._recover_split(height)
         return True
 
-    def _round_from_parent_timestamp(self, timestamp) -> int:
+    def _round_from_parent_timestamp(self, timestamp, height=0) -> int:
         """Voting round from a parent timestamp, capped to uint32."""
         try:
             interval = max(1, int(pos.VOTE_ROUND_INTERVAL_SECONDS))
             base = (int(timestamp) + interval +
-                    int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
+                    int(pos.round_boundary_grace(height)))
             now = int(ntp.getTime())
             if now < base:
                 return 0
@@ -1039,7 +1039,8 @@ class FinalityManager:
             parent = self._chain_manager.get_block(bytes(block.prev_headerhash))
             if parent is None:
                 return 0
-            return self._round_from_parent_timestamp(parent.timestamp)
+            return self._round_from_parent_timestamp(
+                parent.timestamp, getattr(block, 'block_number', 0))
         except Exception:
             return 0
 
@@ -1064,7 +1065,7 @@ class FinalityManager:
             parent = None
         if parent is None:
             return 0
-        return self._round_from_parent_timestamp(parent.timestamp)
+        return self._round_from_parent_timestamp(parent.timestamp, height)
 
     def _is_own_prevote(self, height: int, headerhash: bytes,
                         round_number: int, key_id) -> bool:
@@ -1245,6 +1246,7 @@ class FinalityManager:
                     self._send_prevote(height, headerhash, round_number)
         self._unlock_for_prevote(height, headerhash, round_number)
         self._maybe_precommit(height, headerhash, round_number)
+        self._reconsider_prevote_split(height)
         return True
 
     def _maybe_precommit(self, height: int, headerhash: bytes,
@@ -1506,6 +1508,84 @@ class FinalityManager:
             if best_key is None or rank > best_key:
                 best, best_key = bytes(vote_hash), rank
         return best
+
+    def prevote_support(self, height: int, headerhash: bytes) -> int:
+        """Stake, or signer count when unstaked, on this block's latest prevotes."""
+        height = int(height)
+        headerhash = bytes(headerhash)
+        latest = {}
+        for (vote_height, vote_round, vote_hash), keys in list(self._prevotes.items()):
+            if int(vote_height) != height:
+                continue
+            for key_id in keys:
+                if key_id in self._equivocated:
+                    continue
+                previous = latest.get(key_id)
+                if previous is None or int(vote_round) > previous[0]:
+                    latest[key_id] = (int(vote_round), bytes(vote_hash))
+        signers = {key_id for key_id, (_round, vote_hash) in latest.items()
+                   if vote_hash == headerhash}
+        signers.update(self._votes.get((height, headerhash), ()))
+        for (vote_height, vote_hash), keys in list(self._votes.items()):
+            if int(vote_height) == height and bytes(vote_hash) != headerhash:
+                signers.difference_update(keys)
+        signers.difference_update(self._equivocated)
+        if not signers:
+            return 0
+        support = 0
+        try:
+            weights = self._stake_weights(height)
+            support = sum(int(weights.get(key_id, 0)) for key_id in signers)
+        except Exception:
+            support = 0
+        return support if support > 0 else len(signers)
+
+    def _reconsider_prevote_split(self, height: int) -> bool:
+        """Move to the sibling with more prevote support when no quorum exists."""
+        height = int(height)
+        if height < int(pos.ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT):
+            return False
+        if height <= int(self._chain_manager.finalized_height()):
+            return False
+        recheck = getattr(self._chain_manager, 'reconsider_side_block', None)
+        getter = getattr(self._chain_manager, 'get_block_by_number', None)
+        if not callable(recheck) or not callable(getter):
+            return False
+        try:
+            tip = getter(height)
+        except Exception:
+            tip = None
+        if tip is None:
+            return False
+        tip_hash = bytes(tip.headerhash)
+        candidates = set()
+        for (vote_height, _round, vote_hash), keys in list(self._prevotes.items()):
+            if int(vote_height) == height and keys:
+                candidates.add(bytes(vote_hash))
+        for (vote_height, vote_hash), keys in list(self._votes.items()):
+            if int(vote_height) == height and keys:
+                candidates.add(bytes(vote_hash))
+        candidates.discard(tip_hash)
+        if not candidates:
+            return False
+        best_hash = None
+        best_rank = None
+        for candidate in candidates:
+            support = self.prevote_support(height, candidate)
+            if support <= 0:
+                continue
+            rank = (support, candidate)
+            if best_rank is None or rank > best_rank:
+                best_hash, best_rank = candidate, rank
+        if best_hash is None:
+            return False
+        if best_rank[0] <= self.prevote_support(height, tip_hash):
+            return False
+        try:
+            return bool(recheck(best_hash))
+        except Exception as exc:
+            logger.debug('Could not reconsider prevote split at #%d: %s', height, exc)
+            return False
 
     def precommit_support(self, height: int, headerhash: bytes) -> int:
         """Stake, or signer count when unstaked, that precommitted this block."""

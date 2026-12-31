@@ -120,6 +120,52 @@ MAX_PROPOSAL_ROUND = 64
 # protocol constant, not a local setting.
 ROUND_BOUNDARY_GRACE_SECONDS = 10
 
+# Incident at height 19,230 (2026-12-31): a slow round-0 proposer took about
+# 12 s to add its block. Round 1 starts 10 s after the round-0 slot, so a
+# round-1 block arrived first. The late round-0 block stayed in the proposer's
+# chain, peers downloaded it, and the prevotes split 3-2.
+#
+# From this height, round 1 waits longer, a late round-0 block is rejected on
+# live paths, a stale local proposal is removed from the tip, and fork choice
+# can move to the sibling with more prevote support when both have no
+# precommit. Every node must run the new build before height 19,230.
+ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT = 19230
+ROUND_BOUNDARY_GRACE_SECONDS_V2 = 30
+
+
+def round_boundary_grace(height) -> int:
+    """Seconds after the round-0 slot before round 1 may start."""
+    try:
+        if int(height) >= int(ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT):
+            return int(ROUND_BOUNDARY_GRACE_SECONDS_V2)
+    except (TypeError, ValueError):
+        pass
+    return int(ROUND_BOUNDARY_GRACE_SECONDS)
+
+
+def round_one_start(parent_timestamp, height, interval) -> int:
+    """Unix time when round 1 starts for the child of ``parent_timestamp``."""
+    interval = max(1, int(interval))
+    base = (int(parent_timestamp) + interval +
+            int(round_boundary_grace(height)))
+    if is_state_tree_upgrade_height(int(height)):
+        # The first block in a new tree format can be slower than usual.
+        base += interval * max(1, int(UPGRADE_HEIGHT_ROUND_GRACE_INTERVALS))
+    return base
+
+
+def current_proposal_round(parent_timestamp, height, interval, now) -> int:
+    """Proposal round reached for ``height`` at ``now``."""
+    height = int(height)
+    if height < int(PROPOSAL_ROUND_ACTIVATION_HEIGHT):
+        return 0
+    interval = max(1, int(interval))
+    overdue = int(now) - int(round_one_start(parent_timestamp, height, interval))
+    if overdue < 0:
+        return 0
+    return min(int(MAX_PROPOSAL_ROUND), int(overdue // interval) + 1)
+
+
 # Finality prevote/precommit rounds. Below this height validators send the old
 # single precommit vote; from this height they send a prevote first and then one
 # precommit after a two-thirds prevote quorum. The live chain was at block

@@ -94,6 +94,7 @@ class P2PFactory(ServerFactory):
         self._block_download = None
         self._fast_sync_in_progress = False
         self._fast_sync_failed_peers = set()
+        self._live_download = False
         self._pending_fork_rollback = None
         self._download_header_mismatches = OrderedDict()
 
@@ -397,7 +398,9 @@ class P2PFactory(ServerFactory):
             return
 
         self._resync_probe_sent = False
-        if not self._apply_ready_blocks(source, window.ready()):
+        if not self._apply_ready_blocks(
+                source, window.ready(),
+                live=getattr(self, '_live_download', False)):
             if self._resync_probe_sent:
                 self._resync_probe_sent = False
                 return
@@ -424,7 +427,7 @@ class P2PFactory(ServerFactory):
 
         self.peer_fetch_block()
 
-    def _apply_ready_blocks(self, source, ready_blocks) -> bool:
+    def _apply_ready_blocks(self, source, ready_blocks, live=False) -> bool:
         """Validate and apply contiguous downloaded blocks, rolling back last."""
         rolled_back_to = None
         removed_old = []
@@ -437,6 +440,16 @@ class P2PFactory(ServerFactory):
                 logger.debug('Ignoring duplicate block #%s during sync',
                              ready_block.block_number)
                 continue
+            if live:
+                stale_proposal = getattr(self._chain_manager,
+                                         'is_stale_proposal_block', None)
+                if (callable(stale_proposal)
+                        and stale_proposal(ready_block) is True):
+                    logger.warning('Dropping stale proposal for #%s %s',
+                                   ready_block.block_number,
+                                   bin2hstr(ready_block.headerhash))
+                    self.is_syncing_finished(force_finish=True)
+                    return False
             missing_parent = self._chain_manager.get_block(
                 ready_block.prev_headerhash) is None
             if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):
@@ -531,6 +544,7 @@ class P2PFactory(ServerFactory):
             self._target_node_header_hash = None
             self._target_channel = None
             self._syncing_enabled = False
+            self._live_download = False
             self._pending_fork_rollback = None
             return True
 
@@ -567,7 +581,9 @@ class P2PFactory(ServerFactory):
                 channel.send_fetch_block(number)
 
         ready_blocks = window.ready()
-        if ready_blocks and not self._apply_ready_blocks(channel, ready_blocks):
+        if ready_blocks and not self._apply_ready_blocks(
+                channel, ready_blocks,
+                live=getattr(self, '_live_download', False)):
             channel.loseConnection()
             return
         if window.finished:
@@ -612,6 +628,7 @@ class P2PFactory(ServerFactory):
             block_number=int(block_number), headerhashes=[bytes(headerhash)])
         self._block_download = BlockDownloadWindow(
             int(block_number), int(block_number), config.user.block_download_window)
+        self._live_download = True
         self._syncing_enabled = True
         self._sync_last_progress = ntp.getTime()
         self.peer_fetch_block()
@@ -680,6 +697,7 @@ class P2PFactory(ServerFactory):
             self._target_node_header_hash = node_header_hash
             self._block_download = BlockDownloadWindow(
                 fork_block_number, node_last_block_number, config.user.block_download_window)
+            self._live_download = False
             self._syncing_enabled = True
             self._sync_last_progress = ntp.getTime()
             self.peer_fetch_block()

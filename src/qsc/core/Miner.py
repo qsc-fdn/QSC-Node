@@ -207,40 +207,22 @@ class Miner:
         same round build the same header. Nothing here is consensus: validity
         accepts any round whose own signer signed it.
         """
-        height = parent_block.block_number + 1
-        if height < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
-            return 0
-        interval = self._interval()
         if now is None:
             now = ntp.getTime()
-        base = (int(parent_block.timestamp) + interval +
-                int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
-        overdue = now - base
-        if overdue < 0:
-            return 0
-        if pos.is_state_tree_upgrade_height(height):
-            # A new tree format can make the first block slower than usual.
-            # Keep the round-0 slot longer so one proposer makes the block
-            # instead of several rounds racing and splitting the votes.
-            grace = interval * max(1, int(getattr(pos, 'UPGRADE_HEIGHT_ROUND_GRACE_INTERVALS', 1)))
-            if overdue < grace:
-                return 0
-            overdue -= grace
-        return min(pos.MAX_PROPOSAL_ROUND, int(overdue // interval) + 1)
+        return pos.current_proposal_round(
+            parent_block.timestamp, int(parent_block.block_number) + 1,
+            self._interval(), now)
 
     def next_round_boundary(self, parent_block, now=None):
         """Unix time of the next proposal-round boundary for this parent."""
         if now is None:
             now = ntp.getTime()
         interval = self._interval()
-        if int(parent_block.block_number) + 1 < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
+        height = int(parent_block.block_number) + 1
+        if height < pos.PROPOSAL_ROUND_ACTIVATION_HEIGHT:
             return int(now) + interval
         round_number = self._current_round(parent_block, now)
-        base = (int(parent_block.timestamp) + interval +
-                int(pos.ROUND_BOUNDARY_GRACE_SECONDS))
-        if pos.is_state_tree_upgrade_height(int(parent_block.block_number) + 1):
-            base += interval * max(1, int(getattr(
-                pos, 'UPGRADE_HEIGHT_ROUND_GRACE_INTERVALS', 1)))
+        base = pos.round_one_start(parent_block.timestamp, height, interval)
         boundary = base + interval * max(0, int(round_number))
         if boundary <= int(now):
             boundary = int(now) + interval

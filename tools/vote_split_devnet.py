@@ -317,9 +317,16 @@ def run_node(argv):
         pos.FINALITY_SPLIT_FIX_ACTIVATION_HEIGHT = 0
         pos.LIVENESS_PENALTY_FIX_ACTIVATION_HEIGHT = 0
     pos.VOTE_ROUND_INTERVAL_SECONDS = 6
+    if os.environ.get('QSC_DEVNET_ROUND0_FIX') == '1':
+        pos.ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT = 0
+        pos.ROUND_BOUNDARY_GRACE_SECONDS_V2 = int(
+            os.environ.get('QSC_DEVNET_ROUND0_GRACE', '2'))
     fault = os.environ.get('QSC_DEVNET_FAULT_LOCK', '')
     if fault:
         install_lock_fault(fault)
+    slow = os.environ.get('QSC_DEVNET_FAULT_SLOW_ROUND0', '')
+    if slow:
+        install_slow_round0_fault(slow)
     from qsc.core.GenesisBlock import GenesisBlock
     import qsc.main as node
     GenesisBlock.allow_custom_genesis(True)
@@ -365,6 +372,70 @@ def install_lock_fault(spec):
         return original(self, block)
 
     FinalityManager.vote_tip = vote_tip
+
+
+def parse_slow_proposal_spec(spec):
+    delays = {}
+    for entry in str(spec or '').split(','):
+        parts = [part.strip() for part in entry.split(':')]
+        try:
+            if len(parts) == 2:
+                target_height = int(parts[0])
+                target_round = 0
+                delay = max(0.0, float(parts[1]))
+            elif len(parts) == 3:
+                target_height = int(parts[0])
+                target_round = int(parts[1])
+                delay = max(0.0, float(parts[2]))
+            else:
+                continue
+        except ValueError:
+            continue
+        delays[(target_height, target_round)] = delay
+    return delays
+
+
+def install_slow_round0_fault(spec):
+    """Delay selected proposal rounds past the next round boundary.
+
+    The proposer keeps the block at first. At the delayed time the normal
+    broadcast path must drop the stale local block. The fault then sends the
+    same late block to peers to check that they reject it too.
+    """
+    delays = parse_slow_proposal_spec(spec)
+    if not delays:
+        return
+    from twisted.internet import reactor
+    from qsc.core import pos
+    from qsc.core.node import BlockProcessor
+    original = BlockProcessor.broadcast_block
+    fired = set()
+
+    def broadcast_block(self, block):
+        try:
+            round_number = pos.proposal_round(block.blockheader)
+            key = (int(block.block_number), int(round_number))
+            if key in delays and key not in fired:
+                fired.add(key)
+                delay = delays[key]
+
+                def delayed():
+                    original(self, block)
+                    try:
+                        p2p = getattr(self, 'p2p_factory', None)
+                        if p2p is not None:
+                            p2p.broadcast_block(block)
+                    except Exception as exc:
+                        print('late block rebroadcast failed: %s' % exc,
+                              flush=True)
+
+                reactor.callLater(delay, delayed)
+                return
+        except Exception:
+            pass
+        return original(self, block)
+
+    BlockProcessor.broadcast_block = broadcast_block
 
 
 def read_log(path):
@@ -912,6 +983,82 @@ def scenario_sync_after_outage(h):
     return h.wait_converged(base + 4)
 
 
+def scenario_slow_round0_proposer(h):
+    """Delay a round-0 proposal past round 1 and check all nodes reject it."""
+    h.env['QSC_DEVNET_ROUND0_FIX'] = '1'
+    h.env['QSC_DEVNET_ROUND0_GRACE'] = '2'
+    h.start_cluster()
+    base = h.common_tip
+    target = base + 2
+    print('[%s] restarting cluster to delay round-0 #%d by 4s'
+          % (h.name, target), flush=True)
+    for idx in range(h.count):
+        h.stop_node(idx)
+    time.sleep(0.5)
+    for idx in range(h.count):
+        h.start_node(idx, 'ab', extra_env={
+            'QSC_DEVNET_FAULT_SLOW_ROUND0': '%d:4' % target})
+    h.wait_for(lambda s: all(isinstance(x.get('height'), int)
+                             and x['height'] >= base + 1
+                             and x.get('finalized', -1) >= base + 1 for x in s),
+               h.timeout(120), 'restarted nodes did not settle at #%d' % (base + 1))
+    time.sleep(2.0)
+    states = h.wait_for(lambda s: all(isinstance(x.get('finalized'), int)
+                                      and x['finalized'] >= target + 1 for x in s),
+                        h.timeout(120),
+                        'late round-0 block prevented finality past #%d' % target)
+    deadline = time.time() + 15
+    peer_drops = 0
+    while time.time() < deadline:
+        logs = [read_log(path) for path in h.log_paths]
+        peer_drops = sum(text.count('Dropping stale proposal') for text in logs)
+        if peer_drops >= 1:
+            break
+        time.sleep(0.25)
+    local_drops = any('Not broadcasting stale local proposal' in text
+                      or 'Discarded stale local block' in text
+                      for text in logs)
+    print('[%s] slow round-0 #%d result: peer_drops=%d local_drops=%s states=%s'
+          % (h.name, target, peer_drops, local_drops, states), flush=True)
+    return (peer_drops >= 1 or local_drops) and h.wait_converged(target + 1)
+
+
+def scenario_slow_round0_and_1_proposer(h):
+    """Delay rounds 0 and 1 so round 2 must produce and finalize the height."""
+    h.env['QSC_DEVNET_ROUND0_FIX'] = '1'
+    h.env['QSC_DEVNET_ROUND0_GRACE'] = '2'
+    h.start_cluster()
+    base = h.common_tip
+    target = base + 2
+    print('[%s] restarting cluster to delay rounds 0 and 1 at #%d'
+          % (h.name, target), flush=True)
+    for idx in range(h.count):
+        h.stop_node(idx)
+    time.sleep(0.5)
+    spec = '%d:4,%d:1:9' % (target, target)
+    for idx in range(h.count):
+        h.start_node(idx, 'ab', extra_env={
+            'QSC_DEVNET_FAULT_SLOW_ROUND0': spec})
+    h.wait_for(lambda s: all(isinstance(x.get('height'), int)
+                             and x['height'] >= base + 1
+                             and x.get('finalized', -1) >= base + 1 for x in s),
+               h.timeout(120), 'restarted nodes did not settle at #%d' % (base + 1))
+    time.sleep(2.0)
+    states = h.wait_for(lambda s: all(isinstance(x.get('finalized'), int)
+                                      and x['finalized'] >= target + 1 for x in s),
+                        h.timeout(120),
+                        'slow rounds 0 and 1 prevented finality past #%d' % target)
+    time.sleep(4.0)
+    logs = [read_log(path) for path in h.log_paths]
+    peer_drops = sum(text.count('Dropping stale proposal') for text in logs)
+    local_drops = any('Not broadcasting stale local proposal' in text
+                      or 'Discarded stale local block' in text
+                      for text in logs)
+    print('[%s] slow rounds 0 and 1 #%d result: peer_drops=%d local_drops=%s states=%s'
+          % (h.name, target, peer_drops, local_drops, states), flush=True)
+    return (peer_drops >= 1 or local_drops) and h.wait_converged(target + 1)
+
+
 def scenario_deadlock_split(h):
     """Make a real 2-2 precommit split, then heal and verify recovery."""
     h.start_cluster()
@@ -1033,6 +1180,8 @@ SCENARIOS = [('balanced', scenario_balanced),
              ('lock_losing', scenario_lock_losing),
              ('lock_losing_one', scenario_lock_losing_one),
              ('sync_after_outage', scenario_sync_after_outage),
+             ('slow_round0', scenario_slow_round0_proposer),
+             ('slow_round0_and_1', scenario_slow_round0_and_1_proposer),
              ('deadlock_split', scenario_deadlock_split)]
 
 
