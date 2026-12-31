@@ -3,7 +3,7 @@ Live chain monitoring report
 
 Date: 2026-12-25, 08:02-08:10 HKT
 Node checked: mainnet node on 127.0.0.1:19009 (node-a)
-Source tree used by node: ``QSC_node`` (HEAD ``3e67e48``)
+Source tree used by node: ``~/Documents/QSC_node`` (HEAD ``3e67e48``)
 Method: public gRPC queries, block checks, peer status, and local logs.
 No transaction was sent. No code was changed.
 

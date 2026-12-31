@@ -2,4 +2,4 @@
 Contributors
 ============
 
-* jim <jimheapps@gmail.com>
+* QSC Foundation <qsc.fdn@gmail.com>
