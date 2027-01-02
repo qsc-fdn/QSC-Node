@@ -17,8 +17,8 @@ from qsc.core.State import State
 from qsc.core.state_snapshot import (
     SNAPSHOT_BINARY_MAGIC, SnapshotFileImport, export_snapshot,
     fetch_snapshot_to_file, import_snapshot_file, read_snapshot_file,
-    snapshot_page_from_dict, snapshot_page_from_file, verify_snapshot_file,
-    write_snapshot_file)
+    recover_snapshot_import, snapshot_page_from_dict, snapshot_page_from_file,
+    snapshot_path, verify_snapshot_file, write_snapshot_file)
 from qsc.core.txs.TransferTransaction import TransferTransaction
 from tests.misc.helper import set_qsc_dir
 
@@ -45,7 +45,7 @@ class TestStateSnapshotStream(TestCase):
     def test_binary_file_round_trip_and_magic(self):
         snapshot, _, _ = self._genesis_snapshot()
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, '7.json.zst')
+            path = os.path.join(directory, '7.snapshot')
             write_snapshot_file(path, snapshot)
             with open(path, 'rb') as handle:
                 self.assertTrue(handle.read(len(SNAPSHOT_BINARY_MAGIC)) == SNAPSHOT_BINARY_MAGIC)
@@ -60,7 +60,7 @@ class TestStateSnapshotStream(TestCase):
         key, value = entry['raw'][0]
         entry['raw'][0] = [key, value[:-2] + ('00' if value[-2:] != '00' else '01')]
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, '7.json.zst')
+            path = os.path.join(directory, '7.snapshot')
             write_snapshot_file(path, tampered)
             with self.assertRaises(ValueError):
                 verify_snapshot_file(path)
@@ -68,7 +68,7 @@ class TestStateSnapshotStream(TestCase):
     def test_streaming_import_file(self):
         snapshot, treasury, balance = self._genesis_snapshot()
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, '7.json.zst')
+            path = os.path.join(directory, '7.snapshot')
             write_snapshot_file(path, snapshot)
             GenesisBlock.instance = None
             with set_qsc_dir('no_data'):
@@ -118,7 +118,7 @@ class TestStateSnapshotStream(TestCase):
             return response
 
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, 'stream.json.zst')
+            path = os.path.join(directory, 'stream.snapshot')
             meta = fetch_snapshot_to_file(request_fn, path, header_hash=None,
                                           page_size=2)
             self.assertEqual(meta['block_number'], snapshot['block_number'])
@@ -143,7 +143,7 @@ class TestStateSnapshotStream(TestCase):
                 blockheader=SimpleNamespace(
                     state_root=bytes(block.blockheader.state_root)))
             with tempfile.TemporaryDirectory() as directory:
-                path = os.path.join(directory, '7.json.zst')
+                path = os.path.join(directory, '7.snapshot')
                 export_snapshot_from_db_snapshot_to_file(db_snapshot, frozen, path)
                 self.assertEqual(snapshot, read_snapshot_file(path))
                 self.assertEqual(bytes.fromhex(snapshot['state_root']),
@@ -153,7 +153,7 @@ class TestStateSnapshotStream(TestCase):
     def test_snapshot_page_from_file_matches_dict(self):
         snapshot, _, _ = self._genesis_snapshot()
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, '7.json.zst')
+            path = os.path.join(directory, '7.snapshot')
             write_snapshot_file(path, snapshot)
             header_hash = bytes.fromhex(snapshot['header_hash'])
             after = b''
@@ -182,7 +182,7 @@ class TestStateSnapshotStream(TestCase):
             before = {bytes(key): bytes(value)
                       for key, value in state._db.db}
             with tempfile.TemporaryDirectory() as directory:
-                path = os.path.join(directory, '7.json.zst')
+                path = os.path.join(directory, '7.snapshot')
                 write_snapshot_file(path, snapshot)
                 operation = SnapshotFileImport(
                     state, path, replace=True, chunk=2,
@@ -212,7 +212,7 @@ class TestStateSnapshotStream(TestCase):
         block = SimpleNamespace(block_number=7)
         record = {'hash': b'\x01' * 32}
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, 'snapshot.json.zst')
+            path = os.path.join(directory, 'snapshot.snapshot')
             with open(path, 'wb') as handle:
                 handle.write(b'x')
             with patch('qsc.core.fast_sync.apply_checkpoint_file') as file_apply, \
@@ -228,7 +228,7 @@ class TestStateSnapshotStream(TestCase):
         import qsc.core.state_snapshot as state_snapshot
         snapshot, _, _ = self._genesis_snapshot()
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, '7.json.zst')
+            path = os.path.join(directory, '7.snapshot')
             write_snapshot_file(path, snapshot)
             header_hash = bytes.fromhex(snapshot['header_hash'])
             first = snapshot_page_from_file(path, b'', 2, expected_header_hash=header_hash)
@@ -250,8 +250,83 @@ class TestStateSnapshotStream(TestCase):
         manager = Mock()
         with mock_patch.object(fast_sync, 'verify_snapshot_file',
                                return_value=b'\x03' * 32) as verify:
-            fast_sync.apply_checkpoint_file(manager, block, '/tmp/s.json.zst', record, [])
+            fast_sync.apply_checkpoint_file(manager, block, '/tmp/s.snapshot', record, [])
         verify.assert_called_once()
         manager.bootstrap_from_checkpoint.assert_called_once_with(
-            block, '/tmp/s.json.zst', record, prior_blocks=[],
+            block, '/tmp/s.snapshot', record, prior_blocks=[],
             verified_root=b'\x03' * 32)
+
+    def test_file_import_journal_recovers_after_crash(self):
+        GenesisBlock.instance = None
+        with set_qsc_dir('no_data'):
+            state = State()
+            chain_manager = ChainManager(state)
+            self.assertTrue(chain_manager.load(GenesisBlock()))
+            snapshot = export_snapshot(state, chain_manager.last_block)
+            before = {bytes(key): bytes(value)
+                      for key, value in state._db.db}
+            with tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, '7.snapshot')
+                write_snapshot_file(path, snapshot)
+                operation = SnapshotFileImport(
+                    state, path, replace=True, chunk=2,
+                    expected_state_root=bytes.fromhex(snapshot['state_root']),
+                    expected_header_hash=bytes.fromhex(snapshot['header_hash']),
+                    expected_block_number=snapshot['block_number'],
+                    expected_total_coin_supply=snapshot['total_coin_supply'])
+                changed = {bytes(key): bytes(value)
+                           for key, value in state._db.db}
+                self.assertNotEqual(before, changed)
+                operation._close_journal_file()
+                self.assertTrue(recover_snapshot_import(state))
+                self.assertFalse(recover_snapshot_import(state))
+            after = {bytes(key): bytes(value)
+                     for key, value in state._db.db}
+            self.assertEqual(before, after)
+        GenesisBlock.instance = None
+
+    def test_corrupt_page_cache_rebuilds(self):
+        snapshot, _, _ = self._genesis_snapshot()
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, '7.snapshot')
+            write_snapshot_file(path, snapshot)
+            header_hash = bytes.fromhex(snapshot['header_hash'])
+            first = snapshot_page_from_file(path, b'', 2, expected_header_hash=header_hash)
+            cache_path = path + '.pages'
+            with open(cache_path, 'rb') as handle:
+                data = bytearray(handle.read())
+            self.assertGreater(len(data), 25)
+            data[24] ^= 0xff
+            with open(cache_path, 'wb') as handle:
+                handle.write(data)
+            page = snapshot_page_from_file(
+                path, first['next_after'], 2, expected_header_hash=header_hash)
+            self.assertEqual(page, snapshot_page_from_dict(
+                snapshot, first['next_after'], 2))
+
+    def test_binary_suffix_leaves_legacy_names_for_downgrade(self):
+        snapshot, _, _ = self._genesis_snapshot()
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = os.path.join(directory, '9.json.zst')
+            write_snapshot_file(legacy, snapshot)
+            with open(legacy, 'rb') as handle:
+                self.assertNotEqual(handle.read(len(SNAPSHOT_BINARY_MAGIC)),
+                                    SNAPSHOT_BINARY_MAGIC)
+            self.assertEqual(snapshot, read_snapshot_file(legacy))
+            binary = os.path.join(directory, '9.snapshot')
+            write_snapshot_file(binary, snapshot)
+            qsc_dir = os.path.dirname(os.path.join(directory, 'state_snapshots'))
+            os.mkdir(os.path.join(directory, 'state_snapshots'))
+            os.replace(legacy, os.path.join(directory, 'state_snapshots', '9.json.zst'))
+            os.replace(binary, os.path.join(directory, 'state_snapshots', '9.snapshot'))
+            self.assertEqual(
+                snapshot_path(directory, 9),
+                os.path.join(directory, 'state_snapshots', '9.snapshot'))
+
+    def test_packed_field_length_is_capped(self):
+        import io
+        import struct
+        from qsc.core.state_snapshot import MAX_SNAPSHOT_FIELD_BYTES, _read_packed_bytes
+        with self.assertRaises(ValueError):
+            _read_packed_bytes(io.BytesIO(
+                struct.pack('>I', MAX_SNAPSHOT_FIELD_BYTES + 1)))

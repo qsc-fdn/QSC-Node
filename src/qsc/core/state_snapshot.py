@@ -15,14 +15,15 @@ import os
 import struct
 import tempfile
 import threading
-from typing import Optional
+import time
+from typing import Any, Optional
 
 import zstandard as zstd
 
 from qsc.core.misc.fileutils import atomic_write, _fsync_directory
 from qsc.core.state_commitment import (AUX_PREFIXES, UNCOMMITTED_AUX_PREFIXES,
                                        account_raw_entries, account_value_from_entries,
-                                       address_key, is_committed_address)
+                                       address_key, is_account_record, is_committed_address)
 from qsc.core.state_tree import ContentAddressedStateTree, SparseMerkleTree
 from qsc.core.delegation import (DELEGATION_BOOK_ADDRESS, DELEGATION_BOOK_ADDRESS_KECCAK,
                                  book_from_value, book_value, delegation_book_address_at)
@@ -36,15 +37,20 @@ from qsc.generated import qsc_pb2
 
 SNAPSHOT_VERSION = 2
 SNAPSHOT_BINARY_MAGIC = b'QSCSNP3\n'
+IMPORT_JOURNAL_MAGIC = b'QSCSNAPJ1\n'
 SUPPORTED_SNAPSHOT_VERSIONS = (1, 2)
-SNAPSHOT_SUFFIX = '.json.zst'
+SNAPSHOT_SUFFIX = '.snapshot'
+LEGACY_ZSTD_SNAPSHOT_SUFFIX = '.json.zst'
 LEGACY_SNAPSHOT_SUFFIX = '.json'
 ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
 MAX_SNAPSHOT_PAGES = 200_000
 MAX_SNAPSHOT_ACCOUNTS = 20_000_000
 MAX_SNAPSHOT_RAW_ENTRIES = 4096
 MAX_SNAPSHOT_RAW_BYTES = 16 * 1024 * 1024
+MAX_SNAPSHOT_FIELD_BYTES = 16 * 1024 * 1024
 MAX_SNAPSHOT_DECOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_SNAPSHOT_FILE_BYTES = 512 * 1024 * 1024
+PAGE_CACHE_REBUILD_INTERVAL_SECONDS = 60.0
 
 
 def encode_snapshot(snapshot: dict, compress: bool = True) -> bytes:
@@ -82,8 +88,10 @@ def _read_exact(reader, count: int) -> bytes:
     return data
 
 
-def _read_packed_bytes(reader) -> bytes:
+def _read_packed_bytes(reader, limit: int = MAX_SNAPSHOT_FIELD_BYTES) -> bytes:
     length = struct.unpack('>I', _read_exact(reader, 4))[0]
+    if length > limit:
+        raise ValueError('snapshot field exceeds size limit')
     return _read_exact(reader, length)
 
 
@@ -99,8 +107,10 @@ class _SnapshotWriter:
         self.count = 0
 
     def _write(self, data: bytes):
-        self._writer.write(data)
         self.count += len(data)
+        if self.count > MAX_SNAPSHOT_FILE_BYTES:
+            raise ValueError('snapshot exceeds size limit')
+        self._writer.write(data)
 
     def write_meta(self, snapshot: dict) -> None:
         extras = []
@@ -275,11 +285,14 @@ def write_snapshot_file(path: str, snapshot: dict) -> None:
 
 def snapshot_path(qsc_dir: str, height: int) -> str:
     directory = os.path.join(qsc_dir, 'state_snapshots')
-    compressed = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
+    binary = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
+    if os.path.exists(binary):
+        return binary
+    compressed = os.path.join(directory, '%d%s' % (height, LEGACY_ZSTD_SNAPSHOT_SUFFIX))
     if os.path.exists(compressed):
         return compressed
     legacy = os.path.join(directory, '%d%s' % (height, LEGACY_SNAPSHOT_SUFFIX))
-    return legacy if os.path.exists(legacy) else compressed
+    return legacy if os.path.exists(legacy) else binary
 
 
 def read_snapshot_file(path: str) -> dict:
@@ -291,7 +304,7 @@ def read_snapshot_file(path: str) -> dict:
             data = prefix + snapshot_file.read()
     if data is None:
         snapshot = None
-        accounts = []
+        accounts: list[dict] = []
         for record in _snapshot_records(path):
             if record[0] == 'meta':
                 meta = record[1]
@@ -337,7 +350,8 @@ def read_snapshot_file(path: str) -> dict:
 
 
 def committed_addresses(state) -> list:
-    return sorted(key for key, _ in list(state._db.db) if is_committed_account(key))
+    return sorted(key for key, value in list(state._db.db)
+                  if is_committed_account(key) and is_account_record(key, value))
 
 
 def is_committed_account(address) -> bool:
@@ -420,8 +434,10 @@ def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
     # LevelDB keys are ordered. Start at the previous page boundary and stop
     # after limit+1 committed addresses instead of materializing every account
     # for every page.
-    for key, _ in state._db.db.iterator(start=after):
+    for key, value in state._db.db.iterator(start=after):
         if key <= after or not is_committed_account(key):
+            continue
+        if not is_account_record(key, value):
             continue
         page.append(key)
         if len(page) > limit:
@@ -451,8 +467,9 @@ def snapshot_page(state, block, after: bytes = b'', limit: int = 100) -> dict:
 
 PAGE_CACHE_MAGIC = b'QSCSNPC1'
 PAGE_INDEX_MAGIC = b'QSCSNPI1'
-_PAGE_CACHE_LOCKS = {}
+_PAGE_CACHE_LOCKS: dict[str, Any] = {}
 _PAGE_CACHE_LOCKS_GUARD = threading.Lock()
+_PAGE_CACHE_REBUILT_AT: dict[str, float] = {}
 
 
 def _page_cache_lock(path: str):
@@ -551,8 +568,12 @@ def _build_page_cache(path: str, cache_path: str, index_path: str) -> None:
     """Decompress one snapshot file into a seekable cache and offset index."""
     source_stat = os.stat(path)
     directory = os.path.dirname(os.path.abspath(path))
-    cache_fd, cache_tmp = tempfile.mkstemp(dir=directory, prefix='.pages-', suffix='.tmp')
-    idx_fd, idx_tmp = tempfile.mkstemp(dir=directory, prefix='.pages-idx-', suffix='.tmp')
+    cache_fd, cache_created = tempfile.mkstemp(
+        dir=directory, prefix='.pages-', suffix='.tmp')
+    idx_fd, idx_created = tempfile.mkstemp(
+        dir=directory, prefix='.pages-idx-', suffix='.tmp')
+    cache_tmp: Optional[str] = cache_created
+    idx_tmp: Optional[str] = idx_created
     count = 0
     try:
         with os.fdopen(cache_fd, 'wb') as cache, os.fdopen(idx_fd, 'wb') as index:
@@ -588,6 +609,7 @@ def _build_page_cache(path: str, cache_path: str, index_path: str) -> None:
             index.flush()
             os.fsync(cache.fileno())
             os.fsync(index.fileno())
+        assert cache_tmp is not None and idx_tmp is not None
         os.chmod(cache_tmp, 0o600)
         os.chmod(idx_tmp, 0o600)
         os.replace(idx_tmp, index_path)
@@ -615,18 +637,27 @@ def _ensure_page_cache(path: str):
     return cache_path, index_path
 
 
-def snapshot_page_from_file(path: str, after: bytes = b'', limit: int = 100,
-                            expected_header_hash: Optional[bytes] = None) -> dict:
-    """Build one snapshot page from a seekable cache of the snapshot file.
+def _discard_page_cache(path: str, cache_path: str, index_path: str) -> bool:
+    """Delete a corrupt page cache and rebuild it, at most once a minute."""
+    key = os.path.abspath(path)
+    with _page_cache_lock(path):
+        now = time.monotonic()
+        last = _PAGE_CACHE_REBUILT_AT.get(key)
+        if last is not None and now - last < PAGE_CACHE_REBUILD_INTERVAL_SECONDS:
+            return False
+        _PAGE_CACHE_REBUILT_AT[key] = now
+        for candidate in (cache_path, index_path):
+            try:
+                os.remove(candidate)
+            except OSError:
+                pass
+        _build_page_cache(path, cache_path, index_path)
+        return True
 
-    The first request for a file decompresses it once into a cache beside the
-    file, with an offset index of the account addresses. Later requests seek
-    by binary search and read only the records of the page. Memory stays at
-    one account record.
-    """
-    after = bytes(after)
-    limit = max(1, int(limit))
-    cache_path, index_path = _ensure_page_cache(path)
+
+def _read_snapshot_page_from_cache(path: str, after: bytes, limit: int,
+                                   expected_header_hash: Optional[bytes]) -> dict:
+    cache_path, index_path = _page_cache_paths(path)
     with open(cache_path, 'rb') as cache, open(index_path, 'rb') as index:
         cache.seek(len(PAGE_CACHE_MAGIC) + 16)
         marker = _read_exact(cache, 1)
@@ -660,7 +691,7 @@ def snapshot_page_from_file(path: str, after: bytes = b'', limit: int = 100,
             start = lo
         else:
             start = 0
-        page = []
+        page: list[dict] = []
         next_after = b''
         done = True
         if start < count:
@@ -698,6 +729,30 @@ def snapshot_page_from_file(path: str, after: bytes = b'', limit: int = 100,
             if raw is not None:
                 result[name] = raw.hex()
     return result
+
+
+def snapshot_page_from_file(path: str, after: bytes = b'', limit: int = 100,
+                            expected_header_hash: Optional[bytes] = None) -> dict:
+    """Build one snapshot page from a seekable cache of the snapshot file.
+
+    The first request for a file decompresses it once into a cache beside the
+    file, with an offset index of the account addresses. Later requests seek
+    by binary search and read only the records of the page. A corrupt cache is
+    deleted and rebuilt once, with a cooldown to limit rebuilds.
+    """
+    after = bytes(after)
+    limit = max(1, int(limit))
+    cache_path, index_path = _page_cache_paths(path)
+    _ensure_page_cache(path)
+    try:
+        return _read_snapshot_page_from_cache(
+            path, after, limit, expected_header_hash)
+    except (OSError, ValueError, KeyError, struct.error) as exc:
+        if isinstance(exc, ValueError) and 'header hash mismatch' in str(exc):
+            raise
+        if not _discard_page_cache(path, cache_path, index_path):
+            raise
+    return _read_snapshot_page_from_cache(path, after, limit, expected_header_hash)
 
 
 def snapshot_page_from_dict(snapshot: dict, after: bytes = b'', limit: int = 100) -> dict:
@@ -841,9 +896,11 @@ def export_snapshot_from_db_snapshot_to_file(db_snapshot, block, path: str) -> N
             with zstd.ZstdCompressor().stream_writer(raw_file, closefd=False) as compressor:
                 writer = _SnapshotWriter(compressor)
                 writer.write_meta(meta)
-                for key in view._db.db.iterator(include_value=False):
+                for key, raw_value in view._db.db.iterator():
                     address = bytes(key)
                     if not is_committed_account(address):
+                        continue
+                    if not is_account_record(address, raw_value):
                         continue
                     account = snapshot_account(view, address)
                     raw_entries = [(bytes.fromhex(k), bytes.fromhex(v))
@@ -867,10 +924,11 @@ def export_snapshot_from_db_snapshot_to_file(db_snapshot, block, path: str) -> N
                 os.unlink(tmp_path)
             except OSError:
                 pass
-        try:
-            view._db.close()
-        except Exception:
-            pass
+        if tmp_path is None:
+            try:
+                view._db.close()
+            except Exception:
+                pass
 
 
 def export_snapshot(state, block) -> dict:
@@ -1300,7 +1358,8 @@ def verify_snapshot_file(path: str, expected_state_root: Optional[bytes] = None,
     meta = None
     height = 0
     tree = None
-    seen = set()
+    last_address = None
+    count = 0
     for record in _snapshot_records(path):
         if record[0] == 'meta':
             if meta is not None:
@@ -1314,10 +1373,13 @@ def verify_snapshot_file(path: str, expected_state_root: Optional[bytes] = None,
         if meta is None or tree is None:
             raise ValueError('snapshot account before metadata')
         _, address, raw = record
-        if address in seen:
-            raise ValueError('duplicate account in snapshot')
-        seen.add(address)
-        if len(seen) > MAX_SNAPSHOT_ACCOUNTS:
+        if last_address is not None and address <= last_address:
+            if address == last_address:
+                raise ValueError('duplicate account in snapshot')
+            raise ValueError('snapshot accounts are not sorted by address')
+        last_address = address
+        count += 1
+        if count > MAX_SNAPSHOT_ACCOUNTS:
             raise ValueError('invalid snapshot account list')
         _validate_account_raw(address, raw)
         try:
@@ -1335,14 +1397,120 @@ def verify_snapshot_file(path: str, expected_state_root: Optional[bytes] = None,
         expected_total_coin_supply=expected_total_coin_supply)
 
 
-class SnapshotFileImport:
-    """Import a snapshot file in chunks and keep a rollback log.
+def _snapshot_import_journal_path(state) -> str:
+    db = getattr(state, '_db', None)
+    db_dir = getattr(db, 'db_dir', None)
+    if db_dir:
+        directory = os.path.dirname(os.path.abspath(db_dir))
+    else:
+        from qsc.core import config
+        directory = config.user.data_dir
+    os.makedirs(directory, exist_ok=True)
+    return os.path.join(directory, 'snapshot_import.journal')
 
-    The caller commits the import when the state is consistent with the block
-    and metadata rows. If a later write fails, ``rollback`` deletes every row
-    and tree node this import wrote, then restores a replaced genesis-only
-    state. Logged keys go to a temp file, so memory stays bounded.
-    """
+
+def _journal_write_backup(handle, key, value):
+    key = bytes(key)
+    value = bytes(value)
+    handle.write(b'B' + struct.pack('>I', len(key)) + key
+                 + struct.pack('>I', len(value)) + value)
+
+
+def _journal_write_key(handle, key):
+    key = bytes(key)
+    handle.write(b'K' + struct.pack('>I', len(key)) + key)
+
+
+def _iter_journal(path: str):
+    with open(path, 'rb') as handle:
+        magic = handle.read(len(IMPORT_JOURNAL_MAGIC))
+        if len(magic) < len(IMPORT_JOURNAL_MAGIC):
+            if IMPORT_JOURNAL_MAGIC.startswith(magic):
+                return
+            raise ValueError('bad snapshot import journal')
+        if magic != IMPORT_JOURNAL_MAGIC:
+            raise ValueError('bad snapshot import journal')
+        while True:
+            kind = handle.read(1)
+            if not kind:
+                return
+            if kind == b'K':
+                try:
+                    length = struct.unpack('>I', _read_exact(handle, 4))[0]
+                    if length > MAX_SNAPSHOT_FIELD_BYTES:
+                        raise ValueError('snapshot journal key is too large')
+                    yield ('K', _read_exact(handle, length), None)
+                except ValueError:
+                    return
+            elif kind == b'B':
+                try:
+                    length = struct.unpack('>I', _read_exact(handle, 4))[0]
+                    if length > MAX_SNAPSHOT_FIELD_BYTES:
+                        raise ValueError('snapshot journal key is too large')
+                    key = _read_exact(handle, length)
+                    vlen = struct.unpack('>I', _read_exact(handle, 4))[0]
+                    if vlen > MAX_SNAPSHOT_RAW_BYTES:
+                        raise ValueError('snapshot journal value is too large')
+                    yield ('B', key, _read_exact(handle, vlen))
+                except ValueError:
+                    return
+            else:
+                raise ValueError('bad snapshot journal record')
+
+
+def _apply_snapshot_journal(state, path: str) -> None:
+    from qsc.core.misc.fileutils import _fsync_directory
+    if not os.path.exists(path):
+        return
+    if os.path.getsize(path) < len(IMPORT_JOURNAL_MAGIC):
+        with open(path, 'rb') as handle:
+            prefix = handle.read()
+        if not IMPORT_JOURNAL_MAGIC.startswith(prefix):
+            raise ValueError('bad snapshot import journal')
+        os.remove(path)
+        _fsync_directory(os.path.dirname(os.path.abspath(path)))
+        return
+    batch = state._db.get_batch()
+    pending = 0
+    for kind, key, _ in _iter_journal(path):
+        if kind != 'K':
+            continue
+        state._db.delete(key, batch)
+        pending += 1
+        if pending >= 1000:
+            state.write_batch(batch, sync=True)
+            batch = state._db.get_batch()
+            pending = 0
+    if pending:
+        state.write_batch(batch, sync=True)
+    batch = state._db.get_batch()
+    pending = 0
+    for kind, key, value in _iter_journal(path):
+        if kind != 'B':
+            continue
+        state._db.put_raw(key, value, batch)
+        pending += 1
+        if pending >= 1000:
+            state.write_batch(batch, sync=True)
+            batch = state._db.get_batch()
+            pending = 0
+    if pending:
+        state.write_batch(batch, sync=True)
+    os.remove(path)
+    _fsync_directory(os.path.dirname(os.path.abspath(path)))
+
+
+def recover_snapshot_import(state) -> bool:
+    """Finish a crashed snapshot import by restoring its journal."""
+    path = _snapshot_import_journal_path(state)
+    if not os.path.exists(path):
+        return False
+    _apply_snapshot_journal(state, path)
+    return True
+
+
+class SnapshotFileImport:
+    """Import a snapshot file in chunks with a crash-safe journal."""
 
     def __init__(self, state, path: str, replace: bool = False, chunk: int = 500,
                  expected_state_root: Optional[bytes] = None,
@@ -1350,11 +1518,12 @@ class SnapshotFileImport:
                  expected_block_number: Optional[int] = None,
                  expected_total_coin_supply: Optional[bytes] = None,
                  verified_root: Optional[bytes] = None):
+        recover_snapshot_import(state)
         self._state = state
-        self._log = None
-        self._backup = None
+        self._journal = None
+        self._journal_path: Optional[str] = None
         self._finished = False
-        self.root = None
+        self.root: Optional[bytes] = None
         if replace:
             if int(state.get_mainchain_height()) > 0:
                 raise ValueError('snapshot replace needs a genesis-only state DB')
@@ -1368,9 +1537,6 @@ class SnapshotFileImport:
         if meta is None:
             raise ValueError('snapshot has no header metadata')
         if verified_root is not None:
-            # The caller already verified this file. Recheck the metadata
-            # expectations here; the import root check below catches a file
-            # that changed after verification.
             root = _check_snapshot_expectations(
                 meta, bytes(verified_root),
                 expected_state_root=expected_state_root,
@@ -1386,26 +1552,26 @@ class SnapshotFileImport:
                 expected_total_coin_supply=expected_total_coin_supply)
         height = int(meta['block_number'])
         keep = (b'state_version', b'upgrade_schedule', b'dev_config_current_state_key')
-        self._log = tempfile.TemporaryFile()
+        self._open_journal()
 
         def log_key(key):
-            key = bytes(key)
-            self._log.write(struct.pack('>I', len(key)))
-            self._log.write(key)
+            _journal_write_key(self._journal, key)
 
         try:
             if replace:
-                backup = []
                 for key, value in state._db.db:
                     key = bytes(key)
                     if key in keep or key.startswith(b'dev_config_'):
                         continue
-                    backup.append((key, bytes(value)))
-                self._backup = backup
+                    _journal_write_backup(self._journal, key, bytes(value))
+                self._sync_journal()
                 batch = state._db.get_batch()
-                for key, _ in backup:
+                for key, _ in state._db.db:
+                    key = bytes(key)
+                    if key in keep or key.startswith(b'dev_config_'):
+                        continue
                     state._db.delete(key, batch)
-                state.write_batch(batch)
+                state.write_batch(batch, sync=True)
             batch = state._db.get_batch()
             tree = ContentAddressedStateTree(state._db, batch=batch, height=height,
                                              write_log=log_key)
@@ -1414,6 +1580,7 @@ class SnapshotFileImport:
                 if record[0] != 'account':
                     continue
                 _, address, raw = record
+                _validate_account_raw(address, raw)
                 value = account_value_from_entries(address, raw)
                 for key, raw_value in raw.items():
                     log_key(key)
@@ -1421,7 +1588,8 @@ class SnapshotFileImport:
                 tree.update(address_key(address, height=height), value)
                 count += 1
                 if count % max(1, int(chunk)) == 0:
-                    state.write_batch(batch)
+                    self._sync_journal()
+                    state.write_batch(batch, sync=True)
                     batch = state._db.get_batch()
                     tree.set_batch(batch)
                     tree.commit()
@@ -1447,7 +1615,8 @@ class SnapshotFileImport:
             put_special(b'total_coin_supply',
                         int(meta['total_coin_supply']).to_bytes(8, 'big', signed=False))
             put_special(b'state_root', root)
-            state.write_batch(batch)
+            self._sync_journal()
+            state.write_batch(batch, sync=True)
             self.root = root
         except BaseException:
             try:
@@ -1456,65 +1625,67 @@ class SnapshotFileImport:
                 pass
             raise
 
-    def _delete_logged_keys(self):
-        log = self._log
-        if log is None:
-            return
-        log.flush()
-        log.seek(0)
-        batch = self._state._db.get_batch()
-        pending = 0
-        while True:
-            header = log.read(4)
-            if len(header) < 4:
-                break
-            length = struct.unpack('>I', header)[0]
-            key = log.read(length)
-            if len(key) != length:
-                break
-            self._state._db.delete(key, batch)
-            pending += 1
-            if pending >= 1000:
-                self._state.write_batch(batch)
-                batch = self._state._db.get_batch()
-                pending = 0
-        if pending:
-            self._state.write_batch(batch)
+    def _open_journal(self):
+        from qsc.core.misc.fileutils import _fsync_directory
+        path = _snapshot_import_journal_path(self._state)
+        directory = os.path.dirname(os.path.abspath(path))
+        handle = open(path, 'wb')
+        try:
+            handle.write(IMPORT_JOURNAL_MAGIC)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            handle.close()
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            raise
+        _fsync_directory(directory)
+        self._journal = handle
+        self._journal_path = path
+
+    def _sync_journal(self):
+        if self._journal is not None:
+            self._journal.flush()
+            os.fsync(self._journal.fileno())
+
+    def _close_journal_file(self):
+        if self._journal is not None:
+            try:
+                self._journal.flush()
+            except Exception:
+                pass
+            try:
+                self._journal.close()
+            except Exception:
+                pass
+            self._journal = None
 
     def rollback(self):
         """Undo this import and restore the state before it started."""
         if self._finished:
             return
-        try:
-            self._delete_logged_keys()
-            if self._backup:
-                batch = self._state._db.get_batch()
-                pending = 0
-                for key, value in self._backup:
-                    self._state._db.put_raw(key, value, batch)
-                    pending += 1
-                    if pending >= 1000:
-                        self._state.write_batch(batch)
-                        batch = self._state._db.get_batch()
-                        pending = 0
-                if pending:
-                    self._state.write_batch(batch)
-        finally:
-            self._finished = True
-            if self._log is not None:
-                self._log.close()
-                self._log = None
-                self._backup = None
+        self._close_journal_file()
+        path = self._journal_path
+        if path is not None:
+            _apply_snapshot_journal(self._state, path)
+        self._finished = True
 
     def commit(self):
-        """Keep the imported rows and drop the rollback log."""
+        """Keep the imported rows and drop the crash journal."""
+        from qsc.core.misc.fileutils import _fsync_directory
         if self._finished:
             return
+        self._close_journal_file()
+        path = self._journal_path
+        if path is not None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            _fsync_directory(os.path.dirname(os.path.abspath(path)))
         self._finished = True
-        if self._log is not None:
-            self._log.close()
-            self._log = None
-            self._backup = None
 
 
 def import_snapshot_file(state, path: str, replace: bool = False, chunk: int = 500,
@@ -1523,13 +1694,7 @@ def import_snapshot_file(state, path: str, replace: bool = False, chunk: int = 5
                          expected_block_number: Optional[int] = None,
                          expected_total_coin_supply: Optional[bytes] = None,
                          verified_root: Optional[bytes] = None) -> bytes:
-    """Verify and import a snapshot file in chunks, keeping memory low.
-
-    The file is verified first without touching the state. The import then
-    commits one LevelDB batch per chunk of accounts. If a write fails, every
-    row and state-tree node this import wrote is deleted again, and a replaced
-    genesis-only state is restored.
-    """
+    """Verify and import a snapshot file in chunks, keeping memory low."""
     operation = SnapshotFileImport(
         state, path, replace=replace, chunk=chunk,
         expected_state_root=expected_state_root,
@@ -1538,6 +1703,8 @@ def import_snapshot_file(state, path: str, replace: bool = False, chunk: int = 5
         expected_total_coin_supply=expected_total_coin_supply,
         verified_root=verified_root)
     root = operation.root
+    if root is None:
+        raise ValueError('snapshot import did not produce a state root')
     operation.commit()
     return root
 
@@ -1594,9 +1761,24 @@ def fetch_snapshot_to_file(request_fn, path: str, header_hash: Optional[bytes] =
                         raise ValueError('state changed while downloading the snapshot')
                     for account in response.accounts:
                         accounts += 1
-                        raw_entries = [(bytes(kv.key), bytes(kv.value))
-                                       for kv in account.raw]
+                        if accounts > MAX_SNAPSHOT_ACCOUNTS:
+                            raise ValueError('snapshot exceeds the import limits')
+                        raw_entries = []
+                        raw_bytes = 0
+                        for kv in account.raw:
+                            key = bytes(kv.key)
+                            value = bytes(kv.value)
+                            raw_bytes += len(key) + len(value)
+                            if max(len(key), len(value)) > MAX_SNAPSHOT_FIELD_BYTES:
+                                raise ValueError('snapshot field exceeds size limit')
+                            if raw_bytes > MAX_SNAPSHOT_RAW_BYTES:
+                                raise ValueError('snapshot account raw state is too large')
+                            raw_entries.append((key, value))
+                        if len(raw_entries) > MAX_SNAPSHOT_RAW_ENTRIES:
+                            raise ValueError('snapshot account has too many raw entries')
                         writer.write_account(bytes(account.address), raw_entries)
+                    if raw.tell() > MAX_SNAPSHOT_FILE_BYTES:
+                        raise ValueError('snapshot exceeds size limit')
                     if response.done:
                         break
                     if not response.next_after:

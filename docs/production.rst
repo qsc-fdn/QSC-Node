@@ -211,6 +211,9 @@ Release and rollback
 * Release only from a clean tagged commit.
 * Keep the previous image/package and data backup available.
 * Test restore and rollback before every upgrade.
+* Before rolling back to a build that predates binary snapshots, delete the
+  ``<height>.snapshot`` files and their ``.pages`` and ``.pages.idx`` sidecars
+  under ``state_snapshots``. Old builds cannot read the binary format.
 * Verify the genesis hash and network manifest before starting a new network.
 
 Security hardening (audit, December 2026)

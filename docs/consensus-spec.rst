@@ -173,6 +173,11 @@ Fork choice and rollback
 * On a rollback the node restores the state root committed by the new parent
   instead of inverting changes arithmetically. This applies to balances, the
   validator registry, the delegation book and the liveness counters.
+* From ``pos.ROUND0_SPLIT_FIX_ACTIVATION_HEIGHT`` (19,230), a sibling at the
+  current unfinalized height with more local prevote support wins the fork
+  choice tie-break when no precommit wins. This helps resolve a 3-2 prevote
+  split. It does not change block validity, but validators on mixed builds can
+  pick different siblings during a split. Run one build on all validators.
 
 Activation heights
 ------------------

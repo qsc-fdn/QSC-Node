@@ -123,6 +123,30 @@ def _load_account(db, address: bytes):
     return _parse_account(address, db.get_raw(address))
 
 
+def is_account_record(address: bytes, raw) -> bool:
+    """True when ``raw`` is the account state record of ``address``.
+
+    The state DB is shared with rows keyed by 64-byte hashes (blocks, for
+    example), and a 64-byte hash is also a well-formed stateless address, so a
+    block row looks like an account key. Only a value that parses as the
+    account state whose ``address`` field is the key is an account.
+    """
+    if raw is None:
+        return False
+    address = bytes(address)
+    if MultiSigAddressState.address_is_valid(address):
+        pbdata = qsc_pb2.MultiSigAddressState()
+    elif address == ZERO_ADDRESS or AddressState.address_is_valid(address):
+        pbdata = qsc_pb2.OptimizedAddressState()
+    else:
+        return False
+    try:
+        pbdata.ParseFromString(bytes(raw))
+    except Exception:
+        return False
+    return bytes(pbdata.address) == address
+
+
 def account_raw_entries(db, address: bytes) -> dict:
     return _db_entries(db, address)
 
@@ -309,10 +333,10 @@ _RESERVED_DB_KEYS = (POS_REGISTRY_ADDRESS, POLICY_ADDRESS, DELEGATION_BOOK_ADDRE
 def state_root_from_state(state, height=None) -> bytes:
     """Compute the root over all committed accounts (including auxiliary state)."""
     tree = SparseMerkleTree(height=height)
-    for key, _ in list(state._db.db):
+    for key, raw_value in list(state._db.db):
         if bytes(key) in _RESERVED_DB_KEYS:
             continue
-        if not is_committed_address(key):
+        if not is_committed_address(key) or not is_account_record(key, raw_value):
             continue
         account = _load_account(state._db, key)
         tree.update(address_key(key, height=height), account_value_db(state._db, key, account))
@@ -329,10 +353,10 @@ def state_root_from_state(state, height=None) -> bytes:
 
 def build_persistent_tree(state, db, batch=None, height=None) -> ContentAddressedStateTree:
     tree = ContentAddressedStateTree(db, batch=batch, height=height)
-    for key, _ in list(state._db.db):
+    for key, raw_value in list(state._db.db):
         if bytes(key) in _RESERVED_DB_KEYS:
             continue
-        if not is_committed_address(key):
+        if not is_committed_address(key) or not is_account_record(key, raw_value):
             continue
         account = _load_account(db, key)
         tree.update(address_key(key, height=height), account_value_db(db, key, account))
@@ -413,9 +437,11 @@ def build_persistent_tree_with_overlay(state, state_container, db, batch=None,
     overlay_index = (build_overlay_index(state_container)
                      if state_container.addresses_state else None)
     seen = set()
-    for raw_key, _ in list(state._db.db):
+    for raw_key, raw_value in list(state._db.db):
         key = bytes(raw_key)
         if key in _RESERVED_DB_KEYS or not is_committed_address(key):
+            continue
+        if not is_account_record(key, raw_value):
             continue
         account = state_container.addresses_state.get(key)
         if account is None:
@@ -550,9 +576,11 @@ def build_persistent_tree_from_snapshot(snapshot, db, height=None,
     batch = db.get_batch()
     tree.set_batch(batch)
     count = 0
-    for raw_key in snapshot.iterator(include_value=False):
+    for raw_key, raw_value in snapshot.iterator():
         key = bytes(raw_key)
         if key in _RESERVED_DB_KEYS or not is_committed_address(key):
+            continue
+        if not is_account_record(key, raw_value):
             continue
         if cancelled is not None and cancelled():
             return None

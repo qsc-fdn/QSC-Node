@@ -17,6 +17,7 @@ from qsc.core.Block import Block
 from qsc.core.ChainManager import ChainManager
 from qsc.core.ESyncState import ESyncState
 from qsc.core import fast_sync
+from qsc.core.state_snapshot import SNAPSHOT_SUFFIX
 from qsc.core.messagereceipt import MessageReceipt
 from qsc.core.misc import ntp, logger
 from qsc.core.node import SyncState
@@ -752,7 +753,10 @@ class P2PFactory(ServerFactory):
         import tempfile
         path = None
         try:
-            fd, path = tempfile.mkstemp(prefix='qsc-fastsync-', suffix='.snapshot')
+            temp_dir = os.path.join(config.user.data_dir, 'fast_sync')
+            os.makedirs(temp_dir, exist_ok=True)
+            fd, path = tempfile.mkstemp(
+                dir=temp_dir, prefix='qsc-fastsync-', suffix=SNAPSHOT_SUFFIX)
             os.close(fd)
             block, snapshot_path, prior = fast_sync.fetch_checkpoint_to_file(
                 server, height, path, record=record)

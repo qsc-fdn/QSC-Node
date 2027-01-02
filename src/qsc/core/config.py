@@ -272,9 +272,10 @@ class UserConfig(object):
         # to 0 to turn interval snapshots off on a small VM. Configured
         # checkpoint snapshots are still archived.
         self.checkpoint_archive_interval_blocks = 1000
-        # Keep only the newest interval snapshot; configured checkpoint
+        # Keep the newest two interval snapshots so the previous one stays
+        # available until the new one is verified. Configured checkpoint
         # snapshots are never pruned.
-        self.checkpoint_archive_keep = 1
+        self.checkpoint_archive_keep = 2
         self.deterministic_block_timestamp = False
         self.p2p_local_port = 19001  # Locally binded port at which node will listen for connection, changed from 19000
         self.p2p_public_port = 19001  # Public port forwarding connections to server, changed from 19000

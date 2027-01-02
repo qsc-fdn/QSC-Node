@@ -9,6 +9,7 @@ transaction state changes against the state DB.
 import json
 import os
 import threading
+import time
 from collections import OrderedDict
 from typing import Optional, Tuple
 from math import ceil
@@ -2082,6 +2083,14 @@ class ChainManager:
         # Apply Genesis Block's transactions to the state
         # Detect if we are forked from genesis block and if so initiate recovery.
 
+        # Finish or restore a snapshot import that was interrupted by a crash.
+        try:
+            from qsc.core.state_snapshot import recover_snapshot_import
+            recover_snapshot_import(self._state)
+        except Exception as exc:
+            logger.error('Could not recover interrupted snapshot import: %s', exc)
+            return False
+
         # Loading Current Dev Config from State
         current_state_key = self._state.get_dev_config_current_state_key()
         if current_state_key is None:
@@ -2370,7 +2379,7 @@ class ChainManager:
             jobs = getattr(self, '_snapshot_archive_queue', None)
             if jobs is None:
                 import queue
-                jobs = queue.Queue()
+                jobs = queue.Queue(maxsize=4)
                 self._snapshot_archive_queue = jobs
             worker = getattr(self, '_snapshot_archive_worker', None)
             if worker is None or not worker.is_alive():
@@ -2379,7 +2388,16 @@ class ChainManager:
                     name='qsc-snapshot-archive', daemon=True)
                 self._snapshot_archive_worker = worker
                 worker.start()
-            jobs.put(job)
+            try:
+                jobs.put_nowait(job)
+            except Exception:
+                snapshot = job[4] if isinstance(job, tuple) and len(job) > 4 else None
+                if snapshot is not None:
+                    try:
+                        snapshot.close()
+                    except Exception:
+                        pass
+                raise
 
     def _snapshot_archive_loop(self, jobs):
         while True:
@@ -2390,10 +2408,23 @@ class ChainManager:
                 elif job is None:
                     return
                 else:
-                    self._run_snapshot_archive_job(job)
-            except Exception as exc:
-                logger.warning('Snapshot archive job failed: %s', exc)
+                    delay = 0.1
+                    for attempt in range(3):
+                        try:
+                            self._run_snapshot_archive_job(job)
+                            break
+                        except Exception as exc:
+                            if attempt >= 2:
+                                logger.warning('Snapshot archive job failed: %s', exc)
+                            else:
+                                time.sleep(delay)
+                                delay = min(2.0, delay * 2)
             finally:
+                if isinstance(job, tuple) and len(job) > 4:
+                    try:
+                        job[4].close()
+                    except Exception:
+                        pass
                 jobs.task_done()
 
     def _run_snapshot_archive_job(self, job):
@@ -2407,6 +2438,34 @@ class ChainManager:
         if is_interval:
             self._record_interval_snapshot(directory, height)
         self._prune_interval_snapshots(directory, checkpoints)
+
+    def close_snapshot_archives(self, timeout=5.0):
+        """Close queued archive snapshots and stop the worker."""
+        mutex = getattr(self, '_snapshot_archive_mutex', None)
+        if mutex is None:
+            return
+        with mutex:
+            jobs = getattr(self, '_snapshot_archive_queue', None)
+            worker = getattr(self, '_snapshot_archive_worker', None)
+            if jobs is None:
+                return
+            while True:
+                try:
+                    job = jobs.get_nowait()
+                except Exception:
+                    break
+                if isinstance(job, tuple) and len(job) > 4:
+                    try:
+                        job[4].close()
+                    except Exception:
+                        pass
+                jobs.task_done()
+            try:
+                jobs.put(None, timeout=timeout)
+            except Exception:
+                pass
+        if worker is not None and worker.is_alive():
+            worker.join(timeout)
 
     def _wait_snapshot_archives(self, timeout=10.0):
         """Wait until queued snapshot archive jobs finish. Used by tests."""
@@ -2448,34 +2507,50 @@ class ChainManager:
         self._write_interval_snapshot_heights(directory, heights)
 
     def _prune_interval_snapshots(self, directory, checkpoints):
-        """Keep only the newest interval snapshots this node archived.
+        """Keep a bounded number of snapshots and never prune checkpoints.
 
-        Only heights recorded in the interval index are candidates. Snapshots
-        made by hand, by another tool, or by an older version are left alone.
-        Configured checkpoint snapshots are never pruned.
+        Old unrecorded archive files are included, so archives left by an
+        older version do not fill the disk. Configured checkpoint snapshots are
+        never pruned. At least two interval snapshots are kept so the previous
+        archive stays available until the new one is verified.
         """
-        from qsc.core.state_snapshot import SNAPSHOT_SUFFIX
-        keep = int(getattr(config.user, 'checkpoint_archive_keep', 3) or 0)
+        from qsc.core.state_snapshot import (
+            SNAPSHOT_SUFFIX, LEGACY_ZSTD_SNAPSHOT_SUFFIX,
+            LEGACY_SNAPSHOT_SUFFIX)
+        keep = int(getattr(config.user, 'checkpoint_archive_keep', 2) or 0)
         if keep <= 0:
             return
+        keep = max(2, keep)
         protected = {int(h) for h in checkpoints}
         recorded = self._load_interval_snapshot_heights(directory)
-        owned = [h for h in recorded if h not in protected]
-        survivors = sorted(owned)[-keep:]
-        removed = []
-        for height in owned:
+        suffixes = (SNAPSHOT_SUFFIX, LEGACY_ZSTD_SNAPSHOT_SUFFIX,
+                    LEGACY_SNAPSHOT_SUFFIX)
+        heights = set(recorded)
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            names = []
+        for name in names:
+            for suffix in suffixes:
+                if name.endswith(suffix):
+                    stem = name[:-len(suffix)]
+                    if stem.isdigit():
+                        heights.add(int(stem))
+        candidates = sorted(h for h in heights if h not in protected)
+        survivors = set(candidates[-keep:])
+        for height in candidates:
             if height in survivors:
                 continue
-            path = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
-            for candidate in (path, path + '.pages', path + '.pages.idx'):
-                try:
-                    os.remove(candidate)
-                except OSError:
-                    pass
-            removed.append(height)
-        if removed:
-            self._write_interval_snapshot_heights(
-                directory, survivors + sorted(set(recorded) & protected))
+            for suffix in suffixes:
+                path = os.path.join(directory, '%d%s' % (height, suffix))
+                for candidate in (path, path + '.pages', path + '.pages.idx'):
+                    try:
+                        os.remove(candidate)
+                    except OSError:
+                        pass
+        wanted = sorted((set(recorded) & survivors) | (set(recorded) & protected))
+        if wanted != recorded:
+            self._write_interval_snapshot_heights(directory, wanted)
     def _remove_block_from_mainchain(self, block: Block, latest_block_number: int, batch) -> bool:
         # Reverting Dev Config to older state, if any new config
         # was activated after addition of this block number

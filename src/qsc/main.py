@@ -410,6 +410,7 @@ def main():
     arm_reactor_watchdog(reactor)
 
     reactor.run()
+    chain_manager.close_snapshot_archives()
 
 
 

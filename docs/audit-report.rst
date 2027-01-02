@@ -13,8 +13,10 @@ fourteenth review of PoS block production timing, a fifteenth verification
 pass over the D-15 timing follow-up, and a sixteenth verification pass over the
 D-16 to D-18 timing follow-up, a seventeenth review of PQ signature size
 limits, the follow-up fix for D-19, an eighteenth review of blockchain
-parameters, a nineteenth review of the live mainnet chain, and a twentieth
-review of the 2-2 precommit split at height 10688.
+parameters, a nineteenth review of the live mainnet chain, a twentieth
+review of the 2-2 precommit split at height 10688, a twenty-fourth review
+of commits ``e55aca2`` and ``09e8e53`` on 2 January 2027, and a re-audit of
+its pass-25 fixes in the working tree.
 
 **Scope:** ``d465c94``, the remediation work that followed the first draft,
 ``fc8d425`` with the Keccak-512 migration, state-tree pre-build, checkpoint
@@ -32,7 +34,10 @@ D-19 follow-up fix, the eighteenth-pass review of blockchain parameters, the
 nineteenth-pass read-only review of the live mainnet chain at heights
 10678-10684 on 25 December 2026, the twentieth-pass review of the 2-2
 precommit split at height 10688 on 25 December 2026, the live recheck at
-11:50 HKT and the height 10807 stall on 25 December 2026.
+11:50 HKT and the height 10807 stall on 25 December 2026, the twenty-third
+review of commits ``53a5567`` through ``7d9daf1``, its re-audit, the
+twenty-fourth review of commits ``e55aca2`` and ``09e8e53`` on 2 January 2027,
+and the re-audit of the pass-25 fixes in the working tree.
 **Method:** manual review of the consensus and state code, block and transaction
 validation, staking and finality, the mempool, checkpoints, fast sync and state
 snapshots, the gRPC services, the wallet daemon, the crypto bindings, the
@@ -315,6 +320,25 @@ state applied block 2 correctly. It found two remaining performance issues
 (P24-01 and P24-02): the file fast-sync path verifies the snapshot four times,
 and each archived snapshot page request still decompresses from the start of
 the file. No live node was changed.
+
+A twenty-fourth pass reviewed commits ``e55aca2`` and ``09e8e53`` and the
+issues in the review report of 2 January 2027. It confirmed both P24 fixes.
+``mypy --config-file mypy.ini`` reports six errors in ``state_snapshot.py``,
+so the quality gate fails. The review found open issues P25-01 to P25-10: the
+mypy errors, a binary snapshot format that breaks downgrade, ``keep=1`` pruning
+and unpruned old archives, a crash-unsafe chunked import, missing snapshot
+byte limits, a page cache that does not self-heal, an archive worker with no
+retry and an unbounded queue, the prevote-support wiring change, a pre-verified
+import path that skips raw account checks, and fast-sync temp files in the
+system temp directory. The reported runtime bug in ``import_snapshot_file``
+did not reproduce. No live node was changed.
+
+A re-audit of the pass-25 fixes on 2 January 2027 confirmed all ten findings
+are fixed in the working tree: P25-01 to P25-07 and P25-09 to P25-10 in code
+and tests, and P25-08 in documentation. ``mypy --config-file mypy.ini`` now
+passes with no errors. The focused snapshot, archive and fast-sync tests
+passed 38 tests. The full devnet regression suite passed 8 tests in 337.83s.
+The full non-integration suite was not run and no live node was changed.
 
 **Note:** the remediation commits through ``25c257a`` are on ``main``: the
 second-pass fixes start at 1,460 (``pos.py``, ``ChainManager.py``,
@@ -4785,8 +4809,8 @@ checked, and this review changed no code.
 ========  ==========  ========  ==================================================
 ID        Severity    Status    Finding
 ========  ==========  ========  ==================================================
-P24-01    Low         Open      Fast sync verifies the same snapshot four times
-P24-02    Medium      Open      Archived pages rescan the file from the start
+P24-01    Low         Fixed     Fast sync verifies the same snapshot four times
+P24-02    Medium      Fixed     Archived pages rescan the file from the start
 ========  ==========  ========  ==================================================
 
 P24-01 - Fast sync verifies the same snapshot four times
@@ -4820,6 +4844,281 @@ can trigger repeated prefix scans with late-page requests.
 
 **Recommendation:** store an account offset index when the archive is written,
 or decompress to a seekable cache and read only the requested range.
+
+Re-audit of the pass-24 fixes (HEAD 09e8e53)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both P24 findings are fixed. ``fetch_checkpoint_to_file`` no longer verifies,
+``apply_checkpoint_file`` verifies once and passes the verified root to
+``bootstrap_from_checkpoint``, and ``SnapshotFileImport`` rechecks the metadata
+expectations without a second full scan. Archived pages use the ``.pages``
+cache and the ``.pages.idx`` offset index built on the first request, then seek
+by address. The 10 snapshot stream tests passed on 2 January 2027. No live
+node was checked.
+
+
+Review of commits e55aca2 and 09e8e53 - 2 January 2027
+-------------------------------------------------------
+
+This pass reviewed commits ``e55aca2`` and ``09e8e53`` and the issues in the
+review report of 2 January 2027. The working tree at ``09e8e53`` was clean.
+The checks ran ``mypy --config-file mypy.ini`` and the snapshot stream tests.
+No full suite was run. No live node was checked, and this review changed no
+code.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+P25-01    Medium      Fixed     Quality gate fails with six mypy errors
+P25-02    Medium      Fixed     Binary snapshot format breaks downgrade
+P25-03    Medium      Fixed     keep=1 pruning and old archives never pruned
+P25-04    Medium      Fixed     Chunked snapshot import is not crash-safe
+P25-05    Medium      Fixed     Snapshot download has no total-byte limit
+P25-06    Low         Fixed     Page cache does not rebuild after corruption
+P25-07    Low         Fixed     Archive worker has no retry and unbounded queue
+P25-08    Low         Fixed     Prevote support wiring changes fork choice
+P25-09    Low         Fixed     verified_root path skips raw account checks
+P25-10    Low         Fixed     Fast-sync temp file uses the system temp dir
+========  ==========  ========  ==================================================
+
+P25-01 - Quality gate fails with six mypy errors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``mypy --config-file mypy.ini`` reports six errors in
+``state_snapshot.py``: missing annotations for ``accounts`` (line 294),
+``_PAGE_CACHE_LOCKS`` (line 454) and ``page`` (line 663), ``None`` assigned to
+``str`` variables ``idx_tmp`` and ``cache_tmp`` (lines 594 and 596), and the
+return type of ``import_snapshot_file`` (line 1542). The review report also
+said ``import_snapshot_file`` always returns ``None``. That runtime bug did
+not reproduce: ``SnapshotFileImport.__init__`` sets ``self.root`` before it
+returns, and ``test_streaming_import_file`` passes and checks the root. Only
+the static type is wrong.
+
+**Impact:** the quality CI job fails before merge. The wrapper function is
+correct at run time.
+
+**Recommendation:** add the missing annotations, type the temp paths as
+``Optional[str]``, and type ``self.root`` as ``Optional[bytes]`` with a check
+before the return.
+
+P25-02 - Binary snapshot format breaks downgrade
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``write_snapshot_file`` writes the ``QSCSNP3\n`` binary format
+for paths that end in ``.json.zst``. The old ``read_snapshot_file`` calls
+``decode_snapshot``, which accepts only zstd or JSON, and ``snapshot_path``
+prefers ``.json.zst`` over legacy ``.json``. A downgraded node cannot read or
+serve a binary archive and any legacy ``.json`` file is shadowed.
+
+**Impact:** a rollback after a node writes a binary archive breaks archived
+snapshot serving until the binary files and their ``.pages`` and ``.pages.idx``
+sidecars are removed.
+
+**Recommendation:** document the rollback rule, or write binary snapshots
+under a new suffix. On rollback, delete binary archives and sidecars first.
+
+P25-03 - keep=1 pruning and old archives never pruned
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``config.py`` sets ``checkpoint_archive_keep = 1``.
+``ChainManager._prune_interval_snapshots`` deletes recorded interval heights
+except the newest one, including their sidecars. Heights not in
+``interval_snapshots.json``, including pre-upgrade archives, are never pruned.
+
+**Impact:** a publisher that reads the previous interval file can lose it
+during a publish. There is no fallback if the newest archive is corrupt. Old
+unrecorded archives stay on disk and can fill it.
+
+**Recommendation:** keep at least the previous snapshot until the new one is
+verified and published, and clean up old unrecorded archives by hand or with a
+bounded rule.
+
+P25-04 - Chunked snapshot import is not crash-safe
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``SnapshotFileImport`` commits one LevelDB batch per 500
+accounts. The rollback log is a ``TemporaryFile`` and the replaced genesis
+state is kept in RAM. A process kill or power loss loses both.
+
+**Impact:** a crash during import leaves a partial state DB with no journal to
+finish or restore it. A later import or full sync can fail on the non-empty
+state.
+
+**Recommendation:** write a persistent import marker and journal, finish or
+restore the import on startup, or import into a staging DB and swap it.
+
+P25-05 - Snapshot download has no total-byte limit
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``fetch_snapshot_to_file`` caps pages at 200,000 and accounts at
+20,000,000, but writes raw entries to disk without a total-byte cap.
+``_read_packed_bytes`` reads a 4-byte length and then reads that many bytes
+without a field-size cap, up to 4 GiB. ``verify_snapshot_file`` keeps a
+``seen`` set of every address.
+
+**Impact:** a malicious peer can fill disk during fetch or verify, force a
+large allocation from a crafted file, and grow the seen set to the account
+limit.
+
+**Recommendation:** cap total snapshot bytes and packed field lengths, and
+bound the seen set or stream the duplicate check.
+
+P25-06 - Page cache does not rebuild after corruption
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the first request for an archived snapshot builds
+``<file>.pages`` and ``<file>.pages.idx`` beside the archive. A corrupt cache
+that still matches the size and mtime in its header is accepted by
+``_page_cache_matches``. Parsing then raises ``ValueError``, which
+``get_state_snapshot_page`` catches and returns ``None``. Nothing deletes the
+cache.
+
+**Impact:** any archived-snapshot request can trigger a full decompression and
+disk copy. A corrupt cache keeps serving ``None`` until an operator removes
+the files.
+
+**Recommendation:** delete and rebuild the cache on a parse error, and limit
+when the cache build can run.
+
+P25-07 - Archive worker has no retry and unbounded queue
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``ChainManager._submit_snapshot_archive`` puts jobs on an
+unbounded ``queue.Queue`` and starts a daemon thread. A failed job logs a
+warning and is not retried. Queued LevelDB snapshots are lost on shutdown.
+
+**Impact:** a slow or failed export can build up pinned LevelDB snapshots,
+and a restart during the archive window loses queued archives. A corrupt or
+missing archive has no fallback.
+
+**Recommendation:** bound the queue, retry failed jobs, and close pending
+LevelDB snapshots on shutdown.
+
+P25-08 - Prevote support wiring changes fork choice
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``qrlnode.py`` now calls ``set_prevote_support`` on the chain
+manager, and ``ChainManager`` uses it for the sibling fork tie-break. This
+changes the local fork choice in a 3-2 prevote split. It does not change
+block validity.
+
+**Impact:** validators on the new build can choose a different sibling than
+older nodes during a split. The report describes this as the intended split
+recovery, but it is a behaviour change on validators.
+
+**Recommendation:** treat the wiring as a deliberate consensus-adjacent
+change, document it, and roll it out to validators with a warning about mixed
+builds.
+
+P25-09 - verified_root path skips raw account checks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** when ``verified_root`` is passed, ``SnapshotFileImport`` skips
+``verify_snapshot_file`` and its per-account raw checks. It still rebuilds the
+state tree and compares the result with ``verified_root`` before it writes the
+state root and metadata. A swapped file fails that check and rolls back.
+
+**Impact:** the root rebuild catches a changed file, so the path is safe while
+``apply_checkpoint_file`` verifies the same file. The raw checks are skipped,
+and a caller that passes a wrong ``verified_root`` gets a late failure after
+writing chunks.
+
+**Recommendation:** keep the raw checks on this path, or document the root
+rebuild check as the guard and verify the caller contract.
+
+P25-10 - Fast-sync temp file uses the system temp dir
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``P2PFactory._run_fast_sync`` creates the fast-sync snapshot
+file with ``tempfile.mkstemp`` in the system temp directory, not under the
+node data directory.
+
+**Impact:** on small VMs the system temp directory can be RAM-backed, so a
+large snapshot download uses memory, and the file is outside the node disk
+quota.
+
+**Recommendation:** place the temp file under the node data directory and
+apply the same size cap as the snapshot download.
+
+Re-audit of the pass-25 fixes (working tree)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+All ten P25 findings are fixed in the working tree on 2 January 2027. The
+checks ran ``mypy --config-file mypy.ini`` (no issues in 13 source files),
+23 tests in ``test_StateSnapshotStream.py`` and
+``test_CheckpointArchiveInterval.py``, and 15 tests in ``test_fast_sync.py``,
+``test_state_snapshot.py`` and ``test_state_snapshot_codec.py``. All passed.
+The full devnet regression suite later passed 8 tests in 337.83s. The full
+non-integration suite was not run and no live node was checked.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Fix verified
+========  ==========  ========  ==================================================
+P25-01    Medium      Fixed     mypy passes with no errors
+P25-02    Medium      Fixed     New ``.snapshot`` suffix; legacy files still read
+P25-03    Medium      Fixed     Keep defaults to 2 and is at least 2; old files pruned
+P25-04    Medium      Fixed     Persistent journal and startup recovery
+P25-05    Medium      Fixed     File, field and raw limits; sorted duplicate check
+P25-06    Low         Fixed     Corrupt page cache is rebuilt once with a cooldown
+P25-07    Low         Fixed     Queue is bounded to 4; failed jobs retried twice
+P25-08    Low         Fixed     Consensus spec documents the fork-choice change
+P25-09    Low         Fixed     Raw account check runs on the ``verified_root`` path
+P25-10    Low         Fixed     Fast-sync temp file is under the node data directory
+========  ==========  ========  ==================================================
+
+Details:
+
+* P25-01: ``state_snapshot.py`` has the missing annotations and temp-path
+  types, ``self.root`` is ``Optional[bytes]``, and ``import_snapshot_file``
+  raises if the root is missing.
+* P25-02: interval and checkpoint archives now use the ``.snapshot`` suffix.
+  ``snapshot_path`` prefers it, then falls back to ``.json.zst`` and ``.json``.
+  ``docs/configuration.rst`` and ``docs/production.rst`` give the rollback
+  rule. A test writes both formats and checks the legacy file stays readable.
+* P25-03: ``checkpoint_archive_keep`` defaults to 2. The prune keeps at least
+  two interval snapshots, includes unrecorded archive files by height, removes
+  legacy suffixes and their sidecars, and never removes configured
+  checkpoints. Tests cover the default, ``keep=1`` and untracked files.
+* P25-04: ``SnapshotFileImport`` writes a persistent
+  ``snapshot_import.journal``. In replace mode it logs old values before it
+  deletes them. It fsyncs the journal before each synced batch write.
+  ``recover_snapshot_import`` runs at node load and at the start of a new
+  import, deletes logged keys and restores backups. A crash test recovers the
+  pre-import state.
+* P25-05: snapshot writes and downloads cap the total at 512 MiB, raw account
+  data at 16 MiB and raw entries at 4096. ``_read_packed_bytes`` caps a packed
+  field at 16 MiB. ``verify_snapshot_file`` checks strictly increasing
+  addresses instead of a ``seen`` set. Tests cover the packed field cap.
+* P25-06: ``snapshot_page_from_file`` deletes and rebuilds a corrupt cache on
+  a parse error, at most once a minute per file. A test corrupts the cache and
+  checks the next page matches the dictionary page.
+* P25-07: the archive queue has a maximum of 4 jobs. A failed job is tried up
+  to 3 times with a short backoff. A full queue drops the job, closes the
+  LevelDB snapshot and logs a warning. ``close_snapshot_archives`` drains the
+  queue at shutdown. Tests cover retry.
+* P25-08: ``docs/consensus-spec.rst`` documents the prevote-support tie-break
+  from height 19,230 and warns that mixed builds can pick different siblings.
+  The code matches the text. No code change was made.
+* P25-09: the import loop calls ``_validate_account_raw`` for every account
+  before it writes the rows, so the check also runs when ``verified_root`` is
+  passed.
+* P25-10: the fast-sync temp file is created under ``<qsc data>/fast_sync``
+  with the ``.snapshot`` suffix. It is removed on failure and after apply.
+  Snapshot download limits apply.
+
+Residual notes (not new findings): the archive retry reuses the same LevelDB
+snapshot, so a failure after a successful export (for example in the index or
+prune step) retries with a closed snapshot and the file is already written.
+The prune counts recorded heights even if the file is missing, which can lower
+the number of real archives kept to one in that case. ``_wait_snapshot_archives``
+is a test helper and can block if the bounded queue is full. The journal file
+uses the default file mode, unlike the snapshot files which use 0600.
+
+Verified without findings: the block-download byte cap (``_buffer_full``,
+``block_download_max_buffered_bytes`` 8 MiB) matches the configuration doc.
+No block-validity or consensus change was found; txs, proto, finality and pos
+files did not change. The publish-script ``--height`` issue in the review
+report is in ``QSC_deploy`` outside this repository and was not checked here.
 
 What is strong
 --------------
@@ -4879,12 +5178,21 @@ clock-sensitive prevote limit (P20-02), an unbounded prevote map for unknown
 blocks (P20-03), repeated Scrypt work on wallet key access (P20-04), an
 overbroad nonce exemption (P20-05) and a broken new snapshot test (P20-01).
 The twenty-second review of commit ``407090f`` found ambiguous REST
-bytes decoding (P22-01), an untested round fallback (P22-02) and
+bytes decoding (P22-01), an untested round fallback (P22-02) and a seen-vote
+cache entry that survives a rejected prevote (P22-03).
 The twenty-third review found a failing file fast-sync path (P23-01), a
 non-atomic snapshot file import (P23-02), and repeated full-state loads when
 serving archived snapshots (P23-03). The follow-up fixes all five P23 findings.
 The re-audit adds repeated snapshot verification (P24-01) and repeated prefix
-scans for archived pages (P24-02). Read all sections together.
+scans for archived pages (P24-02).
+The twenty-fourth review adds a failing quality gate (P25-01), a binary
+snapshot format that breaks downgrade (P25-02), ``keep=1`` pruning and disk
+accumulation (P25-03), a crash-unsafe chunked import (P25-04), snapshot
+download and verification resource limits (P25-05), a page cache that does not
+self-heal (P25-06), the archive worker queue (P25-07), the prevote-support
+wiring change (P25-08), a skipped raw-account check on the pre-verified path
+(P25-09), and fast-sync temp files in the system temp directory (P25-10).
+Read all sections together.
 
 1. **Fast sync from a malicious peer (F-01).** A node that starts or catches up
    through checkpoint fast sync accepted a peer-supplied block header whose
@@ -5169,6 +5477,16 @@ Verification
   archive, sync, incident, REST proxy and config files; all passed. A direct
   file bootstrap on a genesis-only state applied block 2. It found P24-01 and
   P24-02. The full suite was not run. No live node was changed.
+* The pass-24 review of commits ``e55aca2`` and ``09e8e53`` ran
+  ``mypy --config-file mypy.ini`` (six errors in ``state_snapshot.py``) and
+  10 snapshot stream tests (all passed). It confirmed P24-01 and P24-02 are
+  fixed and found P25-01 to P25-10. The full suite was not run. No live node
+  or code was changed.
+* The pass-25 re-audit of the working tree ran ``mypy --config-file mypy.ini``
+  (no errors in 13 source files) and 38 focused snapshot, archive and fast-sync
+  tests (all passed). It confirmed P25-01 to P25-10 are fixed and found no new
+  issue. The full devnet regression suite passed 8 tests in 337.83s. The full
+  non-integration suite was not run. No live node or code was changed.
 * The live 100,000 QSC stake check was not run. ``pos.cutover_shortfall`` and
   the node-start warning now check own stake, including delegated-out
   principal; the operator must still confirm every deployed validator's own
@@ -5335,7 +5653,33 @@ Next steps
     ``prevalidated=False``.
 46. P23-05 is fixed in the working tree: ``docs/configuration.rst`` matches the
     64-block window, 8 MiB buffer and archive settings.
-47. P24-01 is open: verify the snapshot file once in the fast-sync path, or
-    verify and import in one pass.
-48. P24-02 is open: index archived snapshot accounts or use a seekable cache so
-    each page reads only its range.
+47. P24-01 is fixed: ``fetch_checkpoint_to_file`` no longer verifies,
+    ``apply_checkpoint_file`` verifies once and passes ``verified_root``, and
+    bootstrap and ``SnapshotFileImport`` recheck expectations without a second
+    full scan.
+48. P24-02 is fixed: archived pages use the ``.pages`` cache and offset index
+    built on the first request, then seek by binary search.
+49. P25-01 is fixed in the working tree: mypy passes with no errors.
+50. P25-02 is fixed in the working tree: archives use the ``.snapshot`` suffix,
+    legacy files stay readable, and the rollback rule is documented.
+51. P25-03 is fixed in the working tree: keep defaults to 2 with a minimum of
+    2, and old recorded and unrecorded archives are pruned.
+52. P25-04 is fixed in the working tree: a persistent import journal is
+    recovered at node load and before a new import.
+53. P25-05 is fixed in the working tree: snapshot file, field, raw and account
+    limits are enforced, and verify checks sorted addresses without a set.
+54. P25-06 is fixed in the working tree: a corrupt page cache is deleted and
+    rebuilt at most once a minute.
+55. P25-07 is fixed in the working tree: the archive queue is bounded to 4 and
+    failed jobs are retried twice.
+56. P25-08 is fixed in the working tree by documentation: the consensus spec
+    gives the prevote tie-break and warns about mixed builds. Deploy one build
+    to all validators.
+57. P25-09 is fixed in the working tree: raw account checks also run on the
+    ``verified_root`` path.
+58. P25-10 is fixed in the working tree: fast-sync temp files use the node
+    data directory.
+59. Check ``QSC_deploy`` ``tools/publish_checkpoint.sh`` before the next
+    checkpoint publish. The review report says ``--height`` is ignored and
+    the script fetches the live tip. This is outside this repository and was
+    not checked here.
