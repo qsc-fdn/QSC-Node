@@ -1671,8 +1671,11 @@ class ChainManager:
         # The checkpoint block itself is equally pinned, so its own certificate
         # is exempt too: a node that fast-synced its state has nothing before
         # the checkpoint to check that certificate against.
-        floor = certificate_verification_floor(self._get_checkpoints())
-        if floor is not None and parent_block.block_number <= floor:
+        checkpoints = self._get_checkpoints() or {}
+        floor = certificate_verification_floor(checkpoints)
+        if floor is not None and (
+                parent_block.block_number <= floor
+                or int(parent_block.block_number) in {int(h) for h in checkpoints}):
             return True
         certificate = bytes(certificate or b'')
         if not certificate:
