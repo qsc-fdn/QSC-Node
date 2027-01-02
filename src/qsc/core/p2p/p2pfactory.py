@@ -640,7 +640,8 @@ class P2PFactory(ServerFactory):
         self._target_node_header_hash = qsc_pb2.NodeHeaderHash(
             block_number=int(block_number), headerhashes=[bytes(headerhash)])
         self._block_download = BlockDownloadWindow(
-            int(block_number), int(block_number), config.user.block_download_window)
+            int(block_number), int(block_number), config.user.block_download_window,
+            getattr(config.user, 'block_download_max_buffered_bytes', 0))
         self._live_download = True
         self._syncing_enabled = True
         self._sync_last_progress = ntp.getTime()
@@ -709,7 +710,8 @@ class P2PFactory(ServerFactory):
             self._target_channel = source_peer
             self._target_node_header_hash = node_header_hash
             self._block_download = BlockDownloadWindow(
-                fork_block_number, node_last_block_number, config.user.block_download_window)
+                fork_block_number, node_last_block_number, config.user.block_download_window,
+                getattr(config.user, 'block_download_max_buffered_bytes', 0))
             self._live_download = False
             self._syncing_enabled = True
             self._sync_last_progress = ntp.getTime()
@@ -747,18 +749,33 @@ class P2PFactory(ServerFactory):
         return True
 
     def _run_fast_sync(self, source_peer, server, height, record):
+        import tempfile
+        path = None
         try:
-            block, snapshot, prior = fast_sync.fetch_checkpoint(server, height, record=record)
+            fd, path = tempfile.mkstemp(prefix='qsc-fastsync-', suffix='.snapshot')
+            os.close(fd)
+            block, snapshot_path, prior = fast_sync.fetch_checkpoint_to_file(
+                server, height, path, record=record)
             reactor.callFromThread(self._apply_fast_sync, source_peer,
-                                   block, snapshot, record, prior, height)
+                                   block, snapshot_path, record, prior, height)
         except Exception as exc:
+            if path is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
             logger.warning('Fast sync from %s failed: %s', server, exc)
             reactor.callFromThread(self._fast_sync_failed, source_peer, height)
 
     def _apply_fast_sync(self, source_peer, block, snapshot, record, prior, height=None):
         self._fast_sync_in_progress = False
+        is_file = isinstance(snapshot, (str, bytes, os.PathLike))
         try:
-            fast_sync.apply_checkpoint(self._chain_manager, block, snapshot, record, prior)
+            if is_file:
+                fast_sync.apply_checkpoint_file(
+                    self._chain_manager, block, os.fspath(snapshot), record, prior)
+            else:
+                fast_sync.apply_checkpoint(self._chain_manager, block, snapshot, record, prior)
             logger.info('Fast sync complete at block #%d', block.block_number)
         except Exception as exc:
             logger.warning('Fast sync apply failed, falling back to full sync: %s', exc)
@@ -766,6 +783,12 @@ class P2PFactory(ServerFactory):
                 self._fast_sync_failed_peers.add((self._fast_sync_peer_key(source_peer), int(height)))
             self._fall_back_to_full_sync(source_peer)
             return
+        finally:
+            if is_file:
+                try:
+                    os.unlink(snapshot)
+                except OSError:
+                    pass
         height = self._chain_manager.height
         if height < self._peer_height(source_peer):
             source_peer.send_get_headerhash_list(height)

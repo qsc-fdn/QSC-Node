@@ -4,6 +4,7 @@
 """Interval snapshot archiving for regular fast-sync checkpoint publishing."""
 import os
 import tempfile
+import threading
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -12,9 +13,39 @@ from qsc.core.ChainManager import ChainManager
 
 
 class _Block:
-    def __init__(self, height, headerhash=b'\x11' * 32):
+    def __init__(self, height, headerhash=b'\x11' * 32,
+                 state_root=b'\x22' * 32):
         self.block_number = height
         self.headerhash = headerhash
+        self.blockheader = type('Header', (), {'state_root': state_root})()
+
+
+class _LevelSnapshot:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeInnerDB:
+    def __init__(self):
+        self.snapshots = []
+
+    def snapshot(self):
+        snap = _LevelSnapshot()
+        self.snapshots.append(snap)
+        return snap
+
+
+class _FakeDB:
+    def __init__(self):
+        self.db = _FakeInnerDB()
+
+
+class _FakeState:
+    def __init__(self):
+        self._db = _FakeDB()
 
 
 class TestCheckpointArchiveInterval(TestCase):
@@ -31,9 +62,10 @@ class TestCheckpointArchiveInterval(TestCase):
         config.user.manifest_checkpoints = [
             {'height': 2315, 'hash': '22' * 32, 'total_coin_supply': 0}]
         self.manager = ChainManager.__new__(ChainManager)
-        self.manager._state = object()
+        self.manager._state = _FakeState()
 
     def tearDown(self):
+        self.manager._wait_snapshot_archives(5.0)
         for name, value in self._saved.items():
             if value is None:
                 if hasattr(config.user, name):
@@ -41,36 +73,86 @@ class TestCheckpointArchiveInterval(TestCase):
             else:
                 setattr(config.user, name, value)
 
-    def _archive(self, height, headerhash=b'\x11' * 32):
-        with patch('qsc.core.state_snapshot.export_snapshot',
-                   return_value={'block_number': height}), \
-                patch('qsc.core.state_snapshot.write_snapshot_file') as write:
+    def _archive(self, height, headerhash=b'\x11' * 32, export_hook=None):
+        def fake_export(db_snapshot, frozen, path):
+            if export_hook is not None:
+                export_hook(db_snapshot, frozen, path)
+
+        with patch('qsc.core.state_snapshot.export_snapshot_from_db_snapshot_to_file',
+                   side_effect=fake_export) as m_export:
             self.manager._archive_checkpoint_snapshot(
                 _Block(height, headerhash))
-        return write
+            self.assertTrue(self.manager._wait_snapshot_archives(5.0))
+        return m_export, m_export
 
     def test_interval_height_archives(self):
-        self.assertTrue(self._archive(21000).called)
+        call, _ = self._archive(21000)
+        self.assertTrue(call.called)
+        filename = call.call_args[0][2]
+        self.assertTrue(filename.endswith('21000.json.zst'))
 
     def test_non_interval_height_does_not_archive(self):
-        self.assertFalse(self._archive(21001).called)
+        call, _ = self._archive(21001)
+        self.assertFalse(call.called)
 
     def test_interval_disabled(self):
         config.user.checkpoint_archive_interval_blocks = 0
-        self.assertFalse(self._archive(21000).called)
+        call, _ = self._archive(21000)
+        self.assertFalse(call.called)
 
     def test_configured_checkpoint_requires_pinned_hash(self):
-        self.assertFalse(self._archive(2315, b'\x33' * 32).called)
-        self.assertTrue(self._archive(2315, bytes.fromhex('22' * 32)).called)
+        call, _ = self._archive(2315, b'\x33' * 32)
+        self.assertFalse(call.called)
+        call, _ = self._archive(2315, bytes.fromhex('22' * 32))
+        self.assertTrue(call.called)
+
+    def test_archive_runs_off_the_caller_thread(self):
+        release = threading.Event()
+        calls = []
+
+        def hook(db_snapshot, frozen, path):
+            thread_name = threading.current_thread().name
+            release.wait(5.0)
+            calls.append((thread_name, db_snapshot, frozen, path))
+
+        with patch('qsc.core.state_snapshot.export_snapshot_from_db_snapshot_to_file',
+                   side_effect=hook):
+            self.manager._archive_checkpoint_snapshot(_Block(21000))
+            # The call returned before the worker could finish the export.
+            self.assertEqual(calls, [])
+            release.set()
+            self.assertTrue(self.manager._wait_snapshot_archives(5.0))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], 'qsc-snapshot-archive')
+        self.assertEqual(calls[0][2].block_number, 21000)
+        self.assertEqual(calls[0][2].headerhash, b'\x11' * 32)
+        self.assertTrue(calls[0][3].endswith('21000.json.zst'))
 
     def test_prune_keeps_newest_and_configured(self):
         directory = os.path.join(self.tmp.name, 'state_snapshots')
         os.makedirs(directory)
-        for height in (2315, 18000, 19000, 20000, 21000, 22000):
+        tracked = [18000, 19000, 20000, 21000, 22000]
+        for height in [2315] + tracked:
             with open(os.path.join(directory, '%d.json.zst' % height), 'w'):
                 pass
+        self.manager._write_interval_snapshot_heights(directory, tracked)
         self.manager._prune_interval_snapshots(directory, {2315: b''})
         self.assertEqual(
             sorted(os.listdir(directory)),
             ['20000.json.zst', '21000.json.zst', '22000.json.zst',
-             '2315.json.zst'])
+             '2315.json.zst', 'interval_snapshots.json'])
+
+    def test_prune_leaves_untracked_snapshots_alone(self):
+        directory = os.path.join(self.tmp.name, 'state_snapshots')
+        os.makedirs(directory)
+        tracked = [18000, 19000, 20000, 21000]
+        for height in tracked + [15000, 17000]:
+            with open(os.path.join(directory, '%d.json.zst' % height), 'w'):
+                pass
+        self.manager._write_interval_snapshot_heights(directory, tracked)
+        self.manager._prune_interval_snapshots(directory, {})
+        names = sorted(os.listdir(directory))
+        self.assertIn('15000.json.zst', names)
+        self.assertIn('17000.json.zst', names)
+        self.assertNotIn('18000.json.zst', names)
+        self.assertIn('19000.json.zst', names)

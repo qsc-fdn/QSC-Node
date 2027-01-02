@@ -46,7 +46,8 @@ NON_NEGATIVE_FIELDS = {
     'pos_signed_activation_height', 'pos_attester_fraction',
     'stake_unbonding_blocks', 'chain_id_activation_height',
     'max_redundant_connections', 'peer_q_size',
-    'block_download_window', 'block_download_stall_seconds',
+    'block_download_window', 'block_download_max_buffered_bytes',
+    'block_download_stall_seconds',
     'fast_sync_enabled', 'fast_sync_threshold_blocks',
     'fast_sync_peer_api_port', 'checkpoint_archive_interval_blocks',
     'checkpoint_archive_keep', 'peer_rate_limit', 'p2p_q_size',
@@ -242,6 +243,11 @@ class UserConfig(object):
         # peer busy while this node validates/applies earlier blocks on
         # the reactor thread; buffered blocks are bounded by this window.
         self.block_download_window = 64
+        # Bytes of received blocks the window may hold while they wait to be
+        # applied. This keeps the wider window from growing memory without
+        # bound when blocks arrive out of order.
+        # 8 MiB fits a small cloud VM (< 1 GB RAM) with room to spare.
+        self.block_download_max_buffered_bytes = 8 * 1024 * 1024
         # A download whose target peer goes away can leave the window waiting on
         # blocks that will never arrive. After this long without a block applied,
         # the next chain comparison drops it and starts a fresh download.
@@ -262,8 +268,13 @@ class UserConfig(object):
         # one block interval, which a slow link or the snapshot rate limit
         # makes unreliable. Only the newest few interval snapshots are kept;
         # configured checkpoint snapshots are never pruned.
-        self.checkpoint_archive_interval_blocks = 1000
-        self.checkpoint_archive_keep = 3
+        # Off by default: a node archives interval snapshots only when it is
+        # configured to serve fast sync or publish checkpoints on a small VM.
+        # Configured checkpoint snapshots are still archived.
+        self.checkpoint_archive_interval_blocks = 0
+        # Keep only the newest interval snapshot; configured checkpoint
+        # snapshots are never pruned.
+        self.checkpoint_archive_keep = 1
         self.deterministic_block_timestamp = False
         self.p2p_local_port = 19001  # Locally binded port at which node will listen for connection, changed from 19000
         self.p2p_public_port = 19001  # Public port forwarding connections to server, changed from 19000

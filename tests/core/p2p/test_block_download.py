@@ -45,3 +45,20 @@ class TestBlockDownloadWindow(TestCase):
         self.assertFalse(window.receive(4, 'b4'))
         self.assertTrue(window.receive(2, 'b2'))
         self.assertFalse(window.receive(2, 'duplicate'))
+
+    def test_byte_cap_stops_new_requests_until_blocks_apply(self):
+        class SizedBlock:
+            def __init__(self, size):
+                self.size = size
+
+        window = BlockDownloadWindow(1, 100, 2, max_buffered_bytes=100)
+        self.assertEqual([1, 2], window.requests())
+        self.assertTrue(window.receive(2, SizedBlock(100)))
+        self.assertEqual(100, window.buffered_bytes)
+        # The buffer is at the cap, so no new block is requested yet.
+        self.assertEqual([], window.requests())
+        self.assertTrue(window.receive(1, SizedBlock(50)))
+        self.assertEqual(150, window.buffered_bytes)
+        self.assertEqual(2, len(window.ready()))
+        self.assertEqual(0, window.buffered_bytes)
+        self.assertEqual([3, 4], window.requests())

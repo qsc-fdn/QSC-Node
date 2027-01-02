@@ -23,7 +23,8 @@ from qsc.core.Block import Block
 from qsc.core.checkpoints import (CheckpointError, configured_checkpoint_records,
                                   validate_block_body, validate_block_header)
 from qsc.core.misc.grpc_config import channel as grpc_channel
-from qsc.core.state_snapshot import fetch_snapshot, verify_snapshot
+from qsc.core.state_snapshot import (fetch_snapshot, fetch_snapshot_to_file,
+                                     verify_snapshot, verify_snapshot_file)
 from qsc.generated import qsc_pb2, qsc_pb2_grpc
 
 
@@ -149,6 +150,82 @@ def fetch_checkpoint(server: str, checkpoint_height: int, prior_count: int = Non
         expected_hash = bytes(prior_block.prev_headerhash)
     prior.reverse()
     return block, snapshot, prior
+
+
+def fetch_checkpoint_to_file(server: str, checkpoint_height: int, path: str,
+                              prior_count: int = None, record: dict = None):
+    """Like fetch_checkpoint, but streams the snapshot into a compact file.
+
+    Snapshot pages are written one at a time, so memory stays bounded to one
+    page instead of the whole state.
+    """
+    if record is None:
+        try:
+            record = configured_checkpoint_records().get(int(checkpoint_height))
+        except CheckpointError:
+            record = None
+    if record is None:
+        raise ValueError('checkpoint #%d has no signed record' % int(checkpoint_height))
+    if prior_count is None:
+        prior_count = default_prior_count()
+    stub = qsc_pb2_grpc.PublicAPIStub(grpc_channel(server))
+    response = _rpc_with_retry(lambda: stub.GetBlockByNumber(
+        qsc_pb2.GetBlockByNumberReq(block_number=checkpoint_height), timeout=30))
+    block = Block(response.block)
+    if block.block_number != int(checkpoint_height):
+        raise ValueError('peer returned block #%d for checkpoint #%d'
+                         % (block.block_number, checkpoint_height))
+    validate_block_header(block, expected_hash=record['hash'],
+                          expected_height=checkpoint_height)
+    validate_block_body(block)
+    expected_supply = record.get('total_coin_supply')
+    if expected_supply is None:
+        raise ValueError('checkpoint has no authenticated total supply')
+    fetch_snapshot_to_file(
+        lambda request: _rpc_with_retry(
+            lambda: stub.GetStateSnapshot(request, timeout=60)),
+        path, header_hash=block.headerhash)
+    # The file is verified once in apply_checkpoint_file before import.
+    start = max(0, checkpoint_height - int(prior_count))
+    numbers = list(range(checkpoint_height - 1, start - 1, -1))
+
+    def grab(number):
+        answer = _rpc_with_retry(lambda: stub.GetBlockByNumber(
+            qsc_pb2.GetBlockByNumberReq(block_number=number), timeout=30))
+        fetched_block = Block(answer.block)
+        if fetched_block.block_number != number:
+            raise ValueError('peer returned block #%d for height #%d'
+                             % (fetched_block.block_number, number))
+        return fetched_block
+
+    fetched = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for prior_block in pool.map(grab, numbers):
+            fetched[prior_block.block_number] = prior_block
+
+    prior = []
+    expected_hash = bytes(block.prev_headerhash)
+    for number in numbers:
+        prior_block = fetched[number]
+        validate_block_header(prior_block, expected_hash=expected_hash,
+                              expected_height=number)
+        validate_block_body(prior_block)
+        prior.append(prior_block)
+        expected_hash = bytes(prior_block.prev_headerhash)
+    prior.reverse()
+    return block, path, prior
+
+
+def apply_checkpoint_file(chain_manager, block: Block, path: str, record: dict, prior: list):
+    """Verify a snapshot file once, then import it in chunks and jump."""
+    root = verify_snapshot_file(
+        path,
+        expected_state_root=bytes(block.blockheader.state_root),
+        expected_header_hash=bytes(block.headerhash),
+        expected_block_number=int(block.block_number),
+        expected_total_coin_supply=record.get('total_coin_supply'))
+    chain_manager.bootstrap_from_checkpoint(
+        block, path, record, prior_blocks=prior, verified_root=root)
 
 
 def validate_prior_chain(block: Block, prior_blocks: list) -> None:

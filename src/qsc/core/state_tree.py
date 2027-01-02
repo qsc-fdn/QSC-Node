@@ -347,9 +347,11 @@ class ContentAddressedStateTree:
     # and each stake read paid one database lookup per tree level (P-01).
     CACHE_LIMIT = 65536
 
-    def __init__(self, db, batch=None, root: bytes = None, height=None, keccak: bool = None):
+    def __init__(self, db, batch=None, root: bytes = None, height=None, keccak: bool = None,
+                 write_log=None):
         self._db = db
         self._batch = batch
+        self._write_log = write_log
         if keccak is None:
             keccak = (len(bytes(root)) == 64) if root is not None else _use_keccak(height)
         self.keccak = bool(keccak)
@@ -424,12 +426,18 @@ class ContentAddressedStateTree:
         self._trim_cache()
         return value
 
+    def _log_new_key(self, key: bytes):
+        if self._write_log is not None and self._db.get_optional(key) is None:
+            self._write_log(key)
+
     def _write_node(self, node_hash: bytes, left: bytes, right: bytes):
         if node_hash in self._nodes:
             return
         self._nodes[node_hash] = (left, right)
         self._pending_writes.append(('node', node_hash))
-        self._db.put_raw(NODE_TABLE + node_hash, left + right, self._batch)
+        key = NODE_TABLE + node_hash
+        self._log_new_key(key)
+        self._db.put_raw(key, left + right, self._batch)
         self._trim_cache()
 
     def _write_leaf(self, leaf: bytes, value: bytes):
@@ -437,7 +445,9 @@ class ContentAddressedStateTree:
             return
         self._leaves[leaf] = value
         self._pending_writes.append(('leaf', leaf))
-        self._db.put_raw(LEAF_TABLE + leaf, value, self._batch)
+        key = LEAF_TABLE + leaf
+        self._log_new_key(key)
+        self._db.put_raw(key, value, self._batch)
         self._trim_cache()
 
     def update(self, key: bytes, value: bytes = None):

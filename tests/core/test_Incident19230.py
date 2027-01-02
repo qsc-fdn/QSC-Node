@@ -154,7 +154,7 @@ class TestLateRound0Rejection(TestCase):
         self.assertTrue(factory._apply_ready_blocks(Mock(), [block], live=False))
         block.validate.assert_called_once()
         factory._chain_manager.add_block.assert_called_once_with(
-            block, check_stale=False)
+            block, check_stale=False, prevalidated=False)
 
     def test_queued_future_block_is_rejected_after_round_moves(self):
         from collections import OrderedDict

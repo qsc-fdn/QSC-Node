@@ -20,8 +20,8 @@ from qsc.core.finality import FinalityManager
 from qsc.core.state_commitment import address_key
 from qsc.core import delegation
 from qsc.core.validator_registry import find_by_address
-from qsc.core.state_snapshot import (read_snapshot_file, snapshot_page,
-                                     snapshot_page_from_dict, snapshot_path)
+from qsc.core.state_snapshot import (snapshot_page, snapshot_page_from_file,
+                                     snapshot_path)
 from qsc.core.metrics import render_metrics
 from qsc.core.misc import ntp
 from qsc.core.misc.logger import logger
@@ -1355,16 +1355,15 @@ class QRLNode:
         limit = min(max(int(limit), 1), 1000)
         if header_hash and bytes(header_hash) != tip.headerhash:
             block = chain_manager.get_block(bytes(header_hash))
-            archived = None
-            if block is not None:
-                path = snapshot_path(config.user.qsc_dir, block.block_number)
-                try:
-                    archived = read_snapshot_file(path)
-                except (OSError, ValueError):
-                    archived = None
-            if archived is None or archived.get('header_hash') != bytes(header_hash).hex():
+            if block is None:
                 return None
-            return snapshot_page_from_dict(archived, bytes(after), limit)
+            path = snapshot_path(config.user.qsc_dir, block.block_number)
+            try:
+                return snapshot_page_from_file(
+                    path, bytes(after), limit,
+                    expected_header_hash=bytes(header_hash))
+            except (OSError, ValueError, KeyError):
+                return None
         return snapshot_page(chain_manager._state, tip, bytes(after), limit)
 
 

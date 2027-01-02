@@ -299,6 +299,23 @@ cache. The follow-up fixes all three in the working tree with regression tests.
 The Docker, entrypoint, docs and line-ending changes matched the code. No live
 node was changed.
 
+A twenty-third pass reviewed commits ``53a5567`` through ``7d9daf1`` and the
+uncommitted snapshot and sync changes on 2 January 2027. The focused set ran
+103 tests: 102 passed and 1 failed. It found five open issues (P23-01 to
+P23-05): the file fast-sync path calls the dictionary apply function and
+fails, file snapshot import breaks checkpoint bootstrap atomicity, archived
+snapshot serving reads the whole state for each page, an incident test has a
+stale assertion, and the download window docs no longer match the code. The
+pass-22 fixes in ``6e3b482`` match the earlier findings. No live node was
+changed.
+
+A re-audit of the pass-23 fixes on 2 January 2027 confirmed all five are fixed.
+The focused set passed 116 tests, and a direct file bootstrap on a genesis-only
+state applied block 2 correctly. It found two remaining performance issues
+(P24-01 and P24-02): the file fast-sync path verifies the snapshot four times,
+and each archived snapshot page request still decompresses from the start of
+the file. No live node was changed.
+
 **Note:** the remediation commits through ``25c257a`` are on ``main``: the
 second-pass fixes start at 1,460 (``pos.py``, ``ChainManager.py``,
 ``test_AuditFixes.py``), the third- and fourth-pass fixes are included, the
@@ -4619,6 +4636,191 @@ and Docker documentation match that rule. ``Message.py`` and
 ``MessageRequest.py`` changed only line endings.
 
 
+Review of snapshot and sync revisions - 2 January 2027
+------------------------------------------------------
+
+
+This pass reviewed commits ``53a5567`` through ``7d9daf1`` and the uncommitted
+snapshot and sync changes on 2 January 2027. It rechecked the pass-22 fixes
+and the height-19230 stale-proposal changes. The focused set ran 103 tests:
+102 passed and 1 failed. The full suite was not run. No live node was checked,
+and this review changed no code.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+P23-01    High        Fixed     File fast sync calls the dictionary apply path
+P23-02    Medium      Fixed     File snapshot import is not atomic
+P23-03    Medium      Fixed     Archived snapshot page loads the full state
+P23-04    Low         Fixed     Incident sync test has a stale assertion
+P23-05    Low         Fixed     Docs give wrong download window default
+========  ==========  ========  ==================================================
+
+
+P23-01 - File fast sync calls the dictionary apply path
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+**Evidence:** ``P2PFactory._apply_fast_sync`` calls
+``fast_sync.apply_checkpoint(self._chain_manager, block, snapshot, record,
+prior)``. The new fetch path stores the snapshot in a file and passes its path
+as a string. ``apply_checkpoint`` calls ``verify_snapshot``, which expects a
+dictionary. The new ``apply_checkpoint_file`` function exists, but no caller
+uses it. A direct call confirmed ``AttributeError: 'str' object has no
+attribute 'get'``.
+
+**Impact:** every fast-sync attempt downloads the snapshot file, then fails at
+apply and falls back to full sync. The new streaming fast-sync path cannot
+complete.
+
+**Recommendation:** call ``fast_sync.apply_checkpoint_file`` from
+``_apply_fast_sync``. Add a test that runs the file fast-sync path end to end.
+
+
+P23-02 - File snapshot import is not atomic
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+**Evidence:** ``ChainManager._bootstrap_from_checkpoint_locked`` now calls
+``import_snapshot_file``, which commits one batch per account chunk. With
+``replace=True``, it deletes the genesis state in a committed batch first.
+The block and metadata writes then use a second batch. If a later write fails,
+cleanup removes account and special keys, but not the state-tree nodes written
+by ``tree.commit()``. The old dictionary import shared one batch with the
+block and metadata writes.
+
+**Impact:** a failed import can leave a partial state DB, missing genesis rows
+or orphan tree nodes. The fallback to full sync can then fail on a non-empty
+state DB. The cleanup docstring says a failed write leaves the import rows
+deleted again, which is not true for the tree nodes or the replace deletion.
+
+**Recommendation:** stage the import or save enough state to restore it on
+failure. Delete all tree rows written by the failed import, and keep the
+snapshot state, blocks and metadata in one atomic commit where possible.
+
+
+P23-03 - Archived snapshot page loads the full state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+**Evidence:** ``read_snapshot_file`` reads the whole file before it checks
+``SNAPSHOT_BINARY_MAGIC``. For a binary file it then builds the full account
+list in memory. ``QRLNode.get_state_snapshot_page`` calls
+``read_snapshot_file`` for every page request on an archived height.
+
+**Impact:** each archived page request reads and parses the whole snapshot.
+Memory and CPU grow with state size, and a client can trigger the full load
+repeatedly by asking for more pages. This defeats the bounded-memory goal of
+the streaming binary format.
+
+**Recommendation:** check the magic with a short prefix read. Serve archived
+pages directly from the file, or cache the account offsets and read only the
+requested range.
+
+
+P23-04 - Incident sync test has a stale assertion
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+**Evidence:** ``test_historical_sync_still_accepts_old_proposal_rounds`` in
+``tests/core/test_Incident19230.py`` expects
+``add_block(block, check_stale=False)``. Commit ``7485902`` added the
+``prevalidated`` keyword to that call. The focused run produced one failure in
+this test: expected ``add_block(..., check_stale=False)``, actual
+``add_block(..., check_stale=False, prevalidated=False)``.
+
+**Impact:** the focused test set fails after the sync speed-up commit, even
+though the code path is correct.
+
+**Recommendation:** update the expected call to include ``prevalidated``.
+
+
+P23-05 - Docs give wrong download window default
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+**Evidence:** ``docs/configuration.rst`` says ``block_download_window``
+defaults to 16. ``src/qsc/core/config.py`` sets it to 64. The new settings
+``block_download_max_buffered_bytes``, ``checkpoint_archive_interval_blocks``
+and ``checkpoint_archive_keep`` are not documented there.
+
+**Impact:** an operator who reads the configuration guide sees the wrong
+pipeline depth and cannot find the controls for the new memory cap or snapshot
+archive.
+
+**Recommendation:** update the default and document the three new settings.
+
+Verified without findings: the pass-22 fixes in ``6e3b482`` match the earlier
+findings and their tests pass. The height-19230 grace, stale-proposal and
+prevote-split tests pass apart from the stale assertion in P23-04.
+
+
+Re-audit of the pass-23 fixes (working tree)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+All five P23 findings are fixed. ``_apply_fast_sync`` calls
+``apply_checkpoint_file`` for a file path, with a test for that path. A direct
+file bootstrap on a genesis-only state applied block 2 correctly.
+
+``SnapshotFileImport`` logs keys to a temporary file and restores a replaced
+genesis-only state on failure. The checkpoint bootstrap rolls the import back
+if the block or metadata batch fails, including tree nodes written by
+``tree.commit()``. A rollback test restores the genesis state exactly.
+
+``get_state_snapshot_page`` now uses ``snapshot_page_from_file``. The reader
+checks only the magic prefix before streaming records, so memory stays bounded
+to one account and one page. ``read_snapshot_file`` no longer reads a binary
+file into memory just to detect its format. The incident test now expects
+``prevalidated=False``, and ``docs/configuration.rst`` matches the 64-block
+window, 8 MiB buffer and archive settings. The focused set passed 116 tests.
+
+
+Follow-up review of snapshot and sync fixes - 2 January 2027
+------------------------------------------------------------
+
+This short re-audit reviewed the P23 fixes on 2 January 2027. It confirmed the
+five fixes and found two remaining performance issues. No live node was
+checked, and this review changed no code.
+
+========  ==========  ========  ==================================================
+ID        Severity    Status    Finding
+========  ==========  ========  ==================================================
+P24-01    Low         Open      Fast sync verifies the same snapshot four times
+P24-02    Medium      Open      Archived pages rescan the file from the start
+========  ==========  ========  ==================================================
+
+P24-01 - Fast sync verifies the same snapshot four times
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** the file fast-sync path calls ``verify_snapshot_file`` in
+``fetch_checkpoint_to_file``, in ``apply_checkpoint_file``, in
+``ChainManager._bootstrap_from_checkpoint_locked`` and again in
+``SnapshotFileImport.__init__``. Each call decompresses the file and rebuilds
+the state tree.
+
+**Impact:** a large snapshot is read and verified four times before the node
+can start applying blocks. This is wasted disk and CPU time, but it does not
+change correctness.
+
+**Recommendation:** keep one verification at the file entry point and pass the
+verified root to the later steps, or verify and import in one pass.
+
+P24-02 - Archived pages rescan the file from the start
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Evidence:** ``snapshot_page_from_file`` opens the compressed file and reads
+records from the first account for every request. It skips records until
+``after`` and stops when the page is full. Memory is bounded, but a request for
+a late page reads the whole prefix first. A full multi-page download repeats
+that work for every page.
+
+**Impact:** serving a large archived snapshot takes CPU time that grows with
+the page offset, and a full download costs roughly quadratic work. A client
+can trigger repeated prefix scans with late-page requests.
+
+**Recommendation:** store an account offset index when the archive is written,
+or decompress to a seekable cache and read only the requested range.
+
 What is strong
 --------------
 
@@ -4678,8 +4880,11 @@ blocks (P20-03), repeated Scrypt work on wallet key access (P20-04), an
 overbroad nonce exemption (P20-05) and a broken new snapshot test (P20-01).
 The twenty-second review of commit ``407090f`` found ambiguous REST
 bytes decoding (P22-01), an untested round fallback (P22-02) and
-cached rejected prevotes (P22-03). The follow-up fixes all three. Read all
-sections together.
+The twenty-third review found a failing file fast-sync path (P23-01), a
+non-atomic snapshot file import (P23-02), and repeated full-state loads when
+serving archived snapshots (P23-03). The follow-up fixes all five P23 findings.
+The re-audit adds repeated snapshot verification (P24-01) and repeated prefix
+scans for archived pages (P24-02). Read all sections together.
 
 1. **Fast sync from a malicious peer (F-01).** A node that starts or catches up
    through checkpoint fast sync accepted a peer-supplied block header whose
@@ -4956,6 +5161,14 @@ Verification
   ``tests/core/test_AuditPass22.py``. The focused REST proxy, finality and
   audit tests passed 56 tests in 2.22s. The full non-integration suite passed
   1,625 tests with 7 subtests in 277.38s. No live node was changed.
+* The pass-23 review ran 103 focused tests: 102 passed and 1 failed in
+  ``tests/core/test_Incident19230.py``. It confirmed the file fast-sync call
+  raises ``AttributeError``. The full suite was not run. No live node or code
+  was changed.
+* The pass-23 re-audit ran 116 focused tests across the snapshot, bootstrap,
+  archive, sync, incident, REST proxy and config files; all passed. A direct
+  file bootstrap on a genesis-only state applied block 2. It found P24-01 and
+  P24-02. The full suite was not run. No live node was changed.
 * The live 100,000 QSC stake check was not run. ``pos.cutover_shortfall`` and
   the node-start warning now check own stake, including delegated-out
   principal; the operator must still confirm every deployed validator's own
@@ -5109,3 +5322,20 @@ Next steps
 41. P22-03 is fixed in the working tree: a far-future prevote rejected by the
     local round check is removed from the seen-vote cache and can be retried.
     Deploy one build with the pass-22 fixes to every node.
+42. P23-01 is fixed in the working tree: ``_apply_fast_sync`` calls
+    ``apply_checkpoint_file`` for file paths, with a test. A direct file
+    bootstrap on a genesis-only state applied block 2.
+43. P23-02 is fixed in the working tree: ``SnapshotFileImport`` keeps a
+    rollback log and restores replaced genesis state. Checkpoint bootstrap
+    rolls back the import if the block or metadata batch fails.
+44. P23-03 is fixed for memory in the working tree: archived pages stream from
+    the file and memory stays bounded to one page. The CPU cost remains as
+    P24-02.
+45. P23-04 is fixed in the working tree: the incident sync test expects
+    ``prevalidated=False``.
+46. P23-05 is fixed in the working tree: ``docs/configuration.rst`` matches the
+    64-block window, 8 MiB buffer and archive settings.
+47. P24-01 is open: verify the snapshot file once in the fast-sync path, or
+    verify and import in one pass.
+48. P24-02 is open: index archived snapshot accounts or use a seekable cache so
+    each page reads only its range.

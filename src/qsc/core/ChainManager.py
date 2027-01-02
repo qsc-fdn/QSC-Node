@@ -72,6 +72,20 @@ from qsc.core.misc import logger, ntp
 from qsc.generated import qsc_pb2, qscstateinfo_pb2
 
 
+class _FrozenSnapshotBlock:
+    """Header values a snapshot export needs, copied under the chain lock."""
+
+    def __init__(self, block_number, headerhash, state_root):
+        self.block_number = block_number
+        self.headerhash = headerhash
+        self.blockheader = _FrozenSnapshotHeader(state_root)
+
+
+class _FrozenSnapshotHeader:
+    def __init__(self, state_root):
+        self.state_root = state_root
+
+
 class ChainManager:
     """Chain state and consensus manager.
 
@@ -109,6 +123,9 @@ class ChainManager:
         self._shadow_building = False
         self._shadow_base_hash = None
         self._finality_height = 0
+        self._snapshot_archive_queue = None
+        self._snapshot_archive_worker = None
+        self._snapshot_archive_mutex = threading.Lock()
         self._certificates_pruned_to = 0
         self._pos_state = None
         self._precommit_support = None
@@ -2293,8 +2310,10 @@ class ChainManager:
 
         return True
 
+    _INTERVAL_SNAPSHOT_INDEX = 'interval_snapshots.json'
+
     def _archive_checkpoint_snapshot(self, block: Block):
-        """Persist a state snapshot at checkpoint and interval heights.
+        """Queue a state snapshot at checkpoint and interval heights.
 
         Configured checkpoints archive only when the block hash matches the
         pinned hash. Interval heights (every
@@ -2303,6 +2322,10 @@ class ChainManager:
         later; the snapshot is still verified against the block header hash
         and state root by whoever imports it, and the checkpoint record
         published in the node defaults remains the trust anchor.
+
+        Only the LevelDB snapshot and the block header values are taken under
+        the chain lock. The export, compression, file write and pruning run in
+        a background worker, so block application never waits for them.
         """
         try:
             height = int(block.block_number)
@@ -2317,37 +2340,142 @@ class ChainManager:
             is_interval = interval > 0 and height % interval == 0
             if not is_checkpoint and not is_interval:
                 return
-            from qsc.core.state_snapshot import export_snapshot, SNAPSHOT_SUFFIX, write_snapshot_file
-            snapshot = export_snapshot(self._state, block)
             directory = os.path.join(config.user.qsc_dir, 'state_snapshots')
-            os.makedirs(directory, exist_ok=True)
-            filename = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
-            write_snapshot_file(filename, snapshot)
-            if is_interval and not is_checkpoint:
-                self._prune_interval_snapshots(directory, checkpoints)
+            frozen_block = _FrozenSnapshotBlock(
+                height, bytes(block.headerhash),
+                bytes(block.blockheader.state_root))
+            db_snapshot = self._state._db.db.snapshot()
+            job = (height, directory, dict(checkpoints), is_interval,
+                   db_snapshot, frozen_block)
         except Exception as exc:
             logger.warning('Could not archive checkpoint snapshot #%s: %s',
                            block.block_number, exc)
+            return
+        try:
+            self._submit_snapshot_archive(job)
+        except Exception as exc:
+            try:
+                db_snapshot.close()
+            except Exception:
+                pass
+            logger.warning('Could not queue snapshot archive for #%s: %s',
+                           height, exc)
+
+    def _submit_snapshot_archive(self, job):
+        mutex = getattr(self, '_snapshot_archive_mutex', None)
+        if mutex is None:
+            mutex = threading.Lock()
+            self._snapshot_archive_mutex = mutex
+        with mutex:
+            jobs = getattr(self, '_snapshot_archive_queue', None)
+            if jobs is None:
+                import queue
+                jobs = queue.Queue()
+                self._snapshot_archive_queue = jobs
+            worker = getattr(self, '_snapshot_archive_worker', None)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(
+                    target=self._snapshot_archive_loop, args=(jobs,),
+                    name='qsc-snapshot-archive', daemon=True)
+                self._snapshot_archive_worker = worker
+                worker.start()
+            jobs.put(job)
+
+    def _snapshot_archive_loop(self, jobs):
+        while True:
+            job = jobs.get()
+            try:
+                if isinstance(job, threading.Event):
+                    job.set()
+                elif job is None:
+                    return
+                else:
+                    self._run_snapshot_archive_job(job)
+            except Exception as exc:
+                logger.warning('Snapshot archive job failed: %s', exc)
+            finally:
+                jobs.task_done()
+
+    def _run_snapshot_archive_job(self, job):
+        (height, directory, checkpoints, is_interval,
+         db_snapshot, frozen_block) = job
+        from qsc.core.state_snapshot import (
+            export_snapshot_from_db_snapshot_to_file, SNAPSHOT_SUFFIX)
+        os.makedirs(directory, exist_ok=True)
+        filename = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
+        export_snapshot_from_db_snapshot_to_file(db_snapshot, frozen_block, filename)
+        if is_interval:
+            self._record_interval_snapshot(directory, height)
+        self._prune_interval_snapshots(directory, checkpoints)
+
+    def _wait_snapshot_archives(self, timeout=10.0):
+        """Wait until queued snapshot archive jobs finish. Used by tests."""
+        mutex = getattr(self, '_snapshot_archive_mutex', None)
+        if mutex is None:
+            return True
+        with mutex:
+            jobs = getattr(self, '_snapshot_archive_queue', None)
+            worker = getattr(self, '_snapshot_archive_worker', None)
+        if jobs is None or worker is None or not worker.is_alive():
+            return True
+        done = threading.Event()
+        jobs.put(done)
+        return done.wait(timeout)
+
+    def _load_interval_snapshot_heights(self, directory):
+        path = os.path.join(directory, self._INTERVAL_SNAPSHOT_INDEX)
+        try:
+            with open(path, 'rb') as handle:
+                data = json.loads(handle.read().decode('utf-8'))
+        except (OSError, ValueError):
+            return []
+        heights = data.get('heights') if isinstance(data, dict) else None
+        if not isinstance(heights, list):
+            return []
+        return sorted({int(h) for h in heights
+                       if isinstance(h, int) and not isinstance(h, bool)})
+
+    def _write_interval_snapshot_heights(self, directory, heights):
+        from qsc.core.misc.fileutils import atomic_write
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, self._INTERVAL_SNAPSHOT_INDEX)
+        atomic_write(path, json.dumps({'heights': sorted(set(heights))}).encode('utf-8'))
+
+    def _record_interval_snapshot(self, directory, height):
+        heights = self._load_interval_snapshot_heights(directory)
+        if height not in heights:
+            heights.append(height)
+        self._write_interval_snapshot_heights(directory, heights)
 
     def _prune_interval_snapshots(self, directory, checkpoints):
-        """Keep only the newest interval snapshots; never prune checkpoints."""
+        """Keep only the newest interval snapshots this node archived.
+
+        Only heights recorded in the interval index are candidates. Snapshots
+        made by hand, by another tool, or by an older version are left alone.
+        Configured checkpoint snapshots are never pruned.
+        """
         from qsc.core.state_snapshot import SNAPSHOT_SUFFIX
         keep = int(getattr(config.user, 'checkpoint_archive_keep', 3) or 0)
         if keep <= 0:
             return
-        heights = []
-        for name in os.listdir(directory):
-            if not name.endswith(SNAPSHOT_SUFFIX):
+        protected = {int(h) for h in checkpoints}
+        recorded = self._load_interval_snapshot_heights(directory)
+        owned = [h for h in recorded if h not in protected]
+        survivors = sorted(owned)[-keep:]
+        removed = []
+        for height in owned:
+            if height in survivors:
                 continue
-            stem = name[:-len(SNAPSHOT_SUFFIX)]
-            if stem.isdigit() and int(stem) not in checkpoints:
-                heights.append(int(stem))
-        for height in sorted(heights)[:-keep]:
-            try:
-                os.remove(os.path.join(
-                    directory, '%d%s' % (height, SNAPSHOT_SUFFIX)))
-            except OSError:
-                pass
+            path = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
+            for candidate in (path, path + '.pages', path + '.pages.idx'):
+                try:
+                    os.remove(candidate)
+                except OSError:
+                    pass
+            removed.append(height)
+        if removed:
+            self._write_interval_snapshot_heights(
+                directory, survivors + sorted(set(recorded) & protected))
     def _remove_block_from_mainchain(self, block: Block, latest_block_number: int, batch) -> bool:
         # Reverting Dev Config to older state, if any new config
         # was activated after addition of this block number
@@ -2556,16 +2684,19 @@ class ChainManager:
         return self._checkpoints_cache
 
     def bootstrap_from_checkpoint(self, block: Block, snapshot: dict, record: dict,
-                                  prior_blocks: list = None) -> bool:
+                                  prior_blocks: list = None, verified_root: bytes = None) -> bool:
         """Start a node from a signed checkpoint header and a verified snapshot."""
         with self.lock:
-            return self._bootstrap_from_checkpoint_locked(block, snapshot, record, prior_blocks)
+            return self._bootstrap_from_checkpoint_locked(
+                block, snapshot, record, prior_blocks, verified_root=verified_root)
 
     def _bootstrap_from_checkpoint_locked(self, block: Block, snapshot: dict, record: dict,
-                                          prior_blocks: list = None) -> bool:
+                                          prior_blocks: list = None,
+                                          verified_root: bytes = None) -> bool:
         from qsc.core import fast_sync
         from qsc.core.checkpoints import validate_block_body, validate_block_header
-        from qsc.core.state_snapshot import import_snapshot, verify_snapshot
+        from qsc.core.state_snapshot import (SnapshotFileImport, import_snapshot,
+                                            verify_snapshot, verify_snapshot_file)
         from qsc.core.state_tree import ContentAddressedStateTree
 
         from qsc.core.state_snapshot import _state_is_empty
@@ -2592,12 +2723,24 @@ class ChainManager:
         expected_supply = record.get('total_coin_supply')
         if expected_supply is None:
             raise ValueError('checkpoint has no authenticated total supply')
-        root = verify_snapshot(
-            snapshot,
-            expected_state_root=bytes(block.blockheader.state_root),
-            expected_header_hash=bytes(block.headerhash),
-            expected_block_number=int(block.block_number),
-            expected_total_coin_supply=expected_supply)
+        snapshot_file = isinstance(snapshot, (str, bytes, os.PathLike))
+        if snapshot_file:
+            if verified_root is not None:
+                root = bytes(verified_root)
+            else:
+                root = verify_snapshot_file(
+                    snapshot,
+                    expected_state_root=bytes(block.blockheader.state_root),
+                    expected_header_hash=bytes(block.headerhash),
+                    expected_block_number=int(block.block_number),
+                    expected_total_coin_supply=expected_supply)
+        else:
+            root = verify_snapshot(
+                snapshot,
+                expected_state_root=bytes(block.blockheader.state_root),
+                expected_header_hash=bytes(block.headerhash),
+                expected_block_number=int(block.block_number),
+                expected_total_coin_supply=expected_supply)
 
         prior_sorted = sorted(prior, key=lambda item: int(item.block_number))
         if getattr(config.user, 'pos_enabled', False):
@@ -2647,31 +2790,55 @@ class ChainManager:
             metadata.pbdata.last_N_headerhashes.extend(record['last_headers'])
 
         # Validate every block, header and metadata field before mutating the
-        # database, then write the snapshot, blocks and metadata in one batch.
-        batch = self._state.batch
-        root = import_snapshot(
-            self._state, snapshot, batch=batch, replace=genesis_only,
-            expected_state_root=bytes(block.blockheader.state_root),
-            expected_header_hash=bytes(block.headerhash),
-            expected_block_number=int(block.block_number),
-            expected_total_coin_supply=expected_supply)
-        for prior_block in prior_sorted:
-            Block.put_block(self._state, prior_block, batch)
-            mapping = qsc_pb2.BlockNumberMapping(headerhash=prior_block.headerhash,
-                                                 prev_headerhash=prior_block.prev_headerhash)
-            Block.put_block_number_mapping(self._state, prior_block.block_number, mapping, batch)
-            BlockMetadata.put_block_metadata(
-                self._state, prior_block.headerhash,
-                prior_metadata[int(prior_block.block_number)], batch)
-        Block.put_block(self._state, block, batch)
-        mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
-                                             prev_headerhash=block.prev_headerhash)
-        Block.put_block_number_mapping(self._state, block.block_number, mapping, batch)
-        BlockMetadata.put_block_metadata(self._state, block.headerhash, metadata, batch)
-        self._state.update_mainchain_height(block.block_number, batch)
-        self._state.update_re_org_limit(block.block_number, batch)
-        self._state._db.put_raw(b'state_root', root, batch)
-        self._state.write_batch(batch)
+        # database. The dictionary import shares one batch with the block and
+        # metadata rows. The streaming file import commits account chunks, so
+        # it keeps a rollback log and is undone if the final write fails.
+        snapshot_operation = None
+        if snapshot_file:
+            snapshot_operation = SnapshotFileImport(
+                self._state, snapshot, replace=genesis_only,
+                expected_state_root=bytes(block.blockheader.state_root),
+                expected_header_hash=bytes(block.headerhash),
+                expected_block_number=int(block.block_number),
+                expected_total_coin_supply=expected_supply,
+                verified_root=root)
+            root = snapshot_operation.root
+            batch = self._state.batch
+        else:
+            batch = self._state.batch
+            root = import_snapshot(
+                self._state, snapshot, batch=batch, replace=genesis_only,
+                expected_state_root=bytes(block.blockheader.state_root),
+                expected_header_hash=bytes(block.headerhash),
+                expected_block_number=int(block.block_number),
+                expected_total_coin_supply=expected_supply)
+        try:
+            for prior_block in prior_sorted:
+                Block.put_block(self._state, prior_block, batch)
+                mapping = qsc_pb2.BlockNumberMapping(headerhash=prior_block.headerhash,
+                                                     prev_headerhash=prior_block.prev_headerhash)
+                Block.put_block_number_mapping(self._state, prior_block.block_number, mapping, batch)
+                BlockMetadata.put_block_metadata(
+                    self._state, prior_block.headerhash,
+                    prior_metadata[int(prior_block.block_number)], batch)
+            Block.put_block(self._state, block, batch)
+            mapping = qsc_pb2.BlockNumberMapping(headerhash=block.headerhash,
+                                                 prev_headerhash=block.prev_headerhash)
+            Block.put_block_number_mapping(self._state, block.block_number, mapping, batch)
+            BlockMetadata.put_block_metadata(self._state, block.headerhash, metadata, batch)
+            self._state.update_mainchain_height(block.block_number, batch)
+            self._state.update_re_org_limit(block.block_number, batch)
+            self._state._db.put_raw(b'state_root', root, batch)
+            self._state.write_batch(batch)
+        except BaseException:
+            if snapshot_operation is not None:
+                try:
+                    snapshot_operation.rollback()
+                except Exception:
+                    pass
+            raise
+        if snapshot_operation is not None:
+            snapshot_operation.commit()
 
         self._last_block = block
         self.current_difficulty = string_to_uint256(uint256_to_string(bytes(metadata.block_difficulty)))

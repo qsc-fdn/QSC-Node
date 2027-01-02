@@ -11,14 +11,34 @@ Network
 -------
 
 The default peer list is empty. Add known peers to ``config.yml`` under
-``peer_list``. ``block_download_window`` (default 16) controls how many blocks a
-syncing node requests ahead while applying them in order. P2P traffic uses an
-opportunistic Falcon-1024 + ML-KEM-1024 encrypted transport; see
-:ref:`p2p-encryption` for ``p2p_pq_*`` settings::
+``peer_list``. ``block_download_window`` (default 64) controls how many blocks
+a syncing node requests ahead while applying them in order.
+``block_download_max_buffered_bytes`` (default 8388608, 8 MiB) caps the memory
+used by the download window; the window stops requesting new blocks until
+the buffered blocks are applied. P2P traffic uses an opportunistic
+Falcon-1024 + ML-KEM-1024 encrypted transport; see :ref:`p2p-encryption` for
+``p2p_pq_*`` settings::
 
     peer_list:
       - 1.2.3.4
       - 5.6.7.8
+
+Snapshot archive
+----------------
+
+A node can archive a state snapshot at configured checkpoint heights and at
+regular intervals. Fast-sync serving and snapshot export need these files.
+Interval snapshots are off by default to protect small cloud VMs::
+
+    checkpoint_archive_interval_blocks: 1000
+    checkpoint_archive_keep: 1
+
+``checkpoint_archive_interval_blocks`` (default 0) sets the block interval
+between interval snapshots. A value of 0 turns interval snapshots off.
+``checkpoint_archive_keep`` (default 1) sets how many interval snapshots are
+kept; the oldest interval snapshots are deleted. Snapshots at configured
+checkpoint heights are never deleted. A node that serves fast sync should set
+``checkpoint_archive_interval_blocks`` to 1000.
 
 API ports
 ---------
