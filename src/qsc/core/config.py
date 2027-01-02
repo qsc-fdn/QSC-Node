@@ -48,7 +48,8 @@ NON_NEGATIVE_FIELDS = {
     'max_redundant_connections', 'peer_q_size',
     'block_download_window', 'block_download_stall_seconds',
     'fast_sync_enabled', 'fast_sync_threshold_blocks',
-    'fast_sync_peer_api_port', 'peer_rate_limit', 'p2p_q_size',
+    'fast_sync_peer_api_port', 'checkpoint_archive_interval_blocks',
+    'checkpoint_archive_keep', 'peer_rate_limit', 'p2p_q_size',
     'outgoing_message_expiry', 'max_ignore_tx_ip_limit',
     'ignore_tx_duration_seconds', 'ban_minutes', 'public_api_threads',
     'public_api_max_concurrent_rpc', 'public_api_tx_push_rate_limit',
@@ -252,6 +253,14 @@ class UserConfig(object):
         self.fast_sync_enabled = True
         self.fast_sync_threshold_blocks = 1000
         self.fast_sync_peer_api_port = 19009
+        # Archive a state snapshot every N blocks (0 disables) so a fresh
+        # fast-sync checkpoint can be published from an archived height at
+        # any time. Fetching the live tip snapshot instead must finish inside
+        # one block interval, which a slow link or the snapshot rate limit
+        # makes unreliable. Only the newest few interval snapshots are kept;
+        # configured checkpoint snapshots are never pruned.
+        self.checkpoint_archive_interval_blocks = 1000
+        self.checkpoint_archive_keep = 3
         self.deterministic_block_timestamp = False
         self.p2p_local_port = 19001  # Locally binded port at which node will listen for connection, changed from 19000
         self.p2p_public_port = 19001  # Public port forwarding connections to server, changed from 19000
