@@ -237,7 +237,10 @@ class UserConfig(object):
         self.peer_list = []
 
         self.peer_q_size = 10000
-        self.block_download_window = 16
+        # Pipelined sync requests in flight from one peer. 64 keeps the
+        # peer busy while this node validates/applies earlier blocks on
+        # the reactor thread; buffered blocks are bounded by this window.
+        self.block_download_window = 64
         # A download whose target peer goes away can leave the window waiting on
         # blocks that will never arrive. After this long without a block applied,
         # the next chain comparison drops it and starts a fresh download.

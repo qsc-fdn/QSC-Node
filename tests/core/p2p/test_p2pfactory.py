@@ -888,6 +888,28 @@ class TestP2PFactoryBlockReceived(TestCase):
         self.factory.block_received(self.channel_1, block)
         self.assertNotEqual(self.factory.block_processor.suspend_mining_timestamp, 0)
 
+    def test_block_extending_tip_is_prevalidated(self, m_reactor, m_logger):
+        m_reactor.download_monitor = Mock()
+        self.factory._chain_manager.last_block.headerhash = bhstr2bin('aaaa')
+        block = Mock(autospec=Block, block_number=1,
+                     headerhash=bhstr2bin('123456'),
+                     prev_headerhash=bhstr2bin('aaaa'))
+        block.validate.return_value = True
+        self.factory.block_received(self.channel_1, block)
+        self.factory._chain_manager.add_block.assert_called_once_with(
+            block, check_stale=False, prevalidated=True)
+
+    def test_side_branch_block_is_not_prevalidated(self, m_reactor, m_logger):
+        m_reactor.download_monitor = Mock()
+        self.factory._chain_manager.last_block.headerhash = bhstr2bin('bbbb')
+        block = Mock(autospec=Block, block_number=1,
+                     headerhash=bhstr2bin('123456'),
+                     prev_headerhash=bhstr2bin('aaaa'))
+        block.validate.return_value = True
+        self.factory.block_received(self.channel_1, block)
+        self.factory._chain_manager.add_block.assert_called_once_with(
+            block, check_stale=False, prevalidated=False)
+
     def test_block_received_wrong_peer(self, m_reactor, m_logger):
         """
         If the incoming Block didn't come from the peer we were talking to, don't process (ignore) it.

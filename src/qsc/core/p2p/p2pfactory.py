@@ -452,6 +452,17 @@ class P2PFactory(ServerFactory):
                     return False
             missing_parent = self._chain_manager.get_block(
                 ready_block.prev_headerhash) is None
+            # Full validate() below checks admission + economics against
+            # the tip only when the block extends it; a side-branch block
+            # gets the narrower parent check, so only the former may skip
+            # add_block's duplicate passes.
+            tip = getattr(self._chain_manager, 'last_block', None)
+            tip_hash = getattr(tip, 'headerhash', None)
+            extends_tip = (isinstance(tip_hash, (bytes, bytearray))
+                           and isinstance(ready_block.prev_headerhash,
+                                          (bytes, bytearray))
+                           and bytes(ready_block.prev_headerhash)
+                           == bytes(tip_hash))
             if not ready_block.validate(self._chain_manager, self.block_processor.future_blocks):
                 logger.warning('Syncing Failed: Block Validation Failed (resetting sync)')
                 self._restore_after_failed_rollback(rolled_back_to, removed_old)
@@ -488,7 +499,9 @@ class P2PFactory(ServerFactory):
                 rolled_back_to = bytes(pending)
                 removed_old = list(removed or [])
                 self._pending_fork_rollback = None
-            if self._chain_manager.add_block(ready_block, check_stale=False):
+            if self._chain_manager.add_block(
+                    ready_block, check_stale=False,
+                    prevalidated=extends_tip):
                 self._sync_last_progress = ntp.getTime()
                 applied_blocks.append(ready_block)
                 if self._chain_manager.last_block.headerhash == ready_block.headerhash:
