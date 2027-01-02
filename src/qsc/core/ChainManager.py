@@ -3024,7 +3024,8 @@ class ChainManager:
                 return False
         return True
 
-    def add_block(self, block: Block, check_stale=True, check_admission=True) -> bool:
+    def add_block(self, block: Block, check_stale=True, check_admission=True,
+                  prevalidated=False) -> bool:
         """
         Add a block to the chain (thread-safe entry point).
 
@@ -3034,6 +3035,16 @@ class ChainManager:
 
         ``check_admission=False`` exists for unit tests that build a header
         without a proposer signature; production callers leave it on.
+
+        ``prevalidated=True`` is only for a caller that has just run the
+        full ``Block.validate`` on this block against the current tip
+        (the P2P sync path). It skips repeating the admission and
+        economics passes -- proposer/certificate signature verification
+        and the merkle/coinbase rebuild -- a second time. It is honoured
+        only while the block still extends the tip under the lock;
+        otherwise the full checks run. Checkpoint, finalized-height and
+        duplicate checks always run, and ``_add_block`` still re-checks
+        economics while applying state.
         """
         with self.lock:
             try:
@@ -3064,12 +3075,17 @@ class ChainManager:
             # _add_block with unchecked bytes. Transaction and coinbase
             # economics are re-checked in _apply_state_changes. This pass is
             # cheap: it does not rebuild the state or verify every transaction.
+            extends_tip = (self._last_block is not None
+                           and bytes(block.prev_headerhash)
+                           == bytes(self._last_block.headerhash))
             try:
-                if check_admission and not block.validate_admission(self, OrderedDict()):
+                if check_admission and not (prevalidated and extends_tip) \
+                        and not block.validate_admission(self, OrderedDict()):
                     logger.warning('Rejecting block #%s: failed admission checks',
                                    block.block_number)
                     return False
-                if check_admission and not block.validate_economics(self):
+                if check_admission and not (prevalidated and extends_tip) \
+                        and not block.validate_economics(self):
                     logger.warning('Rejecting block #%s: failed header/coinbase economics',
                                    block.block_number)
                     return False
