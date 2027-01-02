@@ -268,10 +268,10 @@ class UserConfig(object):
         # one block interval, which a slow link or the snapshot rate limit
         # makes unreliable. Only the newest few interval snapshots are kept;
         # configured checkpoint snapshots are never pruned.
-        # Off by default: a node archives interval snapshots only when it is
-        # configured to serve fast sync or publish checkpoints on a small VM.
-        # Configured checkpoint snapshots are still archived.
-        self.checkpoint_archive_interval_blocks = 0
+        # Archive an interval snapshot every 1000 blocks by default. Set this
+        # to 0 to turn interval snapshots off on a small VM. Configured
+        # checkpoint snapshots are still archived.
+        self.checkpoint_archive_interval_blocks = 1000
         # Keep only the newest interval snapshot; configured checkpoint
         # snapshots are never pruned.
         self.checkpoint_archive_keep = 1

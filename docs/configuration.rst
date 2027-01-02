@@ -27,18 +27,17 @@ Snapshot archive
 ----------------
 
 A node can archive a state snapshot at configured checkpoint heights and at
-regular intervals. Fast-sync serving and snapshot export need these files.
-Interval snapshots are off by default to protect small cloud VMs::
+regular intervals. Fast-sync serving and snapshot export need these files::
 
     checkpoint_archive_interval_blocks: 1000
     checkpoint_archive_keep: 1
 
-``checkpoint_archive_interval_blocks`` (default 0) sets the block interval
-between interval snapshots. A value of 0 turns interval snapshots off.
-``checkpoint_archive_keep`` (default 1) sets how many interval snapshots are
-kept; the oldest interval snapshots are deleted. Snapshots at configured
-checkpoint heights are never deleted. A node that serves fast sync should set
-``checkpoint_archive_interval_blocks`` to 1000.
+``checkpoint_archive_interval_blocks`` (default 1000) sets the block interval
+between interval snapshots. A value of 0 turns interval snapshots off. On a
+node with a small disk, set it to 0 if the node does not need to serve fast
+sync. ``checkpoint_archive_keep`` (default 1) sets how many interval snapshots
+are kept; the oldest interval snapshots are deleted. Snapshots at configured
+checkpoint heights are never deleted.
 
 API ports
 ---------
