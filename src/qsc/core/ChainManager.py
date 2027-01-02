@@ -2294,22 +2294,60 @@ class ChainManager:
         return True
 
     def _archive_checkpoint_snapshot(self, block: Block):
-        """Persist a verified state snapshot when a signed checkpoint is reached."""
+        """Persist a state snapshot at checkpoint and interval heights.
+
+        Configured checkpoints archive only when the block hash matches the
+        pinned hash. Interval heights (every
+        ``checkpoint_archive_interval_blocks``) archive unconditionally so a
+        fresh fast-sync checkpoint can be published from an archived height
+        later; the snapshot is still verified against the block header hash
+        and state root by whoever imports it, and the checkpoint record
+        published in the node defaults remains the trust anchor.
+        """
         try:
-            if block.block_number == 0 or block.block_number not in configured_checkpoints():
+            height = int(block.block_number)
+            if height == 0:
                 return
-            if configured_checkpoints()[block.block_number] != block.headerhash:
+            checkpoints = configured_checkpoints()
+            is_checkpoint = height in checkpoints
+            if is_checkpoint and checkpoints[height] != block.headerhash:
+                return
+            interval = int(getattr(
+                config.user, 'checkpoint_archive_interval_blocks', 0) or 0)
+            is_interval = interval > 0 and height % interval == 0
+            if not is_checkpoint and not is_interval:
                 return
             from qsc.core.state_snapshot import export_snapshot, SNAPSHOT_SUFFIX, write_snapshot_file
             snapshot = export_snapshot(self._state, block)
             directory = os.path.join(config.user.qsc_dir, 'state_snapshots')
             os.makedirs(directory, exist_ok=True)
-            filename = os.path.join(directory, '%d%s' % (block.block_number, SNAPSHOT_SUFFIX))
+            filename = os.path.join(directory, '%d%s' % (height, SNAPSHOT_SUFFIX))
             write_snapshot_file(filename, snapshot)
+            if is_interval and not is_checkpoint:
+                self._prune_interval_snapshots(directory, checkpoints)
         except Exception as exc:
             logger.warning('Could not archive checkpoint snapshot #%s: %s',
                            block.block_number, exc)
 
+    def _prune_interval_snapshots(self, directory, checkpoints):
+        """Keep only the newest interval snapshots; never prune checkpoints."""
+        from qsc.core.state_snapshot import SNAPSHOT_SUFFIX
+        keep = int(getattr(config.user, 'checkpoint_archive_keep', 3) or 0)
+        if keep <= 0:
+            return
+        heights = []
+        for name in os.listdir(directory):
+            if not name.endswith(SNAPSHOT_SUFFIX):
+                continue
+            stem = name[:-len(SNAPSHOT_SUFFIX)]
+            if stem.isdigit() and int(stem) not in checkpoints:
+                heights.append(int(stem))
+        for height in sorted(heights)[:-keep]:
+            try:
+                os.remove(os.path.join(
+                    directory, '%d%s' % (height, SNAPSHOT_SUFFIX)))
+            except OSError:
+                pass
     def _remove_block_from_mainchain(self, block: Block, latest_block_number: int, batch) -> bool:
         # Reverting Dev Config to older state, if any new config
         # was activated after addition of this block number
