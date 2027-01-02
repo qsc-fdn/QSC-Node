@@ -132,6 +132,39 @@ class TestFastSyncPeerBackoff(TestCase):
             self.assertFalse(factory._maybe_start_fast_sync(peer_a, 1000))
             self.assertTrue(factory._maybe_start_fast_sync(peer_b, 1000))
 
+    def test_peer_seen_during_attempt_starts_after_failure(self):
+        factory = object.__new__(P2PFactory)
+        factory._fast_sync_in_progress = True
+        factory._syncing_enabled = False
+        factory._fast_sync_failed_peers = set()
+        factory._chain_manager = Mock()
+        factory._chain_manager.height = 0
+        factory._chain_manager.get_block_by_number.return_value = None
+        peer_a = SimpleNamespace(peer=SimpleNamespace(ip='1.1.1.1'),
+                                 send_get_headerhash_list=Mock())
+        peer_b = SimpleNamespace(peer=SimpleNamespace(ip='2.2.2.2'),
+                                 send_get_headerhash_list=Mock())
+        record = {'total_coin_supply': 0}
+        with patch.object(config.user, 'fast_sync_enabled', True), \
+                patch.object(config.user, 'fast_sync_threshold_blocks', 0), \
+                patch('qsc.core.fast_sync.checkpoint_for_height',
+                      return_value=(100, record)), \
+                patch('qsc.core.fast_sync.fast_sync_server',
+                      side_effect=lambda ip: ip + ':19009'), \
+                patch('qsc.core.p2p.p2pfactory.reactor.callInThread') as spawn:
+            # Peer A is downloading; peer B only queues as a candidate.
+            self.assertTrue(factory._maybe_start_fast_sync(peer_b, 1000))
+            spawn.assert_not_called()
+            # A fails: the queued peer starts instead of full sync from 0.
+            factory._fast_sync_failed(peer_a, 100)
+            self.assertTrue(factory._fast_sync_in_progress)
+            spawn.assert_called_once()
+            self.assertFalse(factory._fast_sync_candidates)
+            # B fails too: no candidates left, fall back to the peer.
+            factory._fast_sync_failed(peer_b, 100)
+            self.assertFalse(factory._fast_sync_in_progress)
+            peer_b.send_get_headerhash_list.assert_called_once_with(0)
+
 
 class TestSlhTransferBindingExtra(TestCase):
     def _module(self):

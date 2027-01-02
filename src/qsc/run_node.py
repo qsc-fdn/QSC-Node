@@ -82,6 +82,9 @@ DEFAULT_CHECKPOINTS = (
     {'height': 2315,
      'hash': '48f5749fc8d6bee926f9334cf2366b4ca00495bec2e043cebbdef2929b580499',
      'total_coin_supply': 40026167394851507},
+    {'height': 21768,
+     'hash': 'be9a76cb96ef0a58b5c8f84ebed84a93310e6ce2fe3822764fc3ae420d238b8527fc098bf702870861e527cb35c94ae52c23aa44a100a60bd3f9e12b4b73beca',
+     'total_coin_supply': 40253180852975688},
 )
 # The directory that holds the package. A child process starts in the node home,
 # so it needs this on PYTHONPATH when the package is not installed.

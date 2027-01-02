@@ -95,6 +95,7 @@ class P2PFactory(ServerFactory):
         self._block_download = None
         self._fast_sync_in_progress = False
         self._fast_sync_failed_peers = set()
+        self._fast_sync_candidates = OrderedDict()
         self._live_download = False
         self._pending_fork_rollback = None
         self._download_header_mismatches = OrderedDict()
@@ -718,16 +719,19 @@ class P2PFactory(ServerFactory):
             self._sync_last_progress = ntp.getTime()
             self.peer_fetch_block()
 
+    def _fast_sync_candidate_map(self):
+        candidates = getattr(self, '_fast_sync_candidates', None)
+        if not isinstance(candidates, dict):
+            candidates = OrderedDict()
+            self._fast_sync_candidates = candidates
+        return candidates
+
     def _maybe_start_fast_sync(self, source_peer, peer_height: int) -> bool:
         if not getattr(config.user, 'fast_sync_enabled', False):
             return False
-        if self._fast_sync_in_progress:
-            return True
-        # Do not mix fast sync with an active block download, and do not try
-        # bootstrap on a node that already has chain state (bootstrap requires
-        # an empty state DB and would fail on every chain-state message).
-        if self._syncing_enabled:
-            return False
+        candidates = self._fast_sync_candidate_map()
+        # Bootstrap needs an empty state DB: once a block is applied the
+        # snapshot import cannot run, so only a node at height 0 tries it.
         if int(self._chain_manager.height) > 0:
             return False
         gap = peer_height - self._chain_manager.height
@@ -735,17 +739,39 @@ class P2PFactory(ServerFactory):
             return False
         checkpoint = fast_sync.checkpoint_for_height(peer_height)
         if checkpoint is None:
-            return False
+            return bool(self._fast_sync_in_progress or candidates)
         height, record = checkpoint
         peer_key = self._fast_sync_peer_key(source_peer)
         if (peer_key, int(height)) in self._fast_sync_failed_peers:
-            return False
+            return bool(self._fast_sync_in_progress or candidates)
         if self._chain_manager.get_block_by_number(height) is not None:
+            return bool(self._fast_sync_in_progress)
+        # Remember this peer even while another peer is downloading: if that
+        # attempt fails, the next attempt uses this peer instead of falling
+        # back to a block-by-block replay from height 0.
+        candidates[(peer_key, int(height))] = (source_peer, int(peer_height), record)
+        while len(candidates) > 8:
+            candidates.popitem(last=False)
+        if self._fast_sync_in_progress:
+            return True
+        # A header-list download from height 0 holds no blocks yet. Drop it so
+        # the checkpoint snapshot gets its turn before slow block replay.
+        if self._syncing_enabled:
+            self.is_syncing_finished(force_finish=True)
+        return self._start_next_fast_sync()
+
+    def _start_next_fast_sync(self) -> bool:
+        candidates = self._fast_sync_candidate_map()
+        if self._fast_sync_in_progress or not candidates:
+            return False
+        try:
+            (peer_key, height), (source_peer, peer_height, record) = candidates.popitem(last=True)
+        except KeyError:
             return False
         server = fast_sync.fast_sync_server(source_peer.peer.ip)
         self._fast_sync_in_progress = True
         logger.info('Fast sync from %s at checkpoint #%d (%d blocks behind)',
-                    server, height, gap)
+                    server, height, peer_height - self._chain_manager.height)
         reactor.callInThread(self._run_fast_sync, source_peer, server, height, record)
         return True
 
@@ -793,6 +819,9 @@ class P2PFactory(ServerFactory):
                     os.unlink(snapshot)
                 except OSError:
                     pass
+        candidates = getattr(self, '_fast_sync_candidates', None)
+        if isinstance(candidates, dict):
+            candidates.clear()
         height = self._chain_manager.height
         if height < self._peer_height(source_peer):
             source_peer.send_get_headerhash_list(height)
@@ -812,10 +841,15 @@ class P2PFactory(ServerFactory):
     def _fast_sync_failed(self, source_peer, height=None):
         self._fast_sync_in_progress = False
         if height is not None:
-            self._fast_sync_failed_peers.add((self._fast_sync_peer_key(source_peer), int(height)))
+            peer_key = self._fast_sync_peer_key(source_peer)
+            self._fast_sync_failed_peers.add((peer_key, int(height)))
+            self._fast_sync_candidate_map().pop((peer_key, int(height)), None)
             while len(self._fast_sync_failed_peers) > 1024:
                 self._fast_sync_failed_peers.pop()
-        self._fall_back_to_full_sync(source_peer)
+        # Try the next peer that offered a snapshot before giving up on fast
+        # sync and replaying blocks from height 0.
+        if not self._start_next_fast_sync():
+            self._fall_back_to_full_sync(source_peer)
 
     ###################################################
     ###################################################
